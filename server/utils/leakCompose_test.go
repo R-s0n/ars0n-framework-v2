@@ -165,16 +165,42 @@ func TestTruffleHogGradesVerifiedCredentialsCritical(t *testing.T) {
 	}
 }
 
-// An endpoint Mantra could not fetch is not an endpoint with no secrets in it.
-func TestMantraDistinguishesUnreachableFromClean(t *testing.T) {
+// A page that never arrived is not a page without secrets. Real output of the four tools.
+func TestLeakToolsThatGotNothingAreNotClean(t *testing.T) {
+	const manifest = "## FILES\n## FILECOUNT\n%s\n## OBJECTS\n0\n"
+	for _, tc := range []struct{ tool, stdout, report, want string }{
+		{"trufflehog", "curl: (60) SSL certificate problem\n" + nothingDownloaded + "\n", "", "curl: (60)"},
+		{"trufflehog", `{"level":"info-0","msg":"finished scanning","chunks":1}`, "", ""},
+		{"mantra", "\x1b[31m[-]\x1b[37m Unable to make a request for http://x.test/a.js\n", "", "http://x.test/a.js"},
+		{"mantra", "[Version 3.2]\n", "", ""},
+		{"git-dumper", "Traceback (most recent call last):\nrequests.exceptions.ConnectionError: refused\n",
+			strings.Replace(manifest, "%s", "0", 1), "ConnectionError: refused"},
+		{"git-dumper", "requests.exceptions.ConnectionError: refused\n", strings.Replace(manifest, "%s", "12", 1), ""},
+		{"git-dumper", "[-] http://x.test/.git/HEAD responded with status code 404\n",
+			strings.Replace(manifest, "%s", "0", 1), ""},
+		{"gittools", "curl: (7) Failed to connect\n" + nothingDownloaded + "\n", "", "curl: (7)"},
+	} {
+		tool, _ := VectorToolByKey(tc.tool)
+		if why := tool.Incomplete(tc.stdout, tc.report); (why == "") != (tc.want == "") || !strings.Contains(why, tc.want) {
+			t.Errorf("%s, %q: %q", tc.tool, tc.stdout, why)
+		}
+	}
+
+	// The scan stops at a failed download, and a certificate problem is not one.
+	args, _ := ComposeTruffleHog(VectorInput{EvidenceURL: "https://x.test/a.js"}, nil, "/tmp/r")
+	if curl, scan, _ := strings.Cut(args[1], "trufflehog filesystem"); !strings.Contains(curl, "curl -k ") ||
+		!strings.Contains(curl, "|| {") || scan == "" {
+		t.Errorf("%s", args[1])
+	}
+	args, _ = ComposeGitTools(VectorInput{EvidenceURL: "https://x.test/"}, nil, "/tmp/r")
+	if probe, _, _ := strings.Cut(args[1], "gitdumper.sh"); !strings.Contains(probe, "'https://x.test/.git/HEAD' || {") {
+		t.Errorf("%s", args[1])
+	}
+}
+
+func TestMantraReportsWhatItMatched(t *testing.T) {
 	row := vectorRow{ID: "e1", InsertionPoint: "path", Method: "GET",
 		EvidenceURL: "https://x.test/app.js", IsGraphQLTarget: true}
-
-	unreachable := "[-] Unable to make a request for https://x.test/app.js\n"
-	got := parseMantraOutput(unreachable, "", row)
-	if len(got) != 1 || got[0].Kind != "not-tested" {
-		t.Fatalf("an unfetchable endpoint must not read as clean: %+v", got)
-	}
 
 	hit := "[+] https://x.test/app.js [ apiKey:\"AIzaSyD-x9\" ]\n"
 	found := parseMantraOutput(hit, "", row)

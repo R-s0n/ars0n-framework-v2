@@ -77,7 +77,7 @@ var commixOptions = map[string]VectorOptionMeta{
 	"skipWaf":        {Kind: "bool", Group: "Detection", Label: "Skip the firewall check", Flag: "--skip-waf"},
 
 	// Injection
-	"technique":     {Kind: "string", Group: "Injection", Label: "Techniques", Flag: "--technique", Placeholder: "all", Help: "The default set takes about two minutes for each parameter. Classic alone is much faster."},
+	"technique":     {Kind: "string", Group: "Injection", Label: "Techniques", Flag: "--technique", Placeholder: "all", Help: "The letters C (classic), E (evaluation), T (time) and F (file). All of them take about two minutes for each parameter. C alone is much faster."},
 	"skipTechnique": {Kind: "string", Group: "Injection", Label: "Leave out these techniques", Flag: "--skip-technique"},
 	"testParameter": {Kind: "string", Group: "Injection", Label: "Test only these parameters", Flag: "-p", Placeholder: "the parameters of the vector"},
 	"skip":          {Kind: "string", Group: "Injection", Label: "Skip these parameters", Flag: "--skip"},
@@ -269,7 +269,7 @@ var tinjaOptions = map[string]VectorOptionMeta{
 	"useragentchrome": {Kind: "bool", Group: "Request", Label: "Use the Chrome user agent", Flag: "--useragentchrome", Placeholder: "off", Help: "The own user agent of TInjA is blocked by some web application firewalls."},
 	"proxyurl": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "--proxyurl", Placeholder: "http://127.0.0.1:8080",
 		Help: "Use an address the TInjA container can reach."},
-	"proxycertpath": {Kind: "path", Group: "Request", Label: "Proxy certificate", Flag: "--proxycertpath", Help: "A file inside the TInjA container."},
+	"proxycertpath": {Kind: "path", Group: "Request", Label: "Proxy certificate", Flag: "--proxycertpath", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 	"http":          {Kind: "bool", Group: "Request", Label: "Use HTTP instead of HTTPS", Flag: "--http", Placeholder: "off"},
 
 	// Pacing
@@ -311,6 +311,7 @@ func init() {
 			InsertionPoints: VectorHTTPInsertionPoints,
 			Compose:         ComposeCommix,
 			Parse:           parseCommixOutput,
+			Incomplete:      commixIncomplete,
 			Inconclusive:    commixMissedInput,
 			SkipReason:      commixSkipReason,
 			VectorEligible:  commixVectorEligible,

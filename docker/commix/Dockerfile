@@ -25,12 +25,19 @@ RUN sha=3f1b2fdbfd5e5b0acea0ebd8659603067fae8587 \
     && rm -rf /opt/commix/.git \
     && python /opt/commix/commix.py --version
 # commix takes any parameter whose name contains "host", "referer" or "user-agent" for an HTTP header, so
-# ?host= was never tested. Only a header it is really testing counts now. Fails if the patch did not apply.
+# ?host= was never tested. Only a header it is really testing counts now, and the name of a parameter no
+# longer makes it test the header too: the framework asks for that with --level 3. With --smart it crashed
+# at the first parameter it skipped, on a variable that it sets only while testing. Fails if a patch did
+# not apply.
 RUN file=/opt/commix/src/core/injections/controller/controller.py \
     && sed -i 's/if any(x in check_parameter.lower() for x in settings.HTTP_HEADERS)/if any((settings.USER_AGENT_INJECTION, settings.REFERER_INJECTION, settings.HOST_INJECTION)) and check_parameter.lower() in settings.HTTP_HEADERS/' $file \
     && sed -i 's/check_parameter.lower() in settings.CUSTOM_HEADER_NAME.lower():/settings.CUSTOM_HEADER_INJECTION and check_parameter.lower() == settings.CUSTOM_HEADER_NAME.lower():/' $file \
     && grep -q 'settings.HOST_INJECTION)) and check_parameter.lower() in settings.HTTP_HEADERS or' $file \
     && grep -q 'settings.CUSTOM_HEADER_INJECTION and check_parameter.lower() == ' $file \
+    && sed -i 's/^    # Estimating the response time (in seconds)$/    end_detection = False\n&/' $file \
+    && test "$(grep -c '^    end_detection = False$' $file)" = 1 \
+    && sed -i 's/ == settings.HTTP_HEADER_INJECTION_LEVEL or header_found$/ == settings.HTTP_HEADER_INJECTION_LEVEL/' $file \
+    && ! grep -q 'or header_found' $file \
     && python -m py_compile $file
 RUN mkdir -p /tmp/commix-out
 
