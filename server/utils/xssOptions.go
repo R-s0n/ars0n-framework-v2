@@ -32,6 +32,8 @@ var dalfoxGroups = []string{"Scanning", "Payloads", "Blind XSS", "Discovery", "M
 // setting that is stored and then overwritten is how an operator comes to believe a scan did
 // something it did not.
 var dalfoxOwned = map[string]string{
+	"-F":                 "Not available, because a redirect can lead out of scope.",
+	"--follow-redirects": "Not available, because a redirect can lead out of scope.",
 	"-i":                 "Chosen for each attack vector.",
 	"--input-type":       "Chosen for each attack vector.",
 	"-f":                 "The framework reads the report as JSON lines.",
@@ -72,7 +74,7 @@ var dalfoxOptions = map[string]VectorOptionMeta{
 
 	// Payloads
 	"encoders":          {Kind: "csv", Group: "Payloads", Label: "Encoders", Flag: "-e", Placeholder: "url,html", Choices: []string{"none", "url", "2url", "3url", "4url", "html", "htmlpad", "base64", "unicode", "zwsp"}, Help: "How payloads are encoded. Each extra encoder sends every payload once more."},
-	"customPayload":     {Kind: "path", Group: "Payloads", Label: "Custom payload file", Flag: "--custom-payload", Placeholder: "/app/wordlists/...", Help: "A file inside the Dalfox container, with one payload on each line."},
+	"customPayload":     {Kind: "path", Group: "Payloads", Label: "Custom payload file", Flag: "--custom-payload", Placeholder: "/app/wordlists/...", Help: "One payload on each line. " + wordlistFolderHelp},
 	"onlyCustomPayload": {Kind: "bool", Group: "Payloads", Label: "Use only my payload file", Flag: "--only-custom-payload", Placeholder: "off", Help: "Leaves out the built-in payloads."},
 	"remotePayloads":    {Kind: "csv", Group: "Payloads", Label: "Payload lists from the internet", Flag: "--remote-payloads", Placeholder: "none", Choices: []string{"portswigger", "payloadbox"}, Help: "Downloads extra payloads before the scan. Sends many more requests."},
 	"customAlertValue":  {Kind: "string", Group: "Payloads", Label: "Alert value", Flag: "--custom-alert-value", Placeholder: "1"},
@@ -93,7 +95,7 @@ var dalfoxOptions = map[string]VectorOptionMeta{
 
 	// Blind XSS
 	"blind":                 {Kind: "string", Group: "Blind XSS", Label: "Blind callback URL", Flag: "-b", Placeholder: "none", Help: "Your callback address for blind XSS, such as an XSS Hunter URL. Without it no blind payload is sent."},
-	"customBlindXssPayload": {Kind: "path", Group: "Blind XSS", Label: "Blind XSS payload file", Flag: "--custom-blind-xss-payload", Help: "A file inside the Dalfox container, with one payload on each line."},
+	"customBlindXssPayload": {Kind: "path", Group: "Blind XSS", Label: "Blind XSS payload file", Flag: "--custom-blind-xss-payload", Placeholder: "/app/wordlists/...", Help: "One payload on each line. " + wordlistFolderHelp},
 	"blindOob":              {Kind: "string", Group: "Blind XSS", Label: "Blind XSS through Interactsh", Flag: "--blind-oob", Placeholder: "off", Help: "Catches blind XSS with an Interactsh server. Enter the server address, or several with commas between them."},
 	"blindOobSecret":        {Kind: "string", Group: "Blind XSS", Label: "Interactsh token", Flag: "--blind-oob-secret", Placeholder: "for a self hosted server", Help: "Only for your own Interactsh server."},
 	"blindOobWait":          {Kind: "int", Group: "Blind XSS", Label: "Wait for blind XSS callbacks", Flag: "--blind-oob-wait", Placeholder: "30 seconds", Help: "How long the scan waits at the end. 0 does not wait."},
@@ -116,7 +118,7 @@ var dalfoxOptions = map[string]VectorOptionMeta{
 		Placeholder: "off", Help: "Dalfox tests query and path vectors. Turn this on to test cookies too. The scan takes longer."},
 
 	// Mining
-	"miningDictWord":  {Kind: "path", Group: "Mining", Label: "Parameter wordlist", Flag: "-W", Placeholder: "/app/wordlists/...", Help: "A file inside the Dalfox container."},
+	"miningDictWord":  {Kind: "path", Group: "Mining", Label: "Parameter wordlist", Flag: "-W", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 	"remoteWordlists": {Kind: "csv", Group: "Mining", Label: "Parameter word lists from the internet", Flag: "--remote-wordlists", Placeholder: "none", Choices: []string{"burp", "assetnote"}, Help: "Downloads extra word lists before the scan. Sends many more requests."},
 	"skipMining": {Kind: "bool", Group: "Mining", Label: "Skip the search for hidden parameters", Flag: "--skip-mining", Placeholder: "off",
 		Help: "Dalfox guesses further parameter names. Turn this on to send fewer requests."},
@@ -124,16 +126,15 @@ var dalfoxOptions = map[string]VectorOptionMeta{
 	"skipMiningDom":  {Kind: "bool", Group: "Mining", Label: "Do not take names from the page", Flag: "--skip-mining-dom", Placeholder: "off", Help: "Only the search for parameter names in the page is left out. DOM XSS analysis still runs."},
 
 	// Network
-	"timeout":         {Kind: "int", Group: "Network", Label: "Request timeout", Flag: "--timeout", Placeholder: "10 seconds"},
-	"scanTimeout":     {Kind: "int", Group: "Network", Label: "Time limit for the injection step", Flag: "--scan-timeout", Placeholder: "no limit", Help: "In seconds. A vector that is stopped is reported as incomplete and keeps its findings."},
-	"delay":           {Kind: "int", Group: "Network", Label: "Delay between requests", Flag: "--delay", Placeholder: "0 milliseconds", Help: "The pause after each request. Raise it for a fragile target."},
-	"rateLimit":       {Kind: "int", Group: "Network", Label: "Rate limit", Flag: "--rate-limit", Placeholder: "no limit", Help: "Requests per second in total."},
-	"retries":         {Kind: "int", Group: "Network", Label: "Retries", Flag: "--retries", Placeholder: "0", Help: "A request that is refused with status 429 is always sent again."},
-	"retryDelay":      {Kind: "int", Group: "Network", Label: "Wait before a retry", Flag: "--retry-delay", Placeholder: "1000 milliseconds", Help: "Doubles with each retry."},
-	"proxy":           {Kind: "string", Group: "Network", Label: "Proxy", Flag: "--proxy", Placeholder: "http://127.0.0.1:8080", Help: "Use an address the Dalfox container can reach. http and socks5 work."},
-	"insecure":        {Kind: "enum", Group: "Network", Label: "Accept invalid certificates", Flag: "--insecure", Choices: []string{"true", "false"}, Placeholder: "true", Help: "Set it to false to stop at a certificate error."},
-	"followRedirects": {Kind: "bool", Group: "Network", Label: "Follow redirects", Flag: "-F", Placeholder: "off"},
-	"ignoreReturn":    {Kind: "string", Group: "Network", Label: "Ignore these status codes", Flag: "--ignore-return", Placeholder: "302,403,404"},
+	"timeout":      {Kind: "int", Group: "Network", Label: "Request timeout", Flag: "--timeout", Placeholder: "10 seconds"},
+	"scanTimeout":  {Kind: "int", Group: "Network", Label: "Time limit for the injection step", Flag: "--scan-timeout", Placeholder: "no limit", Help: "In seconds. A vector that is stopped is reported as incomplete and keeps its findings."},
+	"delay":        {Kind: "int", Group: "Network", Label: "Delay between requests", Flag: "--delay", Placeholder: "0 milliseconds", Help: "The pause after each request. Raise it for a fragile target."},
+	"rateLimit":    {Kind: "int", Group: "Network", Label: "Rate limit", Flag: "--rate-limit", Placeholder: "no limit", Help: "Requests per second in total."},
+	"retries":      {Kind: "int", Group: "Network", Label: "Retries", Flag: "--retries", Placeholder: "0", Help: "A request that is refused with status 429 is always sent again."},
+	"retryDelay":   {Kind: "int", Group: "Network", Label: "Wait before a retry", Flag: "--retry-delay", Placeholder: "1000 milliseconds", Help: "Doubles with each retry."},
+	"proxy":        {Kind: "string", Group: "Network", Label: "Proxy", Flag: "--proxy", Placeholder: "http://127.0.0.1:8080", Help: "Use an address the Dalfox container can reach. http and socks5 work."},
+	"insecure":     {Kind: "enum", Group: "Network", Label: "Accept invalid certificates", Flag: "--insecure", Choices: []string{"true", "false"}, Placeholder: "true", Help: "Set it to false to stop at a certificate error."},
+	"ignoreReturn": {Kind: "string", Group: "Network", Label: "Ignore these status codes", Flag: "--ignore-return", Placeholder: "302,403,404"},
 
 	// Engine
 	"workers":              {Kind: "int", Group: "Engine", Label: "Requests at the same time", Flag: "--workers", Placeholder: "50", Help: "Lower it for a fragile target."},
@@ -153,7 +154,7 @@ var dalfoxOptions = map[string]VectorOptionMeta{
 	"cookies":         {Kind: "string", Group: "Session", Label: "Cookies", Flag: "--cookies", Repeatable: true, Placeholder: "name=value", Help: "Sent with every request."},
 	"headers":         {Kind: "string", Group: "Session", Label: "Headers", Flag: "-H", Repeatable: true, Placeholder: "Name: value", Help: "Sent with every request."},
 	"userAgent":       {Hidden: true, Kind: "string", Group: "Session", Label: "User agent", Flag: "--user-agent"},
-	"cookieFromRaw":   {Kind: "path", Group: "Session", Label: "Cookies from a request file", Flag: "--cookie-from-raw", Help: "A file inside the Dalfox container with one raw request."},
+	"cookieFromRaw":   {Kind: "path", Group: "Session", Label: "Cookies from a request file", Flag: "--cookie-from-raw", Placeholder: "/app/wordlists/...", Help: "A file with one raw request. " + wordlistFolderHelp},
 	"sessionCheck":    {Kind: "string", Group: "Session", Label: "Text that proves the session is alive", Flag: "--session-check", Placeholder: "regex", Help: "Leave it empty to let Dalfox decide."},
 	"sessionCheckUrl": {Kind: "string", Group: "Session", Label: "Page for the session check", Flag: "--session-check-url", Placeholder: "the scanned page"},
 	"onSessionLoss":   {Kind: "enum", Group: "Session", Label: "When the session ends", Flag: "--on-session-loss", Choices: []string{"abort", "continue"}, Placeholder: "abort", Help: "Abort stops and reports the vector as incomplete. Continue scans on without a session, so results can be missing."},
@@ -163,7 +164,7 @@ var dalfoxOptions = map[string]VectorOptionMeta{
 	"excludeUrl":     {Kind: "string", Group: "Scope", Label: "Leave out URLs that match", Flag: "--exclude-url", Repeatable: true, Placeholder: "regex"},
 	"ignoreParam":    {Kind: "string", Group: "Scope", Label: "Do not test these parameters", Flag: "--ignore-param", Repeatable: true},
 	"outOfScope":     {Kind: "string", Group: "Scope", Label: "Domains out of scope", Flag: "--out-of-scope", Repeatable: true, Placeholder: "*.dev.example.com"},
-	"outOfScopeFile": {Kind: "path", Group: "Scope", Label: "File with domains out of scope", Flag: "--out-of-scope-file", Help: "A file inside the Dalfox container."},
+	"outOfScopeFile": {Kind: "path", Group: "Scope", Label: "File with domains out of scope", Flag: "--out-of-scope-file", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 
 	// Output
 	"pocType":         {Kind: "enum", Group: "Output", Label: "Format of the proof of concept", Flag: "--poc-type", Choices: []string{"plain", "curl", "httpie", "http-request"}, Placeholder: "plain"},
@@ -196,7 +197,7 @@ var domdigOptions = map[string]VectorOptionMeta{
 	"payloadTimeout":     {Kind: "int", Group: "Scan modes", Label: "Time for each payload", Flag: "-x", Help: "In seconds. Raise it if the page is slow."},
 
 	// Payloads
-	"payloadsFile": {Kind: "path", Group: "Payloads", Label: "Payload file", Flag: "-P", Placeholder: "the built-in payloads", Help: "A JSON file inside the DomDig container. Payloads must call window.___xssSink({0}) instead of alert(1)."},
+	"payloadsFile": {Kind: "path", Group: "Payloads", Label: "Payload file", Flag: "-P", Placeholder: "the built-in payloads", Help: "A JSON file. Payloads must call window.___xssSink({0}) instead of alert(1). " + wordlistFolderHelp},
 
 	// Session
 	"cookies":         {Kind: "string", Group: "Session", Label: "Cookies", Flag: "-c", Placeholder: "name=value; name2=value2, or JSON, or a readable file path", Help: "Sent with every page. JSON or the path of a file inside the container also works."},
@@ -239,7 +240,7 @@ var xssFuzzOptions = map[string]VectorOptionMeta{
 	"tag":      {Kind: "string", Group: "Scan", Label: "Test only this HTML tag", Flag: "--tag", Placeholder: "all tags"},
 	"verbose":  {Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "--verbose", Placeholder: "off"},
 
-	"payloadsFile": {Kind: "path", Group: "Payloads", Label: "Payload file", Flag: "-p", Placeholder: "payloads made for each parameter", Help: "A file inside the container. It replaces the generated payloads."},
+	"payloadsFile": {Kind: "path", Group: "Payloads", Label: "Payload file", Flag: "-p", Placeholder: "payloads made for each parameter", Help: "It replaces the generated payloads. " + wordlistFolderHelp},
 
 	"headers": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Placeholder: "Name:value,Name2:value2", Help: "Sent with every request. The values are not tested."},
 }
@@ -340,6 +341,7 @@ func init() {
 			InsertionPoints: []string{"query", "fragment"},
 			VectorEligible:  domdigVectorEligible,
 			Incomplete:      domdigIncomplete,
+			StartsBrowser:   true,
 			Compose:         ComposeDomdig,
 			Parse:           parseDomdigJSON,
 			Blinding:        map[string]string{"dryRun": "all"},
@@ -352,6 +354,7 @@ func init() {
 			Groups: xssFuzzGroups, Options: xssFuzzOptions, OwnedFlags: xssFuzzOwned,
 			InsertionPoints: []string{"query"},
 			VectorEligible:  vectorMethodEligible("xssFuzz", false),
+			StartsBrowser:   true,
 			Compose:         ComposeXSSFuzz,
 			Parse:           parseXSSFuzzOutput,
 			Incomplete:      xssFuzzIncomplete,

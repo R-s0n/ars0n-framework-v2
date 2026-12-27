@@ -573,6 +573,9 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 					})
 				}
 			}
+			if !scope.AllowsURL(req.URL.String()) {
+				return http.ErrUseLastResponse
+			}
 			return nil
 		},
 	}

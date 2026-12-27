@@ -54,7 +54,8 @@ func TestReplayKeepsTheLastResponseWithTheVersion(t *testing.T) {
 	}
 
 	send := func(scope string, extra map[string]any) map[string]any {
-		body := map[string]any{"raw_request": raw, "base_url": srv.URL, "scope_target_id": scope, "version_id": version}
+		body := map[string]any{"raw_request": raw, "base_url": srv.URL, "scope_target_id": scope, "version_id": version,
+			"send_out_of_scope": true} // the test server is no host of the target
 		for k, v := range extra {
 			body[k] = v
 		}
@@ -92,7 +93,7 @@ func TestReplayKeepsTheLastResponseWithTheVersion(t *testing.T) {
 		t.Fatalf("a refused connection replaced the response: %v", got)
 	}
 
-	if got := replayPost(t, SendReplayRequestVersion, vars, map[string]any{}); got["status"] != 302.0 {
+	if got := replayPost(t, SendReplayRequestVersion, vars, map[string]any{"send_out_of_scope": true}); got["status"] != 302.0 {
 		t.Fatalf("version send: %v", got)
 	}
 	if got := saved(); got["note"] != nil {

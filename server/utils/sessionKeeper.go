@@ -114,6 +114,7 @@ type keeperDesired struct {
 	Allowlist      []string          `json:"allowlist"`       // egress: in-scope UNION auth hosts
 	InScopeHosts   []string          `json:"in_scope_hosts"`  // may carry the attribution header
 	AuthHosts      []string          `json:"auth_hosts"`      // auth-only side; the header is NEVER attached here
+	DenyPattern    string            `json:"deny_pattern"`    // addresses the scope rules shut out, also on allowed hosts
 	Cookies        []keeperCookie    `json:"cookies"`         // seed for first fill / re-seed
 	CadenceSeconds int               `json:"cadence_seconds"` // reload interval
 	ProgramHeaders map[string]string `json:"program_headers"` // attribution, in-scope requests only
@@ -573,6 +574,7 @@ func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, erro
 		Allowlist:      allow,
 		InScopeHosts:   inScope,
 		AuthHosts:      authSuffixes,
+		DenyPattern:    scope.denyPatternWithSignIn(),
 		Cookies:        cookies,
 		CadenceSeconds: cad,
 		ProgramHeaders: headers,

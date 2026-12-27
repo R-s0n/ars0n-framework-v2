@@ -177,12 +177,14 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	}
 
 	// Get latest httpx results
-	urls, err := LatestLiveWebServers(context.Background(), scopeTargetID)
+	urls, leftOut, err := LiveWebServersInScope(context.Background(), scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
 		UpdateNucleiScreenshotScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 		return
 	}
+
+	defer NoteLeftOut("nuclei_screenshot", scanID, leftOut)
 
 	log.Printf("[INFO] Processed %d URLs for scan ID: %s", len(urls), scanID)
 

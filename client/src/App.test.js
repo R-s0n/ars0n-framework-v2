@@ -469,18 +469,25 @@ describe('App', () => {
       type: 'structured-scope', attributes: { asset_type, asset_identifier, eligible_for_submission },
     });
     const step = { 't-1': 'idle', 't-2': 'idle' };
+    const rulesAtStart = [];
     await renderApp([wildcard('w-1', '*.mine.example', true)], '#/global-scans', {
       'POST /api/api/hackerone/test-key': { success: true },
       'GET /api/api/hackerone/programs': { data: [{ id: '1', attributes: { handle: 'example', offers_bounties: true } }], links: {} },
       'GET /api/api/hackerone/program': {
         relationships: { structured_scopes: { data: [
           scope('URL', 'www.example.test'),
-          scope('WILDCARD', '*.closed.example', false),
+          scope('URL', 'help.one.example', false),
           scope('WILDCARD', '*.one.example,https://*.two.example/*'),
           scope('WILDCARD', 'shop*.three.example'),
         ] } },
       },
+      'POST /api/scope-rules/from-import': { entries: [{ entry: 'help.one.example', rules: [{
+        type: 'Wildcard', scope_target: '*.one.example', stored_as: '*.one.example', typed: '!help.one.example', effect: 'deny',
+      }] }] },
+      'POST /api/scope-rules': {},
       'POST /api/api/auto-scan/session/start': (body) => {
+        // What is out of scope has its rule before the first request.
+        rulesAtStart.push(writes.filter((w) => w.path === '/api/scope-rules').map((w) => `${w.body.typed} ${w.body.scope_target_id}`));
         step[body.scope_target_id] = 'amass';
         return { session_id: `s-${body.scope_target_id}` };
       },
@@ -500,6 +507,7 @@ describe('App', () => {
     expect(of('/scopetarget/add')).toEqual(['*.one.example']);
     expect(screen.getByText(/Left out shop\*\.three\.example: A star can only stand in front/)).toBeInTheDocument();
     expect(of('/session/start')).toEqual(['t-1']);
+    expect(rulesAtStart).toEqual([['!help.one.example t-1']]);
 
     step['t-1'] = 'completed';
     await pass(15);

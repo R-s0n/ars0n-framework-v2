@@ -131,12 +131,16 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 		cfg["target"] = target
 	}
 	target["url"] = url
+	// The probe asks paths of its own, such as /admin, so it gets the scope as patterns.
+	allow, deny := LoadScanScope(scopeTargetID).requestPatterns(url)
+	target["scope"] = map[string]interface{}{"allow": allow, "deny": deny}
 
 	if endpointCount > 1 {
 		divideRunBudgets(cfg, endpointCount)
 	}
 
 	attachFFUFAuth(scopeTargetID, target)
+	attachSavedSession(scopeTargetID, target)
 
 	engagement, err := LoadTargetHTTP(scopeTargetID)
 	if err != nil {
@@ -331,10 +335,11 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 	}
 	defer rows.Close()
 
+	scope := LoadScanScope(scopeTargetID)
 	allowed := map[string]string{}
 	for rows.Next() {
 		var u, host string
-		if err := rows.Scan(&u, &host); err != nil {
+		if err := rows.Scan(&u, &host); err != nil || !scope.AllowsURL(u) {
 			continue
 		}
 		allowed[u] = host
@@ -348,7 +353,7 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		}
 		host, ok := allowed[ep.URL]
 		if !ok {
-			return nil, est, fmt.Errorf("this endpoint did not answer 200 during a crawl, or its host is out of scope: %s", ep.URL)
+			return nil, est, fmt.Errorf("this endpoint did not answer 200 during a crawl, or it is out of scope: %s", ep.URL)
 		}
 		seen[ep.URL] = true
 		ep.Host = host
@@ -546,6 +551,24 @@ func savedProbeTargets(scopeTargetID string) []probeRunEndpoint {
 	return cfg.Targets
 }
 
+// attachSavedSession signs the probe in like the crawlers, when the FFUF settings hold no session. Pages
+// that need a sign-in otherwise answer 401, and nothing is learned about the firewall.
+func attachSavedSession(scopeTargetID string, target map[string]interface{}) {
+	auth, _ := target["auth"].(map[string]interface{})
+	headers, _ := auth["headers"].([]map[string]string)
+	if cookies, _ := auth["cookies"].(string); auth["source"] != "ffuf_config" || len(headers) > 0 || cookies != "" {
+		return
+	}
+	address, _ := target["url"].(string)
+	saved := resolveCrawlAuth(scopeTargetID, extractDomain(address), true)
+	for _, h := range saved.Headers {
+		headers = append(headers, map[string]string{"name": h.Name, "value": h.Value})
+	}
+	if saved.sends() {
+		auth["headers"], auth["cookies"] = headers, saved.Cookie
+	}
+}
+
 // attachFFUFAuth reuses the target's saved FFUF headers and cookies so the probe characterises the
 // application the way the scanners will actually see it. The age is passed through so the probe can
 // warn that an expired session means it fingerprinted the login wall rather than the app.
@@ -625,6 +648,10 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 
 	log.Printf("[PROBE] Starting probe for %s (scan %s)", targetURL, scanID)
 	start := time.Now()
+	if scope := LoadScanScope(scopeTargetID); !scope.AllowsURL(targetURL) {
+		UpdateWAFProbeScanStatus(scanID, "error", "", scope.NothingInScope(), "", "", "", "")
+		return
+	}
 
 	timeout := probeTimeout(cfgJSON)
 	checkpoint := fmt.Sprintf("/tmp/%s.partial.json", scanID)

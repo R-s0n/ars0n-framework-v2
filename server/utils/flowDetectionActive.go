@@ -2076,9 +2076,9 @@ func writeFlowDetectionCapture(
 		chainJSON = []byte("[]")
 	}
 
-	host := ""
+	host, endpoint := "", requestURL
 	if parsed, err := url.Parse(requestURL); err == nil {
-		host = strings.ToLower(parsed.Hostname())
+		host, endpoint = strings.ToLower(parsed.Hostname()), firstNonEmpty(parsed.EscapedPath(), "/")
 	}
 	isDirect := targetHost != "" && strings.EqualFold(host, targetHost)
 
@@ -2098,7 +2098,7 @@ func writeFlowDetectionCapture(
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'{}'::jsonb,'{}'::jsonb,$12,
 		        NULL,$13,$14,$15,'',$16,$17,$18,$19,$20,FALSE,$21,$22,'active')`,
 		uuid.New().String(), sessionID, scopeTargetID,
-		sanitizeForPostgres(requestURL), sanitizeForPostgres(requestURL),
+		sanitizeForPostgres(requestURL), sanitizeForPostgres(endpoint),
 		strings.ToUpper(method), resp.Status, requestHeadersJSON, responseHeadersJSON,
 		// post_data and body_type: the request body actually sent, and how it was labelled.
 		// response_body is what came back, whole, sanitised only so a text column can hold it.

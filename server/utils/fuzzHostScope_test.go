@@ -32,6 +32,9 @@ func TestAFuzzedHostIsCheckedValueByValue(t *testing.T) {
 		"/w/paths": "one two three",
 		"/w/out":   "evil.test other.test",
 		"/w/large": "too large",
+		"/w/dirs":  "account LOGOUT logout;x a/../logout %6cogout x log",
+		"/w/more":  "in out",
+		"/w/many":  strings.Repeat("word ", 600) + "../x .. .git a%2f..",
 	})
 	scope := scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"},
 		ScopeRule{Effect: EffectDeny, Kind: KindHost, Value: "admin.example.test"})
@@ -41,14 +44,12 @@ func TestAFuzzedHostIsCheckedValueByValue(t *testing.T) {
 
 	check := func(name string, step FuzzStep, wantLists map[string]string, wantRefused int, wantErr string) {
 		t.Helper()
-		var hostTokens, paths []string
+		var paths []string
 		for _, position := range step.Positions {
 			paths = append(paths, position.Wordlist)
-			if strings.Contains(fuzzHostLine(step.RawRequest), position.Token) {
-				hostTokens = append(hostTokens, position.Token)
-			}
 		}
-		got, err := checkFuzzHosts(context.Background(), step, step.FFUFMode, step.Positions, hostTokens, paths, scope, "/tmp/run.req")
+		deciding, _ := decidingPositions(step, HostFromRawRequest(step.RawRequest), scope)
+		got, err := checkFuzzLists(context.Background(), step, step.FFUFMode, step.Positions, deciding, paths, scope, "/tmp/run.req")
 		if wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), wantErr) {
 				t.Errorf("%s: error is %v, want %q", name, err, wantErr)
@@ -81,6 +82,35 @@ func TestAFuzzedHostIsCheckedValueByValue(t *testing.T) {
 	check("sniper", fuzzHostStep("sniper", whole, resting), map[string]string{"/tmp/run-p01.txt": "api.example.test"}, 2, "")
 	resting.RestingValue = "evil.test"
 	check("sniper at rest", fuzzHostStep("sniper", whole, resting), nil, 0, "outside this scope target")
+
+	// A rule for a path makes a position in the path decide too.
+	const inPath = "GET /{{p01}}?next={{p02}} HTTP/1.1\nHost: api.example.test\n\n"
+	check("no rule for a path", fuzzHostStep("clusterbomb", inPath, p("{{p01}}", "/w/dirs"), p("{{p02}}", "/w/paths")), nil, 0, "")
+	scope = scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"},
+		ScopeRule{Effect: EffectDeny, Kind: KindAny, Value: "*", Path: "/logout"},
+		ScopeRule{Effect: EffectDeny, Kind: KindHost, Value: "other.example.test", Path: "/x"})
+	check("path", fuzzHostStep("clusterbomb", inPath, p("{{p01}}", "/w/dirs"), p("{{p02}}", "/w/paths")),
+		map[string]string{"/tmp/run-p01.txt": "account x log"}, 4, "")
+	check("path, sniper", fuzzHostStep("sniper", inPath, p("{{p01}}", "/w/dirs"), p("{{p02}}", "/w/dirs")),
+		map[string]string{"/tmp/run-p01.txt": "account x log", "/tmp/run-p02.txt": "account x log"}, 4, "")
+	check("path, pitchfork", fuzzHostStep("pitchfork", inPath, p("{{p01}}", "/w/more"), p("{{p02}}", "/w/more")),
+		map[string]string{"/tmp/run-p01.txt": "in out", "/tmp/run-p02.txt": "in out"}, 0, "")
+	const twoInPath = "GET /{{p01}}{{p02}} HTTP/1.1\nHost: api.example.test\n\n"
+	check("out of scope only together", fuzzHostStep("clusterbomb", twoInPath, p("{{p01}}", "/w/dirs"), p("{{p02}}", "/w/more")),
+		nil, 0, "for example api.example.test/logout")
+	check("two in the path, pitchfork", fuzzHostStep("pitchfork", twoInPath, p("{{p01}}", "/w/more"), p("{{p02}}", "/w/more")),
+		map[string]string{"/tmp/run-p01.txt": "in out", "/tmp/run-p02.txt": "in out"}, 0, "")
+	check("too many together", fuzzHostStep("clusterbomb", twoInPath, p("{{p01}}", "/w/many"), p("{{p02}}", "/w/many")),
+		nil, 0, "too many addresses")
+	check("too many together, but below another path",
+		fuzzHostStep("clusterbomb", "GET /api/{{p01}}/{{p02}} HTTP/1.1\nHost: api.example.test\n\n", p("{{p01}}", "/w/many"), p("{{p02}}", "/w/many")),
+		map[string]string{
+			"/tmp/run-p01.txt": strings.Repeat("word ", 600) + ".git",
+			"/tmp/run-p02.txt": strings.Repeat("word ", 600) + ".git",
+		}, 6, "")
+	encoded = p("{{p01}}", "/w/dirs")
+	encoded.Encoder = "b64encode"
+	check("encoder in the path", fuzzHostStep("clusterbomb", inPath, encoded, p("{{p02}}", "/w/paths")), nil, 0, "encoder")
 }
 
 func TestAStepThatFuzzesTheHostRunsWithTheCheckedList(t *testing.T) {

@@ -8,7 +8,7 @@ summary: Auto scan, Wildfire and Slowburn, with your limits.
 
 - Have at least one authorized **Wildcard** target (for example `*.northwind.example`) added in Ars0n Framework v2.
 - Configure polite rate limits in **Settings > Rate limits** and any required bug bounty headers in **Settings > Custom HTTP** before starting automated workflows.
-- Optional: if you plan to use **Slowburn**, add your HackerOne API credentials under **Settings > Integrations**.
+- Optional: if you plan to use **Slowburn**, have your HackerOne API username and token ready.
 
 ## Steps
 
@@ -36,7 +36,7 @@ Ars0n Framework gives you three levels of Wildcard automation:
 
 1. Click **Global scans** in the top bar and select the **Slowburn** preset.
 2. Verify your HackerOne API key (and choose whether to restrict to bounty-paying programs only).
-3. Click **Start Slowburn**. Slowburn pulls authorized wildcard targets from HackerOne and runs Auto scan continuously until you click **Cancel**. Keep the tab open while it runs.
+3. Click **Start Slowburn**. Slowburn pulls authorized wildcard targets from HackerOne and runs Auto scan continuously until you click **Cancel**. What a program puts out of scope is saved as scope rules first. A program with an entry that no rule can hold is skipped. Keep the tab open while it runs.
 
 ## Check that it worked
 

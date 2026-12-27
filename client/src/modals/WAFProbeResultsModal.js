@@ -79,6 +79,14 @@ function formatAbortReason(reason) {
   return where ? `${detail} (${where}).` : `${detail}.`;
 }
 
+function formatStoppedPhases(phases) {
+  return [...new Set(phases.map((p) => {
+    if (typeof p === 'string') return p;
+    const name = p.phase || p.rule_id || 'unknown';
+    return p.detail ? `${name} (${p.detail})` : name;
+  }))].join(', ');
+}
+
 function headerLines(headers) {
   if (!headers || typeof headers !== 'object') return '(none recorded)';
   const keys = Object.keys(headers);
@@ -388,7 +396,7 @@ export const WAFProbeResultsModal = ({
               <Callout tone="warning" compact>
                 This run did not finish. Everything below was measured before it stopped and is valid.
                 {formatAbortReason(run.abort_reason) && <> Reason: {formatAbortReason(run.abort_reason)}</>}
-                {run.stopped_phases?.length > 0 && <> Stopped phases: {run.stopped_phases.join(', ')}.</>}
+                {run.stopped_phases?.length > 0 && <> Stopped phases: {formatStoppedPhases(run.stopped_phases)}.</>}
               </Callout>
             )}
 

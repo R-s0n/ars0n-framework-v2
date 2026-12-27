@@ -600,6 +600,7 @@ type stepReplayOutcome struct {
 // than aborting: every step still gets a row, each failure lands on the step it belongs to, and no
 // stale response is left behind looking like a success.
 func replayFlowSteps(steps []AuthFlowStep, scopeTargetID, baseURL string, jar http.CookieJar) map[string]stepReplayOutcome {
+	scope := LoadScanScope(scopeTargetID)
 	outcomes := make(map[string]stepReplayOutcome, len(steps))
 	vars := map[string]string{}
 
@@ -617,7 +618,7 @@ func replayFlowSteps(steps []AuthFlowStep, scopeTargetID, baseURL string, jar ht
 
 		// Resolved from the SUBSTITUTED text: a placeholder can sit in the Host header.
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, _, ms, sendErr := sendStoredRequest(scopeTargetID, request, effBase, jar)
+		status, headers, body, ms, sendErr := sendInScope(scope, scopeTargetID, request, effBase, jar)
 
 		captured, outcomeList := runAuthFlowExtractions(step.Extractions, headers, body)
 		for name, value := range captured {
@@ -657,6 +658,7 @@ func replayStepByID(stepID string) error {
 		return err
 	}
 	effBase := resolveStepBaseURL(step.RawRequest, step.RecordedOrigin, baseURL)
+	scope := LoadScanScope(flowScopeTargetID(step.AuthFlowID))
 
 	jar, _ := cookiejar.New(nil)
 	// Values every earlier step captured, re-read from the responses already recorded rather than by
@@ -684,7 +686,7 @@ func replayStepByID(stepID string) error {
 	// Recomputed from the substituted text: a placeholder can sit in the Host header.
 	effBase = resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 
-	status, headers, body, _, ms, sendErr := sendStoredRequest(flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
+	status, headers, body, ms, sendErr := sendInScope(scope, flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()

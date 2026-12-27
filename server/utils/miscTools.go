@@ -75,18 +75,18 @@ var jwtToolOptions = map[string]VectorOptionMeta{
 	"spoofJWKS":     {Kind: "bool", Group: "Exploits", Label: "Own key from a URL", Help: "Set \"URL of your key set\" too."},
 	"jwksURL":       {Kind: "string", Group: "Exploits", Label: "URL of your key set", Flag: "-ju", Help: "A JWKS file on a server you control."},
 	"keyConfusion":  {Kind: "bool", Group: "Exploits", Label: "Key confusion", Help: "Signs the token with the public key of the server. Set \"Public key\" too."},
-	"publicKey":     {Kind: "path", Group: "Exploits", Label: "Public key", Flag: "-pk", Help: "A file inside the jwt_tool container."},
+	"publicKey":     {Kind: "path", Group: "Exploits", Label: "Public key", Flag: "-pk", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 
-	"privateKey": {Kind: "path", Group: "Exploits", Label: "Private key", Flag: "-pr", Help: "A file inside the jwt_tool container."},
-	"jwksFile":   {Kind: "path", Group: "Exploits", Label: "Key set file", Flag: "-jw", Help: "A JWKS file inside the jwt_tool container."},
+	"privateKey": {Kind: "path", Group: "Exploits", Label: "Private key", Flag: "-pr", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
+	"jwksFile":   {Kind: "path", Group: "Exploits", Label: "Key set file", Flag: "-jw", Placeholder: "/app/wordlists/...", Help: "A JWKS file. " + wordlistFolderHelp},
 	"verify":     {Kind: "bool", Group: "Exploits", Label: "Check the RSA signature", Flag: "-V", Help: "Uses the public key."},
 
 	// -C is an argparse error without one of these three, so the composer refuses rather than letting
 	// jwt_tool print its usage and exit having touched nothing.
 	"crack":      {Kind: "bool", Group: "Crack", Label: "Guess the secret", Flag: "-C", Help: "Works for HMAC tokens. Set a word list, a password or a key file too. Nothing is sent to the target."},
-	"dictionary": {Kind: "path", Group: "Crack", Label: "Word list", Flag: "-d", Help: "A file inside the jwt_tool container."},
+	"dictionary": {Kind: "path", Group: "Crack", Label: "Word list", Flag: "-d", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 	"password":   {Kind: "string", Group: "Crack", Label: "Password to try", Flag: "-p"},
-	"keyfile":    {Kind: "path", Group: "Crack", Label: "Key file", Flag: "-kf", Help: "A file inside the jwt_tool container."},
+	"keyfile":    {Kind: "path", Group: "Crack", Label: "Key file", Flag: "-kf", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 
 	"targetURL": {Kind: "string", Group: "Request", Label: "URL that accepts the token", Flag: "-t", Placeholder: "https://example.com/account",
 		Help: "Changed tokens are sent here. Without it, the scan only shows what the token contains."},
@@ -173,7 +173,8 @@ func init() {
 		},
 		VectorTool{
 			Key: "jwt-tool", Name: "jwt_tool", Category: "misc",
-			Binary: "python", Container: "ars0n-framework-v2-jwt-tool-1",
+			// sh, because one token can need several runs of jwt_tool.
+			Binary: "sh", Container: "ars0n-framework-v2-jwt-tool-1",
 			Groups:  []string{"Scan", "Exploits", "Crack", "Request"},
 			Options: jwtToolOptions, OwnedFlags: jwtToolOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
@@ -183,6 +184,7 @@ func init() {
 			Compose:         ComposeJWTTool,
 			Parse:           parseJWTToolOutput,
 			Incomplete:      jwtToolIncomplete,
+			Inconclusive:    jwtInconclusive,
 			Timeout:         30 * time.Minute,
 			Limitation:      "The tokens come from the recorded traffic of this target, each one once. Set a URL and a text that only a logged-in user sees, so the scan can prove that a changed token is accepted.",
 		},
@@ -198,6 +200,7 @@ func init() {
 			Needs:           "an attack vector on a GET request",
 			DedupeKey:       func(v VectorInput) string { return v.TargetURL() },
 			ScanUnit:        "URL",
+			StartsBrowser:   true,
 			Compose:         ComposePphack,
 			Parse:           parsePphackOutput,
 			Incomplete:      pphackIncomplete,

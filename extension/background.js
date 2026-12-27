@@ -238,11 +238,22 @@ function maxMediaBytes(state) {
   return typeof configured === 'number' && configured > 0 ? configured : MEDIA_BODY_MAX_BYTES;
 }
 
+// Whether anything on a host can be in scope. A rule about a path says nothing against the rest of the host.
+function hostStaysInScope(state, host) {
+  const scopeHosts = state.scopeHosts || [];
+  const rules = state.scopeRules || [];
+  if (!rules.length) return hostInScope(host, scopeHosts);
+  const aboutHosts = rules
+    .filter((r) => !(r.effect === 'deny' && r.path))
+    .map((r) => (r.path ? { ...r, path: '' } : r));
+  return decideScope(aboutHosts, normalizeAuthority(host, 'https'),
+    { boundary: (h) => hostInScope(h, scopeHosts) }).allowed;
+}
+
 // Shared predicate so all three sources agree on what is in scope.
 //
-// Two boundaries live here. When the operator has authored scope RULES for this target, those are
-// the whole boundary and the host list is not consulted: a deny would mean nothing if the host list
-// could still admit past it. With no rules, this is byte-for-byte the behaviour that predates them.
+// Two boundaries live here. Allow rules of this target take the place of the host list. Without one, the
+// host list is the boundary, less what the deny rules shut out.
 //
 // This verdict is a local optimisation, never authorization. The server re-decides every capture at
 // ingest with the same algorithm, so the worst a divergence here can do is record something the
@@ -274,12 +285,8 @@ function shouldCapture(url, state) {
 
   if (rules.length) {
     const subject = normalizeAuthority(url);
-    // Rules alone decide. The host list is NOT admitted alongside them, because the whole point of
-    // authoring a rule is to control what gets recorded, and a list that could admit past a deny
-    // would make denies advisory. Switching a target to rules can therefore narrow what is
-    // recorded, which is the safe direction and is visible: anything dropped is counted in the
-    // out-of-scope tally the popup shows.
-    const verdict = decideScope(rules, subject, {});
+    const boundary = (host) => hostInScope(host, state.scopeHosts || []);
+    const verdict = decideScope(rules, subject, { boundary });
     if (!verdict.allowed) {
       // An auth host is RECORDED even when out of scope, so the session it mints can be refreshed.
       // This is passive capture, never attack traffic, and the server keeps it out of every scan.
@@ -289,6 +296,8 @@ function shouldCapture(url, state) {
       if (verdict.auth || (verdict.reason !== 'rule_deny' && hostInScope(parsed.hostname, authHosts))) {
         return { capture: true, authHost: true };
       }
+      // The popup offers this host to be added, which is no help when a rule shuts out only this path.
+      if (hostStaysInScope(state, parsed.hostname)) return { capture: false };
       return { capture: false, outOfScopeHost: (subject ? subject.host : parsed.hostname).toLowerCase() };
     }
   } else if (!hostInScope(parsed.hostname, state.scopeHosts)) {
@@ -868,7 +877,7 @@ async function startCaptureSession(settings, frameworkUrl) {
       console.log('[MANUAL-CRAWL] Auth hosts (recorded for refresh, never scanned):', authHosts);
     }
     if (scopeRules.length) {
-      console.log('[MANUAL-CRAWL] Starting session. Scope RULES in force (host list not consulted):',
+      console.log('[MANUAL-CRAWL] Starting session. Scope rules in force:',
         scopeRules.map((r) => r.kind + ':' + r.value));
     } else {
       console.log('[MANUAL-CRAWL] Starting session. In-scope hosts:', scopeHosts);
@@ -1126,10 +1135,11 @@ async function fetchScopeRules(apiBase, scopeTargetId) {
     const res = await getJSON(`${apiBase}/scope-rules/${scopeTargetId}`, 8000);
     if (!res.ok) return { rules: [], error: null };
     const body = res.body;
-    const serverCount = (body.rules || []).filter((row) => row.enabled !== false).length;
+    // The rules of the targets above this one hold here too.
+    const rows = [...(body.rules || []), ...(body.inherited_rules || [])].filter((row) => row.enabled !== false);
+    const serverCount = rows.length;
     const rules = [];
-    for (const row of body.rules || []) {
-      if (row.enabled === false) continue;
+    for (const row of rows) {
       const parsed = parseScopeRule(row.canonical);
       // A rule the server accepted but this parser rejects is a REAL divergence between the two
       // evaluators, which is the failure the shared vectors exist to prevent. Keeping the rest
@@ -1149,6 +1159,7 @@ async function fetchScopeRules(apiBase, scopeTargetId) {
         };
       }
       parsed.id = row.id;
+      parsed.level = row.level || 0;
       rules.push(parsed);
     }
     return { rules, error: null };
@@ -1193,10 +1204,7 @@ async function applyScopeChange(settingsPatch) {
   // clicks to add it while still being dropped.
   const observed = { ...state.observedOutOfScope };
   Object.keys(observed).forEach((host) => {
-    const nowInScope = scopeRules.length
-      ? decideScope(scopeRules, normalizeAuthority(host, 'https'), {}).allowed
-      : hostInScope(host, scopeHosts);
-    if (nowInScope) delete observed[host];
+    if (hostStaysInScope({ scopeRules, scopeHosts }, host)) delete observed[host];
   });
 
   await updateState({
@@ -1266,9 +1274,8 @@ async function runDeepCaptureSync() {
 
   // Attach by the SAME boundary the capture path uses, or the debugger banner appears on sites the
   // operator has explicitly denied.
-  const rules = state.scopeRules || [];
-  const result = await syncAttachments(rules.length
-    ? (host) => decideScope(rules, normalizeAuthority(host, 'https'), {}).allowed
+  const result = await syncAttachments((state.scopeRules || []).length
+    ? (host) => hostStaysInScope(state, host)
     : state.scopeHosts);
   await updateState({
     deepCapture: { ...state.deepCapture, attachedTabs: result.attached, errors: result.errors },

@@ -42,6 +42,9 @@ describe('sending', () => {
     expect(await sendUrlsToBurp(['a'])).toEqual({ sent: 0, failed: 1, errors: ['a: answered 502'] });
     answer(200, { status: 'success', attempted: 2, succeeded: 1, failed: 1, errors: ['b: refused'] });
     expect(await sendUrlsToBurp(['a', 'b'])).toEqual({ sent: 1, failed: 1, errors: ['b: refused'] });
+    answer(200, { succeeded: 1, out_of_scope: 1 });
+    expect(await sendUrlsToBurp(['a', 'b'], 't-1')).toEqual({ sent: 1, failed: 0, errors: [], leftOut: 1 });
+    expect(JSON.parse(global.fetch.mock.calls[0][1].body).scope_target_id).toBe('t-1');
     answer(403, { error: 'local_burp_disabled', message: 'Off on this server' });
     expect(await sendUrlsToBurp(['a'])).toEqual({ sent: 0, failed: 1, errors: ['Off on this server'] });
     answer(502, { error: 'burp_no_answer', message: 'Burp did not answer' });

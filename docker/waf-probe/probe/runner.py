@@ -267,6 +267,9 @@ def _assemble(ctx, status, started):
     verdict = build_verdict(ctx, findings, rate)
     recommendations = build_recommendations(ctx, rate)
 
+    if ctx.rec.out_of_scope:
+        ctx.notes.append(f"{ctx.rec.out_of_scope} requests were left out because they are out of scope")
+
     budget = ctx.governor.summary()
     estimate = estimate_cost(ctx.cfg)
 

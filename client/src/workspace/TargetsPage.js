@@ -22,6 +22,7 @@ import {
   normalizeScanStatus,
   parseServerTime,
 } from '../utils/formatters';
+import ScopeRulesModal from '../modals/ScopeRulesModal';
 import { WorkspaceContext } from './WorkspaceContext';
 
 const STATUS_SORT_ORDER = new Map(
@@ -168,6 +169,7 @@ export default function TargetsPage({
   const [deleteQueue, setDeleteQueue] = useState(null);
   const [deletingProgress, setDeletingProgress] = useState(null);
   const [deleteFailures, setDeleteFailures] = useState([]);
+  const [rulesTarget, setRulesTarget] = useState(null);
 
   const selectAllRef = useRef(null);
 
@@ -676,6 +678,7 @@ export default function TargetsPage({
             onClick: () => manageAccessFn(t),
           });
         }
+        items.push({ id: 'scope-rules', label: 'Scope rules', onClick: () => setRulesTarget(t) });
         for (const extra of rec?.rowActions || []) {
           items.push({
             id: extra.id,
@@ -939,6 +942,7 @@ export default function TargetsPage({
           onRowClick={switchDisabled ? null : (t) => selectTargetFn?.(t)}
         />
       )}
+      {rulesTarget && <ScopeRulesModal target={rulesTarget} onHide={() => setRulesTarget(null)} />}
     </div>
   );
 }
