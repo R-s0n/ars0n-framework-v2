@@ -15,12 +15,12 @@ summary: The Tools page, step by step.
 ### 1. Verify your Burp Suite proxy settings
 
 1. Click **Tools** in the top bar (or jump there from a **Send to Burp** action inside a results table).
-2. Confirm your **Burp Proxy IP** (default `127.0.0.1`) and **Burp Proxy Port** (default `8080`). You can also save these defaults under **Settings > Integrations**.
-3. Click **Verify proxy** to confirm Ars0n Framework can reach your running Burp proxy listener.
+2. Confirm your **Proxy IP address** (default `127.0.0.1`) and **Proxy port** (default `8080`). You can also save these defaults under **Settings > Integrations**.
+3. Click **Save proxy settings** and make sure Burp's proxy listener is running.
 
 ### 2. Populate Burp from a list of URLs or domains
 
-1. Stay on the **URL Populator** tab inside the **Tools** page.
+1. Stay on the **URL populator** tab inside the **Tools** page.
 2. Paste newline-separated or comma-separated domains or URLs (for example `app.northwind.example`, `api.northwind.example/v1/health`) into the input box.
    Ars0n Framework deduplicates the list automatically.
 3. Pick the default protocol (`https` or `http`) for bare hostnames.
@@ -28,7 +28,7 @@ summary: The Tools page, step by step.
 
 ### 3. Populate Burp from an OpenAPI / Swagger file
 
-1. Switch to the **OpenAPI / Swagger** tab on the **Tools** page.
+1. Switch to the **API populator** tab on the **Tools** page.
 2. Upload or paste an OpenAPI 3.x or Swagger 2.0 specification (both **JSON** and **YAML** are supported).
 3. Review the parsed list of endpoints (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `HEAD`), base URL, parameters, and generated example request bodies.
    Endpoints whose required fields have no schema example are flagged so you can fill in valid values before sending.

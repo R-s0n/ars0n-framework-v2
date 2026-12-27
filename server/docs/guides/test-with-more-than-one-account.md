@@ -14,24 +14,24 @@ summary: Identities, roles, and who may do what.
 ### 1. Record a login flow for each test account
 
 1. Open the **Authentication** step on your URL target.
-2. In the Chrome extension (**Auth Recording**), label the first recording clearly (for example `Northwind Admin`) and sign in with Account A. Stop recording and verify it replays cleanly.
+2. In the Chrome extension (**Record Auth Flow**), label the first recording clearly (for example `Northwind Admin`) and sign in with Account A. Stop recording and verify it replays cleanly.
 3. Sign out in Chrome, label the second recording (for example `Northwind Member`), and sign in with Account B. Stop recording and verify it replays cleanly.
-4. If either session expires quickly, attach **Session Keeper** to keep each account's token refreshed automatically. See [Keep a session alive](./keep-a-session-alive.md).
+4. If either session expires quickly, add a session keeper for each account to keep its token fresh. See [Keep a session alive](./keep-a-session-alive.md).
 
 ### 2. Document identities and expected access rules
 
 1. Open the **Authorization** step on your URL target.
 2. Open **Client identity patterns** to catalog the cookies, `Authorization` headers, API keys, and tenant or object IDs that distinguish Account A from Account B.
 3. Use the three access modeling cards to map what each account should and should not reach:
-   - **Role access:** Endpoints restricted by role (such as admin vs. member).
-   - **Discretionary access:** User-owned or team-owned objects (such as invoices, projects, or files identified by ID).
-   - **Policy access:** Attribute-based or state-based rules (such as subscription tiers, approval states, or workspace boundaries).
+   - **Role-based access controls:** Endpoints restricted by role (such as admin vs. member).
+   - **Discretionary access controls:** User-owned or team-owned objects (such as invoices, projects, or files identified by ID).
+   - **Policy-based access controls:** Attribute-based or state-based rules (such as subscription tiers, approval states, or workspace boundaries).
 
 ### 3. Replay requests across accounts
 
-1. Open **HTTP request flows** and select an authenticated request captured from Account A.
-2. Open the request repeater (**Replay**), swap the session cookie or `Authorization: Bearer` header to Account B's token while keeping Account A's object IDs intact, and send the request.
-3. Compare the response status, headers, and JSON fields side by side against Account A's baseline response in the version history.
+1. Open **HTTP request flows**, click **Replay requests**, and select an authenticated request captured from Account A.
+2. Swap the session cookie or `Authorization: Bearer` header to Account B's token while keeping Account A's object IDs intact, and click **Replay**.
+3. Compare the response status, headers, and JSON fields with the response Account A got. Each version keeps its last response, so you can switch between the two.
 
 ## Check that it worked
 

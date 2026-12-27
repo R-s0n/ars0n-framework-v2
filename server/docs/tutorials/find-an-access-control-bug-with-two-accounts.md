@@ -16,16 +16,16 @@ You will record two distinct test identities on `https://app.northwind.example` 
 
 ## Step by step
 
-1. Open **Authentication** on your URL target and record a login flow for **Account A** (for example `Northwind Admin` or `Northwind User A`) using the extension's **Auth Recording** mode. Verify it replays cleanly.
+1. Open **Authentication** on your URL target and record a login flow for **Account A** (for example `Northwind Admin` or `Northwind User A`) with **Record Auth Flow** in the extension. Verify it replays cleanly.
 2. Sign out in Chrome (or open a clean profile), then record a second login flow labeled **Account B** (for example `Northwind Standard User` or `Northwind User B`). Verify it replays cleanly too.
 3. Open **Authorization** in the left rail.
    - Review **Client identity patterns** to identify every token, UUID, numeric ID, or tenant header that binds requests to an account or object.
-   - Map your roles and object ownership rules in **Role access**, **Discretionary access**, and **Policy access** so you have a clear matrix of what Account B must **not** be allowed to read or modify.
-4. Open **HTTP request flows** and select a captured request that belonged to Account A (for example `GET /api/invoices/1042` or `PATCH /api/projects/77`).
-5. Click **Replay** to open the request repeater.
+   - Map your roles and object ownership rules in **Role-based access controls**, **Discretionary access controls**, and **Policy-based access controls** so you have a clear matrix of what Account B must **not** be allowed to read or modify.
+4. Open **HTTP request flows**, click **Replay requests**, and select a captured request that belonged to Account A (for example `GET /api/invoices/1042` or `PATCH /api/projects/77`).
+5. Send it twice with **Replay**.
    - First, send the original request as Account A and note the `200 OK` response status, body size, and returned fields.
    - Swap the session cookie or `Authorization: Bearer` header to Account B's live token (keeping Account A's resource ID `1042` unchanged).
-   - Send the modified request and compare the versioned response diff against Account A's baseline.
+   - Send the modified request and compare its response with the one Account A got. The change is saved as its own version with its last response, so you can switch between the two.
 6. Test three variations on each high-value object endpoint:
    - **Horizontal IDOR:** Same role, different account's resource ID.
    - **Vertical privilege escalation:** Lower role calling an admin endpoint or adding privileged fields (such as `"role": "admin"`) in a `PATCH`/`PUT` body.

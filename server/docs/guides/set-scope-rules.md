@@ -12,8 +12,8 @@ summary: Keep every tool away from what is out of scope.
 
 ## Steps
 
-1. Open the **Starting point** step on your URL target and click **Results** on the **Manual Crawl** card.
-2. Open the **Scope rules** tab inside the Manual Crawl window.
+1. Open the **Starting point** step on your URL target and click **Results** on the **Manual crawling** card.
+2. Open the **Scope rules** tab in that window.
 3. Add **Include** rules for every host or path prefix you are authorized to capture (for example `app.northwind.example` and `api.northwind.example`).
 4. Add **Exclude** rules for:
    - Out-of-scope subdomains or third-party integrations
@@ -36,7 +36,7 @@ summary: Keep every tool away from what is out of scope.
 ## If something goes wrong
 
 - **Extension still captures zero requests:** Verify that the exact hostname in Chrome's address bar matches at least one Include rule and is not matched by a broader Exclude rule.
-- **Login redirects blocked in Session Keeper:** Record the login flow with Auth Recording so the identity provider host is classified as an allowed auth host.
+- **Login redirects blocked in Session Keeper:** Record the login with **Record Auth Flow** in the extension so the identity provider host is classified as an allowed auth host.
 
 ## Related pages
 

@@ -16,14 +16,14 @@ summary: Rate limits for one tool or for all of them.
 1. Click **Settings** in the top bar and open the **Rate limits** tab.
 2. Adjust the requests-per-second or thread limits for the tools you use (such as **httpx**, **Nuclei**, **Katana**, **GoSpider**, **FFUF**, **ShuffleDNS**, **CTL**, and **Amass**).
    Each slider shows its allowed range and default value. See [Rate limits](../reference/rate-limits.md) for the complete generated table.
-3. Click **Save**. Every subsequent scan uses your new defaults automatically.
+3. Click **Save rate limits**. Every subsequent scan uses your new defaults automatically.
 
 ### 2. Override speed for a single tool or target
 
 1. Navigate to the tool's step in your target workspace and click **Configure** on that tool card (for example **Katana**, **FFUF**, **httpx**, or **Nuclei**).
 2. Lower the **Rate limit**, **Threads**, or **Concurrency** setting (or increase request delay) for that specific target.
-   - For **FFUF**, you can save per-target defaults once in **FFUF Settings** so every FFUF step on that target inherits the slower speed automatically.
-3. Save the configuration and click **Start**.
+   - For **FFUF**, you can save per-target defaults once under **Tool settings** in the **More actions** menu of its card, so every FFUF step on that target inherits the slower speed automatically.
+3. Save the configuration and start the tool.
 
 ### 3. Reduce total load on your computer
 
