@@ -390,7 +390,10 @@ func DeleteSessionKeeper(ctx context.Context, id string) error {
 	if dbPool == nil {
 		return fmt.Errorf("no database connection")
 	}
-	_, err := dbPool.Exec(ctx, `DELETE FROM session_keepers WHERE id = $1`, id)
+	tag, err := dbPool.Exec(ctx, `DELETE FROM session_keepers WHERE id = $1`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = pgx.ErrNoRows
+	}
 	// Removing the desired file makes the keeper container close the browser and reap its own profile
 	// dir on its next reconcile (the owner-cleans-up path, no cross-container race). We also best-effort
 	// remove the persistent profile here so a container that is DOWN at delete time does not leave the

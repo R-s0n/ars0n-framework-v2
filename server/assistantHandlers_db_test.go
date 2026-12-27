@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"ars0n-framework-v2-server/utils"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/mux"
 )
 
 // The handlers an assistant calls must say what they did: a config sent as JSON is saved, a change to
@@ -107,6 +110,42 @@ func TestHandlersAnAssistantCallsReportWhatTheyDid(t *testing.T) {
 	}
 	if rec := do(http.MethodPut, "/api/target-urls/"+urlID+"/roi-score", `{"roi_score":1}`); rec.Code != http.StatusNotFound {
 		t.Errorf("PUT roi-score on a deleted row returned %d, want 404", rec.Code)
+	}
+}
+
+// Every route that deletes one row by its id answers 404 when there is no such row. "Deleted" for an id
+// that never existed makes an assistant, or a person, believe that something is gone.
+func TestDeletingAnUnknownIDIsNotFound(t *testing.T) {
+	openToolScanTestDB(t)
+	r := buildRouter()
+	admin := &utils.AuthUser{ID: uuid.New().String(), Email: "a@test.invalid", Role: "admin", AuthMethod: "session", CSRFToken: "csrf-a"}
+
+	// Paths with one variable, at the end: the id of the row.
+	oneID := regexp.MustCompile(`^[^{]*\{[a-z_]*id\}$`)
+	tested := 0
+	err := r.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+		path, _ := route.GetPathTemplate()
+		methods, _ := route.GetMethods()
+		if !slices.Contains(methods, http.MethodDelete) || !oneID.MatchString(path) {
+			return nil
+		}
+		tested++
+		url := path[:strings.Index(path, "{")] + uuid.New().String()
+		req := httptest.NewRequest(http.MethodDelete, url, nil)
+		req = req.WithContext(utils.WithAuthUser(req.Context(), admin))
+		req.Header.Set("X-CSRF-Token", admin.CSRFToken)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("DELETE %s with an unknown id returned %d %.120s, want 404", path, rec.Code, rec.Body.String())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tested < 30 {
+		t.Errorf("only %d delete routes were tested, want at least 30", tested)
 	}
 }
 
