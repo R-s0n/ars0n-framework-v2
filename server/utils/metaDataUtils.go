@@ -285,6 +285,8 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		}
 	}
 
+	_, savedSettings := wildcardRunnerSettings(scopeTargetID, "metadata")
+
 	// Get target URLs - either from config or from httpx results
 	var urls []string
 	if config != nil && len(config.URLIds) > 0 {
@@ -316,6 +318,12 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				urls = append(urls, address)
 			}
 		}
+		if len(urls) > 0 {
+			if urls = withoutSkippedURLs(urls, savedSettings); len(urls) == 0 {
+				UpdateMetaDataScanStatus(scanID, "error", "", "Every live web server is left out in the settings of Metadata. Select at least one there.", "", time.Since(startTime).String())
+				return
+			}
+		}
 	}
 
 	if len(urls) == 0 {
@@ -339,7 +347,6 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	if config != nil {
 		requestedSteps = config.Steps
 	}
-	_, savedSettings := wildcardRunnerSettings(scopeTargetID, "metadata")
 	options := metadataRunOptionsFrom(savedSettings, requestedSteps)
 	runScreenshots := options.Screenshots
 	runKatana := options.Katana
@@ -367,9 +374,6 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		log.Printf("[INFO] Starting screenshot capture - %d URLs", len(urls))
 		updateScanProgress(scanID, "screenshots", "", len(urls), 0)
 
-		// Get custom HTTP settings
-		customUserAgent, customHeader := GetCustomHTTPSettings()
-
 		// Write the URL list to a unique per-scan file via stdin (no shell interpolation
 		// of attacker-controlled URLs, headers, or user-agent strings).
 		urlsFileID := scanID
@@ -391,7 +395,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		} else {
 			defer exec.Command("docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-f", urlsPath).Run()
 
-			nucleiArgs, argErr := BuildMetaDataScreenshotArgs(urlsPath, customUserAgent, customHeader)
+			nucleiArgs, argErr := BuildMetaDataScreenshotArgs(urlsPath)
 			if argErr != nil {
 				err = argErr
 				log.Printf("[WARN] Invalid screenshot command args for scan ID %s: %v", scanID, argErr)
@@ -399,7 +403,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				err = runCtx.Err()
 			} else {
 				started = true
-				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), defaultScreenshotPages))
+				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), screenshotPages()))
 				nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
 				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, append([]string{"docker"}, nucleiArgs...))
 
@@ -851,6 +855,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	}
 	log.Printf("[INFO] Starting Nuclei HTTP/technologies scan")
 	startTime := time.Now()
+	parentCtx = WithTargetHTTP(parentCtx, scopeTargetID)
 
 	// Track successful/failed requests
 	successfulRequests := 0
@@ -884,13 +889,16 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 		}
 
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
+		if err := labelRequest(parentCtx, req); err != nil {
+			return err
+		}
 
 		// DoFollowing, not client.Do. This client follows redirects, and net/http discards the
 		// whole response when a hop carries a Location it cannot parse. That counted
 		// failedRequests++ and lost the URL's technology fingerprint entirely, for a URL that
 		// answered. A missing fingerprint is not an absent technology, but nothing downstream
 		// can tell the two apart.
-		resp, err := DoFollowing(client, req)
+		resp, err := DoFollowing(paceRedirects(parentCtx, client), req)
 		if err != nil {
 			failedRequests++
 			log.Printf("[STATUS_CODE] URL: %s | Failed to fetch: %v", urlStr, err)
@@ -1498,6 +1506,7 @@ func executeFfufScanWithContext(parentCtx context.Context, scanID string, url st
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	parentCtx = WithTargetHTTP(parentCtx, scopeTargetID)
 	log.Printf("[INFO] Starting ffuf scan for URL: %s", url)
 	startTime := time.Now()
 

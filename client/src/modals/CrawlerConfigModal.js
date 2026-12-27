@@ -14,7 +14,7 @@ import {
 import { countOf } from '../utils/formatters';
 
 const RATE_HELP = {
-  katana: "Sent as -rl. Zero means no cap, which is katana's own default of 150/s.",
+  katana: 'Zero uses the rate of the target, then the one from Settings.',
   gospider: 'GoSpider has no rate flag. Its offered rate is concurrency divided by delay.',
   linkfinder: 'LinkFinder has no pacing of its own. The framework waits this long between JavaScript files.',
 };

@@ -210,6 +210,8 @@ func TestExpiredBearerRecognisesADeadToken(t *testing.T) {
 		{"expired an hour ago", jwtWithExp(time.Now().Add(-time.Hour).Unix()), true},
 		{"expired just past the skew", jwtWithExp(time.Now().Add(-90 * time.Second).Unix()), true},
 		{"still live", jwtWithExp(time.Now().Add(10 * time.Minute).Unix()), false},
+		{"milliseconds, expired", jwtWithExp(time.Now().Add(-time.Hour).UnixMilli()), true},
+		{"milliseconds, live", jwtWithExp(time.Now().Add(10 * time.Minute).UnixMilli()), false},
 
 		// Everything below must read as NOT expired. Refusing to send a credential merely because it
 		// is unfamiliar would break every non-JWT the loader handles: API keys, opaque session

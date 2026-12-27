@@ -1318,7 +1318,7 @@ func TestAMeasuredLifetimeTheOrderingIgnoredStillReachesTheTile(t *testing.T) {
 func TestEveryCredentialKindTheProfilerCanProduceHasWordsOnTheCard(t *testing.T) {
 	kinds := []CredentialKind{
 		CredentialKindJWT, CredentialKindJWE, CredentialKindPASETO, CredentialKindBranca,
-		CredentialKindSAML, CredentialKindSessionID, CredentialKindOpaqueBearer,
+		CredentialKindSAML, CredentialKindSessionID, CredentialKindSignedCookie, CredentialKindOpaqueBearer,
 		CredentialKindAPIKey, CredentialKindOAuthAccess, CredentialKindPrincipalName,
 		CredentialKindUnknown,
 	}
@@ -2106,5 +2106,38 @@ func TestACredentialGoingOutStillOutranksADeadOne(t *testing.T) {
 	}
 	if !report.TTLMetric.Known {
 		t.Errorf("a measured credential that goes out is not styled as measured: %+v", report.TTLMetric)
+	}
+}
+
+// Nothing states a lifetime here, and the CSRF cookie was named as the session because it came first.
+func TestACSRFCookieIsNeverTheSession(t *testing.T) {
+	now := time.Now()
+	cookie := func(id, name string) SessionToken {
+		return profiledToken(id, name, "v"+id, CredentialCarrier{Kind: "cookie", Name: name}, true, now)
+	}
+	governing := func(tokens ...SessionToken) (string, SessionInvestigation) {
+		report := buildSessionInvestigation("target-1", tokens, sessionInvestigateOptions{}, now)
+		if report.Governing == nil {
+			return "", report
+		}
+		return report.Governing.TokenName, report
+	}
+	if name, _ := governing(cookie("1", "csrftoken"), cookie("2", "theme"), cookie("3", "sid")); name != "sid" {
+		t.Errorf("%q governs, want sid", name)
+	}
+	for _, name := range []string{"connect.sid", "myapp_session", "authToken"} {
+		if got, _ := governing(cookie("1", "XSRF-TOKEN"), cookie("2", "cart"), cookie("3", name)); got != name {
+			t.Errorf("%q governs, want %s", got, name)
+		}
+	}
+	name, report := governing(cookie("1", "csrftoken"))
+	if name != "" || report.TTLMetric.Value != "NO SESSION" || !strings.Contains(report.TTLMetric.Detail, "CSRF") {
+		t.Errorf("with only a CSRF cookie %q governs and the card says %+v", name, report.TTLMetric)
+	}
+	// One that says when it ends does not win either.
+	csrf := cookie("1", "csrftoken")
+	csrf.Profile.ExpiresAt, csrf.Profile.ExpiryKnown = now.Add(time.Minute), true
+	if name, _ := governing(csrf, cookie("2", "sid")); name != "sid" {
+		t.Errorf("%q governs, want sid", name)
 	}
 }

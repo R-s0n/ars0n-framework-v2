@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"log"
 	"net"
@@ -36,26 +35,9 @@ func expiredBearer(value string) bool {
 	if i := strings.LastIndex(tok, " "); i >= 0 {
 		tok = tok[i+1:] // strip a "Bearer " style prefix
 	}
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	payload := parts[1]
-	if pad := len(payload) % 4; pad != 0 {
-		payload += strings.Repeat("=", 4-pad)
-	}
-	decoded, err := base64.URLEncoding.DecodeString(payload)
-	if err != nil {
-		return false
-	}
-	var claims struct {
-		Exp int64 `json:"exp"`
-	}
-	if json.Unmarshal(decoded, &claims) != nil || claims.Exp == 0 {
-		return false
-	}
+	exp, ok := jwtExpiry(tok)
 	// A small skew allowance, so a token expiring during the scan is not rejected a second early.
-	return time.Now().Add(-30 * time.Second).After(time.Unix(claims.Exp, 0))
+	return ok && time.Now().Add(-30*time.Second).After(exp)
 }
 
 // Credentials for validation and investigation, scoped to the host they were captured from.
