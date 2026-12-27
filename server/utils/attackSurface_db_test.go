@@ -127,3 +127,55 @@ func TestAttackSurfaceAssetsKeepTheirIDs(t *testing.T) {
 	assertStrings(t, ids(), want, "only the assets that are gone are removed")
 	_ = context.Background
 }
+
+// Before web servers were named by their URL, one server could be listed once per source.
+func TestAttackSurfaceKeepsSelectedServersWithOldNames(t *testing.T) {
+	ctx := companyTestDB(t)
+	target := companyTestTarget(t, ctx)
+	portScan := uuid.New()
+	companyMustExec(t, ctx, `INSERT INTO ip_port_scans (scan_id, scope_target_id, status) VALUES ($1, $2, 'success')`, portScan, target)
+	companyMustExec(t, ctx, `INSERT INTO live_web_servers (scan_id, ip_address, port, protocol, url) VALUES
+		($1, '192.0.2.10', 80, 'http', 'http://192.0.2.10:80'),
+		($1, '192.0.2.11', 443, 'https', 'https://192.0.2.11')`, portScan)
+	companyMustExec(t, ctx, `INSERT INTO target_urls (scope_target_id, url, status_code, no_longer_live) VALUES ($1, 'http://192.0.2.10/', 200, false)`, target)
+
+	old := map[string]string{}
+	for name, url := range map[string]string{
+		"192.0.2.10:80/http":   "http://192.0.2.10:80",
+		"http://192.0.2.10/":   "http://192.0.2.10/",
+		"192.0.2.11:443/https": "https://192.0.2.11",
+		"192.0.2.12:443/https": "https://192.0.2.12",
+	} {
+		old[name] = uuid.New().String()
+		companyMustExec(t, ctx, `INSERT INTO consolidated_attack_surface_assets (id, scope_target_id, asset_type, asset_identifier, url, last_updated)
+			VALUES ($1, $2, 'live_web_server', $3, $4, NOW() - INTERVAL '1 day')`, old[name], target, name, url)
+	}
+	servers := func() []string {
+		return companyColumn(t, ctx, `SELECT asset_identifier || ' ' || id FROM consolidated_attack_surface_assets
+			WHERE scope_target_id = $1 AND asset_type = 'live_web_server' ORDER BY 1`, target)
+	}
+	for _, selected := range []string{"192.0.2.10:80/http", "http://192.0.2.10/"} {
+		tx, err := dbPool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO nuclei_configs (scope_target_id, targets) VALUES ($1, ARRAY[$2])`, target, old[selected]); err != nil {
+			t.Fatal(err)
+		}
+		if err := renameOldWebServers(ctx, tx, target); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM consolidated_attack_surface_assets WHERE scope_target_id = $1 AND asset_identifier = 'http://192.0.2.10'`, target).Scan(&id); err != nil || id != old[selected] {
+			t.Errorf("%s is selected, but the server kept the id %s (%v)", selected, id, err)
+		}
+		tx.Rollback(ctx)
+	}
+
+	companyMustExec(t, ctx, `INSERT INTO nuclei_configs (scope_target_id, targets) VALUES ($1, ARRAY[$2])`, target, old["http://192.0.2.10/"])
+	want := []string{"http://192.0.2.10 " + old["http://192.0.2.10/"], "https://192.0.2.11 " + old["192.0.2.11:443/https"]}
+	consolidateTestSurface(t, target)
+	assertStrings(t, servers(), want, "servers after the first rebuild")
+	consolidateTestSurface(t, target)
+	assertStrings(t, servers(), want, "servers after the second rebuild")
+}

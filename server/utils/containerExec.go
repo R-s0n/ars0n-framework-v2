@@ -129,6 +129,17 @@ var remoteKillFn = func(isRun bool, container, scanID string) {
 	}
 }
 
+const scanPartEnvVar = "ARS0N_SCAN_PART"
+
+// remoteKillPartFn is remoteKillFn for one part of a scan. A variable for the same reason.
+var remoteKillPartFn = func(container, partID string) {
+	kctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := killInContainerByEnv(kctx, container, scanPartEnvVar+"="+partID); err != nil {
+		log.Printf("[WARN] Failed to stop scan part %s in %s: %v", partID, container, err)
+	}
+}
+
 // NewTaggedDockerCommand builds an exec.CommandContext for a docker exec/run invocation with
 // ARS0N_SCAN_ID tagging and a background watcher that terminates the remote container process (or
 // removes the ephemeral container) if ctx is cancelled or times out before cleanup is called.
@@ -136,6 +147,31 @@ var remoteKillFn = func(isRun bool, container, scanID string) {
 // Callers MUST invoke the returned cleanup function once cmd.Run()/Output()/CombinedOutput()
 // returns (avoid deferring inside loops; call cleanup() immediately after the command finishes).
 func NewTaggedDockerCommand(ctx context.Context, scanID string, args []string) (*exec.Cmd, func()) {
+	return newTaggedDockerCommand(ctx, scanID, args, func(isRun bool, container string) {
+		remoteKillFn(isRun, container, scanID)
+	})
+}
+
+// NewTaggedDockerPartCommand is NewTaggedDockerCommand for a scan that runs several commands at once in
+// one container. The exec carries partID as well, and the end of ctx stops only the processes with that
+// part id. A cancel by scan id still finds every part.
+func NewTaggedDockerPartCommand(ctx context.Context, scanID, partID string, args []string) (*exec.Cmd, func()) {
+	if isRun, container := DockerTargetFromArgs(args); isRun || container == "" || scanID == "" {
+		return NewTaggedDockerCommand(ctx, scanID, args)
+	}
+	at := 1
+	if args[0] == "docker" || strings.HasSuffix(args[0], "/docker") {
+		at = 2
+	}
+	tagged := append([]string{}, args[:at]...)
+	tagged = append(tagged, "-e", scanPartEnvVar+"="+partID)
+	tagged = append(tagged, args[at:]...)
+	return newTaggedDockerCommand(ctx, scanID, tagged, func(_ bool, container string) {
+		remoteKillPartFn(container, partID)
+	})
+}
+
+func newTaggedDockerCommand(ctx context.Context, scanID string, args []string, kill func(isRun bool, container string)) (*exec.Cmd, func()) {
 	tagged := TagDockerArgsWithScanID(args, scanID)
 	bin := "docker"
 	cmdArgs := tagged
@@ -155,7 +191,7 @@ func NewTaggedDockerCommand(ctx context.Context, scanID string, args []string) (
 	var killOnce sync.Once
 	triggerKill := func() {
 		killOnce.Do(func() {
-			remoteKillFn(isRun, container, scanID)
+			kill(isRun, container)
 		})
 	}
 
