@@ -18,6 +18,7 @@ import {
 import { useWorkspace } from '../WorkspaceContext';
 import {
   displayIndex,
+  getSection,
   headlineOf,
   isChosen,
   orderSections,
@@ -39,7 +40,7 @@ function buildOverviewLead(workflow, activeTarget, sectionCount) {
   const typeRec = TARGET_TYPES.find((t) => t.id === workflow.type);
   const typeLabel = typeRec ? typeRec.label : workflow.type;
   const targetName = activeTarget?.scope_target || '';
-  const base = `${targetName ? `${targetName} \u00b7 ` : ''}${typeLabel} target \u00b7 ${sectionCount} sections`;
+  const base = `${targetName ? `${targetName} \u00b7 ` : ''}${typeLabel} target \u00b7 ${sectionCount} ${sectionCount === 1 ? 'section' : 'sections'}`;
   if (workflow.workflow === 'company') {
     return `${base}. Every number here comes from the section cards; select a row to open its section.`;
   }
@@ -408,7 +409,8 @@ export default function OverviewPane({
     }
     const fromIds = resolveFromIds(tile);
     if (fromIds.length === 0) return null;
-    const first = sectionById.get(fromIds[0]);
+    // A custom workflow can leave out the step a number comes from.
+    const first = sectionById.get(fromIds[0]) || getSection(wfKey, fromIds[0]);
     const firstTitle = first?.title || fromIds[0];
     const impactful = typeof tile.impactful === 'function' ? tile.impactful(ws) : 0;
     const fromText =

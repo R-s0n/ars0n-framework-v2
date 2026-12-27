@@ -21,6 +21,7 @@ import {
   keyProviderByToolName,
   toolsUsingProvider,
 } from '../data/keyProviders';
+import { chooseApiKey } from '../utils/apiKeyChoice';
 import { formatCount, formatDate } from '../utils/formatters';
 import { DEFAULT_SETTINGS, RATE_LIMIT_SLIDERS } from '../data/rateLimits';
 import { SETTINGS_TAB_DOC_PATHS } from '../workspace/docs/docsClient';
@@ -148,32 +149,9 @@ export default function SettingsModal({
     (reconKeys) => {
       const next = {};
       for (const provider of RECON_PROVIDERS) {
-        const providerKeys = reconKeys.filter((k) => k.tool_name === provider.toolName);
-        const storedName = localStorage.getItem(`selectedApiKey_${provider.toolName}`);
-        const validStored =
-          storedName &&
-          storedName !== 'null' &&
-          providerKeys.some((k) => k.api_key_name === storedName)
-            ? storedName
-            : '';
-
-        if (providerKeys.length === 1 && !validStored) {
-          // Single-key auto-select (BUILD-SPEC 3.15.1 row 16)
-          const sole = providerKeys[0];
-          localStorage.setItem(`selectedApiKey_${provider.toolName}`, sole.api_key_name);
-          next[provider.toolName] = sole.api_key_name;
-          onApiKeySelected?.(validateKeyValues(provider.id, sole), provider.id);
-        } else if (validStored) {
-          next[provider.toolName] = validStored;
-          const match = providerKeys.find((k) => k.api_key_name === validStored);
-          onApiKeySelected?.(validateKeyValues(provider.id, match), provider.id);
-        } else {
-          if (storedName) {
-            localStorage.removeItem(`selectedApiKey_${provider.toolName}`);
-          }
-          next[provider.toolName] = '';
-          onApiKeySelected?.(false, provider.id);
-        }
+        const chosen = chooseApiKey(reconKeys, provider.toolName);
+        next[provider.toolName] = chosen?.api_key_name || '';
+        onApiKeySelected?.(Boolean(chosen), provider.id);
       }
       setSavedKeyChoices(next);
       setDraftKeyChoices(next);

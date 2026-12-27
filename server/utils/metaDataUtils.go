@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -345,31 +346,18 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		log.Printf("[ERROR] Failed to update scan status to running: %v", err)
 	}
 
-	// Check which steps to run (default values match frontend defaults)
-	runScreenshots := true
-	runKatana := false
-	runFfuf := false
-	runTech := true
-	runSSL := true
-
-	// Override with config values if provided
-	if config != nil && config.Steps != nil {
-		if val, exists := config.Steps["screenshots"]; exists {
-			runScreenshots = val
-		}
-		if val, exists := config.Steps["katana"]; exists {
-			runKatana = val
-		}
-		if val, exists := config.Steps["ffuf"]; exists {
-			runFfuf = val
-		}
-		if val, exists := config.Steps["technology"]; exists {
-			runTech = val
-		}
-		if val, exists := config.Steps["ssl"]; exists {
-			runSSL = val
-		}
+	// Check which steps to run: this run's own config first, then the settings saved for the target.
+	var requestedSteps map[string]bool
+	if config != nil {
+		requestedSteps = config.Steps
 	}
+	_, savedSettings := wildcardRunnerSettings(scopeTargetID, "metadata")
+	options := metadataRunOptionsFrom(savedSettings, requestedSteps)
+	runScreenshots := options.Screenshots
+	runKatana := options.Katana
+	runFfuf := options.Ffuf
+	runTech := options.Tech
+	runSSL := options.SSL
 
 	// Check for cancellation before starting
 	if checkIfCancelled(scanID) {
@@ -487,11 +475,11 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				"-duc",
 				"-u", url,
 				"-jc",
-				"-d", "2",
+				"-d", strconv.Itoa(options.KatanaDepth),
 				"-j",
 				"-v",
-				"-timeout", "30",
-				"-c", "15",
+				"-timeout", strconv.Itoa(options.KatanaTimeout),
+				"-c", strconv.Itoa(options.KatanaConcurrency),
 				"-p", "15",
 			})
 
@@ -1972,7 +1960,8 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 	}
 
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT scan_id, scope_target_id, ip_port_scan_id, status, error_message, execution_time, created_at, updated_at
+		SELECT scan_id, scope_target_id, ip_port_scan_id, status, error_message, execution_time, created_at, updated_at,
+			COALESCE(progress_done, 0), COALESCE(progress_total, 0)
 		FROM company_metadata_scans 
 		WHERE ip_port_scan_id = $1 
 		ORDER BY created_at DESC`, ipPortScanID)
@@ -1994,10 +1983,13 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 			ExecutionTime sql.NullString `json:"execution_time"`
 			CreatedAt     time.Time      `json:"created_at"`
 			UpdatedAt     time.Time      `json:"updated_at"`
+			ProcessedURLs int            `json:"processed_urls"`
+			TotalURLs     int            `json:"total_urls"`
 		}
 
 		err := rows.Scan(&scan.ScanID, &scan.ScopeTargetID, &scan.IPPortScanID, &scan.Status,
-			&scan.ErrorMessage, &scan.ExecutionTime, &scan.CreatedAt, &scan.UpdatedAt)
+			&scan.ErrorMessage, &scan.ExecutionTime, &scan.CreatedAt, &scan.UpdatedAt,
+			&scan.ProcessedURLs, &scan.TotalURLs)
 		if err != nil {
 			log.Printf("[ERROR] Failed to scan Company metadata scan row: %v", err)
 			continue
@@ -2012,6 +2004,8 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 			"execution_time":  nullStringToString(scan.ExecutionTime),
 			"created_at":      scan.CreatedAt.Format(time.RFC3339),
 			"updated_at":      scan.UpdatedAt.Format(time.RFC3339),
+			"processed_urls":  scan.ProcessedURLs,
+			"total_urls":      scan.TotalURLs,
 		}
 		scans = append(scans, scanMap)
 	}

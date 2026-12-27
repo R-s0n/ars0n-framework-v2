@@ -17,6 +17,40 @@ const DEFAULT_STEPS = {
   ssl: true,
 };
 
+// The steps are stored per target on the server, so a reload, Auto scan and MCP runs use them too.
+const STORED_STEP_KEYS = {
+  screenshots: 'runScreenshots',
+  katana: 'runKatana',
+  ffuf: 'runFfuf',
+  technology: 'runTech',
+  ssl: 'runSSL',
+};
+
+const settingsUrl = (targetId) => `/api/wildcard-tools/${targetId}/metadata/settings`;
+
+async function loadStoredSteps(targetId) {
+  const response = await fetch(settingsUrl(targetId));
+  if (!response.ok) throw new Error('Could not load the metadata settings for this target.');
+  const { settings } = await response.json();
+  return Object.fromEntries(
+    Object.entries(STORED_STEP_KEYS)
+      .filter(([, key]) => typeof settings?.[key] === 'boolean')
+      .map(([step, key]) => [step, settings[key]])
+  );
+}
+
+async function saveStoredSteps(targetId, steps) {
+  const settings = Object.fromEntries(
+    Object.entries(STORED_STEP_KEYS).map(([step, key]) => [key, Boolean(steps[step])])
+  );
+  const response = await fetch(settingsUrl(targetId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ settings }),
+  });
+  if (!response.ok) throw new Error('Could not save the metadata settings.');
+}
+
 const STANDARD_STEPS = [
   {
     key: 'screenshots',
@@ -63,7 +97,8 @@ const ConfigureMetaDataModal = ({
   const draft = useConfigDraft({
     show,
     load: async () => {
-      const steps = currentConfig?.steps ? { ...DEFAULT_STEPS, ...currentConfig.steps } : { ...DEFAULT_STEPS };
+      const stored = activeTarget?.id ? await loadStoredSteps(activeTarget.id) : currentConfig?.steps;
+      const steps = { ...DEFAULT_STEPS, ...stored };
       const urls = currentConfig?.urls
         ? currentConfig.urls.map((id) => String(id))
         : allIds;
@@ -84,7 +119,9 @@ const ConfigureMetaDataModal = ({
     save: async ({ values, selection }) => {
       const idLookup = new Map(targetURLs.map((u) => [String(u.id), u.id]));
       const urls = [...selection].map((k) => (idLookup.has(k) ? idLookup.get(k) : k));
-      await onSaveConfig?.({ urls, steps: values.steps || DEFAULT_STEPS });
+      const nextSteps = values.steps || DEFAULT_STEPS;
+      if (activeTarget?.id) await saveStoredSteps(activeTarget.id, nextSteps);
+      await onSaveConfig?.({ urls, steps: nextSteps });
       return { ok: true };
     },
   });
@@ -125,21 +162,26 @@ const ConfigureMetaDataModal = ({
       label: 'Targets',
       count: draft.selection.size,
       render: () => (
-        <PickerTable
-          tableId="metadata-config-urls"
-          noun={{ one: 'URL', many: 'URLs' }}
-          rows={targetURLs}
-          columns={columns}
-          rowKey={(u) => u.id}
-          selection={draft.selection}
-          onSelectionChange={draft.setSelection}
-          status={loading ? 'loading' : error ? 'error' : 'ready'}
-          error={error}
-          empty={{
-            title: 'No target URLs yet',
-            description: 'Run httpx first to discover live web servers before configuring metadata.',
-          }}
-        />
+        <>
+          <p className="af-option-help">
+            This choice of URLs is kept until you reload the page. The options are saved for the target.
+          </p>
+          <PickerTable
+            tableId="metadata-config-urls"
+            noun={{ one: 'URL', many: 'URLs' }}
+            rows={targetURLs}
+            columns={columns}
+            rowKey={(u) => u.id}
+            selection={draft.selection}
+            onSelectionChange={draft.setSelection}
+            status={loading ? 'loading' : error ? 'error' : 'ready'}
+            error={error}
+            empty={{
+              title: 'No target URLs yet',
+              description: 'Run httpx first to discover live web servers before configuring metadata.',
+            }}
+          />
+        </>
       ),
     },
     {
