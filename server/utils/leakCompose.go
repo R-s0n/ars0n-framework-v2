@@ -159,7 +159,7 @@ func ComposeGitTools(v VectorInput, settings map[string]any, reportPath string) 
 	gitURL := gitURLFor(v.EvidenceURL)
 	dumped := reportPath + ".repo"
 
-	script := "mkdir -p " + shellQuote(dumped) + " ; " +
+	script := curlWithTargetHeaders(v, "bash") + "mkdir -p " + shellQuote(dumped) + " ; " +
 		"bash /opt/GitTools/Dumper/gitdumper.sh " + shellQuote(gitURL) + " " + shellQuote(dumped) +
 		" </dev/null ; " + replaceDownloadedGitConfig(dumped)
 
@@ -237,7 +237,7 @@ func ComposeTruffleHog(v VectorInput, settings map[string]any, reportPath string
 	// builds a pinned release from source, so nothing should ever swap it out mid-scan.
 	fetched := reportPath + ".body"
 	command := strings.Join([]string{
-		"curl -sSL --max-time 60 -o " + shellQuote(fetched) + " " + shellQuote(v.EvidenceURL),
+		curlWithTargetHeaders(v, "sh") + "curl -sSL --max-time 60 -o " + shellQuote(fetched) + " " + shellQuote(v.EvidenceURL),
 		"trufflehog filesystem " + shellQuote(fetched) + " --json --no-color --no-update " +
 			strings.Join(quoteAll(flags), " ") + " > " + shellQuote(reportPath) + " 2>/dev/null",
 	}, " ; ")

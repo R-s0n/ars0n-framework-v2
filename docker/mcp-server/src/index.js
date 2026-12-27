@@ -1340,7 +1340,7 @@ A flag that the framework sets itself is refused when you save it, and so are an
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('replay_auth_flow', 'Run an entire auth flow end-to-end in order using one shared cookie jar (session carries across steps), re-recording every step\'s response.', replayAuthFlowSchema.shape, async (params) => {
+  server.tool('replay_auth_flow', 'Run an entire auth flow end-to-end in order using one shared cookie jar (session carries across steps), re-recording every step\'s response. issued on a step lists the cookies and tokens it gave out, and login_problem says why the login did not work.', replayAuthFlowSchema.shape, async (params) => {
     const result = await replayAuthFlow(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -1423,11 +1423,15 @@ function sendAuthChallenge(req, res, authResult) {
   const reqPath = String(req.path || '');
   const resourcePath = reqPath.startsWith('/mcp') ? '/mcp'
     : (reqPath.startsWith('/sse') || reqPath.startsWith('/messages')) ? '/sse' : '';
-  res.setHeader(
-    'WWW-Authenticate',
-    `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource${resourcePath}"`
-  );
-  res.status(authResult.status || 401).json({
+  const status = authResult.status || 401;
+  // Only a 401 asks for another sign-in.
+  if (status === 401) {
+    res.setHeader(
+      'WWW-Authenticate',
+      `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource${resourcePath}"`
+    );
+  }
+  res.status(status).json({
     error: authResult.error || 'unauthorized',
     message: authResult.message || 'Authentication required',
   });
@@ -1643,4 +1647,4 @@ if (require.main === module) {
   main().catch(console.error);
 }
 
-module.exports = { createServer, attachGuidance, teach, _resetGoalCache, isHuntAction, HUNT_ACTIONS, ALWAYS_HUNT, refuseWhenTurnedOff };
+module.exports = { createServer, attachGuidance, teach, _resetGoalCache, isHuntAction, HUNT_ACTIONS, ALWAYS_HUNT, refuseWhenTurnedOff, sendAuthChallenge };

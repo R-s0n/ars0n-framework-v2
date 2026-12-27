@@ -17,24 +17,24 @@ summary: Turn a real sign-in into steps that can be replayed.
 3. Click **Start Recording**.
 4. Sign in to the target application normally in your browser, completing any redirects, SSO hops, CSRF token fetches, and post-login landing requests until the app finishes loading your authenticated session.
 5. Click **Stop Recording** in the extension popup.
-6. Return to Ars0n Framework and open the **Authentication** step on your URL target.
-7. Review the newly recorded auth flow. The framework classifies the request sequence automatically and identifies:
-   - Login and token issuance endpoints
-   - Session cookies, `Authorization: Bearer` headers, and CSRF tokens
-   - Refresh endpoints (such as OAuth `/oauth/token` or silent refresh calls)
-8. Open the flow details and click **Replay** (or test an individual step) to verify that the recorded steps mint a fresh working session on demand.
+6. Return to Ars0n Framework, open the **Authentication** step on your URL target and choose **Record auth flows**.
+7. Select the new flow in the list. It shows every recorded step in order, with the answer each one got.
+8. Click **Replay**. The steps are sent to the target again, in order. Each step then shows its new answer, how long it took, what it gave out and what it kept for later steps. Above the steps you see which session the login produced, or the step where it stopped.
+9. Click **Save as session** next to the session cookie or token. The framework stores it, links it to this flow and checks it against the target.
 
-> [!NOTE]
-> **Credentials and session tokens are encrypted at rest.** Captured passwords, cookies, and Bearer tokens are stored in PostgreSQL encrypted with AES-256-GCM under your Master KEK, and are redacted by default when you export a `.rs0n` file.
+> [!WARNING]
+> **Recorded logins and session tokens are not encrypted.** The password you typed, cookies and Bearer tokens are in the database in plain text, because the framework sends them again. Use a test account. A `.rs0n` export replaces them with marks unless you choose otherwise. See [How secrets are stored](../security/how-secrets-are-stored.md).
 
 ## Check that it worked
 
-- The auth flow appears under the **Authentication** step with its steps in order and extracted tokens highlighted.
-- Replaying the flow returns HTTP `200` (or the expected redirect) and populates a live session token in the target's session store.
+- The flow is in the list in **Record auth flows**, with its steps in order.
+- After **Replay** you see **This login produced**, followed by the name of the session cookie or token.
+- After **Save as session** the target accepts the session, and it is in the list in **Manage sessions**.
 
 ## If something goes wrong
 
-- **Login replay fails with `401` or `403`:** Check whether a CSRF token, nonce, or PKCE verifier from an earlier step needs to be extracted and passed into the login `POST` step. You can inspect and edit step extractions in the **Authentication** step.
+- **Login replay fails with `401` or `403`:** The login probably needs a fresh value from an earlier step, such as a CSRF token or nonce. Replay shows for each step which values it kept and filled in. The app has no editor for these rules. A connected assistant can add one with `update_auth_flow_step`.
+- **The login asks for a one-time code:** An old code does not work twice, and Replay cannot ask you for a new one. Open the flow in **Manual auth flows** and mark the step that sends the code. Then use **Refresh sessions**, which stops at that step and asks you. If the step needs no new code, choose **It needs no new code**.
 - **Target uses a short-lived SPA token or rotates refresh cookies:** Attach the recorded flow to the durable session keeper so headless Chromium renews the token in the background. See [Keep a session alive](./keep-a-session-alive.md).
 - **SSO / IdP requests were missing:** Make sure the identity provider host is allowed during auth recording, or check [Sessions and the extension](../fix/sessions-and-the-extension.md).
 

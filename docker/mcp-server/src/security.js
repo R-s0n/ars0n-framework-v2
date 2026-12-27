@@ -389,12 +389,12 @@ async function authenticateHttpRequest(req, verifyAuthStatus, env = process.env)
         };
       }
     } catch (_err) {
-      // Fail closed if token verification API lookup fails.
+      // Fail closed, but not with a 401: a client takes that for a bad token and throws its token away.
       return {
         ok: false,
-        status: 401,
+        status: 503,
         error: 'auth_lookup_failed',
-        message: 'Failed verifying Bearer token',
+        message: 'Your token could not be checked, because the framework or its database is not answering. Try again in a moment.',
       };
     }
     return {

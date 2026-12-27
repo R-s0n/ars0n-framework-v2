@@ -1075,7 +1075,7 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 			"re-sees because they come from no source."
 	}
 	resultJSON, _ := json.Marshal(result)
-	_, err := dbPool.Exec(context.Background(), `
+	_, err := SaveScanRow(`
 		UPDATE endpoint_consolidation_runs
 		SET status = $1, endpoint_count = $2, rows_read = $3, skipped = $4, result = $5,
 		    error = $6, execution_time = $7, updated_at = NOW()

@@ -1495,7 +1495,7 @@ func finishValidation(scanID, status, errMsg string, started time.Time, run *val
 		})
 	}
 
-	_, err := dbPool.Exec(context.Background(), `
+	_, err := SaveScanRow(`
 		UPDATE endpoint_validation_scans
 		SET status = $1, error = $2, execution_time = $3, requests_sent = $4,
 		    counts = $5, assumptions = $6, calibration = $7, abort_reason = $8,

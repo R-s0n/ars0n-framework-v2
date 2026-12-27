@@ -58,6 +58,11 @@ var scopeKinds = map[string]string{
 // scopeSenders lists each function that starts a program or opens a connection and does not ask the scan
 // scope itself: which function asks before it is called, or after "none:" why none has to.
 var scopeSenders = map[string]string{
+	"engagementTools.go sendRawRequestFor":                     "sendInScope",
+	"replayRequestUtils.go runReplayRedirectChain":             "repeaterScope",
+	"replayRequestUtils.go SendReplayRequest":                  "repeaterScope",
+	"replayRequestVersions.go executeReplaySend":               "repeaterScope",
+	"requestFlowBuilder.go replayRequestFlowStepByID":          "LoadFlowSendRails",
 	"vectorScan.go vectorToolCommand":                          "runVectorScan",
 	"companyDomainStore.go runCompanyDomainTool":               "none: Subfinder, Assetfinder, GAU and dnsx, which ask archives and resolvers",
 	"subdomainScrapingUtils.go ExecuteAndParseAssetfinderScan": "none: asks public sources",
@@ -67,7 +72,6 @@ var scopeSenders = map[string]string{
 	"urlArchiveRun.go runArchiveHosts":                         "none: asks web archives",
 	"metabigorCompanyUtils.go metabigorStdin":                  "none: asks public network registers",
 	"arjunUtils.go runArjunGroup":                              "SelectParamEnumTargets",
-	"authFlowsUtils.go sendRawRequest":                         "sendInScope",
 	"authFlowsUtils.go sendRawRequestWithNote":                 "sendInScope",
 	"bruteForceUtils.go ExecuteAndParseShuffleDNSScan":         "shuffleDNSScope",
 	"bruteForceUtils.go ExecuteAndParseShuffleDNSWithWordlist": "shuffleDNSScope",
@@ -83,10 +87,6 @@ var scopeSenders = map[string]string{
 	"ipPortScanUtils.go scanTCPPorts":                          "ExecuteIPPortScan",
 	"metaDataUtils.go runMetaDataSSLScan":                      "ExecuteAndParseMetaDataScan",
 	"redirectProbe.go ssrfProbeClient":                         "runVectorScan",
-	"replayRequestUtils.go SendReplayRequest":                  "repeaterScope",
-	"replayRequestUtils.go runReplayRedirectChain":             "repeaterScope",
-	"replayRequestVersions.go executeReplaySend":               "repeaterScope",
-	"requestFlowBuilder.go replayRequestFlowStepByID":          "LoadFlowSendRails",
 	"triageEncode.go SendOrdered":                              "runTriage",
 	"triageEncode.go TriageClient":                             "runTriage",
 	"triageRun.go triagePreludeClient":                         "runTriage",
@@ -122,6 +122,7 @@ var scopeSenders = map[string]string{
 // scopeInfrastructure is code that every sender goes through, or that only looks after files and processes
 // in a container.
 var scopeInfrastructure = map[string]string{
+	"authFlowsUtils.go sendRawRequest":           "only for tests",
 	"hackeroneProxyUtils.go hackeroneHTTPClient": "asks HackerOne",
 	"ipPortScanUtils.go checkForWebService":      "only for tests",
 	"dbImportExport.go newImportDownloadClient":  "downloads a database file that a person chose",
@@ -155,7 +156,7 @@ var scopeInfrastructure = map[string]string{
 var senderNames = []string{"http.Client", "http.Get", "http.Head", "http.Post", "http.PostForm", "http.DefaultClient",
 	"exec.Command", "exec.CommandContext", "net.Dialer", "net.Dial", "net.DialTimeout", "tls.Dial", "tls.Dialer", "tls.Client",
 	"NewTaggedDockerCommand", "NewTaggedDockerPartCommand", "NewNoFollowClient", "NewScanClient", "NewSafeHTTPClient",
-	"TargetEgressDialContext", "dialTargetTLS", "sendRawRequest", "sendRawRequestWithNote"}
+	"TargetEgressDialContext", "dialTargetTLS", "sendRawRequest", "sendRawRequestWithNote", "sendRawRequestFor"}
 
 var scopeAskers = []string{"LoadScanScope", "loadScanScopeWith", "LiveWebServersInScope", "sendInScope"}
 

@@ -3,7 +3,6 @@ package utils
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -1614,21 +1613,7 @@ func triageJWTExpiry(value string) (time.Time, bool) {
 	if i := strings.LastIndex(tok, " "); i >= 0 {
 		tok = tok[i+1:] // strip a "Bearer " style prefix
 	}
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		return time.Time{}, false
-	}
-	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return time.Time{}, false
-	}
-	var claims struct {
-		Exp int64 `json:"exp"`
-	}
-	if json.Unmarshal(decoded, &claims) != nil || claims.Exp == 0 {
-		return time.Time{}, false
-	}
-	return time.Unix(claims.Exp, 0), true
+	return jwtExpiry(tok)
 }
 
 // triageCredFingerprint is a short equality key for a credential: two values are the same token

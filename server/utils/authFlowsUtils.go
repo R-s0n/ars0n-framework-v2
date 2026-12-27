@@ -72,6 +72,60 @@ type AuthFlowStep struct {
 	// step that mysteriously worked or mysteriously did not.
 	Captured    []ExtractionOutcome `json:"captured,omitempty"`
 	Substituted []string            `json:"substituted,omitempty"`
+	// The session values this step's answer handed out, and why the login did not work, on the step that
+	// shows it. Both are for the replay's own answer.
+	Issued       []IssuedCredential `json:"issued,omitempty"`
+	LoginProblem string             `json:"login_problem,omitempty"`
+}
+
+// IssuedCredential is one session value that a replayed step was given.
+type IssuedCredential struct {
+	Name      string     `json:"name"`
+	Role      string     `json:"role"` // credential or companion
+	Host      string     `json:"host"` // for a cookie. A token does not say where it is used.
+	Value     string     `json:"value"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	// Header is the line to save it from: the Set-Cookie as it came, or an Authorization header.
+	Header string `json:"header"`
+}
+
+// issuedCredentials reads what one answer handed out: every cookie it set, and an access token in its body.
+func issuedCredentials(step AuthFlowStep, baseURL string) []IssuedCredential {
+	host := ""
+	if u, err := url.Parse(stepURL(step, baseURL)); err == nil {
+		host = strings.ToLower(u.Hostname())
+	}
+	var lines []string
+	for _, line := range http.Header(step.ResponseHeaders).Values("Set-Cookie") {
+		lines = append(lines, "Set-Cookie: "+line)
+	}
+	var tokenExpires *time.Time
+	if grant, ok := lastTokenResponse([]string{step.ResponseBody}); ok {
+		lines = append(lines, "Authorization: Bearer "+grant.AccessToken)
+		tokenExpires = ttlToExpiry(time.Now().UTC(), grant.ExpiresIn, grant.ExpiresInKnown)
+	} else if value := tokenValueFromBodies([]string{step.ResponseBody}, []string{"access_token", "auth_token",
+		"session_token", "jwt", "token"}); value != "" {
+		lines = append(lines, "Authorization: Bearer "+value)
+	}
+	out := []IssuedCredential{}
+	for _, line := range lines {
+		for _, token := range ParseRawSessionTokens(line, host) {
+			role := tokenRoleCredential
+			if token.TokenRole == tokenRoleCompanion {
+				role = tokenRoleCompanion
+			}
+			one := IssuedCredential{Name: token.Name, Role: role, Host: host, Value: token.TokenValue,
+				ExpiresAt: DeriveSessionTokenExpiry(token.TokenValue, token.ExpiresAt), Header: line}
+			if token.TokenType != tokenTypeCookie {
+				one.Host = ""
+				if tokenExpires != nil {
+					one.ExpiresAt = tokenExpires
+				}
+			}
+			out = append(out, one)
+		}
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------
@@ -268,7 +322,7 @@ func GetAuthFlowSteps(w http.ResponseWriter, r *http.Request) {
 	// Offer an interaction suggestion for a step that looks like it submits a code but has not been
 	// annotated yet, so the operator can set it in one click rather than knowing to look.
 	for i := range steps {
-		if steps[i].Interaction.isNone() {
+		if steps[i].Interaction == nil {
 			steps[i].SuggestedInteraction = DetectStepInteraction(steps[i])
 		}
 	}
@@ -356,7 +410,7 @@ func UpdateAuthFlowStep(w http.ResponseWriter, r *http.Request) {
 		StepOrder  *int    `json:"step_order"`
 		// Omitted leaves the rules alone; [] clears them.
 		Extractions *[]AuthFlowExtraction `json:"extractions"`
-		// Omitted leaves it alone; an object sets it, and {"kind":"none"} clears it.
+		// Omitted leaves it alone; an object sets it, and {"kind":"none"} says the step needs nothing.
 		Interaction *StepInteraction `json:"interaction"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -383,8 +437,7 @@ func UpdateAuthFlowStep(w http.ResponseWriter, r *http.Request) {
 		extractionsJSON, _ = json.Marshal(orEmptyExtractions(*payload.Extractions))
 	}
 
-	// nil interactionJSON leaves the column alone (COALESCE); a present payload sets it, with
-	// {"kind":"none"} normalising to {} which clears it.
+	// nil interactionJSON leaves the column alone (COALESCE); a present payload sets it.
 	var interactionJSON []byte
 	if payload.Interaction != nil {
 		j, problem := normalizeStepInteractionJSON(payload.Interaction)
@@ -485,7 +538,7 @@ func ReplayAuthFlow(w http.ResponseWriter, r *http.Request) {
 	// One shared cookie jar across the whole flow, so Set-Cookie from earlier steps
 	// is sent on later steps (session/token carry-over).
 	jar, _ := cookiejar.New(nil)
-	outcomes := replayFlowSteps(LoadScanScope(authFlowTargetID(flowID)), steps, baseURL, jar)
+	outcomes := replayFlowSteps(steps, flowScopeTargetID(flowID), baseURL, jar)
 
 	updated, _ := getStepsByFlow(flowID)
 	// The replay-time detail is not persisted, so fold it back onto the rows being returned:
@@ -495,6 +548,10 @@ func ReplayAuthFlow(w http.ResponseWriter, r *http.Request) {
 			updated[i].Captured = outcome.Captured
 			updated[i].Substituted = outcome.Substituted
 		}
+		updated[i].Issued = issuedCredentials(updated[i], baseURL)
+	}
+	if at, reason := loginFailureIn(updated); reason != "" {
+		updated[at].LoginProblem = reason
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -541,7 +598,8 @@ type stepReplayOutcome struct {
 // A step whose placeholder has no value is NOT sent. It records why, and the loop continues rather
 // than aborting: every step still gets a row, each failure lands on the step it belongs to, and no
 // stale response is left behind looking like a success.
-func replayFlowSteps(scope *ScanScope, steps []AuthFlowStep, baseURL string, jar http.CookieJar) map[string]stepReplayOutcome {
+func replayFlowSteps(steps []AuthFlowStep, scopeTargetID, baseURL string, jar http.CookieJar) map[string]stepReplayOutcome {
+	scope := LoadScanScope(scopeTargetID)
 	outcomes := make(map[string]stepReplayOutcome, len(steps))
 	vars := map[string]string{}
 
@@ -559,7 +617,7 @@ func replayFlowSteps(scope *ScanScope, steps []AuthFlowStep, baseURL string, jar
 
 		// Resolved from the SUBSTITUTED text: a placeholder can sit in the Host header.
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, ms, sendErr := sendInScope(scope, request, effBase, jar)
+		status, headers, body, ms, sendErr := sendInScope(scope, scopeTargetID, request, effBase, jar)
 
 		captured, outcomeList := runAuthFlowExtractions(step.Extractions, headers, body)
 		for name, value := range captured {
@@ -599,7 +657,7 @@ func replayStepByID(stepID string) error {
 		return err
 	}
 	effBase := resolveStepBaseURL(step.RawRequest, step.RecordedOrigin, baseURL)
-	scope := LoadScanScope(authFlowTargetID(step.AuthFlowID))
+	scope := LoadScanScope(flowScopeTargetID(step.AuthFlowID))
 
 	jar, _ := cookiejar.New(nil)
 	// Values every earlier step captured, re-read from the responses already recorded rather than by
@@ -627,22 +685,12 @@ func replayStepByID(stepID string) error {
 	// Recomputed from the substituted text: a placeholder can sit in the Host header.
 	effBase = resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 
-	status, headers, body, ms, sendErr := sendInScope(scope, request, effBase, jar)
+	status, headers, body, ms, sendErr := sendInScope(scope, flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
 	}
 	return updateStepResponse(stepID, status, headers, body, ms, errStr)
-}
-
-// authFlowTargetID is the target a flow belongs to. An unknown one loads a scope that refuses everything.
-func authFlowTargetID(flowID string) string {
-	var id string
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT scope_target_id::text FROM auth_flows WHERE id = $1`, flowID).Scan(&id); err != nil {
-		log.Printf("[ERROR] Failed to read the target of auth flow %s: %v", flowID, err)
-	}
-	return id
 }
 
 // sendRawRequest parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
@@ -883,12 +931,17 @@ func resolveBaseURL(rawRequest, flowBaseURL string) string {
 		}
 		host := hostOnly(req.Host)
 		hasPort := host != req.Host
-		if strings.EqualFold(hostOnly(u.Host), host) {
-			switch {
-			case !hasPort, strings.EqualFold(u.Host, req.Host):
-				// A flow pinned to http://localhost:8080 also covers a step that says just localhost.
-				return u.Scheme + "://" + u.Host
-			case strings.HasSuffix(req.Host, ":443"):
+		sameHost := strings.EqualFold(hostOnly(u.Host), host)
+		if sameHost && (!hasPort || strings.EqualFold(u.Host, req.Host)) {
+			// A flow pinned to http://localhost:8080 also covers a step that says just localhost.
+			return u.Scheme + "://" + u.Host
+		}
+		if _, scopeTargetID, _ := strings.Cut(flowBaseURL, baseFromTarget); scopeTargetID != "" {
+			// Nobody said http or https for this host, so what was seen there decides.
+			return schemeForHost(context.Background(), scopeTargetID, req.Host) + "://" + req.Host
+		}
+		if sameHost {
+			if strings.HasSuffix(req.Host, ":443") {
 				return "https://" + req.Host
 			}
 			return u.Scheme + "://" + req.Host
@@ -901,7 +954,7 @@ func resolveBaseURL(rawRequest, flowBaseURL string) string {
 		}
 		return "https://" + req.Host
 	}
-	if strings.HasSuffix(flowBaseURL, baseFromTarget) {
+	if strings.Contains(flowBaseURL, baseFromTarget) {
 		return ""
 	}
 	return strings.TrimSpace(flowBaseURL)
@@ -937,6 +990,16 @@ func baseURLForTarget(ctx context.Context, scopeTargetID, rawRequest string) str
 		return ""
 	}
 	return schemeForHost(ctx, scopeTargetID, host) + "://" + host
+}
+
+// targetBaseURL is ScopeTargetBase for sending: a target saved without http or https gets the one that was
+// seen on its host.
+func targetBaseURL(ctx context.Context, scopeTargetID string) (host, base string) {
+	_, host, base = ScopeTargetBase(scopeTargetID)
+	if _, hostPort, ok := strings.Cut(base, "://"); ok {
+		base = schemeForHost(ctx, scopeTargetID, hostPort) + "://" + hostPort
+	}
+	return host, base
 }
 
 // hostOnly strips a port so a Host header can be compared with a base URL's authority.
@@ -1042,7 +1105,7 @@ func scanStep(row interface{ Scan(...interface{}) error }) (AuthFlowStep, error)
 	// "none". Left as a pointer so a step with no interaction serialises without the object.
 	if len(interactionJSON) > 0 {
 		var si StepInteraction
-		if json.Unmarshal(interactionJSON, &si) == nil && !si.isNone() {
+		if json.Unmarshal(interactionJSON, &si) == nil && strings.TrimSpace(si.Kind) != "" {
 			s.Interaction = &si
 		}
 	}
@@ -1106,9 +1169,19 @@ func getFlowBaseURL(flowID string) (string, error) {
 		Scan(&baseURL, &scopeTargetID)
 	if err == nil && strings.TrimSpace(baseURL) == "" {
 		// A flow without its own base URL uses the target's, so an http target is not tried on https.
-		if _, _, base := ScopeTargetBase(scopeTargetID); base != "" {
-			baseURL = base + baseFromTarget
+		if _, base := targetBaseURL(context.Background(), scopeTargetID); base != "" {
+			baseURL = base + baseFromTarget + scopeTargetID
 		}
 	}
 	return baseURL, err
+}
+
+// flowScopeTargetID is the target a flow belongs to, or "" when the flow is gone.
+func flowScopeTargetID(flowID string) string {
+	var id string
+	if err := dbPool.QueryRow(context.Background(),
+		`SELECT scope_target_id::text FROM auth_flows WHERE id = $1`, flowID).Scan(&id); err != nil {
+		log.Printf("[ERROR] Failed to read the target of auth flow %s: %v", flowID, err)
+	}
+	return id
 }

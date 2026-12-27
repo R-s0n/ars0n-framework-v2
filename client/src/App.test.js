@@ -360,6 +360,19 @@ describe('App', () => {
     expect(targetBar()).toHaveAccessibleName(/a\.example/);
   });
 
+  test('a target that could not be saved shows what the api says, and stays in the form', async () => {
+    const message = 'The database is not answering. Try again in a moment.';
+    await renderApp([A], '#/targets', {
+      'POST /api/scopetarget/add': () => ({ status: 503, body: { error: 'database_unavailable', message } }),
+    });
+    await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    expect(await within(dialog).findByText(message)).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox')).toHaveValue('*.new.example');
+  });
+
   test('the Metadata card of a Company target is filled again after a reload', async () => {
     const scan = { scan_id: 'ip-1', status: 'success', live_web_servers_found: 12, created_at: '2026-12-26T10:00:00Z' };
     await renderApp([company('c-1', 'One Corp', true)], '#/company/live-web-servers', {
@@ -478,7 +491,7 @@ describe('App', () => {
       'POST /api/api/auto-scan/session/s-t-2/cancel': { success: true },
       'GET /api/consolidated-subdomains/t-1': { count: 3, subdomains: ['a.one.example', 'b.one.example', 'c.one.example'] },
       'GET /api/scopetarget/t-1/scans/httpx': {
-        scans: [{ scan_id: 'h-1', status: 'success', created_at: '2026-12-26T10:00:00Z', result: '{}\n{}' }],
+        scans: [{ scan_id: 'h-1', status: 'success', created_at: '2026-12-26T10:00:00Z', result_count: 2 }],
       },
     });
     const of = (end) => writes.filter((w) => w.path.endsWith(end)).map((w) => w.body?.scope_target ?? w.body?.scope_target_id);

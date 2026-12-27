@@ -4,6 +4,9 @@ let originalFetch = null;
 let installed = false;
 let currentCsrfToken = '';
 let onUnauthorizedCallback = null;
+let onDatabaseDownCallback = null;
+
+export const DATABASE_DOWN_TEXT = 'The database is not answering. Try again in a moment.';
 
 const PUBLIC_AUTH_PATHS = [
   '/api/auth/status',
@@ -81,16 +84,21 @@ function isPublicAuthPath(path) {
 // Only the api's own sign-in check ends the session. A 401 with another code is about something else,
 // such as a key for an outside service, and signing out would throw away unsaved work.
 async function saysSignedOut(response) {
+  const code = await errorCode(response);
+  return code === 'unauthorized' || code === 'unauthenticated';
+}
+
+async function errorCode(response) {
   try {
-    const body = await response.clone().json();
-    return body?.error === 'unauthorized' || body?.error === 'unauthenticated';
+    return (await response.clone().json())?.error;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
+export function installAuthFetchInterceptor({ onUnauthorized, onDatabaseDown } = {}) {
   onUnauthorizedCallback = typeof onUnauthorized === 'function' ? onUnauthorized : null;
+  onDatabaseDownCallback = typeof onDatabaseDown === 'function' ? onDatabaseDown : null;
   if (installed || typeof window === 'undefined' || typeof window.fetch !== 'function') {
     return;
   }
@@ -137,6 +145,12 @@ export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
       }
     }
 
+    if (response && response.status === 503 && onDatabaseDownCallback) {
+      if ((await errorCode(response)) === 'database_unavailable') {
+        onDatabaseDownCallback();
+      }
+    }
+
     return response;
   };
 }
@@ -149,6 +163,7 @@ export function uninstallAuthFetchInterceptor() {
   originalFetch = null;
   installed = false;
   onUnauthorizedCallback = null;
+  onDatabaseDownCallback = null;
 }
 
 // --- WebAuthn / Passkey Helpers ---

@@ -205,6 +205,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 		}
 
 		argv, configNotes := katanaCompanyCommandArgs(targetURL, tool, settings)
+		argv = withTargetHTTPArgs(withOwnRate(ctx, katanaCompanyRate), argv)
 		if !settingsRecorded {
 			notes = append(notes, configNotes...)
 			companyLogNotes("KATANA-COMPANY", notes)
@@ -726,7 +727,7 @@ func UpdateKatanaCompanyScanStatus(scanID, status, result, errText, command, exe
 	}
 
 	query := `UPDATE katana_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, resultPtr, errorPtr, commandPtr, execTimePtr, scanID)
+	_, err := SaveScanRow(query, status, resultPtr, errorPtr, commandPtr, execTimePtr, scanID)
 	if err != nil {
 		log.Printf("[KATANA-COMPANY] [ERROR] Failed to update scan status for %s: %v", scanID, err)
 	} else {

@@ -2196,6 +2196,15 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 	}
 	defer rr.vault.Release(triageRunnerCapability())
 
+	target, err := rr.scope.http.get()
+	if err != nil {
+		_ = FinishTriageRun(ctx, runUUID, "error", err.Error())
+		return
+	}
+	for i := range plan.Units {
+		target.addToTemplate(&plan.Units[i].Template)
+	}
+
 	// PACING. The measured target is a token bucket of about 200 refilling at 3.33 per second per
 	// endpoint, so the rate the operator configured is the ceiling and the per-host budget is what
 	// enforces it. Acquire only ever LOWERS a host's limits, so a measurement already recorded by
@@ -2732,8 +2741,8 @@ func (rr *triageRunner) checkCancelled(ctx context.Context) bool {
 		return true
 	}
 	var requested bool
-	if err := dbPool.QueryRow(ctx,
-		`SELECT cancel_requested FROM triage_runs WHERE id = $1`, rr.runUUID).Scan(&requested); err != nil {
+	if err := readRunValue(ctx,
+		`SELECT cancel_requested FROM triage_runs WHERE id = $1`, rr.runUUID, &requested); err != nil {
 		return false
 	}
 	if requested {
@@ -5516,6 +5525,9 @@ func (rr *triageRunner) runPrelude(ctx context.Context, u *triageUnitPlan) triag
 	if rr.pace != nil && rr.pace.HostBlocked(hostOf(u.Template.URL)) {
 		return triage.PreludeTokenUnobtainable
 	}
+	if rr.scope != nil {
+		_ = rr.scope.http.wait(ctx)
+	}
 	res := FetchPreludeTokens(ctx, triagePreludeClient(), PreludeSpec{
 		URL:      u.Template.URL,
 		Method:   http.MethodGet,
@@ -6480,6 +6492,13 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 	}
 	if rr.pace != nil {
 		if err := rr.pace.Wait(ctx, host); err != nil {
+			obs.TransportErr = triage.TransportProto
+			obs.TransportMsg = "pacing: " + err.Error()
+			return obs
+		}
+	}
+	if rr.scope != nil {
+		if err := rr.scope.http.wait(ctx); err != nil {
 			obs.TransportErr = triage.TransportProto
 			obs.TransportMsg = "pacing: " + err.Error()
 			return obs

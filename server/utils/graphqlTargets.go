@@ -256,26 +256,37 @@ func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tool, _ := VectorToolByKey("graphw00f")
-	args := []string{"exec", tool.Container, "graphw00f-batch", "-d", "-t", target}
+	source := newTargetHTTPSource(body.ScopeTargetID)
+	engagement, err := source.get()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var inScope []string
 	if body.ScopeTargetID != "" {
 		scope := LoadScanScope(body.ScopeTargetID)
-		target = strings.TrimRight(siteInScope(r.Context(), target, scope), "/")
+		target = strings.TrimRight(siteInScope(WithTargetHTTP(r.Context(), body.ScopeTargetID), target, scope), "/")
 		if !scope.AllowsURL(target + "/graphql") {
 			http.Error(w, "Not sent: "+scope.WhyNot(target+"/graphql"), http.StatusConflict)
 			return
 		}
-		inScope, list, err := graphqlPathsInScope(r.Context(), scope, tool.Container, target)
-		if err != nil {
+		var list string
+		if inScope, list, err = graphqlPathsInScope(r.Context(), scope, tool.Container, target); err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		if list != "" {
 			defer exec.CommandContext(context.WithoutCancel(r.Context()), "docker", "exec", tool.Container, "rm", "-f", list).Run()
 		}
-		args = append([]string{"exec", tool.Container, "graphw00f-batch", "-d", "-t", target}, inScope...)
 	}
-	cmd := exec.CommandContext(r.Context(), "docker", args...)
-	output, err := cmd.CombinedOutput()
+	args := append([]string{"exec", tool.Container, "graphw00f-batch", "-d", "-t", target}, inScope...)
+	if engagement.HeaderName != "" {
+		args = append(args, "-H", engagement.headerLine())
+	}
+	if engagement.UserAgent != "" {
+		args = append(args, "-u", engagement.UserAgent)
+	}
+	output, err := exec.CommandContext(r.Context(), "docker", args...).CombinedOutput()
 
 	found := ParseGraphw00fDetect(string(output))
 

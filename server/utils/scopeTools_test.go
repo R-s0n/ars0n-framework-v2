@@ -62,7 +62,7 @@ func TestARecordedRequestIsSentInScopeOnly(t *testing.T) {
 			t.Errorf("%q: refusal is %q, want sent=%v", request, why, sent)
 		}
 	}
-	if _, _, _, _, err := sendInScope(scope, "GET /logout HTTP/1.1\r\nHost: app.example.test\r\n\r\n", "", nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
+	if _, _, _, _, err := sendInScope(scope, "", "GET /logout HTTP/1.1\r\nHost: app.example.test\r\n\r\n", "", nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
 		t.Errorf("a request for a denied path ended with %v", err)
 	}
 }

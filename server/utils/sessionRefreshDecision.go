@@ -20,12 +20,14 @@ func replayLoginFailure(flowID string) string {
 	if err != nil {
 		return ""
 	}
-	return loginFailureIn(steps)
+	_, reason := loginFailureIn(steps)
+	return reason
 }
 
-func loginFailureIn(steps []AuthFlowStep) string {
+// loginFailureIn also says which step shows it.
+func loginFailureIn(steps []AuthFlowStep) (int, string) {
 	if len(steps) == 0 {
-		return ""
+		return 0, ""
 	}
 
 	login := -1
@@ -39,21 +41,21 @@ func loginFailureIn(steps []AuthFlowStep) string {
 		name := stepRequestLine(s)
 		switch {
 		case s.Error != "":
-			return fmt.Sprintf("%s could not be sent: %s.", name, strings.TrimSuffix(s.Error, "."))
+			return login, fmt.Sprintf("%s could not be sent: %s.", name, strings.TrimSuffix(s.Error, "."))
 		case s.ResponseStatus != nil && *s.ResponseStatus >= 400:
-			return fmt.Sprintf("%s answered %d.", name, *s.ResponseStatus)
+			return login, fmt.Sprintf("%s answered %d.", name, *s.ResponseStatus)
 		case s.ResponseStatus != nil && *s.ResponseStatus < 300 && looksLikeLoginBody(s.ResponseBody):
-			return fmt.Sprintf("%s answered with the login form again.", name)
+			return login, fmt.Sprintf("%s answered with the login form again.", name)
 		}
 	}
 
 	last := steps[len(steps)-1]
 	if last.ResponseStatus != nil && *last.ResponseStatus >= 300 && *last.ResponseStatus < 400 {
 		if location := http.Header(last.ResponseHeaders).Get("Location"); LooksLikeAuthRedirect(location) {
-			return fmt.Sprintf("%s was sent back to the login page.", stepRequestLine(last))
+			return len(steps) - 1, fmt.Sprintf("%s was sent back to the login page.", stepRequestLine(last))
 		}
 	}
-	return ""
+	return 0, ""
 }
 
 // stepSendsCredentials reports whether a step submits a login: a password, a code, or a stored

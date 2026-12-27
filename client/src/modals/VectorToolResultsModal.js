@@ -617,6 +617,8 @@ function VectorToolResultsModal({
           </Callout>
         )}
 
+        {scan?.rate_advice && <Callout tone="info" compact>{scan.rate_advice}</Callout>}
+
         {tab === 'findings' && (
           <DataTable
             tableId={`vector-results-${toolKey || 'tool'}`}
