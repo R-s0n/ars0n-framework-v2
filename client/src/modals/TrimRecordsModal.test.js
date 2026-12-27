@@ -4,10 +4,19 @@ import TrimRecordsModal from './TrimRecordsModal';
 
 const TARGET = { id: 't-company-1', scope_target: 'Northwind Group', type: 'Company' };
 
-const AMASS_SCANS = [{ scan_id: 'amass-scan-1', status: 'completed' }];
+const AMASS_SCANS = [
+  { scan_id: 'amass-scan-3', status: 'error' },
+  { scan_id: 'amass-scan-2', status: 'success' },
+  { scan_id: 'amass-scan-1', status: 'success' },
+];
 const AMASS_RANGES = [
   { id: 'r1', cidr_block: '198.51.100.0/24', asn: 'AS64512', organization: 'Northwind Corp', description: 'Primary', country: 'US' },
   { id: 'r2', cidr_block: '203.0.113.0/24', asn: 'AS64513', organization: 'Northwind EU', description: 'Backup', country: 'DE' },
+];
+// An older scan of the same target: one range of its own, one that the other scan found too.
+const OLDER_AMASS_RANGES = [
+  { id: 'r3', cidr_block: '192.0.2.0/24', asn: 'AS64512', organization: 'Northwind Corp', description: 'Old', country: 'US' },
+  { id: 'r4', cidr_block: '198.51.100.0/24', asn: 'AS64512', organization: 'Northwind Corp', description: 'Primary', country: 'US' },
 ];
 const DOMAINS_MAP = {
   google_dorking: ['northwind.example', 'portal.northwind.example'],
@@ -29,8 +38,11 @@ function setupMockFetch() {
     if (u.includes('/scans/amass-intel')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(AMASS_SCANS) });
     }
-    if (u.includes('/amass-intel/amass-scan-1/networks')) {
+    if (u.includes('/amass-intel/amass-scan-2/networks')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(AMASS_RANGES) });
+    }
+    if (u.includes('/amass-intel/amass-scan-1/networks')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(OLDER_AMASS_RANGES) });
     }
     if (u.includes('/scans/metabigor-company')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
@@ -56,7 +68,7 @@ afterEach(() => {
 });
 
 describe('TrimRecordsModal (BUILD-SPEC 3.13.2)', () => {
-  it('loads ranges and issues single delete-all endpoint when every row of source is selected without a filter', async () => {
+  it('lists the ranges of every successful scan once, and deletes them scan by scan when all are selected', async () => {
     const onRecordsDeleted = vi.fn();
     render(
       <TrimRecordsModal
@@ -71,6 +83,7 @@ describe('TrimRecordsModal (BUILD-SPEC 3.13.2)', () => {
     await waitFor(() => {
       expect(screen.getByText('198.51.100.0/24')).toBeInTheDocument();
       expect(screen.getByText('203.0.113.0/24')).toBeInTheDocument();
+      expect(screen.getByText('192.0.2.0/24')).toBeInTheDocument();
     });
 
     // Select all rows via header checkbox
@@ -78,19 +91,18 @@ describe('TrimRecordsModal (BUILD-SPEC 3.13.2)', () => {
     fireEvent.click(selectAll);
 
     // Click bulk Delete button -> opens InlineConfirm
-    fireEvent.click(screen.getByRole('button', { name: 'Delete 2 ranges' }));
-    expect(screen.getByText('Delete 2 network ranges?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete 3 ranges' }));
+    expect(screen.getByText('Delete 3 network ranges?')).toBeInTheDocument();
 
     // Confirm danger delete inside InlineConfirm region
-    const confirmRegion = screen.getByRole('region', { name: 'Delete 2 network ranges?' });
-    fireEvent.click(within(confirmRegion).getByRole('button', { name: 'Delete 2 ranges' }));
+    const confirmRegion = screen.getByRole('region', { name: 'Delete 3 network ranges?' });
+    fireEvent.click(within(confirmRegion).getByRole('button', { name: 'Delete 3 ranges' }));
 
     await waitFor(() => {
-      expect(
-        fetchCalls.some(
-          (c) => c.method === 'DELETE' && c.url === '/api/amass-intel/scan/amass-scan-1/network-ranges'
-        )
-      ).toBe(true);
+      expect(fetchCalls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual([
+        '/api/amass-intel/scan/amass-scan-2/network-ranges',
+        '/api/amass-intel/scan/amass-scan-1/network-ranges',
+      ]);
     });
     expect(onRecordsDeleted).toHaveBeenCalled();
   });

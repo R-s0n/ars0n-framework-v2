@@ -952,15 +952,13 @@ func DeleteMetabigorNetworkRange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `DELETE FROM metabigor_network_ranges WHERE id = $1`
-	result, err := dbPool.Exec(context.Background(), query, networkRangeID)
+	rowsAffected, err := trimNetworkRange(context.Background(), metabigorRangeSource, networkRangeID)
 	if err != nil {
 		log.Printf("[METABIGOR] [ERROR] Failed to delete network range %s: %v", networkRangeID, err)
 		http.Error(w, "Failed to delete network range", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	if rowsAffected == 0 {
 		http.Error(w, "Network range not found", http.StatusNotFound)
 		return
@@ -983,15 +981,13 @@ func DeleteAllMetabigorNetworkRanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `DELETE FROM metabigor_network_ranges WHERE scan_id = $1`
-	result, err := dbPool.Exec(context.Background(), query, scanID)
+	rowsAffected, err := trimNetworkRangesOfScan(context.Background(), metabigorRangeSource, scanID)
 	if err != nil {
 		log.Printf("[METABIGOR] [ERROR] Failed to delete all network ranges for scan %s: %v", scanID, err)
 		http.Error(w, "Failed to delete network ranges", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	log.Printf("[METABIGOR] [INFO] Successfully deleted %d network ranges for scan %s", rowsAffected, scanID)
 
 	w.WriteHeader(http.StatusOK)

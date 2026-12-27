@@ -733,14 +733,15 @@ func DeleteLiveWebServerDomainFromTool(scopeTargetID, domainToDelete string) (bo
 	}
 	defer tx.Rollback(context.Background())
 
-	// Delete live web servers that have this domain as hostname or in URL
+	// Delete the live web servers on exactly this host. A part of the URL is not enough: trimming
+	// example.com must not take notexample.com or shop.example.com with it.
 	result, err := tx.Exec(context.Background(),
 		`DELETE FROM live_web_servers 
 		 WHERE scan_id IN (
 			 SELECT scan_id FROM ip_port_scans WHERE scope_target_id = $1
 		 ) AND (
-			 hostname = $2 OR 
-			 url LIKE '%' || $2 || '%'
+			 hostname = $2 OR
+			 substring(url from '^(?:https?://)?([^/:]+)') = $2
 		 )`,
 		scopeTargetID, domainToDelete)
 
