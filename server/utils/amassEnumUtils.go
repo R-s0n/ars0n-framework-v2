@@ -113,7 +113,7 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
 	// both write. Absent is the normal case and produces the exact command this runner has always
-	// built, eighteen resolvers and five-hour per-domain timeout included. Loaded ONCE, outside the
+	// built, eighteen resolvers included. Loaded ONCE, outside the
 	// per-domain loop, so every domain in a scan is configured identically.
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "amass_enum_company")
 	if len(settings) > 0 {
@@ -140,7 +140,12 @@ func ExecuteAmassEnumCompanyScan(scanID string, domains []string, scopeTargetID 
 			settingsRecorded = true
 		}
 		log.Printf("[AMASS-ENUM-COMPANY] [INFO] Executing command: %s", strings.Join(argv, " "))
-		run := runCompanyDomainTool(ctx, scanID, 30*time.Minute, argv, "")
+		run := runCompanyDomainTool(ctx, scanID, amassRunLimit(argv), argv, "")
+		// Amass exits 0 at its own time limit and does not say so.
+		ownLimit := time.Duration(companyIntSetting(settings, "timeoutMinutes", amassEnumCompanyMinutes)) * time.Minute
+		if run.Err == nil && run.Elapsed >= ownLimit {
+			run.Err = companyDomainLimitError{ownLimit}
+		}
 		commandsExecuted = append(commandsExecuted, run.Command)
 		if ScanStopped(ctx, "amass_enum_company", scanID) {
 			break
