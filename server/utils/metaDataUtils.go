@@ -285,6 +285,8 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		}
 	}
 
+	_, savedSettings := wildcardRunnerSettings(scopeTargetID, "metadata")
+
 	// Get target URLs - either from config or from httpx results
 	var urls []string
 	if config != nil && len(config.URLIds) > 0 {
@@ -316,6 +318,12 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				urls = append(urls, address)
 			}
 		}
+		if len(urls) > 0 {
+			if urls = withoutSkippedURLs(urls, savedSettings); len(urls) == 0 {
+				UpdateMetaDataScanStatus(scanID, "error", "", "Every live web server is left out in the settings of Metadata. Select at least one there.", "", time.Since(startTime).String())
+				return
+			}
+		}
 	}
 
 	if len(urls) == 0 {
@@ -339,7 +347,6 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	if config != nil {
 		requestedSteps = config.Steps
 	}
-	_, savedSettings := wildcardRunnerSettings(scopeTargetID, "metadata")
 	options := metadataRunOptionsFrom(savedSettings, requestedSteps)
 	runScreenshots := options.Screenshots
 	runKatana := options.Katana

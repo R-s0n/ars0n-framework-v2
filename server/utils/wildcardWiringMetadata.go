@@ -1,5 +1,7 @@
 package utils
 
+import "slices"
+
 // metadataRunOptions is what one metadata scan does: which steps run, and how Katana crawls.
 type metadataRunOptions struct {
 	Screenshots, Katana, Ffuf, Tech, SSL          bool
@@ -25,6 +27,12 @@ func metadataRunOptionsFrom(saved map[string]any, requested map[string]bool) met
 		KatanaTimeout:     companyIntSetting(saved, "katanaTimeout", 30),
 		KatanaConcurrency: companyIntSetting(saved, "katanaConcurrency", 15),
 	}
+}
+
+// withoutSkippedURLs drops the web servers a person took out in the Metadata window.
+func withoutSkippedURLs(urls []string, saved map[string]any) []string {
+	skip, _ := listSetting(saved["skipUrls"])
+	return slices.DeleteFunc(urls, func(address string) bool { return slices.Contains(skip, address) })
 }
 
 func init() {

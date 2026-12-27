@@ -1605,6 +1605,12 @@ var metadataWildcardOptions = map[string]WildcardOptionMeta{
 		Placeholder: "On.",
 		Why:         "Stores the certificate details of each live web server.",
 	},
+	"skipUrls": {
+		Kind: "list", Group: "Steps", Label: "Web servers to leave out",
+		Provenance:  "runner",
+		Placeholder: "None. Every live web server is read.",
+		Why:         "The full address of each web server this step must not contact, as httpx reports it.",
+	},
 	"katanaDepth": {
 		Kind: "int", Group: "Katana", Label: "Katana crawl depth",
 		Flag: "-d", Provenance: "runner", Min: wfNum(1), Max: wfNum(10),
