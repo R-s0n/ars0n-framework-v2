@@ -116,6 +116,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/admin/audit-log":             {Kind: PolicyAdmin},
 	"/api/api-keys":                {Kind: PolicyAdmin},
 	"/api/api-keys/{id}":           {Kind: PolicyAdmin},
+	"/api/api-keys/{id}/select":    {Kind: PolicyAdmin},
 	"/api/ai-api-keys":             {Kind: PolicyAdmin},
 	"/api/ai-api-keys/{id}":        {Kind: PolicyAdmin},
 	"/api/database-export":         {Kind: PolicyAdmin},

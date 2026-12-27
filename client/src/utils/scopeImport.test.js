@@ -95,4 +95,25 @@ describe('Burp scope', () => {
       { name: 'shop.example.net/checkout.*', reason: 'Excluded in Burp for this port or path only.' },
     ]);
   });
+
+  test('every port of a host is a target of its own, and an exclusion removes only its own port', () => {
+    const both = (host) => [entry(host), entry(host, { protocol: 'http', port: '^80$' })];
+    const result = read(
+      [
+        ...both('^.*\\.example\\.com$'),
+        ...both('^app\\.example\\.net$'), entry('^app\\.example\\.net$', { port: '^8443$' }), entry('^app\\.example\\.net$'),
+        ...both('^half\\.example\\.net$'), entry('^api\\.example\\.net$', { port: '^9443$' }),
+      ],
+      [entry('^half\\.example\\.net$'), entry('^api\\.example\\.net$', { port: '^9443$' })]
+    );
+    expect(names(result)).toEqual([
+      'Wildcard *.example.com',
+      'URL https://app.example.net', 'URL http://app.example.net', 'URL https://app.example.net:8443',
+      'URL http://half.example.net',
+    ]);
+    expect(result.skipped).toEqual([
+      { name: 'half.example.net:443', reason: 'Excluded in Burp.' },
+      { name: 'api.example.net:9443', reason: 'Excluded in Burp.' },
+    ]);
+  });
 });

@@ -136,71 +136,74 @@ export function parseHackerOneCsv(text) {
 // Burp writes hosts and ports as patterns, such as ^.*\\.example\\.com$ and ^443$.
 const withoutAnchors = (pattern) => String(pattern || '').replace(/^\^/, '').replace(/\$$/, '');
 const burpHost = (pattern) => withoutAnchors(pattern).replace(/\\\./g, '.').replace(/\.\*/g, '*').toLowerCase();
-// HackerOne writes one entry for port 80 and one for 443. Together they mean the whole host.
+// HackerOne writes one entry for port 80 and one for 443. Left out together, they mean the whole host.
 const ownPort = (port) => (['80', '443'].includes(port) ? '' : port);
 
 function readBurpExclusion(item) {
-  const host = item.host ? burpHost(item.host) : '';
-  const port = withoutAnchors(item.port);
   const file = withoutAnchors(item.file);
-  const path = ['', '/', '.*', '/.*'].includes(file) ? '' : file;
   return {
-    host,
-    port,
-    path,
-    name: `${host || item.prefix || 'Unnamed entry'}${ownPort(port) ? `:${port}` : ''}${path}`,
-    reason: ownPort(port) || path ? 'Excluded in Burp for this port or path only.' : 'Excluded in Burp.',
+    name: item.host ? '' : item.prefix || 'Unnamed entry',
+    host: item.host ? burpHost(item.host) : '',
+    port: withoutAnchors(item.port),
+    path: ['', '/', '.*', '/.*'].includes(file) ? '' : file,
   };
 }
 
 function isExcluded(exclusion, host, port) {
   return Boolean(exclusion.host) && !exclusion.path
-    && (!exclusion.port || ownPort(exclusion.port) === ownPort(port))
+    && (!exclusion.port || exclusion.port === port)
     && patternMatches(exclusion.host, host);
 }
 
 export function parseBurpScope(json) {
   const scope = json?.target?.scope || {};
   const targets = [];
-  const skipped = [];
-  const seenHosts = new Set();
+  const leftOut = [];
+  const seen = new Set();
+  const urlHosts = new Set();
   const exclusions = (scope.exclude || []).filter((item) => item?.enabled).map(readBurpExclusion);
 
   (scope.include || []).forEach((item) => {
     if (!item) return;
     const host = item.host ? burpHost(item.host) : '';
     if (!host) {
-      skipped.push({ name: item.prefix || 'Unnamed entry', reason: 'This entry has no host pattern.' });
+      leftOut.push({ name: item.prefix || 'Unnamed entry', reason: 'This entry has no host pattern.' });
       return;
     }
-    if (!item.enabled) {
-      skipped.push({ name: host, reason: 'Switched off in Burp.' });
-      return;
-    }
-    if (seenHosts.has(host)) return;
-    seenHosts.add(host);
     const port = withoutAnchors(item.port);
-    if (exclusions.some((exclusion) => isExcluded(exclusion, host, port))) {
-      skipped.push({ name: host, reason: 'Excluded in Burp.' });
-      return;
-    }
-    if (host.includes('*')) {
-      targets.push(...expandTLDWildcard(newTarget('Wildcard', host)));
+    if (!item.enabled) {
+      leftOut.push({ host, port, reason: 'Switched off in Burp.' });
       return;
     }
     // Burp also writes "any" here.
     const protocol = item.protocol === 'http' || (item.protocol !== 'https' && port === '80') ? 'http' : 'https';
     const defaultPort = protocol === 'http' ? '80' : '443';
+    if (exclusions.some((exclusion) => isExcluded(exclusion, host, port || defaultPort))) {
+      leftOut.push({ host, port, reason: 'Excluded in Burp.' });
+      return;
+    }
+    const isWildcard = host.includes('*');
     const suffix = /^\d+$/.test(port) && port !== defaultPort ? `:${port}` : '';
-    targets.push(newTarget('URL', `${protocol}://${host}${suffix}`));
+    // Each port of a host is a target of its own. A wildcard has no port, so it is one target.
+    const target = isWildcard ? newTarget('Wildcard', host) : newTarget('URL', `${protocol}://${host}${suffix}`);
+    if (!isWildcard) urlHosts.add(host);
+    if (seen.has(target.scope_target)) return;
+    seen.add(target.scope_target);
+    targets.push(...expandTLDWildcard(target));
   });
 
-  const listed = new Set(skipped.map(({ name }) => name));
-  exclusions.forEach(({ name, host, reason }) => {
-    if (listed.has(name)) return;
-    listed.add(name);
-    skipped.push({ name, host, reason });
+  const skipped = new Map();
+  [...leftOut, ...exclusions].forEach(({ name, host, port, path = '', reason }) => {
+    // Port 80 or 443 is named only when another port of the host is still imported.
+    const onePort = port && (ownPort(port) || (!path && urlHosts.has(host)));
+    const label = name || `${host}${onePort ? `:${port}` : ''}${path}`;
+    if (skipped.has(label)) return;
+    skipped.set(label, {
+      name: label,
+      host,
+      reason: reason || (onePort || path ? 'Excluded in Burp for this port or path only.' : 'Excluded in Burp.'),
+    });
   });
 
-  return { targets, skipped: describeSkipped(skipped, targets), notes: [] };
+  return { targets, skipped: describeSkipped([...skipped.values()], targets), notes: [] };
 }

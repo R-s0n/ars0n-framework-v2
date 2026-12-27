@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateSubfinderScan = async (
   activeTarget,
@@ -34,10 +34,7 @@ const initiateSubfinderScan = async (
       }
     );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Failed to initiate Subfinder scan: ${errorText}`);
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     setIsSubfinderScanning(true);
@@ -57,8 +54,6 @@ const initiateSubfinderScan = async (
     notifyScanError('Subfinder scan', error);
     console.error('Error initiating Subfinder scan:', error);
     setIsSubfinderScanning(false);
-    setMostRecentSubfinderScan(null);
-    setMostRecentSubfinderScanStatus(null);
     return false;
   }
 };

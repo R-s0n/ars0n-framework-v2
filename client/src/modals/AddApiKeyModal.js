@@ -19,7 +19,6 @@ export default function AddApiKeyModal({
   show,
   onHide,
   initialProvider = null,
-  existingKeys = [],
   onSaved = null,
 }) {
   const resolvedInitial = useMemo(() => {
@@ -108,15 +107,6 @@ export default function AddApiKeyModal({
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.message || `Could not save API key (HTTP ${res.status})`);
-      }
-
-      // Single-key auto-select for recon providers
-      if (isReconStore) {
-        const sameProvider = existingKeys.filter((k) => k.tool_name === provider.toolName);
-        const curSelected = localStorage.getItem(`selectedApiKey_${provider.toolName}`);
-        if (sameProvider.length === 0 || !curSelected) {
-          localStorage.setItem(`selectedApiKey_${provider.toolName}`, keyName.trim());
-        }
       }
 
       await onSaved?.(provider, keyName.trim());
