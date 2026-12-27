@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"os/exec"
@@ -150,6 +151,23 @@ func NewTaggedDockerCommand(ctx context.Context, scanID string, args []string) (
 	return newTaggedDockerCommand(ctx, scanID, args, func(isRun bool, container string) {
 		remoteKillFn(isRun, container, scanID)
 	})
+}
+
+const toolKilledReason = "its container restarted or ran out of memory"
+
+// toolWasKilled reports a tool that ended because its container stopped or had no memory left.
+func toolWasKilled(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 137
+}
+
+// toolErrorText is what a failed scan shows: what the tool said. A killed tool says nothing, so the
+// scan would show an error without a word.
+func toolErrorText(err error, stderr string) string {
+	if !toolWasKilled(err) {
+		return stderr
+	}
+	return strings.TrimSpace("The tool stopped halfway, because " + toolKilledReason + ". Run it again.\n" + stderr)
 }
 
 // NewTaggedDockerPartCommand is NewTaggedDockerCommand for a scan that runs several commands at once in
