@@ -1453,14 +1453,18 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	log.Println("[SETTINGS] Updating user settings")
 
 	// Checked only when it changes, so an old bad value cannot block saving the other settings.
-	if header, ok := settings["custom_header"].(string); ok && !validCustomHeader(strings.TrimSpace(header)) {
-		stored := ""
-		_ = dbPool.QueryRow(r.Context(), `SELECT COALESCE(custom_header, '') FROM user_settings LIMIT 1`).Scan(&stored)
-		if header != stored {
-			utils.WriteError(w, http.StatusBadRequest, "invalid_custom_header",
-				"The custom header needs a name, a colon and a value on one line, such as X-Bug-Bounty: your-handle.")
-			return
+	if header, ok := settings["custom_header"].(string); ok {
+		trimmed := strings.TrimSpace(header)
+		if !validCustomHeader(trimmed) {
+			stored := ""
+			_ = dbPool.QueryRow(r.Context(), `SELECT COALESCE(custom_header, '') FROM user_settings LIMIT 1`).Scan(&stored)
+			if header != stored {
+				utils.WriteError(w, http.StatusBadRequest, "invalid_custom_header",
+					"The custom header needs a name, a colon and a value on one line, such as X-Bug-Bounty: your-handle.")
+				return
+			}
 		}
+		settings["custom_header"] = trimmed
 	}
 
 	// Preserve the stored burp_api_key when the field is omitted or still holds the masked sentinel.

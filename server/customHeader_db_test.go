@@ -53,7 +53,7 @@ func TestCustomHeaderIsCheckedOnSave(t *testing.T) {
 	if _, limit := stored(); limit == 77 {
 		t.Fatal("a refused save changed other settings")
 	}
-	if rec := save(`{"custom_header":"X-Bug-Bounty: me","amass_rate_limit":11}`); rec.Code != 200 {
+	if rec := save(`{"custom_header":" X-Bug-Bounty: me\r\n","amass_rate_limit":11}`); rec.Code != 200 {
 		t.Fatalf("save: %d %s", rec.Code, rec.Body)
 	}
 	if header, _ := stored(); header != "X-Bug-Bounty: me" {
