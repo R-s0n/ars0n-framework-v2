@@ -69,13 +69,12 @@ func parseWCVSReport(stdout, report string, row vectorRow) []VectorFinding {
 				Tool:           "wcvs",
 				Kind:           "no-cache-detected",
 				Severity:       "info",
-				Confidence:     "not tested: WCVS found no cache on this URL, so it ran no poisoning tests. This is not a clean result",
+				Confidence:     "not tested: no cache was found on this URL",
 				InsertionPoint: row.InsertionPoint,
 				Method:         row.Method,
 				URL:            site.URL,
-				Evidence: "No cache indicator or working cachebuster was found. Turn on 'Test even " +
-					"without a cache' to run the tests anyway, or set a cache header if you know the " +
-					"one this site uses.",
+				Evidence: "Turn on \"Test without a cache too\" to test it anyway, or set the cache header of " +
+					"this site.",
 				DetectionMethod: "cache detection",
 			})
 			continue
@@ -143,8 +142,7 @@ func parseCacheBoomOutput(stdout, report string, row vectorRow) []VectorFinding 
 				Severity: "medium",
 				// Deliberately not called a poisoning. CacheBoom never checks that the response came
 				// from the cache: the cache-hit half of its condition is unreachable behind an or.
-				Confidence: "unconfirmed: the header was reflected, but CacheBoom does not verify that " +
-					"the response was cached. Confirm with WCVS before reporting it",
+				Confidence:      "not confirmed: the header shows up on the page, but CacheBoom does not check if the page is cached. Check it with WCVS",
 				InsertionPoint:  row.InsertionPoint,
 				Param:           header,
 				Payload:         "cacheboom.com",
