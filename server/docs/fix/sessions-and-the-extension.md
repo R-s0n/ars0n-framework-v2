@@ -40,7 +40,7 @@ Standard capture records URLs, methods, status codes, and headers via `webReques
 
 ### Session keeper or API blocks a local or staging lab target
 
-By default, `api` and `session-keeper` block loopback, RFC1918 private networks, and cloud metadata (`169.254.169.254`). For authorized internal labs, set `ARS0N_ALLOW_PRIVATE_TARGETS=true` on both `api` and `session-keeper` in a local Compose override file.
+`session-keeper` refuses private addresses, and on a server `api` does too. For an internal lab that you are allowed to test, put `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env` and run `docker compose up -d`. Cloud metadata (`169.254.169.254`) stays refused.
 
 ## Still stuck
 

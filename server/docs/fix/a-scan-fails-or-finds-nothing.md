@@ -42,7 +42,7 @@ Most failed or empty scans come from one of six causes: missing prerequisite dat
   ```bash
   docker compose build <service-name>
   ```
-- If you are intentionally scanning an authorized local or private lab (`127.0.0.1`, `10.x`, `192.168.x`), remember that private IPs are blocked by default unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is set on `api` and `session-keeper`.
+- If you are intentionally scanning an authorized local or private lab (`127.0.0.1`, `10.x`, `192.168.x`), remember that a server install refuses private addresses until you put `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env` and run `docker compose up -d`.
 - If an active vector tool withholds a clean verdict, check whether the internal canary `oracle` container is healthy (`docker ps --filter name=oracle`).
 
 ## Still stuck
