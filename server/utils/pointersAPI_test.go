@@ -415,7 +415,7 @@ func TestAnUnclassifiedPointerStillGetsAPath(t *testing.T) {
 	if strings.TrimSpace(path.Entry) == "" || len(path.PossibleAttacks) == 0 {
 		t.Fatal("an unclassified pointer produced an empty attack path")
 	}
-	if !strings.Contains(strings.ToLower(path.Entry), "unrecorded") {
+	if !strings.Contains(path.Entry, "insertion point is not recorded") {
 		t.Errorf("a missing insertion point should be named as missing, got %q", path.Entry)
 	}
 }
@@ -497,7 +497,7 @@ func TestTheHeadlineCarriesTheDenominator(t *testing.T) {
 	}
 	// WHICH SOURCE CONCLUDED WHAT. "184 have no conclusion" is only checkable if the sentence says
 	// what the conclusions were, and "triage 0" is the one that says the runner has never run.
-	for _, want := range []string{"reflection probe 32", "prior finding 2", "triage 0"} {
+	for _, want := range []string{"reflection probe 32", "earlier finding 2", "triage 0"} {
 		if !strings.Contains(headline, want) {
 			t.Errorf("the headline does not say which source concluded what, missing %q: %q", want, headline)
 		}
