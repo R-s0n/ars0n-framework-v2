@@ -77,6 +77,24 @@ type ScopedAuthMaterial struct {
 	// any actual scan.
 	QueryParams map[string]string
 	Source      string
+	// accounts maps a slot such as "header:authorization" to the name of the Session Manager token that
+	// fills it, so a scan can say which account it ran as.
+	accounts map[string]string
+}
+
+// Accounts lists the names of the Session Manager tokens in use, in a stable order.
+func (m *ScopedAuthMaterial) Accounts() []string {
+	if m == nil {
+		return nil
+	}
+	names := []string{}
+	for _, name := range m.accounts {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 type ScopedAuthContext struct {
@@ -205,6 +223,9 @@ func authMaterialSource(m *ScopedAuthMaterial) string {
 	if m.Source == "" {
 		return "unknown"
 	}
+	if names := m.Accounts(); len(names) > 0 {
+		return m.Source + ": " + strings.Join(names, ", ")
+	}
 	return m.Source
 }
 
@@ -220,7 +241,12 @@ func (m *ScopedAuthMaterial) merge(host string, other *ScopedAuthMaterial) *Scop
 	}
 	out := &ScopedAuthMaterial{
 		Host: host, Cookies: m.Cookies, Source: m.Source,
-		Headers: map[string]string{}, QueryParams: map[string]string{},
+		Headers: map[string]string{}, QueryParams: map[string]string{}, accounts: map[string]string{},
+	}
+	for _, from := range []map[string]string{m.accounts, other.accounts} {
+		for slot, name := range from {
+			out.accounts[slot] = name
+		}
 	}
 	for k, v := range m.Headers {
 		out.Headers[k] = v
@@ -407,7 +433,8 @@ func buildScopedAuthContext(scopeTargetID string) *ScopedAuthContext {
 	// Session Manager already gets and for the same reason.
 	targetHost := scopeTargetHost(scopeTargetID)
 	if targetHost != "" {
-		if headers, cookies := ffufAuthMaterial(scopeTargetID); len(headers) > 0 || cookies != "" {
+		// The session tokens are added after this, in their own layer.
+		if headers, cookies := ffufConfigAuth(scopeTargetID); len(headers) > 0 || cookies != "" {
 			existing := ctx.byHost[targetHost]
 			if existing == nil {
 				existing = &ScopedAuthMaterial{

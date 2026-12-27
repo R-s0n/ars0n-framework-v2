@@ -90,6 +90,11 @@ var AuthSessionSchema = []string{
 	// cross-account IDOR) never seed each other's Cognito cookies into the same headless profile.
 	// '' means unassigned; the keeper's "adopt" tags a target's untagged cookies to one account.
 	`ALTER TABLE session_tokens ADD COLUMN IF NOT EXISTS keeper_name VARCHAR(128) NOT NULL DEFAULT ''`,
+	// activated_at: when the token was last switched on, which decides between two that fill the same
+	// header. keeper_harvested: the stored value came from the session keeper itself.
+	`ALTER TABLE session_tokens
+	   ADD COLUMN IF NOT EXISTS activated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+	   ADD COLUMN IF NOT EXISTS keeper_harvested BOOLEAN NOT NULL DEFAULT FALSE;`,
 	// token_role gains 'refresh'. Guarded to avoid unconditional drop/add locks on converged DBs.
 	`DO $$
 	 BEGIN

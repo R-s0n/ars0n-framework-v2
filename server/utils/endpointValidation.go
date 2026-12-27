@@ -98,6 +98,7 @@ type validationRun struct {
 	// every target whose root is a static shell.
 	credsHonoured *bool
 	credsProbeURL string
+	credsAccounts []string // names of the Session Manager tokens the run signed in with
 
 	// One not-found control per directory, because a catch-all is usually route-scoped: /api/*
 	// returns a JSON 404 while /* returns the SPA shell, and one global control describes neither.
@@ -510,6 +511,7 @@ func (r *validationRun) calibrate() bool {
 	r.credsProbeURL = probeURL
 
 	if material, _ := r.auth.For(hostOf(probeURL)); material != nil {
+		r.credsAccounts = material.Accounts()
 		clean := r.getRaw(probeURL, true, nil)
 		authed := r.getRaw(probeURL, true, material)
 		if clean.Err == nil && authed.Err == nil {
@@ -1446,6 +1448,7 @@ func finishValidation(scanID, status, errMsg string, started time.Time, run *val
 			// rather than as a failed session.
 			"credentials_honoured":  run.credsHonoured,
 			"credentials_probe_url": run.credsProbeURL,
+			"credentials_accounts":  run.credsAccounts,
 			"control_families":      len(run.controls),
 			"control_cap_hit":       run.controlCapHit,
 			"unstable_families":     len(run.controlBad),
