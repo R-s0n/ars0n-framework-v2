@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -175,6 +176,9 @@ func cmdiCredentialsFor(v VectorInput, settings map[string]any, targetHeader str
 	for _, key := range []string{"header", "headers", "extraHeaders"} {
 		for _, item := range settingValues(settings[key]) {
 			for _, name := range headerNamesIn(item) {
+				if slices.ContainsFunc(v.TargetHeaders, func(line string) bool { return headerNameOf(line) == name }) {
+					continue
+				}
 				// Dropped from this list rather than added to it: the tools with a stackable header flag
 				// get the operator's own headers from composeVectorSettings, and emitting them here as
 				// well would put the same header on the command line twice.

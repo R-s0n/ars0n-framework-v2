@@ -7,7 +7,7 @@ summary: Bring everything back, step by step.
 ## Before you start
 
 - Have your `.dump` file created with `pg_dump -Fc` (see [Back up](./back-up.md)).
-- Have your matching Master KEK (`ARS0N_MASTER_KEY` or `ars0n-master-key.backup`) if you want saved API keys, TOTP secrets, and encrypted session credentials to remain readable after restore.
+- Have your matching Master KEK (`ARS0N_MASTER_KEY` or `ars0n-master-key.backup`) if you want saved API keys, TOTP secrets and session keeper passwords to stay readable after the restore.
 - Make sure `docker-compose.yml` stays pinned to PostgreSQL 18.6 (`postgres:18.6-trixie`).
 
 > [!WARNING]

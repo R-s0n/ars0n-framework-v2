@@ -382,13 +382,13 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 		return res, "", "", 0
 	}
 
-	args := buildArjunArgs(config, g.Mode, urlsFile, outputFile)
-	cmdStr := "docker exec ars0n-framework-v2-arjun-1 arjun " + auth.MaskedCommand(args)
+	argv := withTargetHTTPArgs(ctx, append([]string{"docker", "exec", "ars0n-framework-v2-arjun-1", "arjun"},
+		buildArjunArgs(config, g.Mode, urlsFile, outputFile)...))
+	cmdStr := auth.MaskedCommand(argv)
 
 	runCtx, cancel := context.WithTimeout(ctx, arjunGroupTimeout)
 	defer cancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID,
-		append([]string{"docker", "exec", "ars0n-framework-v2-arjun-1", "arjun"}, args...))
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	output, err := cmd.CombinedOutput()
 	stopWatch()
 

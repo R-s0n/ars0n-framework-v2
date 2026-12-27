@@ -669,14 +669,18 @@ func checkForWebServiceWithClient(ctx context.Context, client *http.Client, scan
 	for _, protocol := range protocolsForPort(port) {
 		targetURL := fmt.Sprintf("%s://%s:%d", protocol, ipAddr, port)
 
-		startTime := time.Now()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			continue
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+		if err := labelRequest(ctx, req); err != nil {
+			log.Printf("[ERROR] %v", err)
+			return nil
+		}
+		startTime := time.Now()
 
-		resp, err := DoFollowing(client, req)
+		resp, err := DoFollowing(paceRedirects(ctx, client), req)
 		responseTime := float64(time.Since(startTime).Nanoseconds()) / 1e6
 		if err != nil {
 			continue

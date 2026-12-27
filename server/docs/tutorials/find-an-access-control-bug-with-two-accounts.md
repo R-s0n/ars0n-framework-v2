@@ -16,8 +16,8 @@ You will record two distinct test identities on `https://app.northwind.example` 
 
 ## Step by step
 
-1. Open **Authentication** on your URL target and record a login flow for **Account A** (for example `Northwind Admin` or `Northwind User A`) with **Record Auth Flow** in the extension. Verify it replays cleanly.
-2. Sign out in Chrome (or open a clean profile), then record a second login flow labeled **Account B** (for example `Northwind Standard User` or `Northwind User B`). Verify it replays cleanly too.
+1. Open **Authentication** on your URL target and record a login flow for **Account A** (for example `Northwind Admin` or `Northwind User A`) with **Record Auth Flow** in the extension. Open the flow in **Record auth flows**, click **Replay**, then **Save as session**.
+2. Sign out in Chrome (or open a clean profile), then record a second login flow labeled **Account B** (for example `Northwind Standard User` or `Northwind User B`). Replay it and save its session too. Each flow keeps its own session.
 3. Open **Authorization** in the left rail.
    - Review **Client identity patterns** to identify every token, UUID, numeric ID, or tenant header that binds requests to an account or object.
    - Map your roles and object ownership rules in **Role-based access controls**, **Discretionary access controls**, and **Policy-based access controls** so you have a clear matrix of what Account B must **not** be allowed to read or modify.

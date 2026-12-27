@@ -27,6 +27,8 @@ GAU, CTL, CeWL, GoSpider and Subdomainizer have no option for a rate. For GoSpid
    - For **FFUF**, you can save per-target defaults once under **Tool settings** in the **More actions** menu of its card, so every FFUF step on that target inherits the slower speed automatically.
 3. Save the configuration and start the tool.
 
+To slow down every tool on one target at once, set **Rate limit** under **Engagement rules** of that target. A rate typed in a tool's own settings wins over it, and both win over the sliders. See [The rate limit of a target](../reference/custom-http.md#the-rate-limit-of-a-target) for the tools that cannot keep it.
+
 ### 3. Reduce total load on your computer
 
 - Run one heavy crawler or scanner at a time instead of starting five active tools simultaneously.
@@ -40,7 +42,7 @@ GAU, CTL, CeWL, GoSpider and Subdomainizer have no option for a rate. For GoSpid
 ## If something goes wrong
 
 - **Still getting `429` from a target WAF:** Drop the rate limit to `1` to `5` requests per second, lower concurrency/threads to `1` to `2`, and confirm you added any required program header under [Send your own headers](./send-your-own-headers.md).
-- **`crt.sh` returns `429` or `503` during CTL scans:** Lower the **CTL** rate limit in **Settings > Rate limits** or wait a few minutes and retry.
+- **`crt.sh` returns `429` or `503` during CTL scans:** Wait a few minutes and retry. A CTL scan sends only a few requests, so it has no rate limit.
 
 ## Related pages
 

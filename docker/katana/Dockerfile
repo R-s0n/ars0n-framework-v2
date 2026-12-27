@@ -29,6 +29,10 @@ RUN git init -q /src \
     && git -C /src tag "$KATANA_VERSION"
 COPY go.mod go.sum /src/
 WORKDIR /src
+# Katana sends the headers of -H with neither robots.txt and sitemap.xml nor anything its headless browser
+# loads. The patch adds them, in the browser only for hosts in scope, because they can carry a session.
+COPY send-headers.patch /tmp/
+RUN sed 's/\r$//' /tmp/send-headers.patch | git -C /src apply --verbose -
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go mod download && go mod verify \

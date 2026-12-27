@@ -112,7 +112,7 @@ Total endpoints in this group: **95** (from 801 registered API bindings).
 
 | Field | Value | Meaning |
 | --- | --- | --- |
-| `amass_rate_limit`, `httpx_rate_limit`, `ctl_rate_limit`, etc. | Integer | Per-tool rate limit stored in global settings. |
+| `amass_rate_limit`, `httpx_rate_limit`, `nuclei_rate_limit`, etc. | Integer | Per-tool rate limit stored in global settings. |
 | `custom_user_agent`, `custom_header` | String | Optional HTTP headers sent by HTTP-capable tools. |
 
 ## Examples
