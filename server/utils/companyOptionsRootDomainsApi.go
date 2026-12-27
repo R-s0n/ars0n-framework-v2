@@ -124,8 +124,8 @@ var githubReconCompanyOptions = map[string]CompanyOptionMeta{
 		Kind: "bool", Group: "Output Shape", Label: "Treat zero domains as an error",
 		Provenance:  "measured",
 		Placeholder: "Off, and not implemented. When cmd.Run() returns nil the runner records 'success' regardless of how many domains were extracted.",
-		Why:         "MEASURED, AND THIS IS THE SILENT-NOTHING CONTROL FOR THIS TOOL. Running the installed script with a syntactically valid but invalid token produced EXIT CODE 0, ZERO BYTES on stdout AND ZERO BYTES on stderr. The runner sees err == nil, extracts zero domains and stores 'success'. A revoked, expired or wrongly-scoped GitHub PAT is indistinguishable from a company with no GitHub footprint, and an exhausted rate limit takes the identical path.",
-		Danger:      "None from enabling it. The stronger version is better: distinguish 'the script printed nothing' from 'the script printed lines but none were domains', because only the second is a real clean result. Note a MISSING key already fails loudly; it is only an INVALID or rate-limited key that goes quiet.",
+		Why:         "The search script prints nothing and exits 0 when GitHub limits its searches, so a limited scan is saved like a company with nothing on GitHub. A missing or refused token is found before the scan starts.",
+		Danger:      "None from enabling it. A small company can really have no domains on GitHub, and is then reported as an error.",
 	},
 }
 
