@@ -143,7 +143,7 @@ func discoveryScanFromRequest(w http.ResponseWriter, r *http.Request) (string, s
 }
 
 // discoveryKillScript TERMs every process in the container whose environment holds exactly the entry
-// $1 (ARS0N_SCAN_ID=<id>), and prints how many it signalled.
+// $1 (such as ARS0N_SCAN_ID=<id>), and prints how many it signalled.
 const discoveryKillScript = `n=0
 for p in /proc/[0-9]*; do
   pid=${p##*/}
@@ -155,10 +155,14 @@ done
 echo "$n"`
 
 func killTaggedInContainer(ctx context.Context, container, scanID string) (int, error) {
+	return killInContainerByEnv(ctx, container, discoveryScanEnvVar+"="+scanID)
+}
+
+func killInContainerByEnv(ctx context.Context, container, entry string) (int, error) {
 	kctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(kctx, "docker", "exec", container,
-		"sh", "-c", discoveryKillScript, "_", discoveryScanEnvVar+"="+scanID).Output()
+		"sh", "-c", discoveryKillScript, "_", entry).Output()
 	if err != nil {
 		return 0, fmt.Errorf("docker exec %s: %w", container, err)
 	}

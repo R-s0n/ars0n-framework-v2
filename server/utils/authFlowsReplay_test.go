@@ -2,10 +2,14 @@ package utils
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A pasted request with no Content-Length used to be stored, sent with an empty body, and answered
@@ -109,10 +113,95 @@ func TestResolveBaseURLKeepsSchemeAndPortForTheSameHost(t *testing.T) {
 	}
 }
 
+// The port in the Host header is where the request goes. The base only says http or https.
+func TestResolveBaseURLKeepsTheRequestsOwnPort(t *testing.T) {
+	cases := []struct{ host, base, want string }{
+		{"app.fabrikam.test:4000", "http://app.fabrikam.test:8080", "http://app.fabrikam.test:4000"},
+		{"app.fabrikam.test:8080", "http://app.fabrikam.test", "http://app.fabrikam.test:8080"},
+		{"app.fabrikam.test:443", "http://app.fabrikam.test:8080", "https://app.fabrikam.test:443"},
+		{"other.fabrikam.test", "http://app.fabrikam.test:8080", "http://other.fabrikam.test"},
+		{"idp.fabrikam.test:8080", "http://app.fabrikam.test", "http://idp.fabrikam.test:8080"},
+		{"127.0.0.1:4000", "http://localhost:3000", "http://127.0.0.1:4000"},
+		{"other.fabrikam.test", "https://app.fabrikam.test", "https://other.fabrikam.test"},
+		// A login at another site must not fall back to clear text because the app is on http.
+		{"login.adatum.example", "http://localhost:3000", "https://login.adatum.example"},
+		{"app.fabrikam.test:4000", "", "https://app.fabrikam.test:4000"},
+	}
+	for _, tc := range cases {
+		if got := resolveBaseURL("GET / HTTP/1.1\r\nHost: "+tc.host+"\r\n\r\n", tc.base); got != tc.want {
+			t.Errorf("Host %s with base %s goes to %s, want %s", tc.host, tc.base, got, tc.want)
+		}
+	}
+}
+
+// A recorded step goes back to where the browser sent it, until somebody edits its Host header.
+func TestARecordedStepKeepsItsOrigin(t *testing.T) {
+	step := "GET / HTTP/1.1\r\nHost: idp.adatum.example\r\n\r\n"
+	if got := resolveStepBaseURL(step, "http://idp.adatum.example", "https://app.fabrikam.test"); got != "http://idp.adatum.example" {
+		t.Errorf("recorded over http, resolved to %s", got)
+	}
+	if got := resolveStepBaseURL(step, "http://old.adatum.example", "https://app.fabrikam.test"); got != "https://idp.adatum.example" {
+		t.Errorf("the edited Host was ignored: %s", got)
+	}
+}
+
+// A recorded login carries the cookie from before the login. The one the replay has just been given
+// must replace it, not follow it: most servers read the first cookie of a name.
+func TestAReplaySendsEachCookieOnce(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Cookie"))
+		if r.URL.Path == "/login" {
+			w.Header().Set("Set-Cookie", "sid=fresh; Path=/")
+		}
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	login := "GET /login HTTP/1.1\r\nHost: " + host + "\r\nCookie: sid=recorded; theme=dark\r\n\r\n"
+	me := "GET /me HTTP/1.1\r\nHost: " + host + "\r\nCookie: sid=recorded; theme=dark\r\n\r\n"
+
+	senders := map[string]func(raw string, jar http.CookieJar) error{
+		"auth flow and repeater": func(raw string, jar http.CookieJar) error {
+			_, _, _, _, err := sendRawRequest(raw, srv.URL, jar)
+			return err
+		},
+		"flow builder": func(raw string, jar http.CookieJar) error {
+			_, _, _, _, _, err := sendFlowStepRequest(raw, srv.URL, jar, time.Second*5)
+			return err
+		},
+		"detected flow": func(raw string, jar http.CookieJar) error {
+			_, err := sendDetectedFlowRequest(context.Background(), raw, srv.URL+"/", jar,
+				ResolveEngagementFrom(nil, EngagementGlobals{}))
+			return err
+		},
+	}
+	for name, send := range senders {
+		got = nil
+		jar, _ := cookiejar.New(nil)
+		for _, raw := range []string{login, me} {
+			if err := send(raw, jar); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if got[0] != "sid=recorded; theme=dark" {
+			t.Errorf("%s: the first step was changed: %q", name, got[0])
+		}
+		if got[1] != "theme=dark; sid=fresh" {
+			t.Errorf("%s: cookies after the login = %q, want theme=dark; sid=fresh", name, got[1])
+		}
+	}
+}
+
 // And it is still the fallback for a request with no Host.
 func TestResolveBaseURLFallsBackToFlowBase(t *testing.T) {
 	if got := resolveBaseURL("nonsense", "https://app.example.com"); got != "https://app.example.com" {
 		t.Errorf("resolveBaseURL = %q", got)
+	}
+	if got := resolveBaseURL("nonsense", "http://app.example.com"+baseFromTarget); got != "" {
+		t.Errorf("a step without a host was sent to the scope target: %q", got)
+	}
+	if got := resolveBaseURL("GET / HTTP/1.1\r\nHost: app.example.com:8080\r\n\r\n", "http://app.example.com"+baseFromTarget); got != "http://app.example.com:8080" {
+		t.Errorf("the scope target's scheme was not used: %q", got)
 	}
 	if got := resolveBaseURL("nonsense", ""); got != "" {
 		t.Errorf("resolveBaseURL = %q, want empty", got)

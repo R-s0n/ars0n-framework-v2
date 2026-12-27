@@ -838,11 +838,19 @@ export function matchesQuery(haystack, query) {
 }
 
 /**
+ * Text from a scanned site can start a spreadsheet formula, so it is quoted with an apostrophe by the
+ * same rule as the server's export (neutralizeCSVFormula). A lone "-" is our own mark for an empty cell.
+ */
+function neutralizeCsvFormula(str) {
+  return str !== '-' && (/^[=+\-@\t\r]/.test(str) || /^[ \t\r\n]+[=+\-@]/.test(str)) ? `'${str}` : str;
+}
+
+/**
  * Escape a single CSV cell safely per RFC 4180.
  */
 function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  const str = typeof value === 'number' ? String(value) : neutralizeCsvFormula(String(value));
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

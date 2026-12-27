@@ -154,9 +154,8 @@ var amassEnumCompanyOptions = map[string]CompanyOptionMeta{
 	"timeoutMinutes": {
 		Kind: "int", Group: "Runtime", Label: "Time limit for each domain", Unit: "minutes",
 		Flag: "-timeout", Provenance: "runner", Min: cfNum(1), Max: cfNum(1440),
-		Placeholder: "Amass itself has no shorter limit. The framework stops a domain after 30 minutes, reports it as failed and keeps its earlier results.",
-		Why:         "Set it to less than 30, such as 25, so that Amass ends in time and everything it found is stored.",
-		Danger:      "Values of 30 and more have no effect.",
+		Placeholder: "25 for each domain.",
+		Why:         "Raise it for domains with many subdomains. A domain that reaches the limit is reported as incomplete, and what was found is added to its earlier results.",
 	},
 	"activePorts": {
 		Kind: "list", Group: "Runtime", Label: "Ports to read certificates from",

@@ -10,6 +10,7 @@ import {
   showToast,
   standardRowActions,
 } from './ui';
+import { ALL_SERVERS_GONE, NoLongerLiveSwitch, isNoLongerLive, renderServerUrl } from './NoLongerLive';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
@@ -625,6 +626,13 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
   const [existingScopeTargets, setExistingScopeTargets] = useState([]);
   const [drawerDeleteId, setDrawerDeleteId] = useState(null);
   const [footerMeta, setFooterMeta] = useState('');
+  const [showGone, setShowGone] = useState(false);
+
+  const shownTargetURLs = useMemo(
+    () => (Array.isArray(targetURLs) ? targetURLs : []).filter((u) => showGone || !isNoLongerLive(u)),
+    [targetURLs, showGone]
+  );
+  const goneCount = safeTargetURLs.filter(isNoLongerLive).length;
 
   const fetchExistingScopeTargets = useCallback(async () => {
     try {
@@ -649,7 +657,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
   }, [show, fetchExistingScopeTargets]);
 
   useEffect(() => {
-    if (!show || safeTargetURLs.length === 0) {
+    if (!show || shownTargetURLs.length === 0) {
       setSortedTargets([]);
       setIsLoading(false);
       return undefined;
@@ -660,11 +668,11 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     const CHUNK_SIZE = 200;
 
     const scoreInChunks = async () => {
-      for (let i = 0; i < safeTargetURLs.length; i += CHUNK_SIZE) {
+      for (let i = 0; i < shownTargetURLs.length; i += CHUNK_SIZE) {
         if (cancelled) return;
-        const end = Math.min(i + CHUNK_SIZE, safeTargetURLs.length);
+        const end = Math.min(i + CHUNK_SIZE, shownTargetURLs.length);
         for (let j = i; j < end; j += 1) {
-          const target = safeTargetURLs[j];
+          const target = shownTargetURLs[j];
           const { score, breakdown } = calculateROIScore(target);
           const priority = getPriorityLevel(score);
           scored.push({
@@ -686,7 +694,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     return () => {
       cancelled = true;
     };
-  }, [show, safeTargetURLs]);
+  }, [show, shownTargetURLs]);
 
   const existingUrlSet = useMemo(() => {
     const s = new Set();
@@ -728,14 +736,15 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     }
     setAddingUrls((prev) => new Set(prev).add(urlObj.id));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId,
         type: 'URL',
         value: urlObj.url,
       });
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
-      showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
+      else showToast(`${urlObj.url} is already a URL scope target`, 'info');
     } catch (error) {
       showToast(`Failed to add ${urlObj.url} as scope target: ${error.message}`, 'danger');
     } finally {
@@ -767,6 +776,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         label: 'URL',
         type: 'url',
         accessor: (t) => t.url || '',
+        render: renderServerUrl,
         searchValue: (t) => `${t.url || ''} ${t.title || ''} ${t.web_server || ''} ${(t._breakdown || []).map((b) => b.label).join(' ')}`,
       },
       {
@@ -998,7 +1008,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
   );
 
   // The targets have arrived but the first scoring pass is not done yet.
-  const isScoring = safeTargetURLs.length > 0 && sortedTargets.length === 0;
+  const isScoring = shownTargetURLs.length > 0 && sortedTargets.length === 0;
 
   const priorityChips = ['Critical', 'High', 'Medium', 'Low'].map((p) => ({
     key: p,
@@ -1016,14 +1026,17 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
       title="ROI report"
       lead="Prioritized target URLs ranked by attack surface signals, headers, SSL hygiene, and crawl depth"
       tools={
-        <MetricGrid
-          metrics={[
-            { label: 'Critical', value: formatCount(priorityCounts.Critical) },
-            { label: 'High', value: formatCount(priorityCounts.High) },
-            { label: 'Medium', value: formatCount(priorityCounts.Medium) },
-            { label: 'Low', value: formatCount(priorityCounts.Low) },
-          ]}
-        />
+        <>
+          <MetricGrid
+            metrics={[
+              { label: 'Critical', value: formatCount(priorityCounts.Critical) },
+              { label: 'High', value: formatCount(priorityCounts.High) },
+              { label: 'Medium', value: formatCount(priorityCounts.Medium) },
+              { label: 'Low', value: formatCount(priorityCounts.Low) },
+            ]}
+          />
+          <NoLongerLiveSwitch id="roi-show-gone" count={goneCount} checked={showGone} onChange={setShowGone} />
+        </>
       }
       closeInFooter
       footerMeta={footerMeta || `${formatCount(sortedTargets.length)} targets`}
@@ -1052,7 +1065,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         copyAccessor={(t) => t.url}
         exportFilename="roi-report"
         onFooterMetaChange={setFooterMeta}
-        empty={{
+        empty={goneCount > 0 ? ALL_SERVERS_GONE : {
           title: 'No targets to score yet',
           description: 'Capture metadata on live web servers to build the ROI report.',
         }}

@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateGauScan = async (
   activeTarget,
@@ -38,9 +38,7 @@ const initiateGauScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate GAU scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     setIsGauScanning(true);

@@ -93,46 +93,13 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		return
 	}
 
-	var keyRowID, rawKeyValue string
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT id, api_key_value
-		FROM api_keys 
-		WHERE tool_name = 'Censys' 
-		ORDER BY created_at DESC 
-		LIMIT 1
-	`).Scan(&keyRowID, &rawKeyValue)
+	key, err := loadToolAPIKey(ctx, "Censys")
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			log.Printf("[CENSYS-COMPANY] [ERROR] No Censys API credentials found in database")
-			UpdateCensysCompanyScanStatus(scanID, "error", "", "No Censys API credentials found. Please configure your API credentials in the settings.", "", time.Since(startTime).String())
-		} else {
-			log.Printf("[CENSYS-COMPANY] [ERROR] Failed to get Censys API credentials: %v", err)
-			UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get Censys API credentials: %v", err), "", time.Since(startTime).String())
-		}
+		log.Printf("[CENSYS-COMPANY] [ERROR] %v", err)
+		UpdateCensysCompanyScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	decKeyValue, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
-	if derr != nil {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to decrypt Censys API credentials: %v", derr)
-		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to decrypt Censys API credentials.", "", time.Since(startTime).String())
-		return
-	}
-	var creds struct {
-		AppID     string `json:"app_id"`
-		AppSecret string `json:"app_secret"`
-	}
-	if jerr := json.Unmarshal([]byte(decKeyValue), &creds); jerr != nil {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to parse Censys API credentials JSON: %v", jerr)
-		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to parse Censys API credentials JSON.", "", time.Since(startTime).String())
-		return
-	}
-	apiID, apiSecret := creds.AppID, creds.AppSecret
-
-	if apiID == "" || apiSecret == "" {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Censys API credentials are empty")
-		UpdateCensysCompanyScanStatus(scanID, "error", "", "Censys API credentials are empty. Please configure your API credentials in the settings.", "", time.Since(startTime).String())
-		return
-	}
+	apiID, apiSecret := key.AppID, key.AppSecret
 
 	log.Printf("[CENSYS-COMPANY] [INFO] Successfully retrieved Censys API credentials")
 

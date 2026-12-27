@@ -188,8 +188,8 @@ func TestInScopeSQLMatchesAllows(t *testing.T) {
 	}
 	// A scope that permits nothing must produce a predicate that selects nothing, not TRUE.
 	empty := &ScanScope{domains: map[string]bool{}, extra: map[string]bool{}, refused: map[string]int{}}
-	if got := empty.InScopeHostSQL("h"); got != "TRUE" {
-		t.Logf("empty scope SQL is %q", got)
+	if got := empty.InScopeHostSQL("h"); got != "FALSE" {
+		t.Errorf("a scope that admits nothing selects with %q", got)
 	}
 }
 

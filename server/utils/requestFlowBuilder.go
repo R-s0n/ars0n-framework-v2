@@ -243,6 +243,7 @@ type RequestFlowStep struct {
 	Name            string               `json:"name"`
 	RawRequest      string               `json:"raw_request"`
 	SourceCaptureID string               `json:"source_capture_id"`
+	RecordedOrigin  string               `json:"-"` // scheme, host and port of the source capture
 	Enabled         bool                 `json:"enabled"`
 	Extractions     []AuthFlowExtraction `json:"extractions"`
 	// Ordered, first match wins, evaluated against the response THIS step produced. Empty is the
@@ -492,6 +493,11 @@ func moveStepOrder(current []string, stepID string, to int) ([]string, error) {
 	return out, nil
 }
 
+// baseFor is where a step is sent: the place it was captured from, or what resolveBaseURL works out.
+func (s RequestFlowStep) baseFor(rawRequest, flowBaseURL string) string {
+	return resolveStepBaseURL(rawRequest, s.RecordedOrigin, flowBaseURL)
+}
+
 // requestFlowStepHost works out which host a step would actually be sent to, using the same rule the
 // replay uses: the step's own Host header wins, base_url is the fallback. Anything else would let
 // the preview promise one host and the send use another.
@@ -663,7 +669,7 @@ func replayRequestFlowStepByID(stepID string) error {
 	vars := map[string]string{}
 	prior, err := getPriorRequestFlowSteps(step.RequestFlowID, step.StepOrder)
 	if err == nil {
-		seedJar(jar, resolveBaseURL(step.RawRequest, flow.BaseURL), requestFlowAsAuthSteps(prior))
+		seedJar(jar, step.baseFor(step.RawRequest, flow.BaseURL), requestFlowAsAuthSteps(prior))
 		for _, earlier := range prior {
 			captured, _ := runAuthFlowExtractions(earlier.Extractions, earlier.ResponseHeaders, earlier.ResponseBody)
 			for name, value := range captured {
@@ -679,12 +685,12 @@ func replayRequestFlowStepByID(stepID string) error {
 		return updateRequestFlowStepResponse(stepID, 0, nil, "", 0, refusal+
 			" Replay the whole flow, or run the earlier step first, so its captures are recorded.")
 	}
-	if host, scopeRefusal := requestFlowScopeRefusal(request, flow.BaseURL, rails); scopeRefusal != "" {
+	if host, scopeRefusal := requestFlowScopeRefusal(request, step.baseFor(request, flow.BaseURL), rails); scopeRefusal != "" {
 		rails.Scope.Refuse(host)
 		return updateRequestFlowStepResponse(stepID, 0, nil, "", 0, scopeRefusal)
 	}
 
-	status, headers, body, ms, sendErr := sendRawRequest(request, resolveBaseURL(request, flow.BaseURL), jar)
+	status, headers, body, ms, sendErr := sendRawRequest(request, step.baseFor(request, flow.BaseURL), jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
@@ -692,13 +698,14 @@ func replayRequestFlowStepByID(stepID string) error {
 	return updateRequestFlowStepResponse(stepID, status, headers, body, ms, errStr)
 }
 
-// requestFlowAsAuthSteps adapts steps for seedJar, which only reads RawRequest and ResponseHeaders.
+// requestFlowAsAuthSteps adapts steps for seedJar, which reads the request, its response headers and where it went.
 // Converting is six lines and keeps the cookie-attribution rule (cookies filed against the host that
 // ISSUED them, not the host the current step targets) in one place instead of two.
 func requestFlowAsAuthSteps(steps []RequestFlowStep) []AuthFlowStep {
 	out := make([]AuthFlowStep, 0, len(steps))
 	for _, s := range steps {
-		out = append(out, AuthFlowStep{RawRequest: s.RawRequest, ResponseHeaders: s.ResponseHeaders})
+		out = append(out, AuthFlowStep{RawRequest: s.RawRequest, ResponseHeaders: s.ResponseHeaders,
+			RecordedOrigin: s.RecordedOrigin})
 	}
 	return out
 }
@@ -984,14 +991,15 @@ func previewEngagementConfig(scopeTargetID string) ResolvedEngagementConfig {
 func requestFlowPreview(steps []RequestFlowStep, baseURL string, rails flowSendRails) []RequestFlowStepPreview {
 	out := make([]RequestFlowStepPreview, 0, len(steps))
 	for _, s := range steps {
-		host, refusal := requestFlowScopeRefusal(s.RawRequest, baseURL, rails)
+		stepBase := s.baseFor(s.RawRequest, baseURL)
+		host, refusal := requestFlowScopeRefusal(s.RawRequest, stepBase, rails)
 		row := RequestFlowStepPreview{
 			StepID:       s.ID,
 			StepOrder:    s.StepOrder,
 			Name:         s.Name,
 			Method:       requestFlowMethodOf(s.RawRequest),
 			Host:         host,
-			Target:       resolveBaseURL(s.RawRequest, baseURL),
+			Target:       stepBase,
 			Enabled:      s.Enabled,
 			InScope:      refusal == "",
 			Placeholders: authFlowVarNames(s.RawRequest),
@@ -1840,7 +1848,8 @@ func touchRequestFlow(flowID string) {
 const requestFlowStepCols = `id::text, request_flow_id::text, step_order, name, raw_request,
 	COALESCE(source_capture_id::text,''), enabled, response_status, response_headers,
 	COALESCE(response_body,''), response_time_ms, COALESCE(error,''), created_at, updated_at,
-	COALESCE(extractions,'[]'::jsonb), COALESCE(conditions,'[]'::jsonb)`
+	COALESCE(extractions,'[]'::jsonb), COALESCE(conditions,'[]'::jsonb),
+	COALESCE((SELECT c.url FROM manual_crawl_captures c WHERE c.id = source_capture_id),'')`
 
 func scanRequestFlowStep(row interface{ Scan(...interface{}) error }) (RequestFlowStep, error) {
 	var s RequestFlowStep
@@ -1848,9 +1857,10 @@ func scanRequestFlowStep(row interface{ Scan(...interface{}) error }) (RequestFl
 	if err := row.Scan(&s.ID, &s.RequestFlowID, &s.StepOrder, &s.Name, &s.RawRequest,
 		&s.SourceCaptureID, &s.Enabled, &s.ResponseStatus, &headersJSON, &s.ResponseBody,
 		&s.ResponseTimeMs, &s.Error, &s.CreatedAt, &s.UpdatedAt, &extractionsJSON,
-		&conditionsJSON); err != nil {
+		&conditionsJSON, &s.RecordedOrigin); err != nil {
 		return s, err
 	}
+	s.RecordedOrigin = urlOrigin(s.RecordedOrigin)
 	if len(headersJSON) > 0 {
 		_ = json.Unmarshal(headersJSON, &s.ResponseHeaders)
 	}

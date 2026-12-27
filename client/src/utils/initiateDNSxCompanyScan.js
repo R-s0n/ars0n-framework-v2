@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorDNSxCompanyScanStatus } from './monitorDNSxCompanyScanStatus';
 
@@ -19,22 +19,20 @@ export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanni
       }
     );
 
-    if (response.ok) {
-      const result = await response.json();
-      console.log('DNSx Company scan initiated:', result);
-      
-      // Start monitoring the scan status
-      monitorDNSxCompanyScanStatus(
-        result.scan_id, 
-        setIsScanning, 
-        setDNSxCompanyScans, 
-        setMostRecentDNSxCompanyScan, 
-        setMostRecentDNSxCompanyScanStatus,
-        setDNSxCompanyDNSRecords
-      );
-    } else {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
+    await throwIfRefused(response);
+    const result = await response.json();
+    console.log('DNSx Company scan initiated:', result);
+
+    // Start monitoring the scan status
+    monitorDNSxCompanyScanStatus(
+      result.scan_id, 
+      setIsScanning, 
+      setDNSxCompanyScans, 
+      setMostRecentDNSxCompanyScan, 
+      setMostRecentDNSxCompanyScanStatus,
+      setDNSxCompanyDNSRecords,
+      activeTarget
+    );
   } catch (error) {
     notifyScanError('DNSx Company scan', error);
     console.error('Error initiating DNSx Company scan:', error);

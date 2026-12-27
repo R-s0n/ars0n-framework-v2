@@ -354,6 +354,11 @@ export default function ClientIdentityPatternsModal({
       const result = await res.json();
       const previousStatus = p.response_status || 0;
       setPatterns((prev) => prev.map((row) => (row.id === p.id ? { ...row, ...result } : row)));
+      if (result.replay_error) {
+        setSelectedId(p.id);
+        setDraftMode(false);
+        throw new Error(`The request got no answer: ${result.replay_error}. The stored response was not changed.`);
+      }
       setReplayInfo((prev) => ({
         ...prev,
         [p.id]: {

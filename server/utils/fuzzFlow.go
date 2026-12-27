@@ -338,13 +338,14 @@ func CreateFuzzStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := reconcileFuzzPositions(ctx, stepID, raw, req.Positions); err != nil {
+	unused, err := reconcileFuzzPositions(ctx, stepID, raw, req.Positions)
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 
 	step, _ := loadFuzzStep(ctx, stepID)
-	writeFuzzStep(w, step)
+	writeFuzzStep(w, step, unused)
 }
 
 // UpdateFuzzStep replaces the editable parts of a step and re-derives its positions.
@@ -401,21 +402,24 @@ func UpdateFuzzStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := reconcileFuzzPositions(ctx, stepID, raw, req.Positions); err != nil {
+	unused, err := reconcileFuzzPositions(ctx, stepID, raw, req.Positions)
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 
 	step, _ := loadFuzzStep(ctx, stepID)
-	writeFuzzStep(w, step)
+	writeFuzzStep(w, step, unused)
 }
 
 // reconcileFuzzPositions makes the position rows match the tokens actually in the text.
 //
 // The text wins. A token removed from the request loses its row, and a token added gains one, so the
 // two can never drift into disagreeing about what will be fuzzed. Configuration supplied by the
-// caller is applied to whichever tokens still exist; anything else keeps what it had.
-func reconcileFuzzPositions(ctx context.Context, stepID, raw string, incoming []FuzzPosition) error {
+// caller is applied to whichever tokens still exist; anything else keeps what it had. The tokens the
+// caller configured that are not in the text come back in unused.
+func reconcileFuzzPositions(ctx context.Context, stepID, raw string,
+	incoming []FuzzPosition) (unused []string, err error) {
 	tokens := fuzzTokenRe.FindAllString(raw, -1)
 	seen := map[string]bool{}
 	ordered := make([]string, 0, len(tokens))
@@ -426,24 +430,31 @@ func reconcileFuzzPositions(ctx context.Context, stepID, raw string, incoming []
 		}
 	}
 	if len(ordered) > maxFuzzPositions {
-		return fmt.Errorf("a step supports at most %d positions, this one has %d",
+		return nil, fmt.Errorf("a step supports at most %d positions, this one has %d",
 			maxFuzzPositions, len(ordered))
 	}
 
 	config := map[string]FuzzPosition{}
 	for _, p := range incoming {
-		config[p.Token] = p
+		token := p.Token
+		if !seen[token] && seen["{{"+token+"}}"] {
+			token = "{{" + token + "}}"
+		}
+		if !seen[token] {
+			unused = append(unused, token)
+		}
+		config[token] = p
 	}
 
 	// Drop rows whose token is gone from the text.
 	if len(ordered) == 0 {
 		_, err := dbPool.Exec(ctx, `DELETE FROM fuzz_positions WHERE step_id = $1`, stepID)
-		return err
+		return unused, err
 	}
 	if _, err := dbPool.Exec(ctx,
 		`DELETE FROM fuzz_positions WHERE step_id = $1 AND NOT (token = ANY($2))`,
 		stepID, ordered); err != nil {
-		return err
+		return unused, err
 	}
 
 	for i, token := range ordered {
@@ -462,10 +473,10 @@ func reconcileFuzzPositions(ctx context.Context, stepID, raw string, incoming []
 			    encoder = COALESCE(EXCLUDED.encoder, fuzz_positions.encoder)`,
 			stepID, token, i+1, role, p.RestingValue, p.Wordlist, p.Encoder)
 		if err != nil {
-			return err
+			return unused, err
 		}
 	}
-	return nil
+	return unused, nil
 }
 
 func DeleteFuzzStep(w http.ResponseWriter, r *http.Request) {
@@ -474,6 +485,10 @@ func DeleteFuzzStep(w http.ResponseWriter, r *http.Request) {
 	tag, err := dbPool.Exec(context.Background(), `DELETE FROM fuzz_steps WHERE id = $1`, stepID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_step", "There is no fuzzing step with this id.")
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"deleted": tag.RowsAffected()})
@@ -552,7 +567,9 @@ func orEmptyOptions(m map[string]any) map[string]any {
 // Silence here is what let a step sit with options nobody honoured: the blob saves, the API answers
 // 200, and the next run behaves exactly as it did before. Naming the ignored keys in the same
 // response is the cheapest place to catch a typo.
-func writeFuzzStep(w http.ResponseWriter, step FuzzStep) {
+//
+// unusedTokens are the positions the caller configured that are nowhere in the request.
+func writeFuzzStep(w http.ResponseWriter, step FuzzStep, unusedTokens []string) {
 	body := map[string]interface{}{
 		"id": step.ID, "flow_id": step.FlowID, "ordinal": step.Ordinal, "tool": step.Tool,
 		"name": step.Name, "enabled": step.Enabled, "raw_request": step.RawRequest,
@@ -564,6 +581,12 @@ func writeFuzzStep(w http.ResponseWriter, step FuzzStep) {
 		body["unrecognised_options"] = unknown
 		body["warning"] = "These option keys are not read by anything and will have no effect: " +
 			strings.Join(unknown, ", ") + ". See option_reference for the keys that are."
+	}
+	if len(unusedTokens) > 0 {
+		body["unused_positions"] = unusedTokens
+		body["position_warning"] = "Not in the request, so nothing is sent for them: " +
+			strings.Join(unusedTokens, ", ") + ". Write {{p01}} where the first payload goes, {{p02}} " +
+			"for the second, and use the same token in positions."
 	}
 	json.NewEncoder(w).Encode(body)
 }

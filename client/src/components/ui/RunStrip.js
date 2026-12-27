@@ -458,14 +458,14 @@ export default function RunStrip({
 
   // 10. Partial
   if (status === 'partial') {
-    const reason = scan?.partialReason || 'some passes failed';
+    const reason = (scan?.partialReason || 'some passes failed').replace(/\.$/, '');
     const detail = scan?.error?.detail || null;
     const hasDetails = Boolean(detail || scan?.runId);
     return (
       <div className={`af-run af-run--${variant} ${className}`.trim()}>
         {deprecationRow}
         <Callout tone="warning" compact>
-          <span>Partial data: {reason}.</span>
+          <span>{scan?.statusLabel || 'Partial data'}: {reason}.</span>
           {hasDetails && (
             <>
               {' '}

@@ -53,15 +53,15 @@ func TestCrawlAuthIsResolvedInsideThePerHostLoop(t *testing.T) {
 	if loop < 0 {
 		t.Fatal("the per-host loop is gone")
 	}
-	resolve := strings.Index(body, "resolveCrawlAuth(scopeTargetID, target.Host")
+	resolve := strings.Index(body, "resolveCrawlAuth(scopeTargetID, extractDomain(seedURL)")
 	if resolve < 0 {
-		t.Fatal("credentials are no longer resolved against target.Host")
+		t.Fatal("credentials are no longer resolved against the host the crawl starts on")
 	}
 	if resolve < loop {
 		t.Error("resolveCrawlAuth is called before the per-host loop, so one host's credentials " +
 			"would be sent to all of them")
 	}
-	if !strings.Contains(body, "scope.Allows(target.Host)") {
+	if !strings.Contains(body, "scope.AllowsURL(seedURL)") {
 		t.Error("host admission is no longer checked per host; an out-of-scope host would receive traffic")
 	}
 }

@@ -21,6 +21,7 @@ const POSTURE = {
   OPEN: { tone: 'success', text: 'Open' },
   CHALLENGE_WALL: { tone: 'danger', text: 'Challenge wall' },
   INCONCLUSIVE: { tone: 'muted', text: 'Inconclusive' },
+  UNREACHABLE: { tone: 'danger', text: 'Not reachable' },
   UNKNOWN: { tone: 'muted', text: 'Unknown' },
   REFUSED: { tone: 'muted', text: 'Refused' },
 };

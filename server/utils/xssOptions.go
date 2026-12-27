@@ -351,8 +351,10 @@ func init() {
 			Binary: "python", Container: "ars0n-framework-v2-xssfuzz-1",
 			Groups: xssFuzzGroups, Options: xssFuzzOptions, OwnedFlags: xssFuzzOwned,
 			InsertionPoints: []string{"query"},
+			VectorEligible:  vectorMethodEligible("xssFuzz", false),
 			Compose:         ComposeXSSFuzz,
 			Parse:           parseXSSFuzzOutput,
+			Incomplete:      xssFuzzIncomplete,
 			Limitation:      "xssFuzz tests query vectors only.",
 			SkipReason:      xssFuzzSkipReason,
 		},
@@ -434,6 +436,9 @@ func domdigIncomplete(stdout, report string) string {
 // that the endpoint is not HTML. Skipping on unknown would drop every vector the crawls never
 // reached, and losing a real target costs more than wasting a scan on a JSON one.
 func domdigVectorEligible(v VectorInput) (bool, string) {
+	if ok, why := vectorMethodEligible("domdig", false)(v); !ok {
+		return false, why
+	}
 	ct := strings.ToLower(strings.TrimSpace(v.ResponseContentType))
 	if ct == "" || strings.Contains(ct, "html") {
 		return true, ""

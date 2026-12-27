@@ -1473,7 +1473,7 @@ var nucleiWildcardOptions = map[string]WildcardOptionMeta{
 		Flag: "-hbs", Provenance: "runner", Min: wfNum(1), Max: wfNum(100), RequiresKey: "headless",
 		ShadowedBy:  "The scan settings have this option too. A value here wins.",
 		Placeholder: "10.",
-		Why:         "Lower it if the scan runs out of memory.",
+		Why:         "Lower it if the scan runs out of memory. Together with the templates in the browser, at most 20 pages are open at once.",
 	},
 	"headlessConcurrency": {
 		Kind: "int", Group: "Headless Browser", Label: "Browser templates at the same time",
@@ -1530,11 +1530,11 @@ var screenshotWildcardOwned = map[string]string{
 
 var screenshotWildcardOptions = map[string]WildcardOptionMeta{
 	"concurrency": {
-		Kind: "int", Group: "Performance", Label: "Templates at the same time",
-		Flag: "-c", Provenance: "runner", Min: wfNum(1), Max: wfNum(100),
-		Placeholder: "25.",
-		Why:         "Lower it on a computer with little memory, because every page needs a browser.",
-		Danger:      "If memory runs out, the scan ends with fewer screenshots.",
+		Kind: "int", Group: "Performance", Label: "Pages at the same time",
+		Flag: "-hbs", Provenance: "measured", Min: wfNum(1), Max: wfNum(maxHeadlessPages),
+		Placeholder: "5.",
+		Why:         "Each open page needs about 120 MB of memory. More pages rarely make the scan faster.",
+		Danger:      "On a computer with little memory, a high number makes pages fail, and those sites have no screenshot.",
 	},
 	"rateLimit": {
 		Kind: "int", Group: "Performance", Label: "Rate limit", Unit: "requests/sec",
@@ -1553,12 +1553,6 @@ var screenshotWildcardOptions = map[string]WildcardOptionMeta{
 		Flag: "-retries", Provenance: "runner", Min: wfNum(0), Max: wfNum(5),
 		Placeholder: "1.",
 		Why:         "How often a page that failed to load is tried again.",
-	},
-	"bulkSize": {
-		Kind: "int", Group: "Performance", Label: "Hosts per batch",
-		Flag: "-bs", Provenance: "runner", Min: wfNum(1), Max: wfNum(200),
-		Placeholder: "25.",
-		Why:         "How many hosts are opened at the same time.",
 	},
 	"systemChrome": {
 		Kind: "bool", Group: "Headless Browser", Label: "Use the installed browser",
@@ -1587,43 +1581,52 @@ var metadataWildcardOptions = map[string]WildcardOptionMeta{
 		Provenance:  "runner",
 		Placeholder: "On.",
 		Why:         "Takes a screenshot of each live web server.",
-		Hidden:      true},
+	},
 	"runKatana": {
 		Kind: "bool", Group: "Steps", Label: "Crawl with Katana",
 		Provenance:  "runner",
 		Placeholder: "Off.",
 		Why:         "Crawls each live web server and stores the links it finds.",
-		Hidden:      true},
+	},
+	"runFfuf": {
+		Kind: "bool", Group: "Steps", Label: "Search for hidden paths with ffuf",
+		Provenance:  "runner",
+		Placeholder: "Off.",
+		Why:         "Finds pages that no link points to. This is the slowest step and sends the most requests: every path of the ffuf wordlist to every live web server.",
+	},
 	"runTech": {
 		Kind: "bool", Group: "Steps", Label: "Detect technologies",
 		Provenance:  "runner",
 		Placeholder: "On.",
 		Why:         "Runs the Nuclei technology templates against each live web server.",
-		Hidden:      true},
+	},
 	"runSSL": {
 		Kind: "bool", Group: "Steps", Label: "Read TLS certificates",
 		Provenance:  "runner",
 		Placeholder: "On.",
 		Why:         "Stores the certificate details of each live web server.",
-		Hidden:      true},
+	},
 	"katanaDepth": {
 		Kind: "int", Group: "Katana", Label: "Katana crawl depth",
 		Flag: "-d", Provenance: "runner", Min: wfNum(1), Max: wfNum(10),
 		RequiresKey: "runKatana",
 		Placeholder: "2.",
-		Hidden:      true},
+		Why:         "How many links deep Katana goes. Higher values take much longer.",
+	},
 	"katanaTimeout": {
 		Kind: "int", Group: "Katana", Label: "Katana request time limit", Unit: "seconds",
 		Flag: "-timeout", Provenance: "runner", Min: wfNum(1), Max: wfNum(300),
 		RequiresKey: "runKatana",
 		Placeholder: "30 seconds.",
-		Hidden:      true},
+		Why:         "How long to wait for a page. Raise it for slow sites.",
+	},
 	"katanaConcurrency": {
 		Kind: "int", Group: "Katana", Label: "Katana requests at the same time",
 		Flag: "-c", Provenance: "runner", Min: wfNum(1), Max: wfNum(100),
 		RequiresKey: "runKatana",
 		Placeholder: "15.",
-		Hidden:      true},
+		Why:         "Raise it for a faster crawl, lower it for a fragile site.",
+	},
 }
 
 // ---------------------------------------------------------------------------------------------

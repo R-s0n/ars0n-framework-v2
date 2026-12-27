@@ -75,18 +75,15 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 	var arjun ArjunConfig
 	var x8 X8Config
 	var configJSON []byte
+	// The runner adds the stored credentials of the host each pass is for, so the preview does it in the
+	// same place with the same helper, or it would show a request that is not the one sent.
+	auth := LoadScopedAuthContext(scopeTargetID)
 	if tool == "arjun" {
 		arjun = DefaultArjunConfig()
 		if dbPool.QueryRow(ctx, `SELECT config FROM arjun_configs WHERE scope_target_id = $1`,
 			scopeTargetID).Scan(&configJSON) == nil {
 			_ = UnmarshalConfigTolerant(configJSON, &arjun)
 		}
-		// The runner overlays the framework's stored credentials onto the configured headers, so the
-		// preview has to do it too or it under-reports what goes on the wire. This file's own header
-		// comment is the rule being followed: a preview assembled from a second source drifts, and a
-		// preview that drifts is worse than none. Caught live - the runner sent an Authorization
-		// header the preview did not show.
-		arjun.Headers = ParamAuthHeaders(scopeTargetID, arjun.Headers)
 		includeScripts = arjun.IncludeScripts
 	} else {
 		x8 = DefaultX8Config()
@@ -94,7 +91,6 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 			scopeTargetID).Scan(&configJSON) == nil {
 			_ = UnmarshalConfigTolerant(configJSON, &x8)
 		}
-		x8.Headers = ParamAuthHeaders(scopeTargetID, x8.Headers)
 		includeScripts = x8.IncludeScripts
 	}
 
@@ -125,6 +121,7 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 
 		if tool == "arjun" {
 			cfg := arjun.ForVerb(g.Verb)
+			cfg.Headers = ParamAuthHeaders(auth, g.Host, cfg.Headers)
 			args := buildArjunArgs(cfg, g.Mode, urlsFile, outFile)
 			p.Command = "docker exec ars0n-framework-v2-arjun-1 arjun " + strings.Join(args, " ")
 			headerLines = ParamHeaderLines(cfg.Headers)
@@ -154,6 +151,10 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			cfg := x8.ForPlace(g.Mode)
+			cfg.Headers = ParamAuthHeaders(auth, g.Host, cfg.Headers)
+			if sel.StayOnHost {
+				cfg.FollowRedirects = false
+			}
 			seenVerb := map[string]bool{}
 			var verbs []string
 			for _, t := range g.Targets {
@@ -186,6 +187,9 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 				p.Note = "x8 sends candidates in batches it sizes itself (up to 256 for a query, 64 " +
 					"for headers, 512 for a body), then bisects to find which one caused a " +
 					"difference, so the batch below is illustrative."
+			}
+			if sel.StayOnHost && x8.ForPlace(g.Mode).FollowRedirects {
+				p.Note += " Following redirects is off for this target: " + x8RedirectNote
 			}
 			if strings.HasSuffix(g.Mode, "!") {
 				p.Note += " This pass carries --invert, because x8 would otherwise put candidates " +
@@ -222,9 +226,9 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 			if t.Enabled {
 				enabledCount++
 			}
-			host, path := splitURLForDisplay(t.URL)
+			host, path := splitURLForDisplay(t.RequestURL())
 			p.Requests = append(p.Requests, paramEnumRequestPreview{
-				EndpointID: t.ID, Method: t.Method, URL: t.URL, Host: host, Path: path,
+				EndpointID: t.ID, Method: t.Method, URL: t.RequestURL(), Host: host, Path: path,
 				Mode: t.ModeFor(tool), AutoMode: t.AutoModeFor(tool), Enabled: t.Enabled,
 				Raw: buildRequestPreview(tool, g.Mode, t, headerLines, bodyType, xmlTemplate,
 					bodyTemplate),
@@ -314,6 +318,7 @@ func splitURLForDisplay(raw string) (string, string) {
 	return u.Host, p
 }
 
+// safeGroupLabel turns a pass label into part of a file name. The runners and the preview share it.
 func safeGroupLabel(label string) string {
 	return strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(label)
 }
@@ -330,9 +335,9 @@ var sampleParamNames = []string{"debug", "redirect_uri", "callback", "admin", "i
 func buildRequestPreview(tool, mode string, t ParamTarget, headerLines []string,
 	bodyType, xmlTemplate, bodyTemplate string) string {
 
-	u, err := url.Parse(t.URL)
+	u, err := url.Parse(t.RequestURL())
 	if err != nil {
-		return "(unparseable URL: " + t.URL + ")"
+		return "(unparseable URL: " + t.RequestURL() + ")"
 	}
 	path := u.EscapedPath()
 	if path == "" {

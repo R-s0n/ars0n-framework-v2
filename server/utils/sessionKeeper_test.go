@@ -58,33 +58,6 @@ func TestSuffixesByEffectSplitsInScopeFromAuth(t *testing.T) {
 	}
 }
 
-// keeperGeneration must be stable for the same seed and change when the cookie seed changes, so the
-// keeper re-seeds its profile exactly when it should and not on every reconcile tick.
-func TestKeeperGenerationChangesWithSeed(t *testing.T) {
-	base := keeperDesired{
-		TargetURL: "https://app.example.com",
-		Allowlist: []string{"app.example.com", "cognito-idp.us-east-1.amazonaws.com"},
-		Cookies:   []keeperCookie{{Name: "sid", Value: "v1", Domain: "example.com"}},
-	}
-	g1 := keeperGeneration(base)
-	g2 := keeperGeneration(base)
-	if g1 != g2 || g1 == "" {
-		t.Fatalf("generation must be stable and non-empty: %q %q", g1, g2)
-	}
-
-	rotated := base
-	rotated.Cookies = []keeperCookie{{Name: "sid", Value: "v2-rotated", Domain: "example.com"}}
-	if keeperGeneration(rotated) == g1 {
-		t.Error("a rotated cookie value must change the generation so the keeper re-seeds")
-	}
-
-	movedURL := base
-	movedURL.TargetURL = "https://other.example.com"
-	if keeperGeneration(movedURL) == g1 {
-		t.Error("a changed target_url must change the generation")
-	}
-}
-
 func TestKeeperStatusValidation(t *testing.T) {
 	for _, s := range []string{"pending", "seeding", "live", "logging_in", "needs_recapture", "stopped", "error"} {
 		if !keeperStatusValid(s) {

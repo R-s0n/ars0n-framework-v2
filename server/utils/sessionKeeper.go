@@ -33,8 +33,6 @@ package utils
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +40,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -102,6 +101,9 @@ type keeperCookie struct {
 	Secure   bool   `json:"secure"`
 	HttpOnly bool   `json:"httpOnly"`
 	SameSite string `json:"sameSite"`
+	// Harvested marks a cookie that came out of this keeper's own browser. The keeper throws its profile
+	// away for a session it has not seen yet, never for its own.
+	Harvested bool `json:"harvested,omitempty"`
 }
 
 // keeperDesired is the desired-state file the Go side writes and the keeper container reconciles.
@@ -116,7 +118,9 @@ type keeperDesired struct {
 	CadenceSeconds int               `json:"cadence_seconds"` // reload interval
 	ProgramHeaders map[string]string `json:"program_headers"` // attribution, in-scope requests only
 	MaxRPS         float64           `json:"max_rps"`
-	Generation     string            `json:"generation"` // bumped when the cookie seed changes -> re-seed
+	// ExpectsBearer says this keeper has harvested a bearer token before, so a reload without one is a
+	// sign that the session has ended. An app that works with cookies never sends one.
+	ExpectsBearer bool `json:"expects_bearer,omitempty"`
 	// Present ONLY when auto-login is armed for this keeper; nil (omitempty) otherwise, so a keeper with
 	// auto-login off produces a desired file byte-identical to the pre-feature file (backward-safe).
 	AutoLogin *keeperAutoLogin `json:"auto_login,omitempty"`
@@ -252,7 +256,7 @@ func GetSessionKeeper(ctx context.Context, id string) (SessionKeeper, error) {
 }
 
 // CreateSessionKeeper inserts a keeper. name defaults to "default" so a single-account target needs no
-// label; target_url defaults to the scope target's own https origin when the caller does not supply one.
+// label; target_url defaults to the scope target's own scheme, host and port when the caller does not supply one.
 func CreateSessionKeeper(ctx context.Context, scopeTargetID, name, targetURL string, cadenceSeconds int) (SessionKeeper, error) {
 	var zero SessionKeeper
 	if dbPool == nil {
@@ -264,9 +268,7 @@ func CreateSessionKeeper(ctx context.Context, scopeTargetID, name, targetURL str
 	}
 	targetURL = strings.TrimSpace(targetURL)
 	if targetURL == "" {
-		if h := scopeTargetHost(scopeTargetID); h != "" {
-			targetURL = "https://" + h
-		}
+		_, _, targetURL = ScopeTargetBase(scopeTargetID)
 	}
 	if cadenceSeconds < keeperMinCadence {
 		cadenceSeconds = keeperDefaultCad
@@ -356,25 +358,35 @@ func SetKeeperLoginConfig(ctx context.Context, id string, autoLogin *bool, login
 	return GetSessionKeeper(ctx, id)
 }
 
+var errKeeperPasswordRequired = errors.New("Enter the password. None is stored for this keeper yet.")
+
 // SetKeeperCredentials stores/updates the keeper's login credentials. The password is encrypted at rest
 // with the install-local key; its plaintext is used only here and in keeperLoginSecrets, never logged,
-// never returned by a read. An empty password is refused (use SetKeeperLoginConfig to toggle, and the
-// delete path to forget). Any change resets the failure latch and lifts a parked auto-login error.
+// never returned by a read. An empty password keeps the stored one and changes only the username; it is
+// refused when none is stored. Any change resets the failure latch and lifts a parked auto-login error.
 func SetKeeperCredentials(ctx context.Context, id, username, password string) error {
 	if dbPool == nil {
 		return fmt.Errorf("no database connection")
 	}
+	var enc []byte
 	if strings.TrimSpace(password) == "" {
-		return fmt.Errorf("a password is required to store credentials")
+		k, err := GetSessionKeeper(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !k.HasPassword {
+			return errKeeperPasswordRequired
+		}
+	} else {
+		var err error
+		if enc, err = encryptCredential(ctx, password); err != nil {
+			return err
+		}
 	}
-	enc, err := encryptCredential(ctx, password)
-	if err != nil {
-		return err
-	}
-	_, err = dbPool.Exec(ctx, `
+	_, err := dbPool.Exec(ctx, `
 		UPDATE session_keepers SET
 		  login_username = $2,
-		  login_password_enc = $3,
+		  login_password_enc = COALESCE($3, login_password_enc),
 		  consecutive_login_failures = 0,
 		  last_login_attempt_at = NULL,
 		  status = CASE WHEN status = 'error' THEN 'pending' ELSE status END,
@@ -390,7 +402,10 @@ func DeleteSessionKeeper(ctx context.Context, id string) error {
 	if dbPool == nil {
 		return fmt.Errorf("no database connection")
 	}
-	_, err := dbPool.Exec(ctx, `DELETE FROM session_keepers WHERE id = $1`, id)
+	tag, err := dbPool.Exec(ctx, `DELETE FROM session_keepers WHERE id = $1`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = pgx.ErrNoRows
+	}
 	// Removing the desired file makes the keeper container close the browser and reap its own profile
 	// dir on its next reconcile (the owner-cleans-up path, no cross-container race). We also best-effort
 	// remove the persistent profile here so a container that is DOWN at delete time does not leave the
@@ -416,23 +431,28 @@ func DeleteSessionKeeper(ctx context.Context, id string) error {
 // working without any tagging ceremony; once an account's cookies are tagged (via "adopt" or a tagged
 // capture) that keeper stops touching the untagged pool. The one ambiguous case the operator must avoid
 // is leaving TWO accounts' cookies untagged at once; the adopt flow is the one-click fix.
+//
+// A tagged cookie is seeded even when it is switched off for scans, because scans can use only one
+// account at a time and the other keeper has to go on.
 func keeperCookieSeed(ctx context.Context, scopeTargetID, keeperName string) ([]keeperCookie, error) {
 	fallback := scopeTargetHost(scopeTargetID)
 	rows, err := dbPool.Query(ctx, `
 		SELECT cookie_name, token_value, COALESCE(cookie_domain,''), COALESCE(NULLIF(cookie_path,''),'/'),
-		       COALESCE(cookie_secure,false), COALESCE(cookie_httponly,false), COALESCE(cookie_samesite,'')
+		       COALESCE(cookie_secure,false), COALESCE(cookie_httponly,false), COALESCE(cookie_samesite,''),
+		       keeper_harvested, COALESCE(scope_domains, '{}'), keeper_name
 		FROM session_tokens
-		WHERE scope_target_id = $1 AND is_active = TRUE AND token_type = 'cookie'
+		WHERE scope_target_id = $1 AND token_type = 'cookie'
 		  AND COALESCE(cookie_name,'') <> '' AND COALESCE(token_value,'') <> ''
 		  AND (
 		    keeper_name = $2
-		    OR (keeper_name = '' AND NOT EXISTS (
+		    OR (keeper_name = '' AND is_active = TRUE AND NOT EXISTS (
 		      SELECT 1 FROM session_tokens st2
-		      WHERE st2.scope_target_id = $1 AND st2.is_active = TRUE AND st2.token_type = 'cookie'
+		      WHERE st2.scope_target_id = $1 AND st2.token_type = 'cookie'
 		        AND COALESCE(st2.cookie_name,'') <> '' AND COALESCE(st2.token_value,'') <> ''
 		        AND st2.keeper_name = $2
 		    ))
-		  )`, scopeTargetID, keeperName)
+		  )
+		ORDER BY updated_at ASC, id ASC`, scopeTargetID, keeperName)
 	if err != nil {
 		return nil, err
 	}
@@ -440,15 +460,29 @@ func keeperCookieSeed(ctx context.Context, scopeTargetID, keeperName string) ([]
 	var out []keeperCookie
 	for rows.Next() {
 		var c keeperCookie
-		if err := rows.Scan(&c.Name, &c.Value, &c.Domain, &c.Path, &c.Secure, &c.HttpOnly, &c.SameSite); err != nil {
+		var scopes []string
+		var tag string
+		if err := rows.Scan(&c.Name, &c.Value, &c.Domain, &c.Path, &c.Secure, &c.HttpOnly, &c.SameSite,
+			&c.Harvested, &scopes, &tag); err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(c.Domain) == "" {
-			c.Domain = fallback
-		}
+		c.Domain = keeperSeedDomain(c.Domain, scopes, tag, fallback)
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// keeperSeedDomain says where the browser may send a seeded cookie. A Set-Cookie Domain covers the
+// subdomains, written with a leading dot however the server spelled it. Any other cookie belongs to one
+// host: the one it was captured on, or the target's own when that is not known.
+func keeperSeedDomain(cookieDomain string, scopes []string, keeperName, targetHost string) string {
+	if domain := strings.Trim(strings.TrimSpace(cookieDomain), "."); domain != "" {
+		return "." + strings.ToLower(domain)
+	}
+	if hosts := normaliseTokenScopes(scopes, "", ""); len(hosts) == 1 && !tokenScopeIsDomain(hosts[0], "", keeperName) {
+		return hosts[0]
+	}
+	return targetHost
 }
 
 // AdoptKeeperCookies claims the target's currently-UNTAGGED active-or-not cookie tokens for this keeper's
@@ -539,9 +573,10 @@ func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, erro
 			d.AutoLogin = buildKeeperAutoLogin(k, allow, username, password)
 		}
 	}
-	// Generation deliberately ignores AutoLogin (see keeperGeneration): a changed login config or
-	// credential applies LIVE on the same-generation reconcile path, with no pointless profile re-seed.
-	d.Generation = keeperGeneration(d)
+	_ = dbPool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM session_tokens
+		  WHERE scope_target_id = $1 AND name = $2 AND token_type = 'bearer')`,
+		k.ScopeTargetID, keeperTokenName(k)).Scan(&d.ExpectsBearer)
 	return d, nil
 }
 
@@ -620,20 +655,6 @@ func hostAllowed(host string, suffixes []string) bool {
 		}
 	}
 	return false
-}
-
-// keeperGeneration is a short digest of ONLY the seed-affecting fields (target URL + cookies), so a
-// changed generation means "re-seed the browser profile". The allowlist and cadence are deliberately
-// NOT in it: those are applied live by the keeper without a restart, so folding them in would force a
-// pointless profile re-seed (and, worse, overwrite a rotated IdP cookie with the stale captured seed)
-// every time the operator tweaks the scope or the reload interval.
-func keeperGeneration(d keeperDesired) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%s|", d.TargetURL)
-	for _, c := range d.Cookies {
-		fmt.Fprintf(h, "%s=%s;%s;", c.Name, c.Value, c.Domain)
-	}
-	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 /* ------------------------------------------------------------------ the loop */
@@ -767,9 +788,10 @@ func pollKeeperHarvests() {
 		}
 		// A genuine harvest means the session is live (whether from a successful auto-login or a
 		// self-recovered IdP session), so clear the auto-login failure latch too, or the next expiry
-		// would start already part-way to the cap.
+		// would start already part-way to the cap. The status itself comes from the keeper's own report,
+		// which has looked at the page.
 		_, _ = dbPool.Exec(ctx, `
-			UPDATE session_keepers SET last_harvest_at = NOW(), status = 'live',
+			UPDATE session_keepers SET last_harvest_at = NOW(),
 			  consecutive_failures = 0, consecutive_login_failures = 0, last_login_attempt_at = NULL,
 			  last_error = '', updated_at = NOW() WHERE id = $1`, k.ID)
 		_ = os.Remove(path)
@@ -799,7 +821,7 @@ func pollKeeperStatus() {
 		}
 		status := st.Status
 		if status == "" {
-			status = "live"
+			status = "seeding" // a report without a status has not confirmed anything
 		}
 		// The keeper reports it is mid-login; surface the phase so the UI shows "logging in" instead of a
 		// bare seeding/needs_recapture.
@@ -973,55 +995,114 @@ func hostOfURL(raw string) string {
 	return strings.ToLower(u.Hostname())
 }
 
-// upsertKeeperCookie writes/refreshes one cookie-kind credential under a per-keeper, per-cookie name,
-// keyed by (scope_target_id, name) so two accounts' cookies never upsert over each other (the
-// shared upsertParsedSessionToken keys on cookie_name and would collide). The keeper does not emit
-// cookie harvests in v1, but the path is kept correct for the BFF/opaque-session case.
+// upsertKeeperCookie stores one cookie the keeper's browser holds after a login. It goes onto the
+// keeper's own cookie of that name and place, or onto the one adopted for this account, so two accounts
+// never overwrite each other and one account keeps one row per cookie.
 func upsertKeeperCookie(ctx context.Context, k SessionKeeper, t SessionToken) error {
 	cookieName := strings.TrimSpace(t.CookieName)
 	if cookieName == "" || strings.TrimSpace(t.TokenValue) == "" {
 		return nil // nothing to store for this parsed row
 	}
-	name := keeperTokenName(k) + " / " + cookieName
 	path := t.CookiePath
 	if path == "" {
 		path = "/"
 	}
-	var existingID string
-	_ = dbPool.QueryRow(ctx,
-		`SELECT id::text FROM session_tokens WHERE scope_target_id = $1 AND name = $2
-		 ORDER BY created_at ASC LIMIT 1`, k.ScopeTargetID, name).Scan(&existingID)
+	role := t.TokenRole
+	if role == "" {
+		role = tokenRoleCredential
+	}
+	name := keeperTokenName(k) + " / " + cookieName
+
+	stored, err := loadSessionTokensForTarget(ctx, k.ScopeTargetID)
+	if err != nil {
+		return err
+	}
+	defaultDomain := RegistrableDomain(scopeTargetHost(k.ScopeTargetID))
+	place := normaliseTokenScopes(t.ScopeDomains, t.CookieDomain, defaultDomain)
+	scopes := append([]string{}, t.ScopeDomains...)
+	existingID, nameTaken := "", false
+	for _, other := range stored {
+		if other.TokenType != tokenTypeCookie || other.CookieName != cookieName {
+			continue
+		}
+		nameTaken = nameTaken || other.Name == name
+		if other.KeeperName != k.Name && other.Name != name {
+			continue
+		}
+		// The same cookie name on another host of the login is another cookie. A row that does not say
+		// where it belongs is taken over.
+		if other.saysNothingAboutScope() || slices.Equal(place, normaliseTokenScopes(other.ScopeDomains, other.CookieDomain, defaultDomain)) {
+			existingID = other.ID
+			break
+		}
+	}
+
 	if existingID == "" {
+		if nameTaken {
+			name += " (" + strings.Join(place, ", ") + ")"
+		}
 		var id string
 		err := dbPool.QueryRow(ctx, `
 			INSERT INTO session_tokens
 			  (scope_target_id, name, keeper_name, token_type, token_role, cookie_name, token_value,
 			   cookie_path, cookie_domain, cookie_secure, cookie_httponly, cookie_samesite, is_active,
-			   last_refreshed_at, notes)
-			VALUES ($1,$2,$3,'cookie','credential',$4,$5,$6,$7,$8,$9,$10,TRUE,NOW(),$11)
+			   last_refreshed_at, notes, scope_domains, expires_at, keeper_harvested)
+			VALUES ($1,$2,$3,'cookie',$4,$5,$6,$7,$8,$9,$10,$11,TRUE,NOW(),$12,$13,$14,TRUE)
 			RETURNING id::text`,
-			k.ScopeTargetID, name, k.Name, cookieName, t.TokenValue, path, t.CookieDomain, t.CookieSecure,
-			t.CookieHTTPOnly, t.CookieSameSite, "Kept fresh by the headless session keeper.").Scan(&id)
+			k.ScopeTargetID, name, k.Name, role, cookieName, t.TokenValue, path, t.CookieDomain, t.CookieSecure,
+			t.CookieHTTPOnly, t.CookieSameSite, "Kept fresh by the headless session keeper.",
+			scopes, t.ExpiresAt).Scan(&id)
 		if err != nil {
 			return err
 		}
 		recordSessionTokenEvent(id, "capture", "created", "Harvested (cookie) by the headless session keeper.", nil)
 		ReprofileSessionToken(ctx, id)
-		return nil
+		return settleNewKeeperToken(ctx, k, id)
 	}
-	_, err := dbPool.Exec(ctx, `
+	_, err = dbPool.Exec(ctx, `
 		UPDATE session_tokens SET token_value = $1, cookie_path = $2, cookie_domain = $3,
-		  cookie_secure = $4, cookie_httponly = $5, cookie_samesite = $6, is_active = TRUE,
-		  last_validation_status = '', last_validation_detail = '', last_refreshed_at = NOW(),
-		  updated_at = NOW()
-		WHERE id = $7`,
-		t.TokenValue, path, t.CookieDomain, t.CookieSecure, t.CookieHTTPOnly, t.CookieSameSite, existingID)
+		  cookie_secure = $4, cookie_httponly = $5, cookie_samesite = $6, scope_domains = $7, expires_at = $8,
+		  keeper_harvested = TRUE, last_validation_status = '', last_validation_detail = '',
+		  last_refreshed_at = NOW(), updated_at = NOW()
+		WHERE id = $9`,
+		t.TokenValue, path, t.CookieDomain, t.CookieSecure, t.CookieHTTPOnly, t.CookieSameSite,
+		scopes, t.ExpiresAt, existingID)
 	if err != nil {
 		return err
 	}
 	recordSessionTokenEvent(existingID, "refresh", "success", "Refreshed (cookie) by the headless session keeper.", nil)
 	ReprofileSessionToken(ctx, existingID)
 	return nil
+}
+
+// settleNewKeeperToken decides which account scans use when a keeper stores a token for the first time.
+// Another keeper's account stays in use, because switching accounts is the operator's choice. A pasted
+// token for the same place gives way to the one the keeper keeps fresh. Later harvests never change it.
+func settleNewKeeperToken(ctx context.Context, k SessionKeeper, tokenID string) error {
+	token, err := loadSessionToken(tokenID)
+	if err != nil {
+		return err
+	}
+	stored, err := loadSessionTokensForTarget(ctx, k.ScopeTargetID)
+	if err != nil {
+		return err
+	}
+	defaultDomain := RegistrableDomain(scopeTargetHost(k.ScopeTargetID))
+	place := normaliseTokenScopes(token.ScopeDomains, token.CookieDomain, defaultDomain)
+	for _, other := range stored {
+		if !other.IsActive || other.KeeperName == "" || other.KeeperName == k.Name || other.slot() != token.slot() {
+			continue
+		}
+		if slices.ContainsFunc(normaliseTokenScopes(other.ScopeDomains, other.CookieDomain, defaultDomain),
+			func(scope string) bool { return slices.Contains(place, scope) }) {
+			_, err := dbPool.Exec(ctx, `UPDATE session_tokens SET is_active = FALSE WHERE id = $1`, tokenID)
+			recordSessionTokenEvent(tokenID, "activate", "deactivated", fmt.Sprintf(
+				"Stored but not used for scans, because %q is on and sets %s on the same host.", other.Name, token.slotLabel()), nil)
+			return err
+		}
+	}
+	_, err = switchOffRivals(ctx, tokenID)
+	return err
 }
 
 // upsertKeeperBearer writes/refreshes the keeper's bearer credential row, keyed by (scope_target, name).
@@ -1055,12 +1136,12 @@ func upsertKeeperBearer(ctx context.Context, k SessionKeeper, host, value string
 		}
 		recordSessionTokenEvent(id, "capture", "created", "Harvested by the headless session keeper.", nil)
 		ReprofileSessionToken(ctx, id)
-		return nil
+		return settleNewKeeperToken(ctx, k, id)
 	}
 
 	_, err := dbPool.Exec(ctx, `
 		UPDATE session_tokens SET
-		  token_value = $1, expires_at = $2, scope_domains = $3, is_active = TRUE,
+		  token_value = $1, expires_at = $2, scope_domains = $3,
 		  token_type = 'bearer', token_role = 'credential', header_name = 'Authorization',
 		  value_prefix = 'Bearer ', last_validation_status = '', last_validation_detail = '',
 		  last_refreshed_at = NOW(), updated_at = NOW()

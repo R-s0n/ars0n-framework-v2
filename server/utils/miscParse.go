@@ -91,6 +91,24 @@ func parseUploadBypassOutput(stdout, report string, row vectorRow) []VectorFindi
 	return findings
 }
 
+// jwtToolIncomplete says why jwt_tool stopped before it tried anything. It prints the reason and exits
+// 1, and the token itself was then reported as the only result.
+func jwtToolIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	switch {
+	case strings.Contains(text, "No substitution occurred"):
+		return "It sent nothing, because no cookie or header it was given holds the token. Put the " +
+			"token in this tool's Cookies or Header setting, then run it again."
+	case strings.Contains(text, "Too many tokens!"):
+		return "It sent nothing, because its settings hold a token in more than one place. Leave it in " +
+			"the Cookies setting, the Header setting or the POST data, and remove it from the others."
+	case strings.Contains(text, "[-] Invalid token:"):
+		_, why, _ := strings.Cut(text, "[-] Invalid token:")
+		return "It could not read this token: " + tailOf(why)
+	}
+	return ""
+}
+
 // parseJWTToolOutput reads jwt_tool's stdout.
 //
 // The distinction that decides everything here is between what jwt_tool OBSERVED about a token and
@@ -194,7 +212,7 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 				"request. Set \"Text that shows the token was accepted\" and run the scan again.",
 			InsertionPoint:  row.InsertionPoint,
 			Method:          row.Method,
-			URL:             row.EvidenceURL,
+			URL:             firstNonEmpty(row.SentTo, row.EvidenceURL),
 			Evidence:        "Forgeries not rejected: " + strings.Join(unconfirmed, "; "),
 			DetectionMethod: "jwt_tool",
 			IsGraphQLTarget: row.IsGraphQLTarget,
@@ -249,6 +267,27 @@ type pphackResult struct {
 	TargetURL    string `json:"TargetURL"`
 	ScanURL      string `json:"ScanURL"`
 	JSEvaluation string `json:"JSEvaluation"`
+}
+
+// pphackPageError is the line docker/pphack/Dockerfile makes pphack print for a page it could not load.
+var pphackPageError = regexp.MustCompile(`\[page error\] \S+: (.+)`)
+
+// pphackIncomplete says why a run looked at no page. pphack prints nothing for a clean page, so its
+// error lines are the only difference between "nothing there" and "never looked".
+func pphackIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	if match := pphackPageError.FindStringSubmatch(text); match != nil {
+		return "Its browser could not load the page: " + strings.TrimSpace(match[1]) + ". Check that the " +
+			"address opens and raise the timeout if the page is slow, then run it again."
+	}
+	if strings.Contains(text, "error starting browser") {
+		return "Its browser did not start, so no page was loaded. Rebuild the pphack container and run " +
+			"it again."
+	}
+	if _, fatal, ok := strings.Cut(text, "[FTL]"); ok {
+		return "It gave up with this message: " + tailOf(fatal)
+	}
+	return ""
 }
 
 // parsePphackOutput reads the JSON pphack writes to stdout.

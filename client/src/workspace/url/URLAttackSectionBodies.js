@@ -12,6 +12,7 @@ import {
   ToolCard,
 } from '../../components/ui';
 import { TOOL_NAMES } from '../../data/toolNames';
+import { unprovenRun } from '../../scan/unprovenRun';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { normalizeScanStatus, parseServerTime } from '../../utils/formatters';
@@ -64,12 +65,16 @@ function buildStandaloneScanState(tool, status) {
   const norm = normalizeScanStatus(s.status, { pendingMeans: 'running' });
   const isLive = norm.key === 'running' || norm.key === 'queued' || norm.key === 'cancelling';
   const hasEverRun = !isLive && norm.key !== 'not_run';
+  const unproven = unprovenRun(s);
+  const shown = unproven ? normalizeScanStatus(unproven.status) : norm;
   return {
     toolKey: tool.key,
     name: TOOL_NAMES[tool.key]?.name || tool.name,
-    status: norm.key,
-    label: norm.label,
-    tone: norm.tone,
+    status: shown.key,
+    label: unproven?.label || shown.label,
+    statusLabel: unproven?.label || null,
+    partialReason: unproven?.summary || null,
+    tone: shown.tone,
     isLive,
     isBusy: isLive,
     hasEverRun: hasEverRun || Boolean(s.finding_count > 0),
@@ -82,7 +87,9 @@ function buildStandaloneScanState(tool, status) {
     currentItem: s.current_host || null,
     startedAt: parseServerTime(s.created_at),
     finishedAt: parseServerTime(s.completed_at),
-    error: s.error ? { summary: s.error, detail: s.error } : null,
+    error: s.error || unproven
+      ? { summary: s.error || unproven.summary, detail: s.error || unproven.reason }
+      : null,
   };
 }
 

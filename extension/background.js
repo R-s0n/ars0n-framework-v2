@@ -82,7 +82,11 @@ import {
 import {
   applyRequestBodyStage,
   applyRequestHeadersStage,
-  applyRedirectStage,
+  closeRedirectHop,
+  isBrowserRedirect,
+  methodAfterRedirect,
+  splitRedirectedHook,
+  withoutFragment,
 } from './lib/captureStages.js';
 
 import {
@@ -92,6 +96,8 @@ import {
   validateFrameworkUrl,
   isTrustedExtensionSender,
   requiresTrustedSender,
+  isFrameworkPageSender,
+  uploadRefusal,
   buildBearerHeaders,
 } from './lib/auth.js';
 
@@ -121,11 +127,28 @@ if (chrome.storage && chrome.storage.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, EXTENSION_TOKEN_KEY)) {
       cachedExtensionAuthToken = String(changes[EXTENSION_TOKEN_KEY].newValue || '').trim();
+      if (cachedExtensionAuthToken) void resumeUploads();
     }
   });
 }
 
+// After a refused token the queues wait. A new one sends what they hold.
+async function resumeUploads() {
+  crawlUploadHoldUntil = 0;
+  authUploadHoldUntil = 0;
+  const [crawl, auth] = await Promise.all([getState(), getAuthState()]);
+  if (crawl.pairAgain) await updateState({ pairAgain: false, lastError: null });
+  if (auth.pairAgain) await updateAuthState({ pairAgain: false, lastError: null });
+  await applyBadge();
+  scheduleFlush(0);
+  scheduleAuthFlush(0);
+}
+
 const KEEPALIVE_ALARM = 'ars0n-crawl-keepalive';
+// While the framework refuses uploads, nothing is sent before this time, or every captured request
+// would bring another refused upload.
+let crawlUploadHoldUntil = 0;
+let authUploadHoldUntil = 0;
 const FLUSH_BATCH_SIZE = 40;
 // Cap a single upload so a batch of body-carrying captures stays a reasonable POST.
 const FLUSH_BATCH_BYTES = 3 * 1024 * 1024;
@@ -493,6 +516,10 @@ async function runFlush(options) {
   try {
     const state = await getState();
     if (!state.active || !state.sessionId) return;
+    if (!options.force && Date.now() < crawlUploadHoldUntil) {
+      scheduleFlush(crawlUploadHoldUntil - Date.now());
+      return;
+    }
 
     for (;;) {
       const queue = await loadQueue();
@@ -548,11 +575,13 @@ async function runFlush(options) {
           lastError: rejected
             ? `${rejected} capture(s) could not be stored by the framework`
             : null,
+          pairAgain: false,
           lastHeartbeatAt: Date.now(),
           // A healthy upload resets the auto-reopen budget: the streak that matters is CONSECUTIVE
           // reopens with no good round in between.
           reopenAttempts: 0,
         });
+        if (state.pairAgain) await applyBadge();
         continue;
       }
 
@@ -574,6 +603,14 @@ async function runFlush(options) {
         // Guarded auto-resume, else manual-resume fallback. Never drops the queue. Passing the
         // rejected sessionId lets a 409 for an already-superseded session skip a redundant reopen.
         await handleSessionAbandoned(result.body.message || 'Capture session is no longer active on the framework', state.sessionId);
+        break;
+      }
+
+      const refusal = uploadRefusal(result.status);
+      if (refusal) {
+        console.warn('[MANUAL-CRAWL] Upload refused, keeping the batch:', result.status);
+        await noteCrawlRefusal(refusal);
+        scheduleFlush(refusal.retryMs);
         break;
       }
 
@@ -608,6 +645,12 @@ async function runFlush(options) {
   } finally {
     void broadcastState();
   }
+}
+
+async function noteCrawlRefusal(refusal) {
+  crawlUploadHoldUntil = Date.now() + refusal.retryMs;
+  await updateState({ lastError: refusal.message, pairAgain: refusal.pairAgain });
+  await applyBadge();
 }
 
 // Removes exactly the entries that were uploaded, matched by their stable captureUid, NOT by a
@@ -715,7 +758,7 @@ async function sendHeartbeat(force) {
   if (!state.active || !state.sessionId) return;
 
   const since = Date.now() - (state.lastHeartbeatAt || 0);
-  if (!force && since < HEARTBEAT_INTERVAL_MS) return;
+  if (!force && (since < HEARTBEAT_INTERVAL_MS || Date.now() < crawlUploadHoldUntil)) return;
 
   let result;
   try {
@@ -737,7 +780,15 @@ async function sendHeartbeat(force) {
       requestCount: result.body.requestCount ?? stats.requestCount,
       endpointCount: result.body.endpointCount ?? stats.endpointCount,
     }));
-    await updateState({ lastHeartbeatAt: Date.now(), lastError: null, reopenAttempts: 0 });
+    await updateState({ lastHeartbeatAt: Date.now(), lastError: null, pairAgain: false, reopenAttempts: 0 });
+    if (state.pairAgain) await applyBadge();
+    void broadcastState();
+    return;
+  }
+
+  const refusal = uploadRefusal(result.status);
+  if (refusal) {
+    await noteCrawlRefusal(refusal);
     void broadcastState();
     return;
   }
@@ -757,9 +808,10 @@ async function sendHeartbeat(force) {
 // was still running.
 async function applyBadge() {
   const [crawl, auth] = await Promise.all([getState(), getAuthState()]);
-  const text = crawl.active ? 'REC' : auth.active ? 'AUTH' : '';
+  const refused = (crawl.active && crawl.pairAgain) || (auth.active && auth.pairAgain);
+  const text = refused ? 'PAIR' : crawl.active ? 'REC' : auth.active ? 'AUTH' : '';
   await chrome.action.setBadgeText({ text });
-  if (text) await chrome.action.setBadgeBackgroundColor({ color: '#dc3545' });
+  if (text) await chrome.action.setBadgeBackgroundColor({ color: refused ? '#b35900' : '#dc3545' });
 }
 
 async function startCaptureSession(settings, frameworkUrl) {
@@ -1252,11 +1304,6 @@ function touchPending(details) {
       statusCode: 0,
       resourceType: details.type || '',
       redirectChain: [],
-      // Set once this request has been redirected. A redirect REUSES the requestId, so every
-      // request-side stage fires a second time for the destination, and this record is keyed on
-      // the ORIGINAL url and method. Without a seal the destination's (bodyless, differently
-      // headered) leg overwrites the request we actually care about. See onBeforeRedirect.
-      requestSealed: false,
     };
     pending.set(details.requestId, record);
   }
@@ -1317,17 +1364,31 @@ chrome.webRequest.onHeadersReceived.addListener(
   ['responseHeaders', 'extraHeaders']
 );
 
-// A redirect keeps the same requestId, so without this the intermediate hops vanish and only the
-// final destination is recorded.
+// Which method the browser uses at a redirect's destination. The page hook only learns the address.
+const redirectMethods = new Map();
+const REDIRECT_METHODS_MAX = 200;
+
+function noteRedirectMethod(details) {
+  if (redirectMethods.size >= REDIRECT_METHODS_MAX) redirectMethods.delete(redirectMethods.keys().next().value);
+  redirectMethods.set(
+    withoutFragment(details.redirectUrl),
+    methodAfterRedirect(details.statusCode, String(details.method || 'GET').toUpperCase())
+  );
+}
+
+// Each hop is a request of its own, stored with its own status, cookies and Location. The next hop
+// uses the same requestId, so the record leaves `pending` in the same step that closes it.
 chrome.webRequest.onBeforeRedirect.addListener(
   (details) => {
-    void guardedStage(details, (record) => {
-      applyRedirectStage(record, {
-        location: details.redirectUrl,
-        statusCode: details.statusCode,
-        from: details.url,
+    noteRedirectMethod(details);
+    void (async () => {
+      const record = await guardedStage(details, (entry) => {
+        pending.delete(details.requestId);
+        return closeRedirectHop(entry, details, lowerHeaderMap(details.responseHeaders));
       });
-    });
+      if (!record || isBrowserRedirect(details)) return;
+      await submitCapture(toRawRecord(record), 'webrequest');
+    })();
   },
   { urls: ['<all_urls>'] },
   ['responseHeaders', 'extraHeaders']
@@ -1359,7 +1420,7 @@ chrome.webRequest.onErrorOccurred.addListener(
       if (!record) return;
 
       const state = await getState();
-      if (!shouldCapture(details.url, state).capture) return;
+      if (!shouldCapture(record.url, state).capture) return;
 
       record.error = details.error || 'request failed';
       await submitCapture(toRawRecord(record), 'webrequest');
@@ -1538,6 +1599,9 @@ const EMPTY_AUTH_STATE = {
   startedAt: null,
   lastHeartbeatAt: null,
   lastError: null,
+  // As in the crawl state. unsentWarned: Stop was pressed once while steps could not be sent.
+  pairAgain: false,
+  unsentWarned: false,
   stats: { requestCount: 0, queuedCount: 0, failedCount: 0, bodiesShed: 0 },
 };
 
@@ -1979,6 +2043,13 @@ async function enqueueAuthRequest(record) {
   void broadcastAuthState();
 }
 
+async function takeHookRecord(record, tabId) {
+  for (const part of splitRedirectedHook(record, redirectMethods)) {
+    await submitCapture({ ...part, tabId }, 'hook');
+    await noteAuthHookRecord(part);
+  }
+}
+
 // The page hook is the only source that can see a response body. Its records are never rows of
 // their own: webRequest sees every request the browser makes, so a hook record always describes a
 // request the recorder already has or is about to have, and enqueuing it separately would duplicate
@@ -2092,6 +2163,10 @@ chrome.webRequest.onBeforeRedirect.addListener(
         applyAuthResponseHeaders(entry, details.responseHeaders);
       });
       if (!record) return;
+      if (isBrowserRedirect(details)) {
+        authPending.delete(details.requestId);
+        return;
+      }
       // The redirected request reuses this requestId, so the hop has to be closed out here. The
       // stages that follow will create a fresh record, with a fresh sequence number, for the
       // destination.
@@ -2205,6 +2280,10 @@ async function runAuthFlush(options) {
   try {
     const state = await getAuthState();
     if (!state.active || !state.recordingId) return;
+    if (!options.force && Date.now() < authUploadHoldUntil) {
+      scheduleAuthFlush(authUploadHoldUntil - Date.now());
+      return;
+    }
 
     for (;;) {
       const queue = await loadAuthQueue();
@@ -2239,6 +2318,8 @@ async function runAuthFlush(options) {
         break;
       }
 
+      if (await stopIfRecordingEnded(result)) break;
+
       if (result.ok) {
         await dropFromAuthQueue(batch.map((row) => row.seq));
         // The framework's running total is authoritative: it has seen every batch, including the
@@ -2250,18 +2331,18 @@ async function runAuthFlush(options) {
             requestCount: result.body.total ?? current.stats.requestCount,
           },
           lastError: null,
+          pairAgain: false,
           lastHeartbeatAt: Date.now(),
         }));
+        if (state.pairAgain) await applyBadge();
         continue;
       }
 
-      if (result.status === 404 || result.status === 409) {
-        console.warn('[AUTH-RECORDING] Recording rejected by framework:', result.body);
-        await stopAuthRecordingSession({
-          notifyFramework: false,
-          flushFirst: false,
-          reason: result.body.message || 'This recording is no longer active on the framework',
-        });
+      const refusal = uploadRefusal(result.status);
+      if (refusal) {
+        console.warn('[AUTH-RECORDING] Upload refused, keeping the batch:', result.status);
+        await noteAuthRefusal(refusal);
+        scheduleAuthFlush(refusal.retryMs);
         break;
       }
 
@@ -2295,12 +2376,34 @@ async function runAuthFlush(options) {
   }
 }
 
+async function noteAuthRefusal(refusal) {
+  authUploadHoldUntil = Date.now() + refusal.retryMs;
+  await updateAuthState({ lastError: refusal.message, pairAgain: refusal.pairAgain });
+  await applyBadge();
+}
+
+// stopIfRecordingEnded stops the recorder when the framework no longer has a place for its steps. A
+// recording that was replaced by a newer one answers 200, and stores nothing.
+async function stopIfRecordingEnded(result) {
+  const replaced = result.ok && result.body.status === 'abandoned';
+  if (!replaced && result.status !== 404 && result.status !== 409) return false;
+  console.warn('[AUTH-RECORDING] Recording ended by the framework:', result.body);
+  await stopAuthRecordingSession({
+    notifyFramework: false,
+    flushFirst: false,
+    reason: replaced
+      ? 'This recording stopped because a newer one was started for the same target.'
+      : result.body.message || 'This recording is no longer active on the framework',
+  });
+  return true;
+}
+
 async function sendAuthHeartbeat(force) {
   const state = await getAuthState();
   if (!state.active || !state.recordingId) return;
 
   const since = Date.now() - (state.lastHeartbeatAt || 0);
-  if (!force && since < AUTH_HEARTBEAT_INTERVAL_MS) return;
+  if (!force && (since < AUTH_HEARTBEAT_INTERVAL_MS || Date.now() < authUploadHoldUntil)) return;
 
   let result;
   try {
@@ -2312,18 +2415,19 @@ async function sendAuthHeartbeat(force) {
     return;
   }
 
+  if (await stopIfRecordingEnded(result)) return;
+
   if (result.ok) {
-    await updateAuthState({ lastHeartbeatAt: Date.now(), lastError: null });
+    await updateAuthState({ lastHeartbeatAt: Date.now(), lastError: null, pairAgain: false });
+    if (state.pairAgain) await applyBadge();
     void broadcastAuthState();
     return;
   }
 
-  if (result.status === 404 || result.status === 409) {
-    await stopAuthRecordingSession({
-      notifyFramework: false,
-      flushFirst: false,
-      reason: result.body.message || 'This recording is no longer active on the framework',
-    });
+  const refusal = uploadRefusal(result.status);
+  if (refusal) {
+    await noteAuthRefusal(refusal);
+    void broadcastAuthState();
   }
 }
 
@@ -2393,6 +2497,22 @@ async function startAuthRecordingSession(recording, frameworkUrl) {
     console.error('[AUTH-RECORDING] Failed to start recording:', error);
     return { success: false, error: error.message };
   }
+}
+
+// unsentStepsWarning keeps a Stop from throwing steps away. Stopping empties the queue, but steps the
+// framework refused because of the pairing can still be sent, so the first Stop says so and only the
+// second one gives them up.
+async function unsentStepsWarning() {
+  const state = await getAuthState();
+  if (!state.active || !state.pairAgain || state.unsentWarned) return '';
+  await flushAuthQueue({ force: true });
+  const unsent = (await loadAuthQueue()).length;
+  if (unsent === 0) return '';
+  const error = `${unsent} step(s) are not sent yet. Pair the extension again, then stop. ` +
+    'Press Stop again to give them up.';
+  await updateAuthState({ unsentWarned: true, lastError: error });
+  void broadcastAuthState();
+  return error;
 }
 
 async function stopAuthRecordingSession(options) {
@@ -2492,8 +2612,9 @@ const AUTH_DISCOVER_ALARM = 'ars0n-auth-recording-discover';
  * it had started itself, so a recording begun in the UI collected nothing at all and the modal
  * happily displayed a request count of zero while the operator logged in.
  *
- * The page cannot message the worker (no externally_connectable in the manifest), so the worker has
- * to ask. It asks the same endpoint the modal polls. */
+ * The modal posts a message that content.js passes on, so the worker joins at once. The poll stays for
+ * a framework page the content script is not in, such as one opened before the extension was
+ * installed. */
 async function loadStoredSettings() {
   const stored = await chrome.storage.local.get([
     'frameworkUrl',
@@ -2502,7 +2623,7 @@ async function loadStoredSettings() {
   ]);
   let scopeTargetId = stored.selectedScopeTargetId || stored.scopeTargetId || null;
   if (!scopeTargetId) {
-    const session = await getSessionState();
+    const session = await getState();
     scopeTargetId = (session && session.scopeTargetId) || null;
   }
   return {
@@ -2511,13 +2632,28 @@ async function loadStoredSettings() {
   };
 }
 
-async function discoverAuthRecording() {
+let authDiscovery = Promise.resolve();
+
+// One at a time: the poll and the framework page can ask in the same moment, and adopting twice would
+// empty the queue the first one had started.
+function discoverAuthRecording(requestedTargetId) {
+  const run = authDiscovery.then(() => runAuthDiscovery(requestedTargetId));
+  authDiscovery = run.catch(() => {});
+  return run;
+}
+
+// runAuthDiscovery joins the open recording of one target: the one the framework page names, otherwise
+// the one selected in the popup. Says whether this browser is recording it, or why not.
+async function runAuthDiscovery(requestedTargetId) {
   const state = await getAuthState();
-  if (state.active) return;
+  if (state.active && !requestedTargetId) return { joined: true };
 
   const settings = await loadStoredSettings();
-  const scopeTargetId = settings && settings.scopeTargetId;
-  if (!scopeTargetId) return;
+  const scopeTargetId = requestedTargetId || (settings && settings.scopeTargetId);
+  if (!scopeTargetId) return { joined: false };
+  if (state.active && state.scopeTargetId !== scopeTargetId) {
+    return { joined: false, error: `The extension is still recording "${state.name}" for another target. Stop that one first.` };
+  }
 
   const baseUrl = ((settings && settings.frameworkUrl) || DEFAULT_FRAMEWORK_URL).replace(/\/+$/, '');
   const apiBase = baseUrl + '/api';
@@ -2525,13 +2661,24 @@ async function discoverAuthRecording() {
   let recording = null;
   try {
     const res = await getJSON(`${apiBase}/auth-recording/active/${scopeTargetId}`, 8000);
-    if (!res.ok) return;
+    if (res.status === 401 || res.status === 403) {
+      return { joined: false, error: 'The extension is not paired. Open it, pair it again, then start the recording.' };
+    }
+    if (!res.ok) return { joined: false };
     const body = res.body;
     recording = body && body.recording;
   } catch (error) {
-    return; // The framework being unreachable is not worth logging every thirty seconds.
+    return { joined: false }; // The framework being unreachable is not worth logging every thirty seconds.
   }
-  if (!recording || !recording.id) return;
+  if (!recording || !recording.id) return { joined: false };
+  if (state.active) {
+    if (state.recordingId === recording.id) {
+      await sendAuthHeartbeat(true); // the page is waiting to hear from the recorder
+      return { joined: true };
+    }
+    // Opening the new recording closed the one this browser still holds.
+    await stopAuthRecordingSession({ notifyFramework: false, flushFirst: false });
+  }
 
   // Adopt it. Everything below mirrors startAuthRecordingSession except the POST, because the
   // recording already exists and starting a second one would flip this one to 'abandoned'.
@@ -2572,6 +2719,9 @@ async function discoverAuthRecording() {
   await pushConfigToPages();
   void broadcastAuthState();
   console.log('[AUTH-RECORDING] Adopted a recording started in the framework UI:', recording.id);
+  // The framework page says "capturing" once it has heard from the recorder.
+  await sendAuthHeartbeat(true);
+  return { joined: true };
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -2678,8 +2828,7 @@ chrome.runtime.onConnect.addListener((port) => {
       // The page hook reports through the isolated content script, which relays over this port.
       if (message && message.action === 'hookCapture' && message.record) {
         const tabId = port.sender && port.sender.tab ? port.sender.tab.id : null;
-        await submitCapture({ ...message.record, tabId }, 'hook');
-        await noteAuthHookRecord(message.record);
+        await takeHookRecord(message.record, tabId);
         return;
       }
 
@@ -2705,6 +2854,7 @@ function publicState(state) {
     startedAt: state.startedAt,
     lastHeartbeatAt: state.lastHeartbeatAt,
     lastError: state.lastError,
+    pairAgain: state.pairAgain,
     deepCapture: state.deepCapture,
     observedOutOfScope: state.observedOutOfScope,
     extraHosts: (state.settings && state.settings.extraHosts) || [],
@@ -2734,6 +2884,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (requiresTrustedSender(message.action) && !isTrustedExtensionSender(sender, chrome.runtime.id)) {
     sendResponse({ success: false, error: 'Unauthorized message sender' });
     return false;
+  }
+
+  if (message.action === 'joinAuthRecording') {
+    (async () => {
+      const { frameworkUrl } = await loadStoredSettings();
+      if (!isFrameworkPageSender(sender, chrome.runtime.id, frameworkUrl)) return { success: false };
+      if (!/^[0-9a-f-]{36}$/i.test(String(message.scopeTargetId || ''))) return { success: false };
+      return { success: true, ...(await discoverAuthRecording(message.scopeTargetId)) };
+    })()
+      .then(sendResponse)
+      .catch(() => sendResponse({ success: false }));
+    return true;
   }
 
   if (message.action === 'pairExtension') {
@@ -2847,10 +3009,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // before the keepalive port connected).
   if (message.action === 'hookCapture' && message.record) {
     const tabId = sender && sender.tab ? sender.tab.id : null;
-    Promise.all([
-      submitCapture({ ...message.record, tabId }, 'hook'),
-      noteAuthHookRecord(message.record),
-    ])
+    takeHookRecord(message.record, tabId)
       .then(() => sendResponse({ success: true }))
       .catch(() => sendResponse({ success: false }));
     return true;
@@ -3044,7 +3203,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'stopAuthRecording') {
-    stopAuthRecordingSession({ notifyFramework: true })
+    unsentStepsWarning()
+      .then((error) => (error ? { success: false, error } : stopAuthRecordingSession({ notifyFramework: true })))
       .then(sendResponse)
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;

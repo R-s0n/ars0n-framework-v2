@@ -91,7 +91,8 @@ describe('RunHistorySheet and AutoScanHistoryModal (BUILD-SPEC 3.11, 4-A3)', () 
           amass: true,
           sublist3r: true,
           subfinder: true,
-          httpx_round1: true,
+          consolidate_httpx_round1: true,
+          nuclei: true,
         },
       },
     ];
@@ -109,10 +110,41 @@ describe('RunHistorySheet and AutoScanHistoryModal (BUILD-SPEC 3.11, 4-A3)', () 
     expect(screen.queryByText('SL3')).toBeNull();
     expect(screen.queryByText('SDS')).toBeNull();
 
-    const expandBtn = screen.getByRole('button', { name: 'Show included steps by section' });
+    const expandBtn = screen.getByRole('button', { name: 'Show steps by section' });
     fireEvent.click(expandBtn);
     expect(screen.getByText('Passive OSINT')).toBeInTheDocument();
     expect(screen.getByText('Subfinder')).toBeInTheDocument();
     expect(screen.getByText('Amass Enum')).toBeInTheDocument();
+  });
+
+  test('AutoScanHistoryModal shows what ran, what was skipped or failed, and why', () => {
+    const config = {
+      amass: true, sublist3r: true, assetfinder: true, nuclei_screenshot: true, metadata: true, nuclei: true,
+    };
+    const session = {
+      session_id: 'sess-1',
+      start_time: '2026-12-21T10:00:00Z',
+      status: 'cancelled',
+      config,
+      steps_run: ['amass', 'assetfinder', 'nuclei-screenshot'],
+      skipped_steps: [{ step: 'sublist3r', tool_key: 'sublist3r', reason: 'turned_off' }],
+      failed_steps: { amass: 'The scan timed out.' },
+    };
+    const old = { session_id: 'sess-2', start_time: '2026-01-01T10:00:00Z', status: 'completed', config };
+
+    render(<AutoScanHistoryModal show handleClose={() => {}} sessions={[session, old]} />);
+    const [first, second] = screen.getAllByRole('button', { name: 'Show steps by section' });
+    const sectionText = (title) => screen.getByText(title).closest('.af-autoscan-history-group').textContent;
+
+    fireEvent.click(first);
+    expect(sectionText('Active enumeration')).toBe('Active enumeration1 of 1 ran, 1 failedAmass EnumFailed: The scan timed out.');
+    expect(sectionText('Subdomain scraping')).toMatch(/Passive OSINTSkipped: turned off/);
+    expect(sectionText('Subdomain scraping')).toMatch(/AssetfinderDone/);
+    expect(sectionText('Decision point')).toMatch(/1 of 2 ran.*ScreenshotsDone.*MetadataNot reached/);
+    expect(sectionText('Nuclei scanning')).toMatch(/0 of 1 ran.*NucleiNot reached/);
+    fireEvent.click(first);
+
+    fireEvent.click(second);
+    expect(sectionText('Nuclei scanning')).toMatch(/1 of 1 included.*NucleiIncluded/);
   });
 });

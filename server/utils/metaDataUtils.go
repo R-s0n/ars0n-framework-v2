@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -298,33 +299,16 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			}
 		}
 	} else {
-		var httpxResults string
-		err = dbPool.QueryRow(context.Background(), `
-			SELECT result 
-			FROM httpx_scans 
-			WHERE scope_target_id = $1 
-			AND status = 'success' 
-			ORDER BY created_at DESC 
-			LIMIT 1`, scopeTargetID).Scan(&httpxResults)
+		liveServers, err := LatestLiveWebServers(context.Background(), scopeTargetID)
 		if err != nil {
 			log.Printf("[ERROR] Failed to get httpx results: %v", err)
 			UpdateMetaDataScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 			return
 		}
 
-		for _, line := range strings.Split(httpxResults, "\n") {
-			if line == "" {
-				continue
-			}
-			var result struct {
-				URL string `json:"url"`
-			}
-			if err := json.Unmarshal([]byte(line), &result); err != nil {
-				log.Printf("[WARN] Failed to parse httpx result line for scan ID %s: %v", scanID, err)
-				continue
-			}
-			if result.URL != "" && (strings.HasPrefix(result.URL, "http://") || strings.HasPrefix(result.URL, "https://")) {
-				urls = append(urls, result.URL)
+		for _, address := range liveServers {
+			if strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://") {
+				urls = append(urls, address)
 			}
 		}
 	}
@@ -345,31 +329,18 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		log.Printf("[ERROR] Failed to update scan status to running: %v", err)
 	}
 
-	// Check which steps to run (default values match frontend defaults)
-	runScreenshots := true
-	runKatana := false
-	runFfuf := false
-	runTech := true
-	runSSL := true
-
-	// Override with config values if provided
-	if config != nil && config.Steps != nil {
-		if val, exists := config.Steps["screenshots"]; exists {
-			runScreenshots = val
-		}
-		if val, exists := config.Steps["katana"]; exists {
-			runKatana = val
-		}
-		if val, exists := config.Steps["ffuf"]; exists {
-			runFfuf = val
-		}
-		if val, exists := config.Steps["technology"]; exists {
-			runTech = val
-		}
-		if val, exists := config.Steps["ssl"]; exists {
-			runSSL = val
-		}
+	// Check which steps to run: this run's own config first, then the settings saved for the target.
+	var requestedSteps map[string]bool
+	if config != nil {
+		requestedSteps = config.Steps
 	}
+	_, savedSettings := wildcardRunnerSettings(scopeTargetID, "metadata")
+	options := metadataRunOptionsFrom(savedSettings, requestedSteps)
+	runScreenshots := options.Screenshots
+	runKatana := options.Katana
+	runFfuf := options.Ffuf
+	runTech := options.Tech
+	runSSL := options.SSL
 
 	// Check for cancellation before starting
 	if checkIfCancelled(scanID) {
@@ -384,7 +355,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	stepFailed := func(step, reason string) {
 		failedSteps = append(failedSteps, step+": "+reason)
 	}
-	var shotErrors string
+	var shotErrors, shotNote string
 
 	// Run screenshots if enabled
 	if runScreenshots {
@@ -408,6 +379,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		writeCmd.Stdin = strings.NewReader(strings.Join(urls, "\n") + "\n")
 		var writeStderr bytes.Buffer
 		writeCmd.Stderr = &writeStderr
+		started, limited := false, false
 		if writeErr := writeCmd.Run(); writeErr != nil {
 			err = writeErr
 			log.Printf("[WARN] Failed to write screenshot URL list %s for scan ID %s: %v (stderr: %s)", urlsPath, scanID, writeErr, writeStderr.String())
@@ -418,8 +390,11 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			if argErr != nil {
 				err = argErr
 				log.Printf("[WARN] Invalid screenshot command args for scan ID %s: %v", scanID, argErr)
+			} else if releaseSlot, ok := takeHeadlessSlot(runCtx, "metadata", scanID); !ok {
+				err = runCtx.Err()
 			} else {
-				shotCtx, shotCancel := context.WithTimeout(runCtx, ScanWallClockTimeout(30*time.Minute))
+				started = true
+				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), defaultScreenshotPages))
 				nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
 				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, append([]string{"docker"}, nucleiArgs...))
 
@@ -434,23 +409,36 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				err = screenshotCmd.Run()
 				shotErrors = screenshotStderr.String()
 				stopShot()
+				if cause, ok := ScanStopCauseOf(shotCtx); ok && cause.By == "limit" {
+					limited = true
+				}
 				shotCancel()
+				releaseSlot()
 			}
 		}
 		if err != nil {
 			log.Printf("[WARN] Screenshot command failed for scan ID %s: %v (continuing with other steps)", scanID, err)
-			if runCtx.Err() == nil {
+		}
+		if runCtx.Err() == nil {
+			var stored, missing []string
+			var collectErr error
+			if started {
+				// A run that failed or was cut off still left the images it took before that.
+				stored, missing, collectErr = shots.collect(context.Background(), scopeTargetID, urls)
+				log.Printf("[INFO] Stored %d screenshots for scan ID: %s", len(stored), scanID)
+			}
+			switch {
+			case limited:
+				stepFailed("screenshots", fmt.Sprintf("stopped at the time limit after %d of %d pages", len(stored), len(urls)))
+			case err != nil:
 				stepFailed("screenshots", nucleiFailureReason(err, shotErrors))
-			}
-		} else {
-			log.Printf("[INFO] Screenshots captured successfully for scan ID: %s, processing files...", scanID)
-
-			stored, collectErr := shots.collect(context.Background(), scopeTargetID, urls)
-			if collectErr != nil {
-				log.Printf("[WARN] Screenshots of scan %s: %v (continuing with other steps)", scanID, collectErr)
+			case collectErr != nil:
 				stepFailed("screenshots", collectErr.Error())
+			case len(stored) == 0:
+				stepFailed("screenshots", missingScreenshotsNote(missing, len(urls)))
+			default:
+				shotNote = missingScreenshotsNote(missing, len(urls))
 			}
-			log.Printf("[INFO] Stored %d screenshots for scan ID: %s", len(stored), scanID)
 		}
 	} else {
 		log.Printf("[INFO] Screenshot capture skipped (disabled in config)")
@@ -487,11 +475,11 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				"-duc",
 				"-u", url,
 				"-jc",
-				"-d", "2",
+				"-d", strconv.Itoa(options.KatanaDepth),
 				"-j",
 				"-v",
-				"-timeout", "30",
-				"-c", "15",
+				"-timeout", strconv.Itoa(options.KatanaTimeout),
+				"-c", strconv.Itoa(options.KatanaConcurrency),
 				"-p", "15",
 			})
 
@@ -758,7 +746,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		scanID,
 		"success",
 		"",
-		"",
+		shotNote,
 		"",
 		time.Since(startTime).String(),
 	)
@@ -1972,7 +1960,8 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 	}
 
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT scan_id, scope_target_id, ip_port_scan_id, status, error_message, execution_time, created_at, updated_at
+		SELECT scan_id, scope_target_id, ip_port_scan_id, status, error_message, execution_time, created_at, updated_at,
+			COALESCE(progress_done, 0), COALESCE(progress_total, 0)
 		FROM company_metadata_scans 
 		WHERE ip_port_scan_id = $1 
 		ORDER BY created_at DESC`, ipPortScanID)
@@ -1994,10 +1983,13 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 			ExecutionTime sql.NullString `json:"execution_time"`
 			CreatedAt     time.Time      `json:"created_at"`
 			UpdatedAt     time.Time      `json:"updated_at"`
+			ProcessedURLs int            `json:"processed_urls"`
+			TotalURLs     int            `json:"total_urls"`
 		}
 
 		err := rows.Scan(&scan.ScanID, &scan.ScopeTargetID, &scan.IPPortScanID, &scan.Status,
-			&scan.ErrorMessage, &scan.ExecutionTime, &scan.CreatedAt, &scan.UpdatedAt)
+			&scan.ErrorMessage, &scan.ExecutionTime, &scan.CreatedAt, &scan.UpdatedAt,
+			&scan.ProcessedURLs, &scan.TotalURLs)
 		if err != nil {
 			log.Printf("[ERROR] Failed to scan Company metadata scan row: %v", err)
 			continue
@@ -2012,6 +2004,8 @@ func GetCompanyMetaDataScansForIPPortScan(w http.ResponseWriter, r *http.Request
 			"execution_time":  nullStringToString(scan.ExecutionTime),
 			"created_at":      scan.CreatedAt.Format(time.RFC3339),
 			"updated_at":      scan.UpdatedAt.Format(time.RFC3339),
+			"processed_urls":  scan.ProcessedURLs,
+			"total_urls":      scan.TotalURLs,
 		}
 		scans = append(scans, scanMap)
 	}

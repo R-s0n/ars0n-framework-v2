@@ -432,6 +432,26 @@ section('fetch: response bodies can be switched off');
   check('request still recorded', page.captured.length, 1);
 }
 
+section('fetch: a redirected answer says which address it came from');
+{
+  const page = buildPage({
+    fetchImpl: async () => {
+      const response = new Response('{"id":1}', { status: 200, headers: { 'content-type': 'application/json' } });
+      Object.defineProperty(response, 'redirected', { value: true });
+      Object.defineProperty(response, 'url', { value: 'https://api.example.com/me' });
+      return response;
+    },
+  });
+  page.configure(ACTIVE);
+  await tick();
+  await page.windowStub.fetch('https://api.example.com/login', { method: 'POST', body: 'u=a' });
+  await tick();
+  await tick();
+  const record = page.captured[0] || {};
+  check('the address asked', record.url, 'https://api.example.com/login');
+  check('the address that answered', record.finalUrl, 'https://api.example.com/me');
+}
+
 /* ------------------------------------------------------------------ XHR */
 
 section('xhr: in-scope call is captured with both bodies');

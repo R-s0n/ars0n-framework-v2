@@ -191,7 +191,7 @@ func loadAutoScanFailedSteps(sessionID string) map[string]string {
 // next run survives.
 func finishAutoScanSession(sessionID, targetID, status, errMsg string) {
 	consolidated, _ := autoScanCount(`SELECT count(*) FROM consolidated_subdomains WHERE scope_target_id = $1`, targetID)
-	live, _ := autoScanCount(`SELECT count(*) FROM target_urls WHERE scope_target_id = $1`, targetID)
+	live, _ := autoScanCount(liveServerCountQuery, targetID)
 
 	var errValue interface{}
 	if errMsg != "" {

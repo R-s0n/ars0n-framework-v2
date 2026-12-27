@@ -24,6 +24,14 @@ RUN sha=3f1b2fdbfd5e5b0acea0ebd8659603067fae8587 \
     && test "$(git -C /opt/commix rev-parse HEAD)" = "$sha" \
     && rm -rf /opt/commix/.git \
     && python /opt/commix/commix.py --version
+# commix takes any parameter whose name contains "host", "referer" or "user-agent" for an HTTP header, so
+# ?host= was never tested. Only a header it is really testing counts now. Fails if the patch did not apply.
+RUN file=/opt/commix/src/core/injections/controller/controller.py \
+    && sed -i 's/if any(x in check_parameter.lower() for x in settings.HTTP_HEADERS)/if any((settings.USER_AGENT_INJECTION, settings.REFERER_INJECTION, settings.HOST_INJECTION)) and check_parameter.lower() in settings.HTTP_HEADERS/' $file \
+    && sed -i 's/check_parameter.lower() in settings.CUSTOM_HEADER_NAME.lower():/settings.CUSTOM_HEADER_INJECTION and check_parameter.lower() == settings.CUSTOM_HEADER_NAME.lower():/' $file \
+    && grep -q 'settings.HOST_INJECTION)) and check_parameter.lower() in settings.HTTP_HEADERS or' $file \
+    && grep -q 'settings.CUSTOM_HEADER_INJECTION and check_parameter.lower() == ' $file \
+    && python -m py_compile $file
 RUN mkdir -p /tmp/commix-out
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still

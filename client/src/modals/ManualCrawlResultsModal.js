@@ -26,7 +26,7 @@ function getParameterSignature(capture) {
   let bodySignature = '';
   if (capture.post_params) {
     bodySignature = Object.keys(capture.post_params).sort().join(',');
-  } else if (capture.post_data) {
+  } else if (capture.has_post_data) {
     bodySignature = `RAW_BODY:${capture.body_type || 'unknown'}`;
   }
   if (getParamNames && bodySignature) return `GET:${getParamNames}|BODY:${bodySignature}`;
@@ -52,7 +52,7 @@ function groupCapturesByEndpoint(captures) {
       grouped[key] = candidate;
       return;
     }
-    const score = (c) => (c.response_body ? 2 : 0) + (c.post_data ? 1 : 0);
+    const score = (c) => (c.has_response_body ? 2 : 0) + (c.has_post_data ? 1 : 0);
     const candidateScore = score(candidate);
     const existingScore = score(existing);
     if (
@@ -67,6 +67,11 @@ function groupCapturesByEndpoint(captures) {
 
 function hasBodySource(capture) {
   return (capture.sources || []).some((s) => s === 'hook' || s === 'debugger');
+}
+
+// The list comes without bodies. This is what stands in for one until the open row has been loaded.
+function missingBody(capture) {
+  return capture.body_error ? `(Could not load the body: ${capture.body_error})` : '(Loading the body)';
 }
 
 function buildRawRequest(capture) {
@@ -88,6 +93,7 @@ function buildRawRequest(capture) {
   }
   raw += '\n';
   if (capture.post_data) raw += capture.post_data;
+  else if (capture.has_post_data) raw += missingBody(capture);
   return raw;
 }
 
@@ -104,6 +110,8 @@ function buildRawResponse(capture) {
     if (capture.response_body_truncated) {
       raw += '\n\n... (truncated at the extension body size limit)';
     }
+  } else if (capture.has_response_body) {
+    raw += missingBody(capture);
   } else if (capture.error) {
     raw += `(No response: ${capture.error})`;
   } else if ((capture.sources || []).length && !hasBodySource(capture)) {
@@ -135,6 +143,7 @@ function buildCurl(capture) {
 const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
   const [sessions, setSessions] = useState([]);
   const [captures, setCaptures] = useState([]);
+  const [openedCaptures, setOpenedCaptures] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState('endpoints');
@@ -212,7 +221,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch(`/api/manual-crawl/captures/target/${scopeTargetId}`);
+      const response = await fetch(`/api/manual-crawl/captures/target/${scopeTargetId}?bodies=false`);
       if (!response.ok) {
         setError('Failed to load captures');
         return;
@@ -376,10 +385,25 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
     }
   };
 
+  const loadOpenedCapture = useCallback(async (captureId) => {
+    if (!captureId) return;
+    let loaded;
+    try {
+      const response = await fetch(`/api/manual-crawl/captures/target/${scopeTargetId}?capture=${captureId}`);
+      if (!response.ok) throw new Error(`the framework answered ${response.status}`);
+      const [row] = await response.json();
+      if (!row) throw new Error('the request is no longer stored');
+      loaded = { post_data: row.post_data, response_body: row.response_body };
+    } catch (err) {
+      loaded = { body_error: err.message };
+    }
+    setOpenedCaptures((prev) => ({ ...prev, [captureId]: loaded }));
+  }, [scopeTargetId]);
+
   const loadSessionCaptures = async (sessionId) => {
     setLoading(true);
     try {
-      const response = await fetch(`/api/manual-crawl/captures/${sessionId}`);
+      const response = await fetch(`/api/manual-crawl/captures/${sessionId}?bodies=false`);
       if (response.ok) {
         const data = await response.json();
         setCaptures(groupCapturesByEndpoint(data || []));
@@ -450,7 +474,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
           }
           if (c.post_params && Object.keys(c.post_params).length > 0) {
             parts.push(`body: ${Object.keys(c.post_params).join(', ')}`);
-          } else if (c.post_data) {
+          } else if (c.has_post_data) {
             parts.push(`body: ${c.body_type || 'raw'}`);
           }
           return parts.join(' ') || '-';
@@ -475,7 +499,8 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
   const endpointDetail = useMemo(
     () => ({
       ariaLabel: 'Captured request details',
-      render: (capture) => {
+      render: (listed) => {
+        const capture = { ...listed, ...openedCaptures[listed.id] };
         const curlCmd = buildCurl(capture);
         const facts = [
           { label: 'Method', value: capture.method || 'GET', mono: true },
@@ -545,7 +570,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
         };
       },
     }),
-    []
+    [openedCaptures]
   );
 
   const hostColumns = useMemo(
@@ -682,6 +707,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
               hasExternalFilters={scopeFilter !== 'all'}
               onClearExternalFilters={() => setScopeFilter('all')}
               detail={endpointDetail}
+              onActiveKeyChange={loadOpenedCapture}
               rowActions={standardRowActions({ copy: (c) => c.url, url: (c) => c.url })}
               copyAccessor={(c) => c.url}
               exportFilename="manual-crawl-endpoints"

@@ -74,8 +74,9 @@ func TestSectionToolsRefuseWithoutAWebhook(t *testing.T) {
 		t.Error("with no webhook configured nothing in this section is eligible")
 	}
 	// The reason has to point at where the field now IS. There is no section-wide button any more.
-	if !strings.Contains(report.Vectors[0].Reason, "Webhook tab") {
-		t.Errorf("the reason must point at the tab that fixes it: %q", report.Vectors[0].Reason)
+	if !strings.Contains(report.Vectors[0].Reason, "the Webhook section on REcollapse's Options tab, or in "+
+		"Settings, OOB and webhooks") || strings.Contains(report.Vectors[0].Reason, "Webhook tab") {
+		t.Errorf("the reason must point at the two places that fix it: %q", report.Vectors[0].Reason)
 	}
 	if strings.Contains(report.Vectors[0].Reason, "Configure Webhook") {
 		t.Errorf("the reason still names a button that no longer exists: %q", report.Vectors[0].Reason)
@@ -510,5 +511,123 @@ func TestSSRFmapEscalatesOnAFetchFinding(t *testing.T) {
 	chosen, _ := ComposeSSRFmap(fetch, map[string]any{"modules": "readfiles"}, "/tmp/rep")
 	if argsContainPair(chosen, "-m", "portscan") || argsContainPair(chosen, "-m", ssrfmapFetchModules) {
 		t.Errorf("the operator's explicit module choice was overridden: %v", chosen)
+	}
+}
+
+// SSRFmap and nuclei only change what is already in the request they are given. A header or cookie that
+// is missing from it was never tested, and the vector was stored as clean.
+func TestTheRequestCarriesTheParameterUnderTest(t *testing.T) {
+	base := VectorInput{Method: "GET", Scheme: "http", Domain: "x.example.com", Path: "/f"}
+	for name, c := range map[string]struct {
+		point, param, recorded, want, wantParam string
+	}{
+		"header, nothing recorded": {"header", "X-Fetch", "", "\r\nX-Fetch: rs0n\r\n", "X-Fetch"},
+		"cookie, nothing recorded": {"cookie", "feed", "", "\r\nCookie: feed=*FUZZ*\r\n", "Cookie"},
+		"cookie next to a session": {"cookie", "feed",
+			"GET /f HTTP/1.1\r\nHost: x.example.com\r\nCookie: sid=1; feed=a\r\n\r\n",
+			"\r\nCookie: sid=1; feed=*FUZZ*\r\n", "Cookie"},
+		"query the crawl never saw": {"query", "url",
+			"GET /f?a=1 HTTP/1.1\r\nHost: x.example.com\r\n\r\n", "GET /f?a=1&url=rs0n HTTP/1.1\r\n", "url"},
+	} {
+		v := base
+		v.InsertionPoint, v.Parameters, v.RawRequestOverride = c.point, []string{c.param}, c.recorded
+		raw, param, refusal := ssrfmapRequest(v)
+		if refusal != "" || param != c.wantParam || !strings.Contains(raw, c.want) {
+			t.Errorf("%s: param %q, refusal %q, request %q", name, param, refusal, raw)
+		}
+		if nuclei := SSRFmapRawRequest(v); strings.Contains(nuclei, ssrfmapMarker) ||
+			!strings.Contains(nuclei, c.param) {
+			t.Errorf("%s: nuclei gets the parameter with a normal value, got %q", name, nuclei)
+		}
+	}
+
+	recorded := "POST /f HTTP/1.1\nHost: x.example.com\nCookie: feed=a\n\nbody"
+	v := base
+	v.InsertionPoint, v.Parameters, v.RawRequestOverride = "cookie", []string{"feed"}, recorded
+	if got := SSRFmapRawRequest(v); got != recorded {
+		t.Errorf("a request that already has the parameter must be left alone: %q", got)
+	}
+}
+
+func TestSSRFmapUsesTheSchemeOfTheVector(t *testing.T) {
+	v := VectorInput{Method: "GET", Scheme: "https", Domain: "x.example.com", Path: "/f",
+		InsertionPoint: "query", Parameters: []string{"url"}}
+	count := func(args []string) (n int) {
+		for _, a := range args {
+			if a == "--ssl" {
+				n++
+			}
+		}
+		return n
+	}
+	args, _ := ComposeSSRFmap(v, map[string]any{}, "/tmp/rep")
+	if count(args) != 1 {
+		t.Errorf("an https target needs --ssl: %v", args)
+	}
+	if args, _ = ComposeSSRFmap(v, map[string]any{"ssl": true}, "/tmp/rep"); count(args) != 1 {
+		t.Errorf("--ssl must be there once: %v", args)
+	}
+	v.Scheme = "http"
+	if args, _ = ComposeSSRFmap(v, map[string]any{}, "/tmp/rep"); count(args) != 0 {
+		t.Errorf("an http target must not get --ssl: %v", args)
+	}
+}
+
+func TestSSRFmapRefusesWhatItCannotSend(t *testing.T) {
+	for _, v := range []VectorInput{
+		{Method: "DELETE", InsertionPoint: "query"},
+		{Method: "POST", InsertionPoint: "query"},
+	} {
+		v.Domain, v.Path, v.Parameters = "x.example.com", "/f", []string{"url"}
+		args, warnings := ComposeSSRFmap(v, map[string]any{}, "/tmp/rep")
+		if args != nil || len(warnings) != 1 || !strings.Contains(warnings[0], v.Method) {
+			t.Errorf("%s %s: args %v, warnings %q", v.Method, v.InsertionPoint, args, warnings)
+		}
+	}
+}
+
+func TestSSRFmapWithoutAnswersIsUntested(t *testing.T) {
+	for name, c := range map[string]struct{ stdout, want string }{
+		"answered": {"\n[INFO] Requests answered: 19, failed: 3\n", ""},
+		"target down": {"\x1b[31m[ERROR]:\x1b[0mConnection refused\n[INFO] Requests answered: 0, failed: 1\n",
+			"answered none of SSRFmap's requests"},
+		"stopped early": {"[INFO]:Module 'aws' launched !\n", "stopped before its last step"},
+	} {
+		got := ssrfmapIncomplete(c.stdout, "")
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// The aws module prints every address it tries, and one of them ends in "security-credentials".
+func TestSSRFmapReportsSecretsNotAddresses(t *testing.T) {
+	row := vectorRow{ID: "v1", InsertionPoint: "query", Method: "GET", Parameters: []string{"url"}}
+	stdout := "[INFO]:Reading file : http://169.254.169.254:80/latest/meta-data/iam/security-credentials/\n" +
+		"<p>Not found</p>\n" +
+		"[INFO]:Writing file : http://169.254.169.254:80/latest/meta-data/iam/security-credentials/ to /tmp/x\n"
+	if findings := parseSSRFmapOutput(stdout, "", row); len(findings) != 0 {
+		t.Errorf("an address that was tried is not a finding: %+v", findings)
+	}
+	for _, line := range []string{
+		`  "SecretAccessKey" : "wJalrXUtnFEMI",`,
+		`{"access_token":"ya29.x","expires_in":3599}`,
+		"[INFO]:Found credential tomcat:s3cret",
+	} {
+		if findings := parseSSRFmapOutput(stdout+line+"\n", "", row); len(findings) != 1 {
+			t.Errorf("%q: %d findings", line, len(findings))
+		}
+	}
+}
+
+// Every scan with the field left alone carried two warnings about a template set nobody chose.
+func TestNucleiTemplateSetsLeftAloneAreNotAWarning(t *testing.T) {
+	var warnings []string
+	if paths := nucleiTemplatePaths(map[string]any{}, &warnings); len(paths) != len(nucleiDefaultTemplateSets) || len(warnings) != 0 {
+		t.Errorf("got %v, warnings %v", paths, warnings)
+	}
+	paths := nucleiTemplatePaths(map[string]any{"templates": "nope"}, &warnings)
+	if len(paths) != len(nucleiDefaultTemplateSets) || len(warnings) != 2 {
+		t.Errorf("a set that does not exist is still reported: %v, %v", paths, warnings)
 	}
 }

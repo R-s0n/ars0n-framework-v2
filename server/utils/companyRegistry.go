@@ -79,7 +79,7 @@ func init() {
 			Image: amassImage, Binary: "amass enum", Version: "v4.2.0",
 			Invocation: "ExecuteAmassEnumCompanyScan",
 			Groups:     amassEnumCompanyGroups, Options: amassEnumCompanyOptions, OwnedFlags: amassEnumCompanyOwned,
-			Limitation: "The selected domains are scanned one after the other, and each one gets up to 30 minutes.",
+			Limitation: "The selected domains are scanned one after the other. Each one gets up to 25 minutes unless you change the time limit.",
 		},
 		CompanyTool{
 			Key: "dnsx_company", Name: "DNSx", Step: 10,
@@ -103,7 +103,7 @@ func init() {
 			Container: "ars0n-framework-v2-katana-1", Binary: "katana", Version: "v1.8.0",
 			Invocation: "ExecuteKatanaCompanyScan",
 			Groups:     katanaCompanyGroups, Options: katanaCompanyOptions, OwnedFlags: katanaCompanyOwned,
-			Limitation: "The selected domains are crawled one after the other, and each one gets up to 10 minutes.",
+			Limitation: "Three domains are crawled at the same time, and each one gets up to 10 minutes.",
 		},
 		CompanyTool{
 			Key: "nuclei", Name: "Nuclei", Step: 13, Phase: "Vulnerability scanning",

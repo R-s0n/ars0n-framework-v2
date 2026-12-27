@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -354,7 +355,7 @@ func TestAPayloadWithNowhereToGoIsLeftOutAndSaidSo(t *testing.T) {
 		ID: "22222222-2222-2222-2222-222222222222", Method: "POST", InsertionPoint: "body",
 		EvidenceURL: "http://10.0.0.18:3000/rest/user/login",
 		RawRequest: "POST /rest/user/login HTTP/1.1\nHost: 10.0.0.18:3000\n" +
-			"Content-Type: application/json\n\n{\"email\":\"a@b.c\",\"password\":\"x\"}",
+			"Content-Type: application/json\n\n{\"user\":{\"email\":\"a@b.c\"},\"password\":\"x\"}",
 	}
 	got := withFindingEvidence(VectorFinding{
 		Tool: "sqlmap", Kind: "boolean-based blind", InsertionPoint: "body", Param: "email",
@@ -369,7 +370,7 @@ func TestAPayloadWithNowhereToGoIsLeftOutAndSaidSo(t *testing.T) {
 	if strings.Contains(bytes, "?email=") {
 		t.Errorf("a body payload was guessed into the query string:\n%s", bytes)
 	}
-	if !strings.Contains(bytes, `{"email":"a@b.c"`) {
+	if !strings.Contains(bytes, `{"user":{"email":"a@b.c"}`) {
 		t.Errorf("the captured body was lost, so this is not the request that was scanned:\n%s", bytes)
 	}
 	if !strings.Contains(got.RawRequest, "NOT placed") {
@@ -485,9 +486,10 @@ func TestAResponseIsNeverComposed(t *testing.T) {
 	}
 }
 
-func TestExitDescriptionSaysWhyZeroIsSuspicious(t *testing.T) {
-	if got := exitDescription(nil); !strings.Contains(got, "0") || !strings.Contains(got, "clean") {
-		t.Errorf("a zero exit next to a refusal is the surprising part and must be spelled out, got %q", got)
+// This text is stored with every successful run and shown next to its findings.
+func TestExitDescriptionOfASuccessfulRun(t *testing.T) {
+	if got := exitDescription(nil); got != "0 (success)" {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -646,6 +648,24 @@ func TestDalfox324ReportsAreClassifiedAsMeasured(t *testing.T) {
 		}
 		if got := len(parseDalfoxJSONL("", c.report, vectorRow{InsertionPoint: "query"})); got != c.findings {
 			t.Errorf("%s: expected %d findings, got %d", c.name, c.findings, got)
+		}
+	}
+}
+
+// A composer that refuses sends nothing, so the vector is untested. It used to be stored as clean with
+// the refusal as its note.
+func TestARefusedVectorIsNotClean(t *testing.T) {
+	refuse := func(VectorInput, map[string]any, string) ([]string, []string) {
+		return nil, []string{"This request cannot be tested."}
+	}
+	parse := func(string, string, vectorRow) []VectorFinding { return nil }
+	row := vectorRow{ID: "11111111-1111-4111-8111-111111111111", Method: "GET", Domain: "app.example.com"}
+	for _, runs := range [][]string{nil, {"cd", "cp"}} {
+		tool := VectorTool{Key: "refuser", Compose: refuse, Parse: parse, Runs: runs}
+		_, _, err := runVectorOnce(context.Background(), "22222222-2222-4222-8222-222222222222", "", tool, row,
+			nil, nil, nil, nil, 1)
+		if err == nil || !strings.HasPrefix(err.Error(), "UNTESTED: This request cannot be tested.") {
+			t.Errorf("runs %v: a refused vector must be untested, got %v", runs, err)
 		}
 	}
 }

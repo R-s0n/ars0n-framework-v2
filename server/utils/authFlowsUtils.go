@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,6 +49,9 @@ type AuthFlowStep struct {
 	Error           string              `json:"error"`
 	CreatedAt       time.Time           `json:"created_at"`
 	UpdatedAt       time.Time           `json:"updated_at"`
+	// The scheme, host and port the browser used, when the step came from a recording. The raw request
+	// cannot say http or https on its own.
+	RecordedOrigin string `json:"recorded_origin,omitempty"`
 
 	// Values this step captures out of its own response, for a later step to refer to as
 	// {{af:NAME}}. See authFlowsVariables.go.
@@ -554,7 +558,7 @@ func replayFlowSteps(steps []AuthFlowStep, baseURL string, jar http.CookieJar) m
 		}
 
 		// Resolved from the SUBSTITUTED text: a placeholder can sit in the Host header.
-		effBase := resolveBaseURL(request, baseURL)
+		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
 
 		captured, outcomeList := runAuthFlowExtractions(step.Extractions, headers, body)
@@ -594,7 +598,7 @@ func replayStepByID(stepID string) error {
 	if err != nil {
 		return err
 	}
-	effBase := resolveBaseURL(step.RawRequest, baseURL)
+	effBase := resolveStepBaseURL(step.RawRequest, step.RecordedOrigin, baseURL)
 
 	jar, _ := cookiejar.New(nil)
 	// Values every earlier step captured, re-read from the responses already recorded rather than by
@@ -620,7 +624,7 @@ func replayStepByID(stepID string) error {
 			" Replay the whole flow, or run the earlier step first, so its captures are recorded.")
 	}
 	// Recomputed from the substituted text: a placeholder can sit in the Host header.
-	effBase = resolveBaseURL(request, baseURL)
+	effBase = resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 
 	status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
 	errStr := ""
@@ -633,9 +637,15 @@ func replayStepByID(stepID string) error {
 // sendRawRequest parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
 // TLS verification skipped for test targets) and returns the captured response.
 func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, float64, error) {
+	status, headers, body, _, elapsed, err := sendRawRequestWithNote(rawRequest, baseURL, jar)
+	return status, headers, body, elapsed, err
+}
+
+// sendRawRequestWithNote is sendRawRequest that also says, in its note, when the body is not whole.
+func sendRawRequestWithNote(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, string, float64, error) {
 	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest)))
 	if err != nil {
-		return 0, nil, "", 0, fmt.Errorf("failed to parse raw request: %w", err)
+		return 0, nil, "", "", 0, fmt.Errorf("failed to parse raw request: %w", err)
 	}
 
 	var bodyBytes []byte
@@ -648,7 +658,7 @@ func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[st
 	if baseURL != "" {
 		u, perr := url.Parse(baseURL)
 		if perr != nil || u.Host == "" {
-			return 0, nil, "", 0, fmt.Errorf("invalid base_url %q", baseURL)
+			return 0, nil, "", "", 0, fmt.Errorf("invalid base_url %q", baseURL)
 		}
 		if u.Scheme != "" {
 			scheme = u.Scheme
@@ -656,7 +666,7 @@ func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[st
 		host = u.Host
 	}
 	if host == "" {
-		return 0, nil, "", 0, fmt.Errorf("no Host header and no base_url; cannot determine target")
+		return 0, nil, "", "", 0, fmt.Errorf("no Host header and no base_url; cannot determine target")
 	}
 
 	hostHeader := req.Host // preserve the pasted Host header for the request
@@ -670,6 +680,7 @@ func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[st
 	} else {
 		req.Host = host
 	}
+	dropCookiesTheJarSends(req, jar)
 
 	// NoFollowClient, not http.Client: net/http parses the Location header of a 3xx before it
 	// consults CheckRedirect, so ErrUseLastResponse does not stop Client.Do from discarding a
@@ -687,12 +698,42 @@ func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[st
 	resp, err := client.Do(req)
 	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
-		return 0, nil, "", elapsed, err
+		return 0, nil, "", "", elapsed, err
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024)) // cap at 2MB
-	return resp.StatusCode, resp.Header, string(respBody), elapsed, nil
+	body, note := readResponseBody(resp.Body)
+	return resp.StatusCode, resp.Header, body, note, elapsed, nil
+}
+
+// dropCookiesTheJarSends takes the names the jar is about to send out of the request's own Cookie
+// header. The client adds jar cookies after that header, and most servers read the first cookie of a
+// name, so the old recorded value would win over the one the replay was just given.
+func dropCookiesTheJarSends(req *http.Request, jar http.CookieJar) {
+	if jar == nil || req.URL == nil {
+		return
+	}
+	fresh := map[string]bool{}
+	for _, c := range jar.Cookies(req.URL) {
+		fresh[c.Name] = true
+	}
+	if len(fresh) == 0 || len(req.Header["Cookie"]) == 0 {
+		return
+	}
+	kept := []string{}
+	for _, line := range req.Header["Cookie"] {
+		for _, pair := range strings.Split(line, ";") {
+			name, _, _ := strings.Cut(pair, "=")
+			if strings.TrimSpace(pair) != "" && !fresh[strings.TrimSpace(name)] {
+				kept = append(kept, strings.TrimSpace(pair))
+			}
+		}
+	}
+	if len(kept) == 0 {
+		req.Header.Del("Cookie")
+		return
+	}
+	req.Header.Set("Cookie", strings.Join(kept, "; "))
 }
 
 // normalizeRawRequest makes a pasted request actually sendable.
@@ -710,6 +751,7 @@ func normalizeRawRequest(raw string) string {
 	if strings.TrimSpace(raw) == "" {
 		return raw
 	}
+	raw, _ = requestLineAsHTTP11(raw)
 
 	// Split head from body on the FIRST blank line, honouring either framing, and NEVER touch the
 	// body. The old version replaced every \r\n in the whole string, body included, then recomputed
@@ -751,7 +793,7 @@ func normalizeRawRequest(raw string) string {
 // rawRequestProblem returns a human explanation when a pasted request cannot be sent at all, so the
 // operator is told at the moment they save rather than by a confusing response from the target.
 func rawRequestProblem(raw string) string {
-	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(fillPlaceholdersForCheck(raw))))
 	if err != nil {
 		return "This does not parse as an HTTP request: " + err.Error() +
 			". Expected a request line, then headers, then a blank line, then the body."
@@ -762,9 +804,37 @@ func rawRequestProblem(raw string) string {
 	return ""
 }
 
+var (
+	reHTTP2RequestLine    = regexp.MustCompile(`(?i)[ \t]HTTP/[23](?:\.0)?[ \t]*$`)
+	rePlaceholderAsTarget = regexp.MustCompile(`^(\S+[ \t]+)(\{\{(?:af|token):)`)
+)
+
+// requestLineAsHTTP11 rewrites HTTP/2 and HTTP/3 in the request line, which is how browsers and
+// proxies copy them, because the parser only knows HTTP/1. The second value says so to the reader.
+func requestLineAsHTTP11(raw string) (string, string) {
+	end := strings.IndexAny(raw, "\r\n")
+	if end < 0 {
+		end = len(raw)
+	}
+	at := reHTTP2RequestLine.FindStringIndex(raw[:end])
+	if at == nil {
+		return raw, ""
+	}
+	version := strings.TrimSpace(raw[at[0]:end])
+	return raw[:at[0]] + " HTTP/1.1" + raw[end:], "The request line says " + version + ". It was sent as HTTP/1.1"
+}
+
+// fillPlaceholdersForCheck puts a harmless value where a {{af:NAME}} or {{token:NAME}} stands, so the
+// syntax check looks at the request as it will be sent. "GET {{af:next}} HTTP/1.1" is a good request.
+func fillPlaceholdersForCheck(raw string) string {
+	raw = rePlaceholderAsTarget.ReplaceAllString(raw, "$1/$2")
+	return tokenVarPattern.ReplaceAllString(authFlowVarPattern.ReplaceAllString(raw, "11"), "11")
+}
+
 // resolveBaseURL decides which server a step is actually sent to.
 //
-// The step's own Host header wins whenever it has one. base_url is only a fallback, because an auth
+// The step's own Host header, port included, wins whenever it has one. base_url only supplies what a
+// raw request cannot say, http or https, plus the port when the Host header has none, because an auth
 // flow routinely crosses hosts: the app posts to an identity provider, then back. The recorder sets
 // base_url to the scope target unconditionally and there is no field for it in the UI, so treating
 // it as an override meant every recorded cross-host flow replayed every step against the scope
@@ -775,22 +845,66 @@ func rawRequestProblem(raw string) string {
 // flow at a staging origin, which is what it reads as in the UI.
 func resolveBaseURL(rawRequest, flowBaseURL string) string {
 	if req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest))); err == nil && req.Host != "" {
-		scheme := "https"
-		// Keep the flow's scheme and port if it named one for this same host, so a flow pinned to
-		// http://localhost:8080 is not silently upgraded.
-		if u, perr := url.Parse(strings.TrimSpace(flowBaseURL)); perr == nil && u.Host != "" &&
-			strings.EqualFold(hostOnly(u.Host), hostOnly(req.Host)) {
-			if u.Scheme != "" {
-				scheme = u.Scheme
-			}
-			return scheme + "://" + u.Host
+		u, perr := url.Parse(strings.TrimSpace(flowBaseURL))
+		if perr != nil || u.Host == "" || u.Scheme == "" {
+			return "https://" + req.Host
 		}
-		return scheme + "://" + req.Host
+		host := hostOnly(req.Host)
+		hasPort := host != req.Host
+		if strings.EqualFold(hostOnly(u.Host), host) {
+			switch {
+			case !hasPort, strings.EqualFold(u.Host, req.Host):
+				// A flow pinned to http://localhost:8080 also covers a step that says just localhost.
+				return u.Scheme + "://" + u.Host
+			case strings.HasSuffix(req.Host, ":443"):
+				return "https://" + req.Host
+			}
+			return u.Scheme + "://" + req.Host
+		}
+		// Another host. An http lab usually runs all its hosts on http, but a different site without a
+		// port is most likely a public identity provider, and a login must not go there in clear text.
+		if u.Scheme == "http" && !strings.HasSuffix(req.Host, ":443") &&
+			(hasPort || RegistrableDomain(hostOnly(u.Host)) == RegistrableDomain(host)) {
+			return "http://" + req.Host
+		}
+		return "https://" + req.Host
 	}
-	if strings.TrimSpace(flowBaseURL) != "" {
-		return flowBaseURL
+	if strings.HasSuffix(flowBaseURL, baseFromTarget) {
+		return ""
 	}
-	return ""
+	return strings.TrimSpace(flowBaseURL)
+}
+
+// resolveStepBaseURL is resolveBaseURL for a stored step. A recorded step goes back to exactly where
+// the browser sent it, unless its Host header was edited since.
+func resolveStepBaseURL(rawRequest, recordedOrigin, flowBaseURL string) string {
+	if u, err := url.Parse(recordedOrigin); err == nil && u.Host != "" {
+		req, rerr := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest)))
+		if rerr == nil && strings.EqualFold(req.Host, u.Host) {
+			return u.Scheme + "://" + u.Host
+		}
+	}
+	return resolveBaseURL(rawRequest, flowBaseURL)
+}
+
+// urlOrigin is the scheme, host and port of a URL, or "" when it is not an http or https URL.
+func urlOrigin(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// baseURLForTarget is resolveBaseURL for a request that belongs to a scope target and names no base URL.
+// The host and port stay the request's own. Only the scheme, which raw bytes do not carry, is looked up.
+func baseURLForTarget(ctx context.Context, scopeTargetID, rawRequest string) string {
+	base := resolveBaseURL(rawRequest, "")
+	host := strings.TrimPrefix(base, "https://")
+	if host == "" {
+		return ""
+	}
+	return schemeForHost(ctx, scopeTargetID, host) + "://" + host
 }
 
 // hostOnly strips a port so a Host header can be compared with a base URL's authority.
@@ -814,10 +928,7 @@ func seedJar(jar http.CookieJar, baseURL string, priorSteps []AuthFlowStep) {
 			continue
 		}
 		// The step's own request says who answered it.
-		issuer := resolveBaseURL(s.RawRequest, "")
-		if issuer == "" {
-			issuer = baseURL
-		}
+		issuer := resolveStepBaseURL(s.RawRequest, s.RecordedOrigin, baseURL)
 		if issuer == "" {
 			continue
 		}
@@ -876,7 +987,8 @@ func sanitizeForTextColumn(s string) string {
 
 const stepSelectCols = `id, auth_flow_id, step_order, name, raw_request, response_status,
 	response_headers, COALESCE(response_body,''), response_time_ms, COALESCE(error,''),
-	created_at, updated_at, COALESCE(extractions,'[]'::jsonb), COALESCE(interaction,'{}'::jsonb)`
+	created_at, updated_at, COALESCE(extractions,'[]'::jsonb), COALESCE(interaction,'{}'::jsonb),
+	recorded_origin`
 
 func scanStep(row interface{ Scan(...interface{}) error }) (AuthFlowStep, error) {
 	var s AuthFlowStep
@@ -885,7 +997,7 @@ func scanStep(row interface{ Scan(...interface{}) error }) (AuthFlowStep, error)
 	var interactionJSON []byte
 	if err := row.Scan(&s.ID, &s.AuthFlowID, &s.StepOrder, &s.Name, &s.RawRequest, &s.ResponseStatus,
 		&headersJSON, &s.ResponseBody, &s.ResponseTimeMs, &s.Error, &s.CreatedAt, &s.UpdatedAt,
-		&extractionsJSON, &interactionJSON); err != nil {
+		&extractionsJSON, &interactionJSON, &s.RecordedOrigin); err != nil {
 		return s, err
 	}
 	if len(headersJSON) > 0 {
@@ -951,8 +1063,20 @@ func getPriorSteps(flowID string, beforeOrder int) ([]AuthFlowStep, error) {
 	return steps, nil
 }
 
+// baseFromTarget marks a base URL taken from the scope target. It says http or https for a step that
+// names its host. A step that names none is still refused, because nobody said where it goes.
+const baseFromTarget = "#scope-target"
+
 func getFlowBaseURL(flowID string) (string, error) {
-	var baseURL string
-	err := dbPool.QueryRow(context.Background(), `SELECT base_url FROM auth_flows WHERE id = $1`, flowID).Scan(&baseURL)
+	var baseURL, scopeTargetID string
+	err := dbPool.QueryRow(context.Background(),
+		`SELECT COALESCE(base_url,''), scope_target_id::text FROM auth_flows WHERE id = $1`, flowID).
+		Scan(&baseURL, &scopeTargetID)
+	if err == nil && strings.TrimSpace(baseURL) == "" {
+		// A flow without its own base URL uses the target's, so an http target is not tried on https.
+		if _, _, base := ScopeTargetBase(scopeTargetID); base != "" {
+			baseURL = base + baseFromTarget
+		}
+	}
 	return baseURL, err
 }

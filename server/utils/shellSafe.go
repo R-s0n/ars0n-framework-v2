@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -55,11 +56,10 @@ func BuildMetaDataScreenshotArgs(urlsPath, customUserAgent, customHeader string)
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
 		"-list", urlsPath,
 		"-headless",
-		"-c", "25",
+		"-hbs", strconv.Itoa(defaultScreenshotPages),
 		"-rl", "150",
 		"-timeout", "10",
 		"-retries", "1",
-		"-bs", "25",
 	}
 	if customHeader != "" {
 		args = append(args, "-H", customHeader)

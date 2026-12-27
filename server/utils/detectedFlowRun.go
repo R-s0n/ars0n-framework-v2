@@ -1142,6 +1142,7 @@ func sendDetectedFlowRequest(ctx context.Context, raw, capturedURL string, jar h
 	}
 
 	out.Notes = applyEngagementToRequest(req, engagement)
+	dropCookiesTheJarSends(req, jar)
 
 	timeout := time.Duration(engagement.RequestTimeoutS) * time.Second
 	if timeout <= 0 {

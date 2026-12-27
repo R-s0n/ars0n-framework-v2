@@ -3,6 +3,7 @@ package utils
 import (
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Wiring the Cloud Asset Enumeration phase: amass enum (company), dnsx, cloud_enum and katana.
@@ -38,6 +39,9 @@ var amassEnumCompanyResolvers = []string{
 	"77.88.8.8", "77.88.8.1", // Yandex DNS
 }
 
+// amassEnumCompanyMinutes is how long amass works on one domain when timeoutMinutes is not set.
+const amassEnumCompanyMinutes = 25
+
 // amassEnumCompanyBaseArity is the arity of the flags the RUNNER hardcodes.
 var amassEnumCompanyBaseArity = map[string]int{
 	"-passive":           0,
@@ -62,8 +66,8 @@ var amassEnumCompanyBaseArity = map[string]int{
 //     the meaningful control is activeMode - and passing -active ALONGSIDE the existing -passive was
 //     verified to exit 0 with MORE results (22 lines against 18), so turning activeMode on is safe
 //     even though the runner keeps emitting -passive;
-//   - `-timeout 300`, which is FIVE HOURS PER DOMAIN, in a loop over every selected domain with no
-//     aggregate cap and no context deadline.
+//   - `-timeout 25`, in minutes and per domain. The runner stops a domain amassStopGrace later, so amass
+//     ends by itself and a longer timeoutMinutes is not cut off (see amassRunLimit).
 //
 // RATE LIMIT PRECEDENCE, DECIDED AND VISIBLE, AND IT IS THE SAME RULE AS THE WILDCARD REGISTRY'S:
 // the per-target resolverQPS WINS over the global user_settings.amass_rate_limit. The global stays
@@ -83,7 +87,7 @@ func amassEnumCompanyCommandArgs(domain string, rateLimit int, tool CompanyTool,
 		// :v4.2.0 and :latest resolve to the same image today, so nothing about this run changes.
 		amassImage,
 		"enum", "-passive", "-alts", "-brute", "-nocolor",
-		"-min-for-recursive", "2", "-timeout", "300",
+		"-min-for-recursive", "2", "-timeout", strconv.Itoa(amassEnumCompanyMinutes),
 		"-d", domain,
 	}
 	for _, resolver := range amassEnumCompanyResolvers {
@@ -278,15 +282,22 @@ func cloudEnumRedactCredentials(command string, settings map[string]any) string 
 // katanaCompanyBaseArity is the arity of the flags the RUNNER hardcodes.
 var katanaCompanyBaseArity = map[string]int{
 	"-u": 1, "-d": 1, "-jc": 0, "-j": 0, "-v": 0,
-	"-timeout": 1, "-c": 1, "-p": 1, "-retry": 1, "-rd": 1, "-rl": 1, "-duc": 0,
+	"-timeout": 1, "-c": 1, "-p": 1, "-retry": 1, "-rd": 1, "-rl": 1, "-duc": 0, "-ct": 1,
 }
+
+// A domain's crawl is stopped from outside at katanaCompanyDomainLimit. Katana ends by itself a minute
+// earlier, so the crawl of a large site keeps every page it loaded.
+const (
+	katanaCompanyDomainLimit  = 10 * time.Minute
+	katanaCompanyCrawlSeconds = 540
+)
 
 // katanaCompanyCommandArgs builds the argv for ONE domain of a Company katana crawl.
 //
 // With no stored settings this is token for token what ExecuteKatanaCompanyScan built inline, plus
-// the runner-owned -duc (no update check per process):
+// the runner-owned -duc (no update check per process) and -ct (end before the domain's time limit):
 //
-//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -rl 10
+//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -rl 10 -ct 540
 //
 // THREE OF THOSE ARE ALREADY DOING NOTHING AND THE VOCABULARY SAYS SO RATHER THAN QUIETLY FIXING IT:
 // -p 20 has nothing to parallelise because the runner passes one -u per process; -v was measured to
@@ -309,6 +320,7 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		"-retry", "3",
 		"-rd", "1",
 		"-rl", "10",
+		"-ct", strconv.Itoa(katanaCompanyCrawlSeconds),
 	}
 
 	overlay := companyOverlay{
@@ -323,10 +335,9 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 	for _, advisory := range CompanyAdvisories(tool, settings) {
 		notes = append(notes, advisory)
 	}
-	if !companySettingIsSet(settings, "crawlDurationSeconds") && len(settings) > 0 {
-		notes = append(notes, "crawlDurationSeconds is not set, so a domain that is still being crawled after "+
-			"10 minutes is stopped, counted as failed and keeps its earlier results. Set it below 600 to keep "+
-			"what a long crawl found.")
+	if companyIntSetting(settings, "crawlDurationSeconds", katanaCompanyCrawlSeconds) >= int(katanaCompanyDomainLimit.Seconds()) {
+		notes = append(notes, "The time limit for each domain is 600 seconds or more, but every domain is "+
+			"stopped after 10 minutes and then reported as incomplete.")
 	}
 	return args, notes
 }

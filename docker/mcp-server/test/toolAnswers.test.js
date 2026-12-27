@@ -23,6 +23,7 @@ async function call(method, path, body) {
 stub('../src/api', {
   apiGet: (p) => call('GET', p), apiPost: (p, b) => call('POST', p, b), apiPut: (p, b) => call('PUT', p, b),
   apiPatch: (p, b) => call('PATCH', p, b), apiDelete: (p) => call('DELETE', p),
+  getAuthHeaders: () => ({}),
 });
 stub('../src/db', {
   getPool: () => null,
@@ -48,6 +49,8 @@ const settings = require('../src/tools/settings');
 const configs = require('../src/tools/toolconfigs');
 const vector = require('../src/tools/vectortools');
 const kb = require('../src/tools/knowledgebase');
+const endpoints = require('../src/tools/endpoints');
+const workflows = require('../src/tools/workflows');
 
 const target = { target_id: '11111111-1111-4111-8111-111111111111' };
 
@@ -235,6 +238,32 @@ test('the config tool only offers settings the server stores', async () => {
   }
 });
 
+test('Burp gets the servers of the last httpx run, and no older ones when it found nothing', async () => {
+  const stored = { result: '{"url":"https://a.example.com:443"}\n' };
+  rowsFor = (sql) => {
+    if (sql.includes('FROM httpx_scans')) return [stored];
+    return sql.includes('FROM target_urls') ? [{ url: 'https://old.example.com' }] : [];
+  };
+  api = { POST: {} };
+  const found = await wildcard.populateBurp({ action: 'urls', ...target });
+  assert.deepEqual([found.sent, found.source], [1, 'httpx_scan']);
+  assert.deepEqual(sent[0].body, { urls: ['https://a.example.com:443'] });
+  assert.match(queries[0].sql, /status IN \('success', 'completed'\)/);
+
+  sent.length = 0;
+  stored.result = '';
+  const none = await wildcard.populateBurp({ action: 'urls', ...target });
+  assert.match(none.error, /^The last httpx run found no live web servers\./);
+  assert.equal(sent.length, 0);
+});
+
+test('the Nuclei settings say whether anyone saved them', async () => {
+  api = { GET: { targets: [], templates: ['cves'], created_at: null } };
+  assert.equal((await configs.manageToolConfig({ action: 'get', tool: 'nuclei', ...target })).stored, false);
+  api = { GET: { targets: [], templates: ['cves'], created_at: '2026-01-02T03:04:05Z' } };
+  assert.equal((await configs.manageToolConfig({ action: 'get', tool: 'nuclei', ...target })).stored, true);
+});
+
 test('build_wordlist asks for a list that exists and says it is not saved', async () => {
   api = { POST: (path) => (path.endsWith('/brute') ? { message: 'admin\napi\n' } : new Error('wrong type')) };
   const out = await company.enrichCompanyAssets({ action: 'build_wordlist', ...target });
@@ -332,4 +361,139 @@ test('a tool that never ran is not a clean result', async () => {
   const skipped = await vector.manageXSS({ action: 'results', tool: 'dalfox', ...target });
   assert.match(skipped.note, /2 attack vectors were never sent/);
   assert.equal(skipped.skipped.by_reason[0].count, 2);
+});
+
+test('what every finding of a kind repeats is said once, and pages can be read on', async () => {
+  const same = { kind: 'no-cache-detected', confidence: 'not tested: no cache here', evidence: 'E'.repeat(200) };
+  const rows = [1, 2, 3, 4].map((n) => ({ id: `f${n}`, url: `https://a.test/${n}`, severity: 'info', ...same }));
+  api = { GET: results({ findings: rows }) };
+  const read = (extra) => vector.manageCache({ action: 'results', tool: 'wcvs', ...target, ...extra });
+  const out = await read();
+  assert.equal(JSON.stringify(out).split(same.evidence).length - 1, 1);
+  assert.equal(out.same_for_all_of_kind['no-cache-detected'].confidence, same.confidence);
+  assert.equal(out.findings[3].url, 'https://a.test/4');
+
+  const second = await read({ max_results: 3, offset: 3 });
+  assert.deepEqual(second.findings.map((f) => f.id), ['f4']);
+  assert.deepEqual([second.findings_total, second.findings_truncated], [4, false]);
+  assert.equal(second.findings[0].evidence, same.evidence, 'a single row keeps its own text');
+});
+
+// --- endpoint scan -----------------------------------------------------------------------------
+
+test('endpoint findings say once what a host shares', async () => {
+  const signal = (kind, over = {}) => ({ severity: 'p3', kind, title: kind, detail: `About ${kind}.`, confidence: 'measured', ...over });
+  const page = (n, signals, host = 'a.test') => ({
+    endpoint_id: `e${n}`, method: 'GET', url: `https://${host}/${n}`, status_code: 200, interest_score: n,
+    technologies: ['nginx'], security_headers: { missing: ['Content-Security-Policy'] }, signals,
+  });
+  const scan = (list) => ({ GET: { status: 'success', investigation: { status: 'success', endpoints: list } } });
+  const read = (extra) => endpoints.getEndpointScanResults({ ...target, section: 'findings', ...extra });
+
+  api = scan([
+    ...Array.from({ length: 30 }, (_, n) => page(n, [signal('csp_absent'), signal('reflected', { evidence: `p${n}` })])),
+    page(99, [signal('upload', { severity: 'p1' })], 'b.test'),
+  ]);
+  const out = await read();
+  assert.deepEqual([out.data.length, out.total, out.truncated], [15, 31, true]);
+  const host = out.hosts.find((h) => h.host === 'a.test');
+  assert.deepEqual([host.endpoints, host.signals[0].kind, host.signals[0].on_endpoints], [30, 'csp_absent', 30]);
+  assert.deepEqual(host.technologies, ['nginx']);
+  assert.ok(out.data.every((e) => !e.signals.some((s) => s.kind === 'csp_absent')));
+  assert.equal(JSON.stringify(out).split('About reflected.').length - 1, 1, 'the explanation is repeated');
+  assert.equal(out.signal_details.upload, 'About upload.');
+
+  const full = await read({ detail: 'full' });
+  assert.equal(full.hosts, undefined);
+  assert.ok(full.data.some((e) => e.signals.some((s) => s.kind === 'csp_absent' && s.detail)));
+
+  // Nothing of their own is not the same as nothing.
+  api = scan([1, 2, 3, 4].map((n) => page(n, [signal('csp_absent')])));
+  const shared = await read();
+  assert.equal(shared.total, 0);
+  assert.match(shared.note, /hosts holds the signals they share/);
+});
+
+// --- exports and auto scan ---------------------------------------------------------------------
+
+test('an exported file comes with the command that copies it out', () => {
+  const compose = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '..', '..', '..', 'docker-compose.yml'), 'utf8').replaceAll('\r\n', '\n');
+  const service = compose.slice(compose.indexOf('\n  mcp-server:\n'));
+  const name = service.match(/container_name: (\S+)/)[1];
+  assert.match(service.slice(0, service.indexOf('\n\n  ')), /mcp_exports:\/app\/exports/);
+
+  process.env.MCP_EXPORT_DIR = '/app/exports';
+  try {
+    assert.equal(wildcard.copyCommand('/app/exports/my export.zip', true), `docker cp "${name}:/app/exports/my export.zip" .`);
+    assert.ok(!wildcard.copyCommand('/app/exports/$(id).zip', true).includes('$('), 'a file name must not run in the shell');
+    assert.equal(wildcard.copyCommand('/app/exports/a.zip', false), undefined);
+  } finally {
+    delete process.env.MCP_EXPORT_DIR;
+  }
+});
+
+test('a refused auto scan says why in plain words', async () => {
+  rowsFor = () => [{ type: 'Wildcard' }];
+  api = { POST: new Error('API POST /api/auto-scan/session/start failed (409): '
+    + '{"error":"auto_scan_already_running","message":"An auto scan is already running on this target.","session_id":"s9"}') };
+  const out = await workflows.startAutoScan(target);
+  assert.deepEqual([out.started, out.error, out.session_id], [false, 'An auto scan is already running on this target.', 's9']);
+
+  api = { POST: { session_id: 's1' } };
+  assert.match((await workflows.startAutoScan(target)).next, /get_auto_scan_sessions/);
+  api = { POST: new Error('API POST /api/auto-scan/session/start failed (500): Failed to create session') };
+  await assert.rejects(workflows.startAutoScan(target), /500/);
+});
+
+// --- targets that do not exist -----------------------------------------------------------------
+
+test('every tool answers "Target not found" for an id that names no target', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, status: 200, text: async () => '{}', json: async () => ({}) }));
+  const tools = require('../src/index').createServer()._registeredTools;
+  const admin = { userId: 'static-admin', isAdmin: true, scopes: ['mcp:read', 'mcp:hunt', 'mcp:secrets'] };
+  const gone = '00000000-0000-4000-8000-000000000000';
+  let checked = 0;
+  for (const [name, tool] of Object.entries(tools)) {
+    const fields = tool.inputSchema.shape;
+    const args = fields.target_id ? { target_id: gone } : fields.scope_target_ids && { scope_target_ids: [gone] };
+    if (!args) continue;
+    checked += 1;
+    sent.length = 0;
+    const out = await runWithPrincipal(admin, () => tool.handler({ action: 'list', ...args }, {}));
+    assert.equal(out.isError, true, name);
+    assert.match(out.content[0].text, /TARGET_NOT_FOUND/, name);
+    assert.deepEqual(sent, [], `${name} still called the API`);
+  }
+  assert.ok(checked > 110, `${checked} tools were checked`);
+});
+
+// --- attack tools ------------------------------------------------------------------------------
+
+test('a start the API turns down says what is missing or which run to follow', async () => {
+  const scanPath = (tool) => `/xss/${target.target_id}/${tool}/scan`;
+  const refuse = (tool, status, body) => {
+    api[`POST ${scanPath(tool)}`] = new Error(`API POST ${scanPath(tool)} failed (${status}): ${JSON.stringify(body)}\n`);
+  };
+  api[`POST ${scanPath('dalfox')}`] = { scan_id: 'new', status: 'running' };
+  refuse('domdig', 409, { error: 'scan_running', message: 'domdig is already running.', scan_id: 'old' });
+  refuse('xssfuzz', 400, { error: 'nothing_to_test', message: 'It needs a query parameter.' });
+
+  const all = await vector.manageXSS({ ...target, action: 'run', tools: ['dalfox', 'domdig', 'xssfuzz'] });
+  assert.equal(all.results.dalfox.scan_id, 'new');
+  assert.equal(all.results.domdig.already_running, 'old');
+  assert.equal(all.results.xssfuzz.skipped, 'It needs a query parameter.');
+  assert.deepEqual(all.not_started, ['xssfuzz'], 'a tool that is already running did start');
+
+  const one = await vector.manageXSS({ ...target, action: 'run', tool: 'domdig' });
+  assert.deepEqual([one.started, one.already_running], [false, 'old']);
+  refuse('domdig', 500, { error: 'other', message: 'broken' });
+  await assert.rejects(vector.manageXSS({ ...target, action: 'run', tool: 'domdig' }), /failed \(500\)/);
+});
+
+test('a run that tested nothing is not described as clean', () => {
+  const { shapeResults } = require('../src/utils/vectorResults');
+  const scan = { id: 's', status: 'completed', verdict: 'nothing_tested', verdict_reason: 'Every vector is out of scope.' };
+  const out = shapeResults({ scan, findings: [], skipped: [{ reason: 'Out of scope' }] }, {}, 'lfimap');
+  assert.match(out.note, /tested nothing.*not a clean result\. Every vector is out of scope\./);
 });

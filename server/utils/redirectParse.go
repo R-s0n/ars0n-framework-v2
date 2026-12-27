@@ -2,6 +2,7 @@ package utils
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -165,6 +166,36 @@ func parseREcollapseOutput(stdout, report string, row vectorRow) []VectorFinding
 	return nil
 }
 
+// ssrfmapSecret matches what the cloud and login modules print when they really got something. The
+// addresses they try are printed too, and one of those contains the word "credentials".
+var ssrfmapSecret = regexp.MustCompile(`"(?:AccessKeyId|SecretAccessKey|access_token)"\s*:|` +
+	`-----BEGIN [A-Z ]*PRIVATE KEY-----|^ssh-(?:rsa|ed25519) AAAA|^ami-[0-9a-f]{8,17}$|Found credential \S+:\S*`)
+
+var ssrfmapAnswered = regexp.MustCompile(`Requests answered: (\d+), failed: \d+`)
+
+// ssrfmapIncomplete says why a run tested nothing. SSRFmap exits 0 whatever happens, so the counts that
+// docker/ssrfmap/patch.py makes it print at the end are the only proof that the target answered.
+func ssrfmapIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	counts := ssrfmapAnswered.FindStringSubmatch(text)
+	if counts == nil {
+		return "SSRFmap stopped before its last step. The output below shows how far it came."
+	}
+	if counts[1] != "0" {
+		return ""
+	}
+	why := "The target answered none of SSRFmap's requests. Check that it is up and that the vector's " +
+		"address is right, then run it again."
+	for _, line := range strings.Split(text, "\n") {
+		for _, level := range []string{"[ERROR]:", "[WARNING]:"} {
+			if _, message, ok := strings.Cut(line, level); ok {
+				return why + " SSRFmap said: " + tailOf(strings.TrimSpace(message))
+			}
+		}
+	}
+	return why
+}
+
 // parseSSRFmapOutput reads SSRFmap's stdout.
 //
 // SSRFmap prints per module and has no machine-readable output, so its lines are matched on their
@@ -192,7 +223,7 @@ func parseSSRFmapOutput(stdout, report string, row vectorRow) []VectorFinding {
 			strings.Contains(lower, "is open") ||
 			strings.Contains(lower, "root:x:") ||
 			strings.Contains(lower, "retrieved file") ||
-			strings.Contains(lower, "credentials")
+			ssrfmapSecret.MatchString(trimmed)
 		if !interesting || trimmed == "" || seen[trimmed] {
 			continue
 		}

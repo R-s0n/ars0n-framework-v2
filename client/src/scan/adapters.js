@@ -6,6 +6,7 @@ import {
 } from '../utils/formatters';
 import { explainScanError } from './scanErrors';
 import { hasCancelRoute } from './cancelRoutes';
+import { unprovenRun } from './unprovenRun';
 import { triageCardLine } from '../utils/triageCardHelpers';
 
 export const METADATA_STEP_LABELS = Object.freeze({
@@ -75,6 +76,7 @@ function makeBaseSnapshot({
   runCount = 0,
   error = null,
   partialReason = null,
+  statusLabel = null,
   autoScanSessionId = null,
   source = 'legacy-row',
   openResults = null,
@@ -105,6 +107,7 @@ function makeBaseSnapshot({
     stop: null,
     startedBy: null,
     partialReason,
+    statusLabel,
     autoScanSessionId: autoScanSessionId ? String(autoScanSessionId) : null,
     canCancel: Boolean(live && hasCancelRoute(toolKey)),
     source,
@@ -158,6 +161,7 @@ export function fromLegacyRow({
   const error = norm.unrecognized
     ? { summary: `Unrecognized status "${norm.unrecognized}".`, detail: norm.unrecognized }
     : (norm.key === 'failed' || rawError ? explainScanError(toolKey, rawError) : null);
+  const missedPart = norm.key === 'completed' && error?.partial ? error.partial : null;
 
   const goodRow = lastGood(list);
   const lastGoodSummary = goodRow
@@ -175,7 +179,7 @@ export function fromLegacyRow({
     targetId,
     sectionKey,
     rawStatus,
-    status: norm.key,
+    status: missedPart ? 'partial' : norm.key,
     unrecognized: norm.unrecognized || null,
     runId,
     startedAt,
@@ -190,7 +194,7 @@ export function fromLegacyRow({
     hasEverRun,
     runCount: list.length || (row ? 1 : 0),
     error,
-    partialReason,
+    partialReason: partialReason || missedPart,
     autoScanSessionId: row?.auto_scan_session_id || null,
     source: 'legacy-row',
     openResults,
@@ -326,16 +330,24 @@ export function fromVectorStatus({
     ? finishedAt - startedAt
     : parseDurationMs(scan?.execution_time);
   const rawError = scan?.error || null;
-  const error = norm.unrecognized
-    ? { summary: `Unrecognized status "${norm.unrecognized}".`, detail: norm.unrecognized }
-    : (norm.key === 'failed' || rawError ? explainScanError(toolKey, rawError) : null);
+  const unproven = unprovenRun(scan);
+  let error = null;
+  if (norm.unrecognized) {
+    error = { summary: `Unrecognized status "${norm.unrecognized}".`, detail: norm.unrecognized };
+  } else if (unproven) {
+    error = { summary: unproven.summary, detail: unproven.reason };
+  } else if (norm.key === 'failed' || rawError) {
+    error = explainScanError(toolKey, rawError);
+  }
 
   return makeBaseSnapshot({
     toolKey,
     targetId,
     sectionKey,
     rawStatus,
-    status: norm.key,
+    status: unproven?.status || norm.key,
+    statusLabel: unproven?.label || null,
+    partialReason: unproven?.summary || null,
     unrecognized: norm.unrecognized || null,
     runId: scan?.scan_id || scan?.id || null,
     startedAt,
@@ -682,6 +694,8 @@ export function fromAutoScan({ targetId, autoScan = null }) {
     status = 'completed';
   } else if (autoScan.status === 'cancelled') {
     status = 'cancelled';
+  } else if (autoScan.status === 'failed') {
+    status = 'failed';
   }
 
   const prog = autoScan.progress || null;

@@ -363,7 +363,7 @@ function FinishedJobRow({
     <div className="af-activity-fin" data-finished-key={job.jobKey}>
       <div className="af-activity-row-head">
         <span className="af-activity-job-title">{job.displayTitle}</span>
-        <StatusPill status={job.status} />
+        <StatusPill status={job.status} label={job.rawScan?.statusLabel} />
       </div>
       {locationText && (
         linkHref ? (

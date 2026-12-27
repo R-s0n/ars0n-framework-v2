@@ -217,6 +217,10 @@ func nomore403Method(result nomore403Result, row vectorRow) string {
 		payload == strings.ToUpper(payload) && len(payload) <= 10 {
 		return payload
 	}
+	// curl sends a GET unless it is told otherwise.
+	if strings.TrimSpace(result.ReproCurl) != "" {
+		return "GET"
+	}
 	return firstNonEmpty(row.Method, "GET")
 }
 

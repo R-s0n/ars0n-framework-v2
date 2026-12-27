@@ -2,6 +2,7 @@ package utils
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -14,6 +15,11 @@ import (
 // lfimapPlaceholder is LFImap's marker, its --placeholder default. The framework places it rather
 // than letting LFImap guess, and passes the same word back so the two cannot drift.
 const lfimapPlaceholder = "PWN"
+
+// lfimapStatuses are the answers LFImap may go on after. Its first request asks for a file called PWN,
+// so an endpoint that works answers 404, and LFImap stops there by default. The others are its own
+// defaults, which it drops as soon as it is given one code. Any other refusal still ends as untested.
+var lfimapStatuses = []string{"200", "204", "301", "302", "303", "404"}
 
 // ComposeLFImap builds the LFImap argv for one vector.
 //
@@ -83,7 +89,11 @@ func ComposeLFImap(v VectorInput, settings map[string]any, reportPath string) ([
 	// name collision above removed. Leaving it to composeVectorSettings put the operator's copy of the
 	// marked header AFTER the marker on the command line, where it wins.
 	args = append(args, composeVectorSettings(tool, settings, "",
-		map[string]bool{"cookie": true, "header": true}, &warnings)...)
+		map[string]bool{"cookie": true, "header": true, "httpOk": true}, &warnings)...)
+	for _, status := range append(slices.Clone(lfimapStatuses), strings.FieldsFunc(
+		stringifySetting(settings["httpOk"]), func(r rune) bool { return r < '0' || r > '9' })...) {
+		args = append(args, "--http-ok", status)
+	}
 
 	// A technique has to be chosen or LFImap tests none of them. Filter and traversal by default:
 	// the filter wrapper is the highest-signal PHP check and traversal is the one that applies to a
@@ -203,7 +213,7 @@ func anyTechniqueChosen(settings map[string]any) bool {
 func lfimapTargetURL(v VectorInput, param string) string {
 	base := v.TargetURL()
 	if v.InsertionPoint == "path" {
-		return markLastPathSegment(base, lfimapPlaceholder, true)
+		return v.markPathSegment(lfimapPlaceholder, true)
 	}
 	if v.InsertionPoint != "query" {
 		return base

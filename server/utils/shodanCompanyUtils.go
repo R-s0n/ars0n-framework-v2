@@ -129,45 +129,13 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 
 	UpdateShodanCompanyScanStatus(scanID, "running", "", "", "", "")
 
-	var keyRowID, rawKeyValue string
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT id, api_key_value
-		FROM api_keys 
-		WHERE tool_name = 'Shodan' 
-		ORDER BY created_at DESC 
-		LIMIT 1
-	`).Scan(&keyRowID, &rawKeyValue)
+	key, err := loadToolAPIKey(ctx, "Shodan")
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			log.Printf("[SHODAN-COMPANY] [ERROR] No Shodan API credentials found in database")
-			UpdateShodanCompanyScanStatus(scanID, "error", "", "No Shodan API credentials found. Please configure your API credentials in the settings.", "", time.Since(startTime).String())
-		} else {
-			log.Printf("[SHODAN-COMPANY] [ERROR] Failed to get Shodan API credentials: %v", err)
-			UpdateShodanCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get Shodan API credentials: %v", err), "", time.Since(startTime).String())
-		}
+		log.Printf("[SHODAN-COMPANY] [ERROR] %v", err)
+		UpdateShodanCompanyScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	decKeyValue, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
-	if derr != nil {
-		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to decrypt Shodan API credentials: %v", derr)
-		UpdateShodanCompanyScanStatus(scanID, "error", "", "Failed to decrypt Shodan API credentials.", "", time.Since(startTime).String())
-		return
-	}
-	var shodanCreds struct {
-		APIKey string `json:"api_key"`
-	}
-	if jerr := json.Unmarshal([]byte(decKeyValue), &shodanCreds); jerr != nil {
-		log.Printf("[SHODAN-COMPANY] [ERROR] Failed to parse Shodan API credentials JSON: %v", jerr)
-		UpdateShodanCompanyScanStatus(scanID, "error", "", "Failed to parse Shodan API credentials JSON.", "", time.Since(startTime).String())
-		return
-	}
-	apiKey := shodanCreds.APIKey
-
-	if apiKey == "" {
-		log.Printf("[SHODAN-COMPANY] [ERROR] Shodan API key is empty")
-		UpdateShodanCompanyScanStatus(scanID, "error", "", "Shodan API key is empty. Please configure your API credentials in the settings.", "", time.Since(startTime).String())
-		return
-	}
+	apiKey := key.APIKey
 
 	log.Printf("[SHODAN-COMPANY] [INFO] Successfully retrieved Shodan API key")
 

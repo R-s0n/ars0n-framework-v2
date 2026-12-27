@@ -161,6 +161,17 @@ test('assertTargetAccessForPrincipal enforces restricted visibility and viewer/e
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'editor-u', isAdmin: false }, 'restricted-t', mockDb, true)).allowed, true);
   assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'stranger', isAdmin: false }, 'workspace-t', mockDb, true)).allowed, true);
 
+  // An id that names no target is an answer of its own, for an admin too.
+  const none = async () => ({ rows: [] });
+  const badId = async () => { throw Object.assign(new Error('invalid input syntax for type uuid'), { code: '22P02' }); };
+  for (const isAdmin of [true, false]) {
+    for (const db of [none, badId]) {
+      assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'u', isAdmin }, 'gone', db)).error, 'TARGET_NOT_FOUND');
+    }
+  }
+  const down = async () => { throw new Error('connection refused'); };
+  assert.strictEqual((await assertTargetAccessForPrincipal({ userId: 'u', isAdmin: false }, 't', down)).error, 'TARGET_ACCESS_DENIED');
+
   const adminVis = accessibleTargetSql({ userId: 'admin-u', isAdmin: true }, 'st', 2);
   assert.strictEqual(adminVis.clause, '');
   assert.deepStrictEqual(adminVis.params, []);

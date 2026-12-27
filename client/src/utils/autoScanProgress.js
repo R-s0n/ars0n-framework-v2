@@ -12,8 +12,35 @@ import { computeDisplayIndexMap } from '../workspace/sections/derive';
 function normalizeSet(input) {
   if (!input) return new Set();
   if (input instanceof Set) return input;
+  if (input instanceof Map) return new Set([...input].filter(([, on]) => Boolean(on)).map(([key]) => key));
   if (Array.isArray(input)) return new Set(input);
   return new Set(Object.keys(input).filter((k) => Boolean(input[k])));
+}
+
+const SKIP_TEXT = {
+  turned_off: 'Skipped: turned off',
+  not_in_workflow: 'Skipped: not in this workflow',
+  disabled: 'Skipped: disabled in configuration',
+};
+
+/**
+ * The outcome of one step as the server recorded it on the session, or null when it recorded none.
+ * steps_run also holds the steps that failed, so a failure is looked up first.
+ */
+export function recordedStepOutcome(session, key) {
+  const failed = session?.failed_steps;
+  if (failed && Object.prototype.hasOwnProperty.call(failed, key)) {
+    return { state: 'failed', reason: failed[key] ? String(failed[key]) : '' };
+  }
+  if (Array.isArray(session?.steps_run) && session.steps_run.includes(key)) return { state: 'done' };
+  const skipped = Array.isArray(session?.skipped_steps)
+    ? session.skipped_steps.find((entry) => entry?.step === key)
+    : null;
+  return skipped ? { state: 'skipped', reason: skipped.reason || 'turned_off' } : null;
+}
+
+export function skipTextFor(reason) {
+  return SKIP_TEXT[reason] || 'Skipped';
 }
 
 /**
@@ -22,11 +49,15 @@ function normalizeSet(input) {
  *
  * `workflow` is the target's effective workflow. With a custom one, the steps and tools it leaves
  * out are skipped here by the same rule the server uses, and its own numbers and titles are shown.
+ *
+ * `session` holds what the server recorded for the run. With `finished`, only that record and the
+ * configuration of the run count: a tool that was turned off afterwards did run.
  */
 export function computeAutoScanProgress({
   config = null,
   currentStep = 'idle',
-  stepsRun = [],
+  session = null,
+  finished = false,
   stepStatus = {},
   turnedOff = null,
   workflow = null,
@@ -35,7 +66,6 @@ export function computeAutoScanProgress({
     ? new Map((workflow.sections || []).map((s) => [s.id, s]))
     : null;
   const turnedOffSet = normalizeSet(turnedOff);
-  const doneSet = new Set(Array.isArray(stepsRun) ? stepsRun : []);
   const currentPos = AUTO_SCAN_STEP_ORDER.indexOf(currentStep);
   const isCompleted = currentStep === 'completed';
 
@@ -43,20 +73,28 @@ export function computeAutoScanProgress({
   const steps = AUTO_SCAN_STEP_ORDER.map((key, idx) => {
     const configKey = AUTO_SCAN_STEP_CONFIG_KEY[key];
     const toolKey = AUTO_SCAN_TOOLKEY_BY_STEP[key];
-    const isTurnedOff = Boolean(toolKey && turnedOffSet.has(toolKey));
+    const recorded = recordedStepOutcome(session, key);
+    const isTurnedOff = !finished && Boolean(toolKey && turnedOffSet.has(toolKey));
     const isConfigEnabled = config ? config[configKey] === true : true;
     const ownSection = customSections?.get(AUTO_SCAN_STEP_SECTION[key]);
-    const isLeftOut = Boolean(
+    const isLeftOut = !finished && Boolean(
       customSections && (!ownSection || (toolKey && ownSection.offTools?.has(toolKey)))
     );
-    const enabled = isConfigEnabled && !isTurnedOff && !isLeftOut;
+    const hasRun = recorded?.state === 'done' || recorded?.state === 'failed';
+    const enabled = hasRun
+      || (recorded?.state !== 'skipped' && isConfigEnabled && !isTurnedOff && !isLeftOut);
 
     let state = 'next';
     let skipReason = null;
     if (!enabled) {
       state = 'skipped';
-      skipReason = isLeftOut ? 'not_in_workflow' : isTurnedOff ? 'turned_off' : 'disabled';
-    } else if (isCompleted || doneSet.has(key) || (currentPos > idx && currentPos >= 0)) {
+      skipReason = recorded?.reason
+        || (isLeftOut ? 'not_in_workflow' : isTurnedOff ? 'turned_off' : 'disabled');
+    } else if (hasRun) {
+      state = recorded.state;
+    } else if (finished) {
+      state = 'not_reached';
+    } else if (isCompleted || (currentPos > idx && currentPos >= 0)) {
       state = 'done';
     } else if (key === currentStep) {
       state = 'current';
@@ -73,14 +111,8 @@ export function computeAutoScanProgress({
       sectionId: AUTO_SCAN_STEP_SECTION[key] || null,
       state,
       skipReason,
-      skipText:
-        skipReason === 'turned_off'
-          ? 'Skipped: turned off'
-          : skipReason === 'not_in_workflow'
-            ? 'Skipped: not in this workflow'
-            : skipReason === 'disabled'
-              ? 'Skipped: disabled in configuration'
-              : null,
+      skipText: skipReason ? skipTextFor(skipReason) : null,
+      failText: state === 'failed' ? ['Failed', recorded.reason].filter(Boolean).join(': ') : null,
       status: stepStatus?.[key] || null,
     };
   });
@@ -94,7 +126,7 @@ export function computeAutoScanProgress({
     if (pos >= 0) {
       stepIndex = pos + 1;
     } else if (currentPos >= 0) {
-      const doneCount = steps.filter((s) => s.state === 'done').length;
+      const doneCount = steps.filter((s) => s.state === 'done' || s.state === 'failed').length;
       stepIndex = Math.min(stepCount, doneCount + 1);
     }
   }
@@ -131,6 +163,7 @@ export function computeAutoScanProgress({
     const enabledSecSteps = secSteps.filter((s) => s.state !== 'skipped');
     const doneSecSteps = enabledSecSteps.filter((s) => s.state === 'done');
     const hasCurrent = secSteps.some((s) => s.state === 'current');
+    const failedCount = enabledSecSteps.filter((s) => s.state === 'failed').length;
     const hasProblem = enabledSecSteps.some(
       (s) => s.status === 'failed' || s.status === 'partial'
     );
@@ -144,8 +177,12 @@ export function computeAutoScanProgress({
       const firstReason = secSteps[0]?.skipReason;
       const sameReason = secSteps.length > 0 && secSteps.every((s) => s.skipReason === firstReason);
       skipText = sameReason ? secSteps[0].skipText : 'Skipped: disabled in configuration';
-    } else if (doneSecSteps.length === enabledSecSteps.length) {
-      state = hasProblem ? 'partial' : 'done';
+    } else if (failedCount === enabledSecSteps.length) {
+      state = 'failed';
+    } else if (doneSecSteps.length + failedCount === enabledSecSteps.length) {
+      state = failedCount > 0 || hasProblem ? 'partial' : 'done';
+    } else if (finished) {
+      state = doneSecSteps.length + failedCount > 0 ? 'partial' : 'not_reached';
     }
 
     return {
@@ -156,6 +193,7 @@ export function computeAutoScanProgress({
       skipText,
       stepsEnabled: enabledSecSteps.length,
       stepsDone: doneSecSteps.length,
+      failedCount,
       steps: secSteps,
     };
   });

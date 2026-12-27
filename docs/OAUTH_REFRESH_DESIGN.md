@@ -368,7 +368,8 @@ Known capture gap (upstream, called out honestly, not fixed by this plan's core)
 `{from, location, statusCode}` with no headers, so all 20 `__Host-app_session` Set-Cookie rows in the
 corpus are deletions. The design reads the credential off subsequent request `Cookie` headers (what
 works) rather than depending on capturing the mint. An OPTIONAL later fix (section 6) promotes
-redirect hops to carry per-hop response headers.
+redirect hops to carry per-hop response headers. Done since: the extension now stores each redirect hop as
+its own request with its own headers, so this gap exists only in older captures.
 
 ### 2.3 Body-aware refresh detection (creation vs refresh)
 

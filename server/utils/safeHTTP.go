@@ -204,18 +204,25 @@ func allowPrivateTargets() bool {
 }
 
 // TargetEgressDialContext enforces SSRF egress protection for control-plane target HTTP clients:
+//   - The framework's own services (ownServices.go) are ALWAYS blocked, by name and by address.
 //   - Cloud IMDS endpoints (169.254.169.254, 169.254.170.2, fd00:ec2::254, metadata.google.internal)
 //     are ALWAYS blocked unconditionally (even in local mode or with ARS0N_ALLOW_PRIVATE_TARGETS=true).
 //   - In ARS0N_PUBLIC_MODE=true (unless ARS0N_ALLOW_PRIVATE_TARGETS=true), delegates to SafeDialContext
 //     to block loopback, RFC1918 private, link-local, CGNAT, and DNS rebinding to internal hosts.
 //   - In local dev / lab mode (non-public or ARS0N_ALLOW_PRIVATE_TARGETS=true), pins DNS and blocks
-//     only cloud metadata while still allowing localhost/RFC1918 test labs.
+//     only cloud metadata and own services while still allowing localhost/RFC1918 test labs.
 func TargetEgressDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	if dialer == nil {
 		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	}
+	guarded := *dialer
+	guarded.ControlContext = refuseOwnService
+	dialer = &guarded
 	strictDial := SafeDialContext(dialer)
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if host, _, err := net.SplitHostPort(addr); err == nil && isOwnServiceName(host) {
+			return nil, fmt.Errorf("%w: %q is a service of the framework itself", ErrBlockedDestination, host)
+		}
 		if IsPublicMode() && !allowPrivateTargets() {
 			return strictDial(ctx, network, addr)
 		}

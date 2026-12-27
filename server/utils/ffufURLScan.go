@@ -153,6 +153,12 @@ func resolveWordlist(id, fallback string) (string, error) {
 
 	switch {
 	case id == "":
+	case strings.HasPrefix(id, folderWordlistPrefix):
+		name, ok := folderWordlistName(id)
+		if !ok {
+			return "", fmt.Errorf("%q is not a file name the wordlists folder can hold", id)
+		}
+		path = ffufWordlistDir + "/" + name
 	case strings.HasPrefix(id, "builtin-"):
 		switch id {
 		case "builtin-default":
@@ -179,7 +185,11 @@ func resolveWordlist(id, fallback string) (string, error) {
 			`SELECT path FROM ffuf_wordlists WHERE id = $1`, id).Scan(&custom); err != nil {
 			return "", fmt.Errorf("wordlist %q is not in the database", id)
 		}
-		path = custom
+		readable, err := readableWordlistPath(id, custom)
+		if err != nil {
+			return "", err
+		}
+		path = readable
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

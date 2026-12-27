@@ -17,6 +17,8 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 
 const target = { id: '0f5495e6-28d7-4946-bcfc-ed6ab00aa482', scope_target: 'https://example.com' };
 const CAPTURE = 'c1e1b0a2-1111-2222-3333-444444444444';
+const ORIGINAL = 'c1e1b0a2-1111-2222-3333-555555555555';
+const EDIT = 'c1e1b0a2-1111-2222-3333-666666666666';
 
 // One very long line, which is the only case the wrap toggle changes anything about.
 const LONG = 'x'.repeat(400);
@@ -46,11 +48,13 @@ describe('the repeater display controls do not change the bytes', () => {
   let root;
   let calls;
   let captureRaw;
+  let versions;
 
   beforeEach(() => {
     vi.useFakeTimers();
     calls = [];
     captureRaw = RAW;
+    versions = [];
     global.fetch = vi.fn((url, init) => {
       const u = String(url);
       const method = (init && init.method) || 'GET';
@@ -62,10 +66,17 @@ describe('the repeater display controls do not change the bytes', () => {
           base_url: 'https://lucerne.example', raw_request: captureRaw,
         });
       }
-      if (u.includes('/versions')) return respond({ versions: [] });
+      if (u.endsWith(`/versions/${EDIT}/response`)) {
+        return respond({
+          status: 403, raw_response: 'HTTP/1.1 403 Forbidden\r\n\r\nno access', size_bytes: 9, time_ms: 31,
+          note: 'The response is longer than 2 MB. Only the first 2 MB are shown', received_at: '2026-04-01T12:00:00Z',
+        });
+      }
+      if (u.includes('/versions')) return respond({ versions });
       if (u.endsWith('/replay-request/send')) {
         return respond({
           raw_response: JSON_RESPONSE, status: 200, size_bytes: 34, time_ms: 12,
+          version_id: init && init.body ? JSON.parse(init.body).version_id : undefined,
         });
       }
       return respond({});
@@ -196,5 +207,38 @@ describe('the repeater display controls do not change the bytes', () => {
 
     await click(button('Raw'));
     expect(pane().textContent).toContain('{"ok":true,"nested":{"a":[1,2,3]}}');
+  });
+
+  // Opening a version showed an empty response pane, although the guide says the response is saved.
+  test('the last response is saved with the open version and shown again', async () => {
+    versions = [
+      { id: ORIGINAL, label: 'Original', raw_request: RAW, base_url: '', is_original: true },
+      { id: EDIT, label: 'Cookie edited', raw_request: RAW.replace('a=1', 'a=2'), base_url: '', response_status: 403 },
+    ];
+    await open();
+
+    await clickReplay();
+    expect(sends()[0].body).toMatchObject({ scope_target_id: target.id, version_id: ORIGINAL });
+
+    const row = Array.from(document.querySelectorAll('*'))
+      .filter((el) => el.textContent.trim() === 'Cookie edited').pop();
+    await click(row);
+    const pane = document.querySelector('pre:not([aria-hidden])');
+    expect(pane.textContent).toContain('403 Forbidden');
+    expect(document.body.textContent).toContain('Only the first 2 MB are shown');
+    expect(document.body.textContent).toMatch(/saved .*2026/);
+    expect(document.body.textContent).toContain('31 ms');
+
+    // The next answer replaces it, and stays when nothing else is opened.
+    await clickReplay();
+    expect(sends()[1].body.version_id).toBe(EDIT);
+    expect(document.querySelector('pre:not([aria-hidden])').textContent).toContain('"ok"');
+    expect(document.body.textContent).not.toMatch(/saved .*2026/);
+  });
+
+  test('a request the crawl has no response for shows the one an earlier replay got', async () => {
+    versions = [{ id: EDIT, label: 'Original', raw_request: RAW, is_original: true, response_status: 403 }];
+    await open();
+    expect(document.querySelector('pre:not([aria-hidden])').textContent).toContain('403 Forbidden');
   });
 });

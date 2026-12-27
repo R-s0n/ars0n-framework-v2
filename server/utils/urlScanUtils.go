@@ -3,8 +3,10 @@ package utils
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"math"
 	"net"
@@ -138,12 +140,20 @@ func normalizePathParameters(urlStr string) string {
 	return parsedURL.String()
 }
 
+// statusCheckTransport accepts any certificate, like every other request this framework sends. Refusing a
+// self-signed one left each endpoint of that host with no status at all.
+var statusCheckTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return t
+}()
+
 func fetchStatusCode(ctx context.Context, urlStr string) int {
 	// NoFollowClient, not http.Client: net/http parses the Location header of a 3xx before it
 	// consults CheckRedirect, so ErrUseLastResponse does not stop Client.Do from discarding a
 	// response whose Location will not parse as a URL. The hop is the observation here, and a
 	// hop that only a malformed Location makes interesting is the one most worth keeping.
-	client := NewNoFollowClient(&http.Client{Timeout: 10 * time.Second})
+	client := NewNoFollowClient(&http.Client{Timeout: 10 * time.Second, Transport: statusCheckTransport})
 
 	send := func(method string) (int, error) {
 		req, err := http.NewRequestWithContext(ctx, method, urlStr, nil)
@@ -598,8 +608,15 @@ func processURLsWithParameters(runCtx context.Context, urls []string, targetDoma
 
 	allEndpoints := make([]DiscoveredEndpoint, 0)
 
-	allEndpoints = append(allEndpoints, processURLGroup(runCtx, directURLs, true, scanID, scanType, scopeTargetID)...)
-	allEndpoints = append(allEndpoints, processURLGroup(runCtx, adjacentURLs, false, scanID, scanType, scopeTargetID)...)
+	// A link to a host outside the scope is worth recording and is never requested, not even for a
+	// status code. With no database there is no target, and so no boundary to load.
+	var scope *ScanScope
+	if dbPool != nil {
+		scope = LoadScanScope(scopeTargetID)
+	}
+
+	allEndpoints = append(allEndpoints, processURLGroup(runCtx, directURLs, true, scanID, scanType, scopeTargetID, scope)...)
+	allEndpoints = append(allEndpoints, processURLGroup(runCtx, adjacentURLs, false, scanID, scanType, scopeTargetID, scope)...)
 
 	return allEndpoints, nil
 }
@@ -616,7 +633,7 @@ const (
 	statusFetchBudget = 8 * time.Minute
 )
 
-func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanID, scanType, scopeTargetID string) []DiscoveredEndpoint {
+func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanID, scanType, scopeTargetID string, scope *ScanScope) []DiscoveredEndpoint {
 	if len(urls) == 0 {
 		return nil
 	}
@@ -665,11 +682,15 @@ func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanI
 	// crawl used to keep requesting every link it had found, for up to the whole budget.
 	fetchCtx, cancel := context.WithTimeout(runCtx, statusFetchBudget)
 	defer cancel()
-	fetched, skipped := 0, 0
+	fetched, skipped, outOfScope := 0, 0, 0
 	for i := range endpoints {
 		if fetched >= maxStatusFetch || fetchCtx.Err() != nil {
 			skipped = len(endpoints) - i
 			break
+		}
+		if !scope.AllowsURL(endpoints[i].URL) {
+			outOfScope++
+			continue
 		}
 		endpoints[i].StatusCode = fetchStatusCode(fetchCtx, endpoints[i].URL)
 		// A 401 or 403 seen here is the framework being refused, which is exactly what the access
@@ -684,6 +705,9 @@ func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanI
 		case <-fetchCtx.Done():
 		case <-time.After(delay):
 		}
+	}
+	if outOfScope > 0 {
+		log.Printf("[INFO] %d endpoint(s) are outside this target's scope, so no status was requested for them", outOfScope)
 	}
 	if skipped > 0 && runCtx.Err() != nil {
 		log.Printf("[INFO] Scan stopped: fetched %d status code(s), left %d endpoint(s) unannotated", fetched, skipped)
@@ -1015,29 +1039,58 @@ func cappedToolOutput(s string) string {
 		s[len(s)-keep:]
 }
 
-func RunKatanaURLScan(w http.ResponseWriter, r *http.Request) {
-	var payload struct {
-		URL string `json:"url" binding:"required"`
+// urlScanTarget finds the target a URL tool was started for. Two targets can share the same address, so
+// the id decides when it is given and the address is only the fallback for a caller that has no id.
+//
+// The body is read as a plain map on purpose: the access check in front of this reads these exact keys,
+// and a struct would also accept other spellings of them, which that check never saw.
+func urlScanTarget(w http.ResponseWriter, r *http.Request) (scopeTargetID, targetURL string, ok bool) {
+	var body map[string]interface{}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `url`.", http.StatusBadRequest)
+		return "", "", false
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL == "" {
-		http.Error(w, "Invalid request body. `url` is required.", http.StatusBadRequest)
-		return
+	for _, key := range []string{"scope_target_id", "scopeTargetId", "scopeTargetID", "target_id", "targetId"} {
+		if s, isText := body[key].(string); isText && strings.TrimSpace(s) != "" {
+			scopeTargetID = strings.TrimSpace(s)
+			break
+		}
+	}
+	if scopeTargetID != "" {
+		err := dbPool.QueryRow(context.Background(),
+			`SELECT scope_target FROM scope_targets WHERE type = 'URL' AND id::text = $1`, scopeTargetID).Scan(&targetURL)
+		if err != nil {
+			log.Printf("[ERROR] No URL scope target with id %s: %v", scopeTargetID, err)
+			http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
+			return "", "", false
+		}
+		return scopeTargetID, targetURL, true
 	}
 
-	targetURL := payload.URL
-
-	query := `SELECT id FROM scope_targets WHERE type = 'URL' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, targetURL).Scan(&scopeTargetID)
+	targetURL, _ = body["url"].(string)
+	if targetURL == "" {
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `url`.", http.StatusBadRequest)
+		return "", "", false
+	}
+	err := dbPool.QueryRow(context.Background(),
+		`SELECT id FROM scope_targets WHERE type = 'URL' AND scope_target = $1`, targetURL).Scan(&scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] No matching URL scope target found for %s", targetURL)
 		http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
+		return "", "", false
+	}
+	return scopeTargetID, targetURL, true
+}
+
+func RunKatanaURLScan(w http.ResponseWriter, r *http.Request) {
+	scopeTargetID, targetURL, ok := urlScanTarget(w, r)
+	if !ok {
 		return
 	}
 
 	scanID := uuid.New().String()
 	insertQuery := `INSERT INTO katana_url_scans (scan_id, url, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-	_, err = dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
+	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create Katana URL scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -1162,11 +1215,13 @@ func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 		return
 	}
 	log.Printf("[INFO] Katana crawling %d host(s) one at a time", len(selected))
+	scope := LoadScanScope(scopeTargetID)
 
 	executeCrawlerScan(ctx, "katana_url", "katana", "katana_url_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL,
 		func(seedURL string, t ScanHostTarget, auth crawlAuth) []string {
-			return buildKatanaCommand(seedURL, cfg, auth)
+			hostCfg, scopeArgs := confineKatana(cfg, seedURL, auth, scope)
+			return append(buildKatanaCommand(seedURL, hostCfg, auth), scopeArgs...)
 		},
 		UpdateKatanaURLScanStatus)
 }
@@ -1276,28 +1331,14 @@ func GetKatanaURLScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func RunLinkFinderURLScan(w http.ResponseWriter, r *http.Request) {
-	var payload struct {
-		URL string `json:"url" binding:"required"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL == "" {
-		http.Error(w, "Invalid request body. `url` is required.", http.StatusBadRequest)
-		return
-	}
-
-	targetURL := payload.URL
-
-	query := `SELECT id FROM scope_targets WHERE type = 'URL' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, targetURL).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching URL scope target found for %s", targetURL)
-		http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
+	scopeTargetID, targetURL, ok := urlScanTarget(w, r)
+	if !ok {
 		return
 	}
 
 	scanID := uuid.New().String()
 	insertQuery := `INSERT INTO linkfinder_url_scans (scan_id, url, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-	_, err = dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
+	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create LinkFinder URL scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -1365,13 +1406,17 @@ func discoveredJSURLs(scopeTargetID string, limit int) []string {
 		return out
 	}
 
+	// Only scripts on hosts the target's scope admits. A page's third-party scripts are recorded like any
+	// other link, and reading them would send requests to somebody else's server.
+	scope := LoadScanScope(scopeTargetID)
+
 	collect := func(table string) {
 		// The dedupe below is what makes the number meaningful, so the query must not also try to
 		// distinct: two rows differing only by a cache-busting query string are one bundle, and only
 		// the stripped form can see that.
 		query := fmt.Sprintf(`SELECT url FROM %s
-		         WHERE scope_target_id = $1 AND url ~* '\.js($|\?)'
-		         ORDER BY created_at DESC`, table)
+		         WHERE scope_target_id = $1 AND url ~* '\.js($|\?)' AND %s
+		         ORDER BY created_at DESC`, table, scope.InScopeHostSQL(InvestigationHostExpr))
 		args := []interface{}{scopeTargetID}
 		if !unbounded {
 			query += " LIMIT $2"
@@ -1395,7 +1440,7 @@ func discoveredJSURLs(scopeTargetID string, limit int) []string {
 			if i := strings.Index(base, "?"); i >= 0 {
 				base = base[:i]
 			}
-			if seen[base] || (!unbounded && len(out) >= limit) {
+			if seen[base] || (!unbounded && len(out) >= limit) || !scope.AllowsURL(base) {
 				continue
 			}
 			seen[base] = true
@@ -1459,18 +1504,18 @@ func GetLinkFinderJSFiles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func buildLinkFinderCommand(in linkFinderInput, cfg LinkFinderURLConfig, scopeTargetID string) []string {
+// buildLinkFinderCommand reads one file. cookie is what this input's own host may be sent.
+//
+// LinkFinder's -d, which reads every script a page loads, is not used: it fetches them wherever they
+// live with the same cookie, and it glues their paths onto the page's address. The runner queues those
+// scripts itself, after asking the scope about each one. See linkFinderPageScripts.
+func buildLinkFinderCommand(in linkFinderInput, cfg LinkFinderURLConfig, cookie string) []string {
 	cmd := []string{
 		"docker", "exec",
 		"ars0n-framework-v2-linkfinder-1",
 		"python3", "linkfinder.py",
 		"-i", in.url,
 		"-o", "cli",
-	}
-	// -d makes LinkFinder walk the page's script tags. It is meaningless against a .js file, which
-	// is already the thing being read.
-	if cfg.DomainMode && !in.isJSFile {
-		cmd = append(cmd, "-d")
 	}
 	if cfg.Timeout > 0 {
 		cmd = append(cmd, "-t", strconv.Itoa(cfg.Timeout))
@@ -1479,42 +1524,98 @@ func buildLinkFinderCommand(in linkFinderInput, cfg LinkFinderURLConfig, scopeTa
 		cmd = append(cmd, "-r", cfg.RegexFilter)
 	}
 
-	cookies := cfg.Cookies
-	if cfg.UseFFUFAuth && strings.TrimSpace(cookies) == "" {
-		// LinkFinder takes cookies but not headers, so a token carried in an Authorization header
-		// cannot be passed. Authenticated bundles behind header auth stay out of reach.
-		_, ffufCookies := ffufAuthMaterial(scopeTargetID)
-		cookies = ffufCookies
-	}
-	if strings.TrimSpace(cookies) != "" {
-		cmd = append(cmd, "-c", cookies)
+	// LinkFinder takes cookies but not headers, so a token carried in an Authorization header cannot be
+	// passed. Authenticated bundles behind header auth stay out of reach.
+	if strings.TrimSpace(cookie) != "" {
+		cmd = append(cmd, "-c", cookie)
 	}
 
 	return cmd
 }
 
+// linkFinderPageScripts picks the scripts a page loads out of the links found on it.
+func linkFinderPageScripts(links []string) []string {
+	var out []string
+	for _, link := range links {
+		script := stripQueryParams(link)
+		if !strings.HasSuffix(strings.ToLower(script), ".js") || strings.Contains(script, "/node_modules/") ||
+			strings.HasSuffix(script, "/jquery.js") {
+			continue
+		}
+		out = append(out, script)
+	}
+	return out
+}
+
+// linkFinderMessages are the lines linkfinder.py prints about itself on the same stream as its links.
+var linkFinderMessages = []string{"Running against:", "Usage:", "Error:", "Invalid input defined or SSL error for:"}
+
+func isLinkFinderMessage(line string) bool {
+	for _, prefix := range linkFinderMessages {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// linkFinderFailure finds the reason in the output of an input that produced no links. linkfinder.py
+// exits 0 whatever happens and prints a usage line first, so the reason is on a later one.
+func linkFinderFailure(out string) string {
+	last, traceback := "", false
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "Error:") || strings.HasPrefix(line, "Invalid input defined or SSL error for:") {
+			return firstLineOf(strings.TrimPrefix(line, "Error: "))
+		}
+		traceback = traceback || strings.HasPrefix(line, "Traceback (most recent call last)")
+		last = line
+	}
+	if traceback {
+		return firstLineOf(last)
+	}
+	return ""
+}
+
 // parseLinkFinderOutput turns cli output into absolute URLs.
 //
-// Relative hits are resolved against the file they were found in, not against the site root: an
-// endpoint written as `v1/users` inside /static/js/app.js means /static/js/v1/users to a browser,
-// and resolving it to /v1/users invents an endpoint that does not exist. The previous parser
-// dropped every such hit on the floor instead, which is why LinkFinder looked quiet.
+// A path written in a script can mean two things. fetch("v1/users") is resolved by the browser against
+// the page that loaded the script, and import "./users.js" against the script itself, and the output
+// does not say which one it was. Both are kept, and the status check shows which one is real. A path
+// found on a page means only what it means on that page.
 func parseLinkFinderOutput(raw, foundIn, scanURL string, cfg LinkFinderURLConfig) []string {
 	var out []string
 
+	page, err := url.Parse(scanURL)
+	if err != nil {
+		return out
+	}
 	base, err := url.Parse(foundIn)
 	if err != nil {
-		base, err = url.Parse(scanURL)
+		base = page
+	}
+	resolve := func(ref string) {
+		u, err := url.Parse(ref)
 		if err != nil {
-			return out
+			return
+		}
+		own := base.ResolveReference(u).String()
+		out = append(out, own)
+		if onPage := page.ResolveReference(u).String(); foundIn != scanURL && onPage != own {
+			out = append(out, onPage)
 		}
 	}
 
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "Running against:") {
+		if line == "" || isLinkFinderMessage(line) {
 			continue
 		}
+		// The tool escapes each link for HTML, so the & between two parameters arrives as &amp;.
+		line = html.UnescapeString(line)
 		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
 			out = append(out, line)
 			continue
@@ -1524,7 +1625,7 @@ func parseLinkFinderOutput(raw, foundIn, scanURL string, cfg LinkFinderURLConfig
 			continue
 		}
 		if strings.HasPrefix(line, "/") {
-			out = append(out, strings.TrimSuffix(scanURL, "/")+line)
+			resolve(line)
 			continue
 		}
 		if !cfg.IncludeRelative {
@@ -1535,9 +1636,7 @@ func parseLinkFinderOutput(raw, foundIn, scanURL string, cfg LinkFinderURLConfig
 		if !strings.Contains(line, "/") && !strings.Contains(line, ".") {
 			continue
 		}
-		if ref, err := url.Parse(line); err == nil {
-			out = append(out, base.ResolveReference(ref).String())
-		}
+		resolve(line)
 	}
 
 	return out
@@ -1579,6 +1678,14 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		scanURL = cfg.BaseURL
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	if !scope.AllowsURL(scanURL) {
+		UpdateLinkFinderURLScanStatus(scanID, "error", "",
+			scanURL+" is outside this target's scope, so no request was sent. Check the scope rules and the base URL in Config.",
+			"", time.Since(startTime).String())
+		return
+	}
+
 	inputs := linkFinderInputs(scanURL, scopeTargetID, cfg)
 	if len(inputs) == 0 {
 		UpdateLinkFinderURLScanStatus(scanID, "error", "",
@@ -1599,42 +1706,34 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		transcript strings.Builder
 	)
 
-	// linkFinderOutputFailure recognises the ways linkfinder.py reports a problem while still exiting
-	// 0. Deliberately conservative: it matches explicit error text, not merely an empty result, since
-	// a bundle with no endpoints in it is a legitimate outcome.
-	linkFinderOutputFailure := func(out string) string {
-		trimmed := strings.TrimSpace(out)
-		lower := strings.ToLower(trimmed)
-		for _, marker := range []string{
-			"traceback (most recent call last)",
-			"invalid input defined or ssl error",
-			"urlerror", "httperror", "ssl: certificate_verify_failed",
-			"connection refused", "name or service not known",
-			"remote end closed connection", "read timed out",
-		} {
-			if strings.Contains(lower, marker) {
-				// One line is enough for the operator to recognise the class of failure.
-				first := trimmed
-				if i := strings.IndexByte(first, '\n'); i > 0 {
-					first = first[:i]
-				}
-				if len(first) > 200 {
-					first = first[:200]
-				}
-				return first
-			}
+	queued := map[string]bool{}
+	for _, in := range inputs {
+		queued[in.url] = true
+	}
+	// Asked once per host, and only for that host: a cookie captured on the target is not one a script
+	// on another domain may be sent.
+	cookieFor := map[string]string{}
+	cookie := func(inputURL string) string {
+		if strings.TrimSpace(cfg.Cookies) != "" {
+			return cfg.Cookies
 		}
-		return ""
+		host := extractDomain(inputURL)
+		if _, asked := cookieFor[host]; !asked {
+			cookieFor[host] = resolveCrawlAuth(scopeTargetID, host, cfg.UseFFUFAuth).Cookie
+		}
+		return cookieFor[host]
 	}
 
 	cancelled := false
-	for i, in := range inputs {
+	// The list grows while it is read: a page adds the scripts it loads.
+	for i := 0; i < len(inputs); i++ {
+		in := inputs[i]
 		if ScanStopped(ctx, "linkfinder_url", scanID) {
 			cancelled = true
 			break
 		}
 		ReportScanProgress(ctx, "linkfinder_url", scanID, i, len(inputs), "Input", in.url)
-		dockerCmd := buildLinkFinderCommand(in, cfg, scopeTargetID)
+		dockerCmd := buildLinkFinderCommand(in, cfg, cookie(in.url))
 		lastCmd = dockerCmd
 
 		// The container fetches over the network, so a hung asset must not hold the scan open.
@@ -1651,9 +1750,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		fmt.Fprintf(&transcript, "$ %s\n%s%s\n", strings.Join(dockerCmd, " "), stdout.String(), stderr.String())
 
 		if ScanStopped(ctx, "linkfinder_url", scanID) {
-			if out := stdout.String(); strings.TrimSpace(out) != "" && linkFinderOutputFailure(out) == "" {
-				cleanURLs = append(cleanURLs, parseLinkFinderOutput(out, in.url, scanURL, cfg)...)
-			}
+			cleanURLs = append(cleanURLs, parseLinkFinderOutput(completeLines(stdout.String()), in.url, scanURL, cfg)...)
 			cancelled = true
 			break
 		}
@@ -1672,20 +1769,21 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		// command line the operator did not configure, so it counts against every input rather than
 		// one. refusedItsCommandLine lives in vectorScan.go and is the shared list of the messages
 		// argparse, cobra and friends print when they reject their own arguments.
-		if refusedItsCommandLine(stdout.String() + "\n" + stderr.String()) {
+		if refusedItsCommandLine(stderr.String()) {
 			failures++
 			if firstStderr == "" {
 				firstStderr = "LinkFinder rejected its own command line rather than scanning: " +
-					firstLineOf(stderr.String()+"\n"+stdout.String())
+					firstLineOf(stderr.String())
 			}
 			log.Printf("[WARN] LinkFinder refused its command line on %s", in.url)
 			continue
 		}
 
 		// linkfinder.py exits 0 whatever happens and writes its fetch errors to stdout, so the exit
-		// code alone could never detect a failure: every input could 404 and the scan would report
-		// success with zero endpoints and failures==0, making the all-failed guard below unreachable.
-		if reason := linkFinderOutputFailure(stdout.String()); reason != "" {
+		// code alone could never detect a failure. The links decide: an input that produced some was
+		// read, whatever words those links contain.
+		links := parseLinkFinderOutput(stdout.String(), in.url, scanURL, cfg)
+		if reason := linkFinderFailure(stdout.String()); reason != "" && len(links) == 0 {
 			failures++
 			if firstStderr == "" {
 				firstStderr = reason
@@ -1694,7 +1792,15 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 			continue
 		}
 
-		cleanURLs = append(cleanURLs, parseLinkFinderOutput(stdout.String(), in.url, scanURL, cfg)...)
+		cleanURLs = append(cleanURLs, links...)
+		if cfg.DomainMode && !in.isJSFile {
+			for _, script := range linkFinderPageScripts(links) {
+				if !queued[script] && scope.AllowsURL(script) {
+					queued[script] = true
+					inputs = append(inputs, linkFinderInput{url: script, isJSFile: true})
+				}
+			}
+		}
 		ReportScanProgress(ctx, "linkfinder_url", scanID, i+1, len(inputs), "Input", in.url)
 
 		// LinkFinder has no pacing of its own, so scanning many bundles is paced here or not at all.
@@ -1774,6 +1880,9 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 	}
 
 	resultSummary := fmt.Sprintf("Found %d direct endpoints and %d adjacent endpoints with parameters", directCount, adjacentCount)
+	if failures > 0 {
+		resultSummary += fmt.Sprintf(". %d of %d files could not be read: %s", failures, len(inputs), firstLineOf(firstStderr))
+	}
 
 	execTime = time.Since(startTime).String()
 	if cancelled {
@@ -1888,28 +1997,14 @@ func GetLinkFinderURLScansForScopeTarget(w http.ResponseWriter, r *http.Request)
 }
 
 func RunWaybackURLsScan(w http.ResponseWriter, r *http.Request) {
-	var payload struct {
-		URL string `json:"url" binding:"required"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL == "" {
-		http.Error(w, "Invalid request body. `url` is required.", http.StatusBadRequest)
-		return
-	}
-
-	targetURL := payload.URL
-
-	query := `SELECT id FROM scope_targets WHERE type = 'URL' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, targetURL).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching URL scope target found for %s", targetURL)
-		http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
+	scopeTargetID, targetURL, ok := urlScanTarget(w, r)
+	if !ok {
 		return
 	}
 
 	scanID := uuid.New().String()
 	insertQuery := `INSERT INTO waybackurls_scans (scan_id, url, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-	_, err = dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
+	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create WaybackURLs scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -2061,28 +2156,14 @@ func GetWaybackURLsScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func RunGAUURLScan(w http.ResponseWriter, r *http.Request) {
-	var payload struct {
-		URL string `json:"url" binding:"required"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL == "" {
-		http.Error(w, "Invalid request body. `url` is required.", http.StatusBadRequest)
-		return
-	}
-
-	targetURL := payload.URL
-
-	query := `SELECT id FROM scope_targets WHERE type = 'URL' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, targetURL).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching URL scope target found for %s", targetURL)
-		http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
+	scopeTargetID, targetURL, ok := urlScanTarget(w, r)
+	if !ok {
 		return
 	}
 
 	scanID := uuid.New().String()
 	insertQuery := `INSERT INTO gau_url_scans (scan_id, url, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-	_, err = dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
+	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create GAU URL scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -2518,28 +2599,14 @@ func GetFFUFURLScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func RunGoSpiderURLScan(w http.ResponseWriter, r *http.Request) {
-	var payload struct {
-		URL string `json:"url" binding:"required"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL == "" {
-		http.Error(w, "Invalid request body. `url` is required.", http.StatusBadRequest)
-		return
-	}
-
-	targetURL := payload.URL
-
-	query := `SELECT id FROM scope_targets WHERE type = 'URL' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, targetURL).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[ERROR] No matching URL scope target found for %s", targetURL)
-		http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
+	scopeTargetID, targetURL, ok := urlScanTarget(w, r)
+	if !ok {
 		return
 	}
 
 	scanID := uuid.New().String()
 	insertQuery := `INSERT INTO gospider_url_scans (scan_id, url, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-	_, err = dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
+	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, targetURL, "pending", scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create GoSpider URL scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -2667,6 +2734,7 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 		return
 	}
 	log.Printf("[GOSPIDER-URL] Crawling %d host(s) one at a time", len(selected))
+	scope := LoadScanScope(scopeTargetID)
 
 	executeCrawlerScan(ctx, "gospider_url", "gospider", "gospider_url_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL,
@@ -2680,7 +2748,7 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 				hostCfg.Whitelist = ""
 				hostCfg.WhitelistDomain = ""
 			}
-			return buildGoSpiderCommand(seedURL, hostCfg, auth)
+			return buildGoSpiderCommand(seedURL, confineGoSpider(hostCfg, seedURL, auth, scope), auth)
 		},
 		UpdateGoSpiderURLScanStatus)
 }

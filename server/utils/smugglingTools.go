@@ -214,7 +214,7 @@ func http2smuglEligible(v VectorInput) (bool, string) {
 // that this is an endpoint property and not only a host one: different endpoints on one domain are
 // routed to different back-ends, and CL.0 in particular tends to live on the dull paths, static
 // files and directories that redirect, rather than on the application's own routes.
-func smugglingEndpointKey(v VectorInput) string { return v.baseURL() }
+func smugglingEndpointKey(v VectorInput) string { return v.templatedBaseURL() }
 
 // Nothing is refused by insertion point in this section: the insertion point is not what is tested.
 func smugglingSkipReason(string) string { return "" }

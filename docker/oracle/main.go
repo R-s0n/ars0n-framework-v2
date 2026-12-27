@@ -100,6 +100,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("/lfi", marked("lfi", lfiHandler))
 	mux.HandleFunc("/cmdi", marked("cmdi", cmdiHandler))
 	mux.HandleFunc("/ssti", marked("ssti", sstiHandler))
+	mux.HandleFunc("/pp/client", marked("pp/client", ppClientHandler))
 
 	registerCleanControls(mux, marked)
 	registerExtraPositives(mux, marked)
@@ -133,6 +134,7 @@ positive so that a scanner finding nothing here can be reported as broken rather
 <li><a href="/lfi?file=readme">/lfi?file=</a> emulated traversal</li>
 <li><a href="/cmdi?cmd=localhost">/cmdi?cmd=</a> emulated shell, sleep and echo only</li>
 <li><a href="/ssti?tpl=hello">/ssti?tpl=</a> emulated template rendering, ${...} only</li>
+<li><a href="/pp/client?q=hello">/pp/client?q=</a> the page's own script merges the query into an object</li>
 <li><a href="/sqli/mssql?sort=name">/sqli/mssql?sort=</a> bracketed identifier, only ] breaks it</li>
 <li><a href="/sqli/mysql?sort=name">/sqli/mysql?sort=</a> backtick identifier, only `+"`"+` breaks it</li>
 <li>/sqli/json POST {"id":"1"}, a raw " is a JSON parse error and a ' reaches SQL</li>
@@ -1738,6 +1740,23 @@ func xssEntityHandler(w http.ResponseWriter, r *http.Request) {
 // coverage claim, the operator reads it as "this detector is verified", and what the detector was
 // actually pointed at is a page of links.
 // =================================================================================================
+
+// ppClientHandler is client-side prototype pollution. The page's own script writes every query
+// parameter into an object and follows [ ] and . in the name, so ?__proto__[a]=b reaches
+// Object.prototype. Only a real browser can see it, which is what this control proves is working.
+func ppClientHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, `<!doctype html><title>Settings</title><p>`+canaryMarker+`</p><script>
+var settings = {};
+location.search.slice(1).split("&").forEach(function (pair) {
+  var at = pair.indexOf("=");
+  var keys = decodeURIComponent(at < 0 ? pair : pair.slice(0, at)).split(/[\[\].]+/).filter(Boolean);
+  var last = keys.pop(), node = settings;
+  keys.forEach(function (key) { node = node[key] = node[key] || {}; });
+  if (last) node[last] = decodeURIComponent(at < 0 ? "" : pair.slice(at + 1));
+});
+</script>`)
+}
 
 func registerNamedControls(mux *http.ServeMux, marked func(string, http.HandlerFunc) http.HandlerFunc) {
 	for path, handler := range map[string]http.HandlerFunc{
