@@ -114,6 +114,8 @@ export const EMPTY_STATE = {
   // Consecutive guarded auto-reopens since the last healthy flush/heartbeat. Bounds silent restarts.
   reopenAttempts: 0,
   lastError: null,
+  // The framework refuses this extension's token, so nothing is being stored until it is paired again.
+  pairAgain: false,
   deepCapture: { enabled: false, attachedTabs: [], errors: [] },
   // Hosts seen but rejected by the scope filter, with a hit count. Surfaced in the popup so a
   // cross-domain API is a visible, one-click fix rather than silent data loss.

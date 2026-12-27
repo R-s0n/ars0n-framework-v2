@@ -38,6 +38,26 @@ const CATEGORY_LABELS = CATEGORIES.reduce((acc, c) => ({ ...acc, [c.value]: c.la
 // which is the state that makes an operator sit and watch a counter that will never move.
 const STALE_AFTER_MS = 30000;
 
+// How long joining may take before the window says what to check. The extension answers within a second
+// when it is installed and paired here.
+const JOIN_WARNING_AFTER_MS = 8000;
+
+// The recording row is stamped again as soon as an extension records into it.
+export function recordingJoined(recording) {
+  if (!recording) return false;
+  if (recording.request_count > 0) return true;
+  return new Date(recording.last_seen_at).getTime() > new Date(recording.started_at).getTime();
+}
+
+// The extension's content script is on this page and passes the message on.
+const FRAMEWORK_MESSAGE = '__ars0n_framework__';
+function askExtensionToJoin(scopeTargetId) {
+  window.postMessage(
+    { __ars0n: FRAMEWORK_MESSAGE, action: 'joinAuthRecording', scopeTargetId },
+    window.location.origin
+  );
+}
+
 // Requests the browser makes on its own account. Excluding them is the single biggest cleanup on a
 // recording: a login page pulls in dozens of images and bundles that have nothing to do with the
 // auth exchange, and every one of them would otherwise become a replayed step.
@@ -97,6 +117,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
 
   const [activeRecording, setActiveRecording] = useState(null);
   const [recordName, setRecordName] = useState('');
+  const [joinError, setJoinError] = useState('');
 
   // One selection covers both kinds of row, because a flow and the recording it came from are
   // never open at the same time and the detail pane can only show one of them.
@@ -177,6 +198,26 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
     };
   }, [show, scopeTargetId, fetchActive]);
 
+  // Every poll brings a new row, so this asks again until the extension has joined.
+  const joined = recordingJoined(activeRecording);
+  useEffect(() => {
+    if (!show || !activeRecording || joined) return;
+    askExtensionToJoin(scopeTargetId);
+  }, [show, activeRecording, joined, scopeTargetId]);
+
+  useEffect(() => {
+    if (!show) return undefined;
+    const onAnswer = (event) => {
+      const data = event.data;
+      if (event.source !== window || !data || data.__ars0n !== FRAMEWORK_MESSAGE) return;
+      if (data.action !== 'joinAuthRecordingResult') return;
+      setJoinError(data.error || '');
+      if (data.joined) fetchActive();
+    };
+    window.addEventListener('message', onAnswer);
+    return () => window.removeEventListener('message', onAnswer);
+  }, [show, fetchActive]);
+
   // Default the recording name per tab, but never stomp on a name the operator is typing.
   useEffect(() => {
     setRecordName((prev) => (prev.trim() ? prev : `${CATEGORY_LABELS[activeTab] || activeTab} recording`));
@@ -224,6 +265,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
     setBusy('start');
     setError('');
     setNotice('');
+    setJoinError('');
     justStoppedIdRef.current = null; // a new recording is expected to appear as active
     try {
       const res = await fetch('/api/auth-recording/start', {
@@ -241,7 +283,6 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
         return;
       }
       await fetchActive();
-      setNotice('Recording is open. Switch to the browser and sign in yourself, the extension is capturing.');
     } catch (e) {
       setError('Could not start the recording: ' + e.message);
     } finally {
@@ -394,7 +435,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   const selectedRecording = selection && selection.kind === 'recording'
     ? recordings.find((r) => r.id === selection.id) || null : null;
 
-  const recordingStale = activeRecording && msSince(activeRecording.last_seen_at) > STALE_AFTER_MS;
+  const recordingStale = joined && msSince(activeRecording.last_seen_at) > STALE_AFTER_MS;
   const activeInAnotherTab = activeRecording && activeRecording.category !== activeTab;
   const includedCount = requests.filter((r) => r.included).length;
 
@@ -531,10 +572,22 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
             )}
           </div>
 
-          {(error || notice || recordingStale || activeInAnotherTab) && (
+          {(error || notice || activeRecording) && (
             <div style={{ padding: 'var(--space-2) var(--space-4) 0' }} className="af-a5-stack">
               {error && <Callout tone="danger" compact>{error}</Callout>}
               {notice && <Callout tone="info" compact>{notice}</Callout>}
+              {activeRecording && !joined && (
+                <Callout tone={joinError || msSince(activeRecording.started_at) > JOIN_WARNING_AFTER_MS ? 'warning' : 'info'} compact>
+                  {joinError || (msSince(activeRecording.started_at) > JOIN_WARNING_AFTER_MS
+                    ? 'The extension has not joined yet. Check that it is installed in this browser and paired with this address, then reload this page.'
+                    : 'Waiting for the extension. Do not sign in yet.')}
+                </Callout>
+              )}
+              {joined && !recordingStale && (
+                <Callout tone="info" compact>
+                  The extension is capturing. Sign in to the target in this browser now.
+                </Callout>
+              )}
               {recordingStale && (
                 <Callout tone="warning" compact>
                   The extension has not checked in for over {Math.round(STALE_AFTER_MS / 1000)} seconds. Check that it is enabled on this target.
