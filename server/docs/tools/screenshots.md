@@ -27,7 +27,7 @@ summary: Screenshots of every live web server.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Katana requests at the same time (`-c`) | 15. | 1 to 100 | Raise it for a faster crawl, lower it for a fragile site. |
 | Katana crawl depth (`-d`) | 2. | 1 to 10 | How many links deep Katana goes. Higher values take much longer. |

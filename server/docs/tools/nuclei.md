@@ -28,7 +28,7 @@ summary: Template-based vulnerability scanning on live web servers.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Hosts per template (`-bs`) | 25. | 1 to 1000 | How many hosts one template checks at the same time. Lower it to put less load on your own connection. |
 | Templates at the same time (`-c`) | 25. | 1 to 1000 | Raise it for a faster scan, lower it if the computer runs out of memory. |

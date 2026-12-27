@@ -603,7 +603,7 @@ function buildToolBlocks(docPath, clientCatalog, toolSettings, apiRoutes) {
   let settingsMd;
   if (settingRows.length > 0) {
     settingsMd = [
-      '| Setting | Default | Range | What it does |',
+      '| Setting | Default or example | Range | What it does |',
       '| --- | --- | --- | --- |',
       ...settingRows,
     ].join('\n');

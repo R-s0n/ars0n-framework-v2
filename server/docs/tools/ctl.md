@@ -27,7 +27,7 @@ summary: Domains and subdomains from certificate transparency logs (crt.sh).
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Ask crt.sh to remove duplicates | Off. The framework removes duplicates itself. | On or off | Makes the answer from crt.sh smaller, which can help when a large company runs into the time limit. |
 | Leave out names that contain "inc" | Off. | On or off | Removes entries such as "Example Inc" that are company names and not domains. Names with a space or a comma are left out in any case. Warning: Also removes real domains that contain these letters, such as province.example.com. |

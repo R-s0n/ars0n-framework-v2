@@ -26,7 +26,7 @@ summary: Live hosts and open web ports in the network ranges.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Ports that show a host is alive | 80, 443, 22, 21, 25, 53, 110, 995, 993 and 143. | list | The scan first tries these ports. An address that answers on none of them is treated as offline and is not scanned further. Add ports such as 8080 or 8443 to find hosts that only serve there. Warning: Every added port makes each address without a host take longer. |
 | Time to wait for a host | 1000 milliseconds for each port. | 100 to 10000 milliseconds | Raise it for hosts that are far away or slow to answer. They are missed when the limit is too short. Warning: The wait applies to every port of every address without a host, so a higher value makes the scan much longer. |

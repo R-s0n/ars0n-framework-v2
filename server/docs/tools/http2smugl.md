@@ -28,7 +28,7 @@ summary: HTTP/2 to HTTP/1.1 downgrade smuggling.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Connect to this address (`--connect-to`) | 10.0.0.1:443 | string | Use it to test a server behind another host name. |
 | Requests at the same time (`--threads`) | 100 | int | Lower it for a fragile target. |

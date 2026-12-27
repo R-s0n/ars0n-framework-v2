@@ -28,7 +28,7 @@ summary: DNS records for every root domain, to spot cloud hosting.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Leave out the raw answers (`-or`) | Off. The raw answers are stored with each domain. | On or off | Makes the stored results smaller. The records themselves are the same. |
 | A records (IPv4) (`-a`) | On. | On or off | Finds the IPv4 addresses of each domain. Warning: The company's list of IP addresses is built from these records. Without them that list and many cloud matches are missing. |

@@ -28,7 +28,7 @@ summary: A git repository rebuilt from an exposed .git.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Folders with an open .git | https://example.com/app/ | csv | One per line. Enter the folder that contains .git. |
 | Headers (`-H`) | Name=value | string | Sent with every request. |

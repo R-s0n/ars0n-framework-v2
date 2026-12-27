@@ -28,7 +28,7 @@ summary: SSRF, open redirect, RFI and XXE with fuzzing templates.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Templates at the same time (`-c`) | 25 | int | 25 |
 | Show which parameters were tested (`-dfp`) | off | On or off | off |

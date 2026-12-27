@@ -28,7 +28,7 @@ summary: Context-aware XSS payload fuzzing.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Headers (`-H`) | Name:value,Name2:value2 | string | Sent with every request. The values are not tested. |
 | Tags and events to try (`--limit`) | all | int | A limit of 4 uses the first 4 tags and events, which is quicker and finds less. |

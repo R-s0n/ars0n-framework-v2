@@ -27,7 +27,7 @@ summary: Domains and hosts from Censys search.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Extra search terms | None. | string | Added to the search with "and", in the Censys Query Language. For example cert.parsed.issuer.organization: "Example CA" keeps the certificates of one issuer. Warning: Terms for the old Censys search no longer work. Certificate fields now start with cert. |
 | Report an empty result as an error | On. | On or off | Turn it off if Censys really has no certificates for this company, so that the scan counts as successful. Warning: With it off, an empty scan replaces the domains of the scan before it when you consolidate. |

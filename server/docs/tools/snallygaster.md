@@ -28,7 +28,7 @@ summary: Leftover files such as .git, .env and backups.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Detailed output (`-d`) | Tool default | On or off | Passed to tool runner. |
 | URLs to scan | https://example.com/app/ | csv | One folder per line. Only these folders are scanned, with about 189 requests each. |

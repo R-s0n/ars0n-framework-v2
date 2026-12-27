@@ -28,7 +28,7 @@ summary: File inclusion discovery and exploitation.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Use every technique (`-a`) | off | On or off | Includes the ones that can run code on the target. Without a choice, the scan uses the PHP filter and path traversal. |
 | Callback host (`--callback`) | needed by the remote file inclusion technique | string | A host you control that the target can reach. Remote file inclusion needs it. |

@@ -28,7 +28,7 @@ summary: Leaked credentials, verified as live.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Files to scan at the same time (`--concurrency`) | Tool default | int | Passed to tool runner. |
 | URLs to scan | https://example.com/app.js | csv | One per line. Only these URLs are scanned. |

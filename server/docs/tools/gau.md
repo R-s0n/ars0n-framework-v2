@@ -28,7 +28,7 @@ summary: URLs and subdomains from four public web archives.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Providers | `wayback, commoncrawl, otx, urlscan` | list | Archive providers to query; empty uses all four. |
 | Include subdomains of each host (--subs) | `Off` | On or off | Queries archives across subdomains. |

@@ -14,7 +14,7 @@ The first public beta of version 2. This is what the framework will look like wh
 - **A new workspace.** The Company, Wildcard and URL workflows are trees of steps with one clear next step. A Company hands its root domains to Wildcard targets, and a Wildcard hands its live servers to URL targets. You can build your own workflows and share them as a file.
 - **Activity and AI mode.** The Activity panel shows what is running and everything that ran before. AI mode is a full page view of an assistant at work: every step it takes, the scans it starts and the results coming in.
 - **AI assistants.** 163 tools over MCP for Claude Code, Codex and others, with sign-in in the browser. Add `?tools=company`, `wildcard`, `url` or `core` to the address to load only the tools you need.
-- **Help inside the app.** 225 pages of documentation, a Help panel that follows the step you are on, and a fix for each common error message.
+- **Help inside the app.** More than 200 pages of documentation, a Help panel that follows the step you are on, and a fix for each common error message.
 - **Practice targets.** A list of public sites that invite testing, ready to add with one click.
 - **Accounts and teams.** Passwords, passkeys, two-factor codes, invites, private targets, and a role per person on each target. `reset-password` on the server gets you back in when you are locked out.
 - **Easier to install and update.** Signed ready-made images for Intel and ARM, ports you can change in `.env`, a doctor script, and update scripts that keep your data and never go back to an older version.

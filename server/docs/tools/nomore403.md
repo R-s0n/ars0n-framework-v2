@@ -28,7 +28,7 @@ summary: 401 and 403 bypasses through headers, verbs and paths.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Full URL in the request line | Tool default | On or off | Passed to tool runner. |
 | Allow state-changing requests | off | On or off | Lets this tool send POST, PUT, PATCH and DELETE requests. They can create, change and delete data in the application. Turn it on only if you have permission for that. |

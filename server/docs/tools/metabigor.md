@@ -28,7 +28,7 @@ summary: ASN and IP range intelligence from open sources.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Keep IPv6 ranges | On. | On or off | Stores the IPv6 ranges next to the IPv4 ones. Turn it off for a shorter list. Warning: The port scan that follows covers IPv4 only. |
 | Retries (`--retry`) | 3. | 0 to 10 | How often a failed request is repeated. Raise it when the data source is unreliable. Warning: With 0, a short outage looks like a company without network ranges. |

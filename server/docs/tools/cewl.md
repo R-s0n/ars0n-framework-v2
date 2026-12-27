@@ -28,7 +28,7 @@ summary: Subdomains guessed from words on the target's own pages.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Only follow paths that match (`--allowed`) | Every link on the same host is followed. | string | A regular expression, such as ^/(about\|docs), that keeps the crawl on part of a large site. Warning: If no path matches, no words are collected and nothing is brute forced. |
 | Password (`--auth_pass`) | None. | string | Used together with the login type and the user name. Warning: Stored with this target's settings and visible to anyone who can open them. |

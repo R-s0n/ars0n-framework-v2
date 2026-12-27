@@ -28,7 +28,7 @@ summary: Web cache poisoning through unkeyed headers and parameters.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Name of the cachebuster parameter (`--cachebuster`) | cbwcvs | string | The parameter that keeps a test away from other visitors. |
 | Cache header (`--cacheheader`) | found automatically | string | The response header that shows a cache hit. |

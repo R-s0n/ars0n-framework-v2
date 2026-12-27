@@ -27,7 +27,7 @@ summary: ASNs and network ranges the company owns.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Active certificate checks (`-active`) | On. | On or off | Lets Amass connect to servers to read names from their certificates. Turn it off when the program allows passive work only. Warning: Can connect directly to the target. |
 | Ports to read certificates from (`-p`) | Ports 80 and 443. | list | Add ports such as 8443 when the company serves TLS elsewhere. Only used while active certificate checks are on. |

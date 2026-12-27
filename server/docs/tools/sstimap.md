@@ -28,7 +28,7 @@ summary: Server-side template injection across 30+ engines.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Delay in time-based tests (`--blind-delay`) | 4 seconds | int | 4 seconds |
 | Pattern when the answer is an error (`--bool-err`) | regex | string | regex |

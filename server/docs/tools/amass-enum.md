@@ -27,7 +27,7 @@ summary: Subdomains, DNS records and cloud domains from DNS enumeration.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Active enumeration (`-active`) | Off. Only public sources and DNS are used. | On or off | Tries zone transfers and reads names from TLS certificates on the company's own servers. This often finds cloud names that no public source knows. Warning: Connects directly to the company's servers. Leave it off on a program that allows passive work only. |
 | Ports to read certificates from (`-p`) | Ports 80 and 443. | list | Add ports such as 8443 when the company serves TLS elsewhere. Only used while active enumeration is on. |

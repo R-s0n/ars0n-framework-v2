@@ -28,7 +28,7 @@ summary: JWT attacks: alg none, key confusion and secret cracking.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | No signature (alg: none) | Tool default | On or off | Passed to tool runner. |
 | All checks | Tool default | On or off | Runs every check, which sends many requests. Needs "URL that accepts the token". |

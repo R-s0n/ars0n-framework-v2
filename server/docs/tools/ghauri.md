@@ -28,7 +28,7 @@ summary: SQL injection detection with fewer requests.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Read the database version (`--banner`) | Tool default | On or off | Passed to tool runner. |
 | Status code when the answer is true (`--code`) | Tool default | int | Use it when the scan cannot tell a true answer from a false one by itself. |

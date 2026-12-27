@@ -28,7 +28,7 @@ summary: URLs and subdomains crawled from pages and JavaScript.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Timeout per host (minutes) | `20` | 1 to 240 | Applies to each host separately. |
 | Concurrent (-c) | `10` | 1 to 100 | Concurrent requests per site. |

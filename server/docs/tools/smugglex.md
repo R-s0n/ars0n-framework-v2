@@ -28,7 +28,7 @@ summary: HTTP request smuggling: CL.TE, TE.CL and CL.0.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Normal requests for comparison (`--baseline-count`) | 3 | int | More makes the time comparison more reliable. |
 | Own CA certificate (`--cacert`) | /app/wordlists/... | path | A PEM file. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
