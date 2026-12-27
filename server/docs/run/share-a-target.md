@@ -13,8 +13,8 @@ summary: Who can see it and who can change it.
 
 ### 1. Choose target visibility (`workspace` vs. `restricted`)
 
-1. Open **Scope targets** (or click the access/share control for the active target).
-2. Click **Access** on the target row to open the target access modal.
+1. Open **Scope targets**.
+2. Open the menu on the target's row and click **Manage access**.
 3. Choose the visibility mode:
    - **`workspace`:** Every signed-in user on the instance can view and work with the target according to workspace rules.
    - **`restricted`:** Only the target's creator/`owner`, explicitly added collaborators, and instance `admin` users can see or open the target.
@@ -24,12 +24,12 @@ summary: Who can see it and who can change it.
 
 ### 2. Add collaborators and set per-target roles
 
-1. In the target access modal, pick a teammate from the **Collaborator** dropdown.
+1. In the same window, pick a teammate from the **Collaborator** dropdown.
 2. Select their per-target role:
    - **`viewer`:** Can read scan results, endpoints, notes, and threat models, but cannot start scans, modify rules, or delete data.
    - **`editor`:** Can run scans, edit scope rules, replay requests, and write notes, but cannot delete the target or change who has access.
    - **`owner`:** Full control over the target, including managing collaborators, changing visibility, and deleting the target.
-3. Click **Add collaborator**.
+3. Click **Save access**.
 4. To change a teammate's role later or remove them, use the role selector or **Remove** action on their row.
 
 ## Check that it worked

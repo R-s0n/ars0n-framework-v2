@@ -21,7 +21,7 @@ export const initiateAmassScan = async (activeTarget, monitorScanStatus, setIsSc
       setIsScanning(true);
       monitorScanStatus && monitorScanStatus(activeTarget, setAmassScans, setMostRecentAmassScan, setIsScanning, setMostRecentAmassScanStatus, setDnsRecords, setSubdomains, setCloudDomains);
     } catch (error) {
-      notifyScanError('Amass scan', error);
+      notifyScanError('amass', error, activeTarget?.id);
       console.error('Error initiating Amass scan:', error);
       return false;
     }

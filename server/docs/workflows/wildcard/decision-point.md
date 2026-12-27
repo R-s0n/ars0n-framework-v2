@@ -16,7 +16,7 @@ Live web servers probed by httpx in [Consolidate and probe, round 1](./consolida
 
 1. Review the requirements and configure any needed options on the cards in **Decision point**.
 2. Start the tools (**Metadata reconnaissance**) and watch progress on the cards or in **Activity**.
-3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
+3. Open **Results** when the run finishes. **ROI report**, in the **More actions** menu of the card, ranks the servers.
 
 ## What good looks like
 

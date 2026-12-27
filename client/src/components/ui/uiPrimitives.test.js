@@ -1,5 +1,6 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { onTestFinished } from 'vitest';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import {
   ErrorBoundary,
   ToastProvider,
@@ -74,6 +75,34 @@ describe('Shared UI Primitives (Phase 3B)', () => {
     await waitFor(() => {
       expect(within(region).queryByText('Scan failed to start')).not.toBeInTheDocument();
     });
+  });
+
+  test('a failure leaves by itself, and the page gives up the room the messages take', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function height() {
+      return this.childElementCount * 40;
+    });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const view = render(<ToastProvider><p>Page</p></ToastProvider>);
+    const region = screen.getByRole('region', { name: 'Notifications' });
+    const room = () => document.documentElement.style.getPropertyValue('--notice-h');
+    expect(room()).toBe('0px');
+    act(() => { ['One', 'Two', 'Three', 'Four'].forEach((name) => showToast({ variant: 'danger', title: `${name} failed` })); });
+    expect(within(region).queryByText('One failed')).toBeNull();
+    expect(within(region).getByText('Four failed')).toBeInTheDocument();
+    expect(room()).toBe('120px');
+
+    // Somebody who is reading or about to click keeps the message.
+    fireEvent.mouseEnter(within(region).getByText('Four failed').closest('.af-toast-card'));
+    await act(() => vi.advanceTimersByTimeAsync(15000));
+    expect(region.textContent).toBe('Four failed');
+    fireEvent.mouseLeave(within(region).getByText('Four failed').closest('.af-toast-card'));
+    await act(() => vi.advanceTimersByTimeAsync(15000));
+    expect(region.textContent).toBe('');
+    expect(room()).toBe('0px');
+    view.unmount();
+    expect(room()).toBe('');
   });
 
   test('ConfirmProvider resolves true on confirm and false on cancel (including imperative bridge)', async () => {

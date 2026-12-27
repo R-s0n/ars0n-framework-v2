@@ -38,7 +38,8 @@ The tables below list every outside network contact verified in the codebase and
 | `http://ip-api.com` | The same IP lookup during **Endpoint investigation**, only when `ipapi.co` does not answer. This service has no HTTPS on its free plan, so the request is not encrypted. | One target IP address. |
 | `https://api.securitytrails.com` | Running **SecurityTrails** (only after you add your API key). | Organization/domain query and your SecurityTrails API key. |
 | `https://api.shodan.io` | Running **Shodan CLI / API** (only after you add your API key). | Organization/domain search query and your Shodan API key. |
-| `https://search.censys.io` | Running **Censys** (only after you add your API key). | Certificate organization query and your Censys credentials. |
+| `https://api.github.com` | Running **GitHub Recon Tools** (only after you add your token). The scanner container searches the code there, too. | A check of your GitHub token, the search term (company name or root domain) and the token itself. |
+| `https://api.platform.censys.io` | Running **Censys** (only after you add your API key). | Certificate organization query, your Censys access token and your organization ID. |
 | `https://api.hackerone.com` | Running **HackerOne** scope import or **Slowburn** (only after you add your HackerOne credentials). | Program handle or program list query and your HackerOne API credentials. |
 | `https://api.rs0n.io` (or your chosen OOB provider) | Only if you configure **Settings > OOB and webhooks** (`rs0n.io`, Webhook.site, Interactsh, Burp Collaborator, or Custom) and test, sync, or run blind OOB scans. | Collector sync/poll requests and your configured OOB auth header or API key. |
 | User-supplied URL | Only when an `admin` pastes a URL into **Settings > Data > Import from URL**. | One `GET` request to fetch that `.rs0n` file (SSRF-checked to block private/IMDS IPs). |

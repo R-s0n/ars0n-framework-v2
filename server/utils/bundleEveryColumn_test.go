@@ -181,6 +181,9 @@ func plantRows(t *testing.T, ctx context.Context, schema *bundleSchema, id strin
 		case "nuclei_configs":
 			// A template keeps its "password: admin" payloads, so only saved secrets are taken out.
 			row["uploaded_templates"] = []string{plantedToken}
+		case "auto_scan_sessions":
+			// Another package lists all sessions of the same database, and expects text in here.
+			row["failed_steps"] = map[string]string{"nuclei": text}
 		case "session_tokens":
 			row["token_value"] = plantedToken
 		case "vector_scan_vectors":

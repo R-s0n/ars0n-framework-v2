@@ -3,6 +3,7 @@ package triageclasses
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -479,7 +480,7 @@ func (cmdiClassifier) Probes() []triage.ProbeSpec {
 			"identification: linux-gnu, darwin or freebsd, which is what commix wants to know before it starts."),
 
 		// ---- confirmation, fresh operands ---------------------------------------------------------
-		spec(cmdiCF1, []byte(";echo "+cmdiMark+cmdiArithTag+"$(("+cmdiConfirmA+"+"+cmdiConfirmB+"))$(echo "+cmdiMark+cmdiSubstTag+");"), all, triage.TierFull,
+		spec(cmdiCF1, []byte(";echo "+cmdiMark+cmdiArithTag+"$(("+cmdiConfirmA+"+"+cmdiConfirmB+"))$(echo "+cmdiMark+cmdiSubstTag+");"), all, triage.TierReduced,
 			"CONFIRMATION. Fresh marker, because every ProbeRequest gets one, and fresh operands "+
 				"summing to 102006, so a body that carried 140004 for its own reasons cannot confirm. "+
 				"Grade high requires this probe, not just the first hit."),
@@ -692,7 +693,9 @@ func (c cmdiClassifier) Plan(ctx triage.PlanCtx) []triage.ProbeRequest {
 	if err != nil {
 		return nil // an unreadable own-response set is a runner bug, and Classify says so loudly
 	}
-	return cmdiPlan(cmdiEnvOfPlan(ctx), shots)
+	return slices.DeleteFunc(cmdiPlan(cmdiEnvOfPlan(ctx), shots), func(r triage.ProbeRequest) bool {
+		return ctx.Refused[r.Spec] != ""
+	})
 }
 
 // cmdiPlan is the ladder proper, over the named read surface.
@@ -704,8 +707,17 @@ func cmdiPlan(env cmdiEnv, shots []cmdiShot) []triage.ProbeRequest {
 	fired := cmdiAnyComputeHit(shots)
 	blocked := cmdiUniformBlock(env, shots)
 
+	round := env.round
+	// The runner ends a class at the first round that asks for nothing. A hit is therefore confirmed
+	// in the very next round, and after a block argument injection takes the next round.
+	if round > 0 && fired {
+		round = 5
+	} else if round > 0 && blocked {
+		round = 3
+	}
+
 	var want []triage.ProbeID
-	switch env.round {
+	switch round {
 	case 0:
 		want = []triage.ProbeID{cmdiC0, cmdiNC1, cmdiNC2, cmdiNC3, cmdiNC4, cmdiB1}
 		if env.slot.Constraints.DecodeDepth < 0 {
@@ -713,27 +725,18 @@ func cmdiPlan(env cmdiEnv, shots []cmdiShot) []triage.ProbeRequest {
 			want = append([]triage.ProbeID{cmdiDEC}, want...)
 		}
 	case 1:
-		if fired || blocked {
-			break // the separator battery is over; round 3 still runs.
-		}
 		want = []triage.ProbeID{
 			cmdiB2, cmdiB3, cmdiB4, cmdiB5, cmdiB6,
 			cmdiB7, cmdiB8, cmdiB17, cmdiB18, cmdiB9, cmdiB10, cmdiB11, cmdiB12, cmdiB13, cmdiB14, cmdiB15,
 		}
 	case 2:
-		if fired || blocked {
-			break
-		}
 		want = []triage.ProbeID{cmdiW1, cmdiW2, cmdiW3, cmdiW4, cmdiW5, cmdiW6}
 	case 3:
 		// ARGUMENT INJECTION RUNS EVEN UNDER A UNIFORM BLOCK. It carries no metacharacter, so a
 		// validator that rejected everything above has not been shown to reject this.
-		if fired {
-			break
-		}
 		want = []triage.ProbeID{cmdiA1, cmdiA2, cmdiA3, cmdiA4, cmdiA5}
 	case 4:
-		if fired || blocked || env.oobMode == triage.OOBNone {
+		if env.oobMode == triage.OOBNone {
 			break
 		}
 		want = []triage.ProbeID{cmdiNC5, cmdiO1, cmdiO4}

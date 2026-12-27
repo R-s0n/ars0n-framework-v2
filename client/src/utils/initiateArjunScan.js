@@ -31,8 +31,6 @@ export const initiateArjunScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[ARJUN] Arjun scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsArjunScanning,
@@ -43,7 +41,7 @@ export const initiateArjunScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Arjun scan', error);
+    notifyScanError('arjun', error, activeTarget?.id);
     console.error('[ARJUN] Error initiating Arjun scan:', error);
     setIsArjunScanning(false);
     return false;

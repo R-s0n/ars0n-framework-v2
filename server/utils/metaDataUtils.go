@@ -169,8 +169,8 @@ func CancelMetaDataScan(w http.ResponseWriter, r *http.Request) {
 
 func checkIfCancelled(scanID string) bool {
 	var cancelRequested bool
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT cancel_requested FROM metadata_scans WHERE scan_id = $1`, scanID).Scan(&cancelRequested)
+	err := readRunValue(context.Background(),
+		`SELECT cancel_requested FROM metadata_scans WHERE scan_id = $1`, scanID, &cancelRequested)
 	if err != nil {
 		log.Printf("[ERROR] Failed to check cancellation status for scan %s: %v", scanID, err)
 		return false
@@ -1354,7 +1354,7 @@ func UpdateMetaDataScanStatus(scanID, status, result, stderr, command, execTime 
 	// error is the reason the window shows; it used to stay empty on every failure.
 	query := `UPDATE metadata_scans SET status = $1::text, result = $2, stderr = $3, command = $4, execution_time = $5,
 		error = CASE WHEN $1::text = 'error' THEN $3 ELSE NULL END WHERE scan_id = $6`
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Nuclei SSL scan status for %s: %v", scanID, err)
 	} else {
@@ -1963,7 +1963,7 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 }
 
 func UpdateCompanyMetaDataScanStatus(scanID, status, errorMsg, execTime string) {
-	_, err := dbPool.Exec(context.Background(),
+	_, err := SaveScanRow(
 		`UPDATE company_metadata_scans 
 		 SET status = $1, error_message = $2, execution_time = $3, updated_at = NOW() 
 		 WHERE scan_id = $4`+scanStatusGuardParam,

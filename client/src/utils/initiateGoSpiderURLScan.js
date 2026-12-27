@@ -31,8 +31,6 @@ export const initiateGoSpiderURLScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[GOSPIDER-URL] GoSpider URL scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsGoSpiderURLScanning,
@@ -43,7 +41,7 @@ export const initiateGoSpiderURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Go Spider URL scan', error);
+    notifyScanError('gospider-url', error, activeTarget?.id);
     console.error('[GOSPIDER-URL] Error initiating GoSpider URL scan:', error);
     setIsGoSpiderURLScanning(false);
     return false;

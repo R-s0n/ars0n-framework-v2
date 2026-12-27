@@ -16,7 +16,7 @@ You will take an organization name (`Northwind Group`), discover its ASNs, IP ra
 
 ## Step by step
 
-1. Click **Add scope target**, pick **Company**, type `Northwind Group` (or your authorized company name), and click **Add target**.
+1. Click **Add scope target**, pick **Company**, type `Northwind Group` (or your authorized company name), and click **Add scope target**.
 2. Open **ASN and network ranges** in the left rail.
    Run **Amass Intel** and **Metabigor** to collect ASNs and CIDR blocks owned by the organization. Click **Consolidate** inside this step to review, trim out third-party hosting ranges, and save verified network ranges.
    A green unlock banner appears once verified ranges exist.

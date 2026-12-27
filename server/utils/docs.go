@@ -112,11 +112,7 @@ func SetDocsFS(fsys fs.FS, version string) int {
 	appDocs.mu.Lock()
 	defer appDocs.mu.Unlock()
 	appDocs.fsys = fsys
-	if strings.TrimSpace(version) != "" {
-		appDocs.version = strings.TrimSpace(version)
-	} else {
-		appDocs.version = "2.0.0-rc.1"
-	}
+	appDocs.version = strings.TrimSpace(version)
 	appDocs.contents = contents
 	appDocs.pages = pages
 	appDocs.byPath = byPath

@@ -31,8 +31,6 @@ export const initiateX8Scan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[X8] x8 scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsX8Scanning,
@@ -43,7 +41,7 @@ export const initiateX8Scan = async (
     );
 
   } catch (error) {
-    notifyScanError('X8 scan', error);
+    notifyScanError('x8', error, activeTarget?.id);
     console.error('[X8] Error initiating x8 scan:', error);
     setIsX8Scanning(false);
     return false;

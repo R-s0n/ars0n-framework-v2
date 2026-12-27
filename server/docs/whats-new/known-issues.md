@@ -6,23 +6,28 @@ summary: What we know about, and how to work around it.
 
 ## The list
 
-Known limitations and operational quirks in the current `v2.0.0-rc.1` release line, along with the verified workaround for each:
+What we know about in `2.0.0-beta.1`, and what you can do about it:
 
-| Issue | What happens | Workaround |
+| Issue | What happens | What to do |
 | --- | --- | --- |
-| **Parallel Docker builds on Docker 29** | Running `docker compose up -d --build` compiles ~57 images concurrently and triggers containerd snapshot races (`image "...": already exists`, `parent snapshot does not exist`) or BuildKit `context deadline exceeded`. | Always build sequentially with `.\build.ps1` (Windows) or `./build.sh` (macOS/Linux), or pull prebuilt images via `docker-compose.ghcr.yml`. |
-| **PowerShell 5.1 binary redirect on `pg_dump`** | Running `docker exec ... pg_dump -Fc > backup.dump` in Windows PowerShell 5.1 corrupts the binary dump file. | Always write inside the container (`-f /tmp/backup.dump`) and copy out with `docker cp`. See [Back up](../run/back-up.md). |
-| **`crt.sh` intermittent `429` / `503` errors** | Public certificate transparency lookups via **CTL** can throttle or time out when `crt.sh` is under heavy global load. | Lower the **CTL** rate limit under **Settings > Rate limits**, rely on **Passive OSINT** and **Subfinder** in parallel, and retry **CTL** later. |
-| **Cloudflare 100-second idle timeout on legacy `/sse`** | Proxying a self-hosted VPS through Cloudflare orange-cloud drops idle legacy SSE MCP streams after 100 seconds. | Use **Streamable HTTP** (`/mcp`) instead of `/sse`, or switch your dedicated hunting subdomain to DNS-only in Cloudflare. |
-| **npm 11.10+ rejects `--before` with `min-release-age`** | Running `npx --before=2026-10-15T00:00:00Z mcp-remote@0.1.38` fails if your global `~/.npmrc` sets `min-release-age`. | Add `"--userconfig=/path/to/empty-npmrc"` to the `args` array for `mcp-remote`. See [Connect another assistant](../assistants/connect-another-assistant.md). |
-| **Local Burp Suite bridge unavailable in production mode** | **Tools > Populate Burp** cannot reach `127.0.0.1:8080` on a cloud VPS because `docker-compose.prod.yml` sets `ARS0N_ENABLE_LOCAL_BURP=false` and removes `host.docker.internal`. | Use Burp Suite population on a local install, or export endpoints/URLs and import them into Burp locally. |
-| **Linux `./wordlists` bind-mount ownership** | On Linux hosts where `./wordlists` is owned by `root`, uploading custom wordlists through the UI fails with permission denied because `api` runs as non-root UID `1000`. | Run `chown -R 1000:1000 ./wordlists` once on the host. |
-| **Eight planned target types cannot be created yet** | **API**, **Mobile**, **Source code**, **Network range**, **Desktop app**, **AI app**, **Smart contract**, and **Hardware and IoT** cards appear as **Under construction** in **Add scope target** and **Workflows**. | Use **Company**, **Wildcard**, and **URL** targets today. APIs can already be tested through the **URL** workflow and the **Tools > OpenAPI / Swagger** parser. |
+| **Many Docker images built at once** | `docker compose up -d --build` builds about 57 images at the same time. Docker 29 then stops with `image "...": already exists`, `parent snapshot does not exist` or `context deadline exceeded`. | Build one after the other with `./build.sh` or `.\build.ps1`, or use the ready-made images. |
+| **Upgrade from beta-0.1** | We tested the upgrade on Windows with Docker Desktop. We have not run it on a Linux server or a Mac with an old install. | Make a backup first. See [Upgrade from the beta](../run/upgrade-from-the-beta.md). |
+| **`pg_dump` in Windows PowerShell 5.1** | `docker exec ... pg_dump -Fc > backup.dump` writes a broken file, because PowerShell changes the bytes. | Write the file inside the container and copy it out with `docker cp`. See [Back up](../run/back-up.md). |
+| **Wordlists folder on Linux** | Uploading a wordlist fails with "permission denied" when `./wordlists` belongs to `root`. | Run `chown -R 1000:1000 ./wordlists` once. |
+| **crt.sh is often busy** | The CTL scan fails with `429`, `502` or `503`. | Run it again later. Passive OSINT and Subfinder read the same kind of data in the meantime. |
+| **Censys needs a new key** | An App ID and secret no longer work, because Censys switched that API off. | Save a personal access token and an organization ID. Censys gives these to paid plans only. |
+| **Paid services** | SecurityTrails, Shodan, Censys and GitHub searches follow the documentation of each service. We have not tested every paid plan. | [Report](../fix/report-a-bug.md) the message you see if a valid key is refused. |
+| **Tools without a speed option** | Some tools cannot follow your rate limit, or cannot send your header. | [Custom HTTP](../reference/custom-http.md) lists them. Leave them out when a program has a strict limit. |
+| **Nuclei with browser templates** | Such a scan uses the browser for up to 90 minutes. Screenshots wait for it. | Leave browser templates off unless you need them. |
+| **Burp Suite on a server** | **Populate Burp** cannot reach the Burp Suite on your own computer. | Use a local install for this. See [Send URLs or an API file to Burp](../guides/send-urls-or-an-api-file-to-burp.md). |
+| **MCP over `/sse` behind Cloudflare** | Cloudflare closes a quiet connection after 100 seconds. | Use the `/mcp` address. |
+| **`npx --before` in npm 11.10 and later** | `mcp-remote` does not start when your `~/.npmrc` sets `min-release-age`. | Add `"--userconfig=/path/to/empty-npmrc"` to its `args`. See [Connect another assistant](../assistants/connect-another-assistant.md). |
+| **Target types that are not ready** | API, Mobile, Source code, Network range, Desktop app, AI app, Smart contract, and Hardware and IoT are shown as **Under construction**. | Use Company, Wildcard and URL. You can test an API in the URL workflow with the **API populator**. |
 
 ## Notes
 
-- Check [Release notes](./release-notes.md) after updating to see which known issues have been resolved.
-- Found a reproducible bug not listed here? Follow [Report a bug](../fix/report-a-bug.md).
+- [Release notes](./release-notes.md) says what each version fixed.
+- Found something that is not listed here? [Report a bug](../fix/report-a-bug.md).
 
 ## Related pages
 

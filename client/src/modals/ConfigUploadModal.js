@@ -3,20 +3,15 @@ import {
   AppModal,
   Button,
   Callout,
-  DataTable,
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
 import { importScopeTargets } from '../utils/addChildTarget';
 import { formatBytes, formatCount } from '../utils/formatters';
 import { COMMON_TLDS, parseBurpScope, parseHackerOneCsv } from '../utils/scopeImport';
+import SkippedEntries, { CoveredWarning } from './SkippedEntries';
 
 const EMPTY_REVIEW = { skipped: [], notes: [] };
-
-const SKIPPED_COLUMNS = [
-  { key: 'name', label: 'Entry', type: 'text', mono: true },
-  { key: 'reason', label: 'Why', type: 'text' },
-];
 
 function Stepper({ step }) {
   const steps = [
@@ -134,7 +129,7 @@ export default function ConfigUploadModal({
       const withIds = targets.map((t, idx) => ({ ...t, id: `target-${idx}` }));
       setParsedTargets(withIds);
       setSelectedTargets(new Set(withIds.map((t) => t.id)));
-      setReview({ skipped: skipped.map((entry, idx) => ({ ...entry, id: `skipped-${idx}` })), notes });
+      setReview({ skipped, notes });
       setStep(2);
     } catch (err) {
       setError(`Could not parse file: ${err.message}`);
@@ -157,7 +152,7 @@ export default function ConfigUploadModal({
       setStep(1);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      onSuccess?.({ imported_targets: result.success });
+      onSuccess?.({ imported_targets: result.success, first_target_id: result.firstId });
     } catch (err) {
       setError(`Import failed: ${err.message}`);
     } finally {
@@ -368,12 +363,7 @@ export default function ConfigUploadModal({
             {review.notes.map((note) => (
               <Callout key={note} tone="warning" compact>{note}</Callout>
             ))}
-            {review.skipped.some((entry) => entry.covered) && (
-              <Callout tone="warning" compact>
-                Some entries that are out of scope are still covered by a wildcard target below. Leave
-                those hosts alone, or do not import the wildcard.
-              </Callout>
-            )}
+            <CoveredWarning entries={review.skipped} />
             {parsedTargets.some((t) => t.original) && (
               <Callout tone="info" compact>
                 TLD wildcards (*.domain.*) were expanded to common TLDs: {COMMON_TLDS.join(', ')}.
@@ -390,19 +380,7 @@ export default function ConfigUploadModal({
               searchPlaceholder="Filter parsed targets…"
               maxHeight="44vh"
             />
-            {review.skipped.length > 0 && (
-              <section className="af-form-stack" aria-label="Not imported">
-                <strong>Not imported ({formatCount(review.skipped.length)})</strong>
-                <DataTable
-                  tableId="config-upload-skipped"
-                  noun={{ one: 'entry', many: 'entries' }}
-                  rows={review.skipped}
-                  columns={SKIPPED_COLUMNS}
-                  rowKey={(entry) => entry.id}
-                  maxHeight="30vh"
-                />
-              </section>
-            )}
+            <SkippedEntries tableId="config-upload-skipped" entries={review.skipped} />
           </>
         )}
 

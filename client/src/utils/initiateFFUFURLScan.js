@@ -34,8 +34,6 @@ export const initiateFFUFURLScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[ffuf-url] ffuf URL scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsFFUFURLScanning,
@@ -46,7 +44,7 @@ export const initiateFFUFURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('ffuf URL scan', error);
+    notifyScanError('ffuf', error, activeTarget?.id);
     console.error('[ffuf-url] Error initiating ffuf URL scan:', error);
     setIsFFUFURLScanning(false);
     return false;

@@ -29,12 +29,12 @@ function installFetch() {
     let answer = server[key];
     if (typeof answer === 'function') answer = await answer(init.body ? JSON.parse(init.body) : null);
     if (answer === undefined && path.split('?')[0].endsWith('/target-urls')) answer = [];
-    const { status = 200, body = answer ?? {} } = answer && answer.status ? answer : {};
+    const { status = 200, body = answer ?? {}, headers = {} } = answer && answer.status ? answer : {};
     return {
       ok: status < 400,
       status,
       statusText: '',
-      headers: { get: () => 'application/json' },
+      headers: { get: (name) => headers[name] ?? 'application/json' },
       json: async () => structuredClone(body),
       text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
     };
@@ -360,6 +360,19 @@ describe('App', () => {
     expect(targetBar()).toHaveAccessibleName(/a\.example/);
   });
 
+  test('a target that could not be saved shows what the api says, and stays in the form', async () => {
+    const message = 'The database is not answering. Try again in a moment.';
+    await renderApp([A], '#/targets', {
+      'POST /api/scopetarget/add': () => ({ status: 503, body: { error: 'database_unavailable', message } }),
+    });
+    await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    expect(await within(dialog).findByText(message)).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox')).toHaveValue('*.new.example');
+  });
+
   test('the Metadata card of a Company target is filled again after a reload', async () => {
     const scan = { scan_id: 'ip-1', status: 'success', live_web_servers_found: 12, created_at: '2026-12-26T10:00:00Z' };
     await renderApp([company('c-1', 'One Corp', true)], '#/company/live-web-servers', {
@@ -463,8 +476,8 @@ describe('App', () => {
         relationships: { structured_scopes: { data: [
           scope('URL', 'www.example.test'),
           scope('WILDCARD', '*.closed.example', false),
-          scope('WILDCARD', '*.one.example'),
-          scope('WILDCARD', '*.two.example'),
+          scope('WILDCARD', '*.one.example,https://*.two.example/*'),
+          scope('WILDCARD', 'shop*.three.example'),
         ] } },
       },
       'POST /api/api/auto-scan/session/start': (body) => {
@@ -485,6 +498,7 @@ describe('App', () => {
     const { pass, cancel } = await startSlowburn();
     await pass(10);
     expect(of('/scopetarget/add')).toEqual(['*.one.example']);
+    expect(screen.getByText(/Left out shop\*\.three\.example: A star can only stand in front/)).toBeInTheDocument();
     expect(of('/session/start')).toEqual(['t-1']);
 
     step['t-1'] = 'completed';
@@ -519,6 +533,44 @@ describe('App', () => {
     await pass(5);
     expect(screen.queryByRole('button', { name: 'Cancel Slowburn' })).toBeNull();
   }, 20000);
+
+  test('Slowburn waits as long as HackerOne asks, and stops when the key is refused', async () => {
+    let asked = 0;
+    let refusal = { status: 429, body: { message: 'HackerOne got too many requests.', hackerone_status: 429 }, headers: { 'Retry-After': '90' } };
+    await renderApp([wildcard('w-1', '*.mine.example', true)], '#/global-scans', {
+      'POST /api/api/hackerone/test-key': { success: true },
+      'GET /api/api/hackerone/programs': () => {
+        asked += 1;
+        return refusal;
+      },
+    });
+    const { pass } = await startSlowburn();
+    await pass(85);
+    expect(asked).toBe(1);
+    refusal = { status: 502, body: { message: 'HackerOne did not accept this API key.', hackerone_status: 401 } };
+    await pass(30);
+    expect(asked).toBe(2);
+    expect(screen.queryByRole('button', { name: 'Cancel Slowburn' })).toBeNull();
+  }, 20000);
+
+  test('a target that is added is opened, also from another page', async () => {
+    await renderApp([A], '#/targets');
+    await click((await screen.findAllByRole('button', { name: /Add scope target/ }))[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Scope target'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/new\.example/));
+    expect(window.location.hash).toMatch(/^#\/wildcard\/.*t=t-1$/);
+  });
+
+  test('the first target of an empty list is opened too', async () => {
+    await renderApp([], '#/targets');
+    await click((await screen.findAllByRole('button', { name: /Add scope target/ }))[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Scope target'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(window.location.hash).toMatch(/^#\/wildcard\/.*t=t-0$/));
+  });
 
   test('Send to URL populator fills in one URL per line', async () => {
     const scan = {

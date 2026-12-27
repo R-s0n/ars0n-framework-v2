@@ -11,17 +11,20 @@ import {
   PanelHead,
   SegmentedControl,
   standardRowActions,
+  useTypedForm,
 } from '../components/ui';
+import { askBeforeLeaving } from '../components/ui/useUnsavedGuard';
 import { useAuth } from '../contexts/AuthContext';
 import AddApiKeyModal from './AddApiKeyModal';
 import {
   KEY_PROVIDERS,
   KEY_PROVIDER_CATEGORIES,
   formatUsedBySummary,
+  keyProviderById,
   keyProviderByToolName,
   toolsUsingProvider,
 } from '../data/keyProviders';
-import { isUsableKey, keyInUse, selectApiKey, takeOverBrowserChoice } from '../utils/apiKeyChoice';
+import { isRetiredCensysKey, isUsableKey, keyInUse, selectApiKey, takeOverBrowserChoice } from '../utils/apiKeyChoice';
 import { formatCount, formatDate } from '../utils/formatters';
 import { DEFAULT_SETTINGS, RATE_LIMIT_SLIDERS } from '../data/rateLimits';
 import { SETTINGS_TAB_DOC_PATHS } from '../workspace/docs/docsClient';
@@ -73,7 +76,7 @@ export default function SettingsModal({
 
   const [activeTab, setActiveTab] = useState(() => normalizeInitialTab(initialTab));
   const [loading, setLoading] = useState(true);
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [settings, setSettings, { dirty: settingsDirty, load: loadSettings }] = useTypedForm(DEFAULT_SETTINGS);
   const [loadErrors, setLoadErrors] = useState({});
   const [panelFeedback, setPanelFeedback] = useState({});
   const [savingPanel, setSavingPanel] = useState('');
@@ -83,7 +86,7 @@ export default function SettingsModal({
   const [aiApiKeys, setAiApiKeys] = useState([]);
   const [keysLoading, setKeysLoading] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('All');
-  const [addKeyModalState, setAddKeyModalState] = useState({ open: false, provider: null });
+  const [addKeyModalState, setAddKeyModalState] = useState({ open: false, provider: null, replaceKey: null });
   const [pendingDeleteKey, setPendingDeleteKey] = useState(null);
   const [deletingKey, setDeletingKey] = useState(false);
 
@@ -95,7 +98,7 @@ export default function SettingsModal({
   const [burpExpanded, setBurpExpanded] = useState(false);
 
   // OOB & Webhooks
-  const [oobConfig, setOobConfig] = useState({
+  const [oobConfig, setOobConfig, { dirty: oobConfigDirty, load: loadOobConfig }] = useTypedForm({
     provider: '',
     listening_url: '',
     results_url: '',
@@ -121,7 +124,7 @@ export default function SettingsModal({
   const [oobFeedback, setOobFeedback] = useState(null);
 
   // MCP server
-  const [mcpConfig, setMcpConfig] = useState({
+  const [mcpConfig, setMcpConfig, { dirty: mcpDirty, load: loadMcpConfig }] = useTypedForm({
     enabled: true,
     max_results: 50,
     result_truncation_length: 3000,
@@ -157,15 +160,15 @@ export default function SettingsModal({
       const res = await fetch('/api/user/settings');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setSettings(data && Object.keys(data).length > 0 ? { ...DEFAULT_SETTINGS, ...data } : DEFAULT_SETTINGS);
+      loadSettings(data && Object.keys(data).length > 0 ? { ...DEFAULT_SETTINGS, ...data } : DEFAULT_SETTINGS);
       setLoadErrorFor('settings', '');
     } catch (err) {
-      setSettings(DEFAULT_SETTINGS);
+      loadSettings(DEFAULT_SETTINGS);
       setLoadErrorFor('settings', `Could not load your settings: ${err.message}`);
     } finally {
       setLoading(false);
     }
-  }, [setLoadErrorFor]);
+  }, [setLoadErrorFor, loadSettings]);
 
   const fetchAllKeys = useCallback(async () => {
     setKeysLoading(true);
@@ -205,7 +208,7 @@ export default function SettingsModal({
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (data?.settings) {
-        setOobConfig({ ...data.settings, saved_provider: data.settings.provider });
+        loadOobConfig({ ...data.settings, saved_provider: data.settings.provider });
         setOobApiKeyInput('');
         setOobAuthHeaderInput('');
         setOobFeedback(null);
@@ -215,18 +218,18 @@ export default function SettingsModal({
     } catch (err) {
       setLoadErrorFor('oob', `Could not load the OOB settings: ${err.message}`);
     }
-  }, [setLoadErrorFor]);
+  }, [setLoadErrorFor, loadOobConfig]);
 
   const fetchMcpConfig = useCallback(async () => {
     try {
       const res = await fetch('/api/mcp-config');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setMcpConfig(await res.json());
+      loadMcpConfig(await res.json());
       setLoadErrorFor('mcp', '');
     } catch (err) {
       setLoadErrorFor('mcp', `Could not load the MCP settings: ${err.message}`);
     }
-  }, [setLoadErrorFor]);
+  }, [setLoadErrorFor, loadMcpConfig]);
 
   useEffect(() => {
     if (show) {
@@ -256,9 +259,12 @@ export default function SettingsModal({
         const data = await res.json().catch(() => ({}));
         throw new Error(data.message || `HTTP ${res.status}`);
       }
+      loadSettings((prev) => prev);
       setFeedbackFor(panelId, 'success', successText);
+      return true;
     } catch (err) {
       setFeedbackFor(panelId, 'danger', `Could not save settings: ${err.message}`);
+      return false;
     } finally {
       setSavingPanel('');
     }
@@ -277,6 +283,7 @@ export default function SettingsModal({
         toolName: k.tool_name,
         category: provider?.category || 'Recon data',
         name: k.api_key_name,
+        unreadable: Boolean(k.unreadable),
         created_at: k.created_at,
       };
     });
@@ -291,6 +298,7 @@ export default function SettingsModal({
         toolName: k.provider,
         category: provider?.category || 'AI',
         name: k.api_key_name,
+        unreadable: Boolean(k.unreadable),
         created_at: k.created_at,
       };
     });
@@ -371,8 +379,10 @@ export default function SettingsModal({
         onApiKeySelected?.(isUsableKey(chosen), provider.id);
       }
       setFeedbackFor('key-choices', 'success', 'Saved key choices.');
+      return true;
     } catch (err) {
       setFeedbackFor('key-choices', 'danger', `Could not save key choices: ${err.message}`);
+      return false;
     } finally {
       setApiKeys(keys);
       setSavingPanel('');
@@ -533,14 +543,16 @@ export default function SettingsModal({
       const data = await res.json();
       if (!res.ok) {
         setOobFeedback({ tone: 'danger', text: data.message || 'Could not save the webhook settings.' });
-        return;
+        return false;
       }
-      if (data.settings) setOobConfig({ ...data.settings, saved_provider: data.settings.provider });
+      if (data.settings) loadOobConfig({ ...data.settings, saved_provider: data.settings.provider });
       setOobApiKeyInput('');
       setOobAuthHeaderInput('');
       setOobFeedback({ tone: 'success', text: data.message || 'Webhook settings saved.' });
+      return true;
     } catch (err) {
       setOobFeedback({ tone: 'danger', text: `Save failed: ${err.message}` });
+      return false;
     } finally {
       setOobBusy(false);
     }
@@ -617,10 +629,12 @@ export default function SettingsModal({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setMcpConfig(data);
+      loadMcpConfig(data);
       setFeedbackFor('mcp-server', 'success', 'MCP server settings saved.');
+      return true;
     } catch (err) {
       setFeedbackFor('mcp-server', 'danger', `Could not save MCP settings: ${err.message}`);
+      return false;
     } finally {
       setSavingPanel('');
     }
@@ -630,7 +644,22 @@ export default function SettingsModal({
     () => [
       { key: 'providerName', label: 'Provider', sortable: true },
       { key: 'category', label: 'Category', sortable: true },
-      { key: 'name', label: 'Name', sortable: true },
+      {
+        key: 'name',
+        label: 'Name',
+        sortable: true,
+        render: (row) =>
+          row.unreadable ? (
+            <span className="af-a5-inline">
+              {row.name}
+              <span className="af-a5-tag is-warning" title="It was saved with another encryption key.">
+                Cannot be read
+              </span>
+            </span>
+          ) : (
+            row.name
+          ),
+      },
       {
         key: 'usedBy',
         label: 'Used by',
@@ -660,6 +689,14 @@ export default function SettingsModal({
   const keyRowActions = useMemo(
     () =>
       standardRowActions({
+        extra: (row) => [
+          row.unreadable && keyProviderById(row.providerId) && {
+            key: 'replace',
+            label: 'Replace key',
+            icon: 'bi-key',
+            onSelect: () => setAddKeyModalState({ open: true, provider: row.providerId, replaceKey: row }),
+          },
+        ],
         onDelete: (row) => setPendingDeleteKey(row),
         deleteLabel: 'Delete key',
       }),
@@ -740,14 +777,36 @@ export default function SettingsModal({
   const tabLoadError = loadErrors[tabSource] || '';
   const retryTabLoad = { settings: fetchSettings, oob: fetchOobWebhook, mcp: fetchMcpConfig }[tabSource];
 
-  const handleOpenToolsDestination = () => {
+  const oobDirty = oobConfigDirty
+    || [oobApiKeyInput, oobAuthHeaderInput, oobNewLabel].some((text) => text.trim() !== '');
+  const dirty = settingsDirty || oobDirty || mcpDirty || unsavedKeyChoiceCount > 0;
+  // Each panel saves on its own. When one cannot be saved, its tab is shown, because the reason is there.
+  const saveTyped = async () => {
+    const settingsTab = TAB_SOURCE[activeTab] === 'settings' ? activeTab : 'rate-limits';
+    const panels = [
+      [settingsDirty, settingsTab, () => saveUserSettingsPanel(settingsTab, 'Settings saved.')],
+      [unsavedKeyChoiceCount > 0, 'api-keys', handleSaveKeyChoices],
+      [oobDirty, 'oob-webhook', saveOobWebhook],
+      [mcpDirty, 'mcp-server', saveMcpConfig],
+    ];
+    for (const [changed, tab, savePanel] of panels) {
+      // eslint-disable-next-line no-await-in-loop
+      if (changed && !await savePanel()) {
+        setActiveTab(tab);
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleOpenToolsDestination = () => askBeforeLeaving(() => {
     closeFn?.();
     if (typeof onOpenTools === 'function') {
       onOpenTools();
     } else {
       window.location.hash = '#/tools';
     }
-  };
+  });
 
   return (
     <>
@@ -760,6 +819,8 @@ export default function SettingsModal({
         lead="Applies to every scope target."
         closeInFooter
         footerMeta="Each panel saves on its own"
+        dirty={dirty}
+        onSaveFromGuard={saveTyped}
       >
         {loading ? (
           <div className="af-md-empty-wrap">
@@ -810,7 +871,7 @@ export default function SettingsModal({
                   <a
                     className="af-inline-link"
                     href={`#/docs/${SETTINGS_TAB_DOC_PATHS[activeTab]}`}
-                    onClick={() => closeFn?.()}
+                    onClick={() => !dirty && closeFn?.()}
                   >
                     Read reference docs
                   </a>
@@ -944,6 +1005,21 @@ export default function SettingsModal({
                   {panelFeedback['api-keys'] && (
                     <Callout tone={panelFeedback['api-keys'].tone} compact>
                       {panelFeedback['api-keys'].text}
+                    </Callout>
+                  )}
+
+                  {apiKeys.some(isRetiredCensysKey) && (
+                    <Callout
+                      tone="warning"
+                      compact
+                      action={
+                        <Button tier="link" size="sm" onClick={() => setAddKeyModalState({ open: true, provider: 'censys' })}>
+                          Add Censys key
+                        </Button>
+                      }
+                    >
+                      Censys no longer accepts an App ID and secret. Add a personal access token with your organization ID,
+                      then delete {apiKeys.filter(isRetiredCensysKey).map((k) => k.api_key_name).join(', ')}.
                     </Callout>
                   )}
 
@@ -1602,7 +1678,7 @@ export default function SettingsModal({
                         Restore scope targets and scan records from an exported .rs0n archive.
                       </div>
                     </div>
-                    <Button tier="secondary" size="md" onClick={onOpenImport}>
+                    <Button tier="secondary" size="md" onClick={() => askBeforeLeaving(onOpenImport)}>
                       Import database
                     </Button>
                   </div>
@@ -1614,7 +1690,7 @@ export default function SettingsModal({
                         Download selected targets as a CSV bundle or a portable .rs0n archive.
                       </div>
                     </div>
-                    <Button tier="secondary" size="md" onClick={onOpenExport}>
+                    <Button tier="secondary" size="md" onClick={() => askBeforeLeaving(onOpenExport)}>
                       Export data
                     </Button>
                   </div>
@@ -1627,12 +1703,14 @@ export default function SettingsModal({
 
       <AddApiKeyModal
         show={addKeyModalState.open}
-        onHide={() => setAddKeyModalState({ open: false, provider: null })}
+        onHide={() => setAddKeyModalState((state) => ({ ...state, open: false }))}
         initialProvider={addKeyModalState.provider}
+        replaceKey={addKeyModalState.replaceKey}
         onSaved={async (provider, name) => {
           await fetchAllKeys();
           onApiKeyDeleted?.();
-          setFeedbackFor('api-keys', 'success', `Added ${provider.name} key "${name}".`);
+          const done = addKeyModalState.replaceKey ? 'Replaced' : 'Added';
+          setFeedbackFor('api-keys', 'success', `${done} ${provider.name} key "${name}".`);
         }}
       />
     </>

@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -191,6 +192,37 @@ func NormalizeCompanyDomain(raw string) (string, error) {
 		return "", fmt.Errorf("%q is shared by everyone who registers a name under it. Enter the company's own domain, for example example.%s.", shown, host)
 	}
 	return host, nil
+}
+
+// companyHostingDomains belong to hosting services that name their customers' machines below them, at any
+// depth. The names in companyPlatformSuffixes are left out of the root domains for the same reason.
+var companyHostingDomains = []string{
+	"amazonaws.com", "awsglobalaccelerator.com", "windows.net", "cloudapp.net", "googleusercontent.com",
+	"googleapis.com", "akamai.net", "akamaitechnologies.com", "edgekey.net", "edgesuite.net",
+	"cloudflaressl.com", "incapdns.net", "linodeusercontent.com", "vultrusercontent.com",
+}
+
+// companyRootDomainOf returns the root domain that an entry of a domain source stands for, or "" if it
+// stands for none: an address, a registry such as co.uk, or a name that a hosting service gave out. A
+// domain that a person added is kept even on such a service, because the company may run it.
+func companyRootDomainOf(raw string, byHand bool) string {
+	host, err := NormalizeCompanyDomain(raw)
+	if err != nil {
+		return ""
+	}
+	if !byHand {
+		for name := host; name != ""; {
+			if companyPlatformSuffixes[name] {
+				return ""
+			}
+			_, name, _ = strings.Cut(name, ".")
+		}
+		if companyHasSuffix(host, companyHostingDomains) {
+			return ""
+		}
+	}
+	// Only a name such as github.io has no registrable part here.
+	return cmp.Or(companyRegistrableDomain(host), host)
 }
 
 // companyHasSuffix reports whether a hostname sits under one of the given domain suffixes.

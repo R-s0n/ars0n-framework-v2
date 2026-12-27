@@ -19,7 +19,7 @@ These keyboard shortcuts are wired directly in the Ars0n Framework v2 interface:
 | `ArrowDown` / `ArrowUp` and `Enter` | **Workflow rail** filter box | Moves through filtered workflow steps and jumps to the selected step. |
 | `Ctrl S` (`Cmd S` on macOS) | **Notes** editor | Saves the current target note immediately. |
 | `Enter` or `Space` | **Request Repeater** variants and **Flow** nodes | Selects or loads the focused request variant or flow step. |
-| `Tab` / `Shift Tab` + `Enter` | **Workflow editor** (`#/workflows/<id>`) | Reorder and nest workflow steps without a mouse using the **Move up**, **Move down**, and **Move under** controls on each step row. |
+| `Tab` / `Shift Tab` + `Enter` | **Workflow editor** (`#/workflows/<id>`) | Reorder and nest workflow steps without a mouse with **Move up**, **Move down**, and **Sits under** on the selected step. |
 | Browser `Alt Left` (`Cmd [` on macOS) | Anywhere in the workspace | Navigates cleanly back through targets and steps because every target URL includes `?t=<target-id>`. |
 
 ## Notes
