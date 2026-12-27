@@ -23,6 +23,7 @@ const IS_TOP_FRAME = window.top === window;
 
 let recordingIndicator = null;
 let recordingBadgeEl = null;
+let recordingLabelEl = null;
 let keepalivePort = null;
 let pingTimer = null;
 let reconnectTimer = null;
@@ -190,14 +191,14 @@ function createRecordingIndicator() {
   badge.className = 'badge';
   const dot = document.createElement('div');
   dot.className = 'dot';
-  const label = document.createElement('span');
-  label.textContent = 'RECORDING';
+  recordingLabelEl = document.createElement('span');
+  recordingLabelEl.textContent = 'RECORDING';
   recordingBadgeEl = document.createElement('span');
   recordingBadgeEl.className = 'count';
   recordingBadgeEl.textContent = '0 endpoints';
 
   badge.appendChild(dot);
-  badge.appendChild(label);
+  badge.appendChild(recordingLabelEl);
   badge.appendChild(recordingBadgeEl);
   root.appendChild(style);
   root.appendChild(frame);
@@ -211,11 +212,12 @@ function removeRecordingIndicator() {
     recordingIndicator.remove();
     recordingIndicator = null;
     recordingBadgeEl = null;
+    recordingLabelEl = null;
   }
 }
 
 function isKeepaliveNeeded() {
-  return Boolean((lastState && lastState.active) || (lastConfig && lastConfig.enabled));
+  return Boolean((lastState && lastState.active) || (lastConfig && lastConfig.active));
 }
 
 function disconnectKeepalive() {
@@ -275,6 +277,9 @@ function renderState(state) {
   if (!IS_TOP_FRAME) return;
 
   createRecordingIndicator();
+  if (recordingLabelEl) {
+    recordingLabelEl.textContent = state.pairAgain ? 'NOT SAVING, PAIR THE EXTENSION AGAIN' : 'RECORDING';
+  }
   if (recordingBadgeEl && state.stats) {
     const count = state.stats.endpointCount || 0;
     const label = count === 1 ? 'endpoint' : 'endpoints';
@@ -347,6 +352,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
+/* ------------------------------------------------------------------ framework page */
+
+const FRAMEWORK_MESSAGE = '__ars0n_framework__';
+
+// The framework page says it has opened a recording, so the worker joins it now instead of at its next
+// poll. Every page can post this message; the worker answers only the framework it is paired with.
+function listenForFrameworkPage() {
+  window.addEventListener('message', (event) => {
+    const data = event.data;
+    if (event.source !== window || !data || data.__ars0n !== FRAMEWORK_MESSAGE) return;
+    if (data.action !== 'joinAuthRecording') return;
+    chrome.runtime
+      .sendMessage({ action: 'joinAuthRecording', scopeTargetId: String(data.scopeTargetId || '') })
+      .then((response) => {
+        if (!response || !response.success) return;
+        window.postMessage(
+          { __ars0n: FRAMEWORK_MESSAGE, action: 'joinAuthRecordingResult', joined: response.joined, error: response.error || '' },
+          window.location.origin
+        );
+      })
+      .catch(() => {});
+  });
+}
+
 function initialize() {
   // Bind the private MessageChannel immediately at document_start before page scripts execute.
   establishPageBridge(null);
@@ -363,6 +392,8 @@ function initialize() {
       .catch(() => {});
     return;
   }
+
+  listenForFrameworkPage();
 
   // The overlay cannot be drawn before the document root exists, so redraw once it does.
   document.addEventListener('DOMContentLoaded', () => renderState(lastState));

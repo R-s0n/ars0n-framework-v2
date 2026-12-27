@@ -192,24 +192,9 @@ async function routeEvent(tabId, method, params) {
     const request = params.request || {};
     if (!config.inScope(request.url)) return;
 
-    // A redirect reuses the same requestId, so the previous hop is emitted before it is replaced.
-    if (params.redirectResponse) {
-      const previous = inflight.get(key);
-      const chain = (previous && previous.redirectChain) || [];
-      chain.push({
-        location: request.url,
-        statusCode: params.redirectResponse.status,
-        from: params.redirectResponse.url,
-      });
-      inflight.set(key, {
-        ...(previous || {}),
-        redirectChain: chain,
-      });
-    }
-
-    const existing = inflight.get(key) || {};
+    // A redirect reuses the requestId for the destination. The hop itself is stored by the webRequest
+    // source, which has its status and cookies, so the destination starts clean here.
     inflight.set(key, {
-      ...existing,
       tabId,
       url: request.url,
       method: String(request.method || 'GET').toUpperCase(),
@@ -219,7 +204,6 @@ async function routeEvent(tabId, method, params) {
       resourceType: (params.type || '').toLowerCase() || 'other',
       initiator: params.initiator && params.initiator.type ? params.initiator.type : '',
       startedAt: Date.now(),
-      redirectChain: existing.redirectChain || [],
     });
     return;
   }
@@ -344,7 +328,7 @@ async function emitRecord(tabId, requestId, record, config, errorText) {
     mimeType: record.mimeType || '',
     resourceType: record.resourceType || '',
     initiator: record.initiator || '',
-    redirectChain: record.redirectChain || [],
+    redirectChain: [],
     durationMs: record.startedAt ? Date.now() - record.startedAt : 0,
     error: errorText || '',
   });

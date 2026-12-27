@@ -128,6 +128,7 @@ jobs:
           node lib/deepcapture.test.mjs
           node lib/captureStages.test.mjs
           node lib/auth.test.mjs
+          node background.test.mjs
 
   python-waf-probe:
     name: WAF Probe Python Unittest Suite
