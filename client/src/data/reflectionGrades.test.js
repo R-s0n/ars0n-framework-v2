@@ -152,6 +152,7 @@ test('the status ranking is the server ranking, in the server order', () => {
   // reflectionStatusRanking is the authority; this asserts the three layers still match it.
   expect(REFLECTION_STATUS_RANK).toEqual([
     'reflected_raw',
+    'reflected_in_location',
     'reflected_observed',
     'reflected_encoded',
     'blocked',
@@ -241,7 +242,7 @@ test('the counts carry every key, including the zeroes', () => {
     xss_candidate_none: 0, xss_unknown: 1,
   });
   expect(statusCounts(rows)).toEqual({
-    reflected_raw: 2, reflected_observed: 0, reflected_encoded: 0, blocked: 1, error: 0,
+    reflected_raw: 2, reflected_in_location: 0, reflected_observed: 0, reflected_encoded: 0, blocked: 1, error: 0,
     not_reflected: 0, needs_browser: 0, is_credential: 0, probe_refused: 0, not_probed: 0,
   });
   expect(gradeCounts([])).toEqual({

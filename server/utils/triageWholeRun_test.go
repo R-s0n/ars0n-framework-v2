@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -123,7 +124,7 @@ func (r *runTarget) finish(run string) (status, message string, rows []TriageVer
 }
 
 // Investigate must not change data on the target unless the user allowed it.
-func TestInvestigateSendsNoWriteWithoutTheAllowance(t *testing.T) {
+func TestInvestigateSendsNoWriteUnlessItIsSwitchedOn(t *testing.T) {
 	var mu sync.Mutex
 	seen := map[string]int{}
 	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
@@ -154,7 +155,7 @@ func TestInvestigateSendsNoWriteWithoutTheAllowance(t *testing.T) {
 	_, message, rows := target.finish(target.start(quickSettings()))
 	for name, n := range seen {
 		if !reads[name] {
-			t.Errorf("%d requests went to %s with a mutating allowance of 0", n, name)
+			t.Errorf("%d requests went to %s at default settings", n, name)
 		}
 	}
 	for name := range reads {
@@ -168,7 +169,11 @@ func TestInvestigateSendsNoWriteWithoutTheAllowance(t *testing.T) {
 		if reads[name] {
 			continue
 		}
-		if row.Verdict.State == triage.StateNotProbed && strings.Contains(row.Verdict.Reason, `"Mutating allowance"`) {
+		want := `"Also test POST, PUT and PATCH"`
+		if strings.HasPrefix(name, "DELETE") {
+			want = `"Also test DELETE"`
+		}
+		if row.Verdict.State == triage.StateNotProbed && strings.Contains(row.Verdict.Reason, want) {
 			listed[name] = true
 		} else if row.Verdict.State != triage.StateNotApplicable {
 			t.Errorf("%s %s is %s: %s", name, row.Verdict.Class, row.Verdict.State, row.Verdict.Reason)
@@ -177,27 +182,47 @@ func TestInvestigateSendsNoWriteWithoutTheAllowance(t *testing.T) {
 	if len(listed) != 6 {
 		t.Errorf("the inputs left out are listed for %v, want all 6 requests that may change data", listed)
 	}
-	if !strings.Contains(message, "6 recorded requests may change data") {
+	if !strings.Contains(message, "5 recorded requests may change data") ||
+		!strings.Contains(message, "1 recorded request may delete data") {
 		t.Errorf("the run does not say what was left out: %s", message)
 	}
 	target.mustNotReflect(seen, &mu, reads)
+	if writes, deletes, err := triageWriteInputs(target.ctx, target.id); err != nil || writes != 5 || deletes != 1 {
+		t.Errorf("the settings window counts %d writes and %d deletes (%v), want 5 and 1", writes, deletes, err)
+	}
 
-	// The allowance is a number of requests, and the run keeps to it.
-	seen = map[string]int{}
-	s := quickSettings(triage.ClassSQL, triage.ClassXSSReflected)
-	s.Pacing.MutatingAllowance = 20
-	_, message, _ = target.finish(target.start(s))
-	writes := 0
-	for name, n := range seen {
-		if !reads[name] {
-			writes += n
+	// Each switch opens its own kind, and the start call can say it for one run.
+	sent := func(choice string) (writes, deletes int) {
+		seen = map[string]int{}
+		triageSaveSettings(t, target.ctx, target.id, quickSettings(triage.ClassSQL))
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/triage/x/run", strings.NewReader(choice))
+		StartTriageRunHandler(rec, mux.SetURLVars(req, map[string]string{"scope_target_id": target.id}))
+		var started struct {
+			RunID string `json:"run_id"`
 		}
+		if json.Unmarshal(rec.Body.Bytes(), &started); started.RunID == "" {
+			t.Fatalf("the run did not start: %s", rec.Body)
+		}
+		target.finish(started.RunID)
+		for name, n := range seen {
+			switch {
+			case strings.HasPrefix(name, "DELETE"):
+				deletes += n
+			case !reads[name]:
+				writes += n
+			}
+		}
+		return writes, deletes
 	}
-	if writes == 0 || writes > 20 {
-		t.Errorf("%d writes were sent with an allowance of 20", writes)
+	if writes, deletes := sent(`{"allow_writes":true}`); writes == 0 || deletes != 0 {
+		t.Errorf("with writes on, %d writes and %d deletes were sent", writes, deletes)
 	}
-	if !strings.Contains(message, "allowance of 20 is used up") {
-		t.Errorf("the run does not say the allowance ran out: %s", message)
+	if writes, deletes := sent(`{"allow_deletes":true}`); writes != 0 || deletes == 0 {
+		t.Errorf("with deletes on, %d writes and %d deletes were sent", writes, deletes)
+	}
+	if writes, deletes := sent(""); writes != 0 || deletes != 0 {
+		t.Errorf("the choice for one run was kept: %d writes and %d deletes were sent", writes, deletes)
 	}
 }
 

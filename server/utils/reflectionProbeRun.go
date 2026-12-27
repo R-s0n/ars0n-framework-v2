@@ -347,7 +347,7 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 				if !(active.HTTPStatus >= 300 && active.HTTPStatus < 400) {
 					budget.NoteBlock(item.Host, true)
 				}
-			case ReflectionRaw, ReflectionEncoded, ReflectionNotReflected, ReflectionObserved:
+			case ReflectionRaw, ReflectionEncoded, ReflectionNotReflected, ReflectionObserved, ReflectionInLocation:
 				budget.NoteBlock(item.Host, false)
 			}
 		}
@@ -654,6 +654,7 @@ func reflectionUntestedOutcome(insertionPoint string) ReflectionOutcome {
 // column: evidence_source says passive and status says what was measured.
 func reflectionKeepPassive(active, kept ReflectionOutcome, havePassive bool) (ReflectionOutcome, string) {
 	answered := active.Status == ReflectionRaw ||
+		active.Status == ReflectionInLocation ||
 		active.Status == ReflectionEncoded ||
 		active.Status == ReflectionNotReflected
 	if havePassive && !answered {

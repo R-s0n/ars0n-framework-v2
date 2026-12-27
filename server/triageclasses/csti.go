@@ -1467,6 +1467,10 @@ type cstiSummary struct {
 	undelivered          []cstiProbeRead
 	unproven             []cstiProbeRead
 	truncated            bool
+	// The request each oracle fired on, so that a pointer can show it.
+	browserOrdinal       uint64
+	httpOrdinal          uint64
+	attributedOrdinal    uint64
 	browserHit           bool
 	browserProduct       string
 	browserRan           bool
@@ -1603,6 +1607,7 @@ func cstiSummarise(reads []cstiProbeRead, el cstiEligibility, productInControl m
 			if bytes.Contains(r.Body, []byte(product)) && !productInControl[product] {
 				s.browserHit = true
 				s.browserProduct = product
+				s.browserOrdinal = r.Ordinal
 			}
 
 		case cstiProbeNavNC, cstiProbeNavNCAlt:
@@ -1627,6 +1632,7 @@ func cstiSummarise(reads []cstiProbeRead, el cstiEligibility, productInControl m
 				if regions.at(off).Compiles() {
 					s.httpFlagged = true
 					s.httpOracle = "directive_placement"
+					s.httpOrdinal = r.Ordinal
 					sawCompiled = true
 				} else {
 					sawOutside = true
@@ -1659,6 +1665,7 @@ func cstiSummarise(reads []cstiProbeRead, el cstiEligibility, productInControl m
 					s.httpFlagged = true
 					if s.httpOracle == "" {
 						s.httpOracle = "delimiter_placement"
+						s.httpOrdinal = r.Ordinal
 					}
 					sawCompiled = true
 				}
@@ -1672,6 +1679,9 @@ func cstiSummarise(reads []cstiProbeRead, el cstiEligibility, productInControl m
 			if c.Total > c.Unattributed {
 				sawAttributed = true
 				s.delimitersAttributed = true
+				if s.attributedOrdinal == 0 {
+					s.attributedOrdinal = r.Ordinal
+				}
 			}
 			if c.MarkerPresent && c.Total == 0 && !c.PctLiteral && !c.EntityForm {
 				s.bracesStripped = true
@@ -1946,7 +1956,7 @@ func cstiVerdict(env cstiScoreEnv, in cstiPlanInput, sum cstiSummary) triage.Cla
 	}
 	if sum.browserHit {
 		v.Label = cstiLabelFor(in.El)
-		v.Evidence = triage.TriageEvidence{Phrase: "csti_product_rendered", Matched: []byte(sum.browserProduct)}
+		v.Evidence = triage.TriageEvidence{Ordinal: sum.browserOrdinal, Phrase: "csti_product_rendered", Matched: []byte(sum.browserProduct)}
 		if !sum.controlRan {
 			// THE FINDING IS NOT AVAILABLE WITHOUT ITS OWN CONTROL. A rendered product with no
 			// NC-B1 beside it cannot be told from a calculator endpoint that multiplies its own
@@ -2020,7 +2030,7 @@ func cstiVerdict(env cstiScoreEnv, in cstiPlanInput, sum cstiSummary) triage.Cla
 	if sum.httpFlagged {
 		v.Grade = triage.GradeLow
 		v.Label = cstiLabelFor(in.El)
-		v.Evidence = triage.TriageEvidence{Phrase: "template_delimiters_reach_compiler"}
+		v.Evidence = triage.TriageEvidence{Ordinal: sum.httpOrdinal, Phrase: "template_delimiters_reach_compiler"}
 		reason := "template_delimiters_reach_compiler: this class's delimiter run came back inside a region the detected engine compiles. " +
 			"The HTTP tier can NEVER confirm evaluation, because the engine runs in the browser, so this is capped at suspicious"
 		if !sum.resolvedMount {
@@ -2185,7 +2195,7 @@ func cstiUndeterminedVerdict(v *triage.ClassVerdict, set func(triage.TriageState
 
 	switch {
 	case sum.delimitersAttributed:
-		v.Evidence = triage.TriageEvidence{Phrase: "delimiters_survive_engine_unknown", Matched: cstiBytesCS1}
+		v.Evidence = triage.TriageEvidence{Ordinal: sum.attributedOrdinal, Phrase: "delimiters_survive_engine_unknown", Matched: cstiBytesCS1}
 		v.Label = triage.TriageLabel{
 			Tools: []string{"domdig", "dalfox"},
 			Hints: map[string]string{

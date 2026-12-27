@@ -575,6 +575,35 @@ func TestReflectionCanaryTokenIsStableAndUnique(t *testing.T) {
 	}
 }
 
+// An input that decides where the browser goes is worth a look. One that the site only passes on, as
+// a sign-in page does, is not, and that answer stays unknown.
+func TestARedirectToTheCanaryIsNotTheSameAsOneThatCarriesIt(t *testing.T) {
+	for location, want := range map[string]string{
+		testCanary:                    ReflectionInLocation,
+		"https://" + testCanary + "/": ReflectionInLocation,
+		"//" + testCanary:             ReflectionInLocation,
+		"https://" + testCanary + ".example.test/a?b=1":  ReflectionInLocation,
+		"/login?next=" + testCanary:                      ReflectionBlocked,
+		"/" + testCanary:                                 ReflectionBlocked,
+		"https://app.example.test/" + testCanary:         ReflectionBlocked,
+		"https://app.example.test/?u=//" + testCanary:    ReflectionBlocked,
+		"/login?next=https://" + testCanary + "/account": ReflectionBlocked,
+		"/login": ReflectionBlocked,
+		"":       ReflectionBlocked,
+	} {
+		target := ReflectionProbeTarget{
+			VectorID: "v1", InsertionPoint: "query", Method: "GET", Parameter: "to",
+			Token: testCanary, URL: "https://app.example.test/jump?to=" + testCanary,
+		}
+		sender := &countingSender{reply: func(ScanRequest) ScanResponse {
+			return ScanResponse{Status: 302, Location: location}
+		}}
+		if got := ProbeReflection(context.Background(), sender, target, nil); got.Status != want {
+			t.Errorf("Location %q: status %q, want %q", location, got.Status, want)
+		}
+	}
+}
+
 // TestProbeReflectionSendsExactlyOneRequestPerParameter: the whole point of folding the control into
 // the canary is that a probe costs ONE request. Two would double the traffic against an engagement
 // with a rate ceiling for no extra information.

@@ -1822,6 +1822,8 @@ type sstiScorecard struct {
 	planned  int
 	answered map[triage.ProbeID]triage.Observation
 	markers  map[triage.ProbeID]triage.Marker
+	// ordinals lets a finding name the request that proved it.
+	ordinals map[triage.ProbeID]uint64
 
 	computeFamily triage.ProbeID
 	computeHit    sstiHit
@@ -1895,6 +1897,7 @@ func sstiScore(ctx triage.ClassifyCtx) sstiScorecard {
 	sc := sstiScorecard{
 		answered:    map[triage.ProbeID]triage.Observation{},
 		markers:     map[triage.ProbeID]triage.Marker{},
+		ordinals:    map[triage.ProbeID]uint64{},
 		decodeDepth: -1,
 	}
 	specs := sstiSpecByID()
@@ -1922,6 +1925,7 @@ func sstiScore(ctx triage.ClassifyCtx) sstiScorecard {
 			continue
 		}
 		sc.answered[id] = obs
+		sc.ordinals[id] = p.Ordinal()
 		m := obs.Marker
 		sc.markers[id] = m
 
@@ -2753,7 +2757,10 @@ func sstiBlindFired(slot triage.SlotKey, sc sstiScorecard, blind sstiBlindResult
 		reason += ". " + extra
 	}
 	v := sstiOne(slot, triage.StateSuspicious, reason,
-		ords, untested, ann, triage.TriageEvidence{Phrase: "boolean_differential " + blind.Family})
+		ords, untested, ann, triage.TriageEvidence{
+			Ordinal: sc.ordinals[sstiBlindFamilies()[blind.Family][0].Err],
+			Phrase:  "boolean_differential " + blind.Family,
+		})
 	v[0].Grade = triage.GradeLow
 	v[0].Oracle = "boolean_differential"
 	v[0].Label = sstiLabel(sc)
@@ -2950,6 +2957,7 @@ func sstiCompose(slot triage.SlotKey, sc sstiScorecard, ords []uint64,
 		// class can produce was the one row with nothing in the field every audit reads.
 		reason := sstiComputeReason(sc, grade)
 		ev := triage.TriageEvidence{
+			Ordinal:    sc.ordinals[sc.computeFamily],
 			Matched:    sc.computeHit.Matched,
 			Offset:     sc.computeHit.Offset,
 			Length:     sc.computeHit.Length,
@@ -2979,6 +2987,7 @@ func sstiCompose(slot triage.SlotKey, sc sstiScorecard, ords []uint64,
 		}
 		ann["evaluation_unproven"] = true
 		ev := triage.TriageEvidence{
+			Ordinal: sc.ordinals[sc.consumeFamily],
 			Matched: sc.consumeHit.Matched, Offset: sc.consumeHit.Offset, Length: sc.consumeHit.Length,
 			Phrase: "consumption " + string(sc.consumeFamily), MarkerForm: sc.consumeHit.MarkerForm,
 		}
@@ -2991,20 +3000,20 @@ func sstiCompose(slot triage.SlotKey, sc sstiScorecard, ords []uint64,
 	if sc.distinctEngine != "" {
 		ann["identified_engine"] = sc.distinctEngine
 		v := sstiOne(slot, triage.StateFinding, sstiDistinctReason(sc), ords, untested, ann,
-			triage.TriageEvidence{Phrase: "distinctive_content " + sc.distinctEngine})
+			triage.TriageEvidence{Ordinal: sc.ordinals[sc.distinctProbe], Phrase: "distinctive_content " + sc.distinctEngine})
 		v[0].Grade = triage.GradeMedium
 		v[0].Oracle = "distinctive_content"
 		v[0].Label = sstiLabel(sc)
 		return v
 	}
 	if sc.errorSignature != "" || sc.evaluatorProof != "" {
-		phrase := sc.errorSignature
+		phrase, probe := sc.errorSignature, sc.errorProbe
 		if phrase == "" {
-			phrase = sc.evaluatorProof
+			phrase, probe = sc.evaluatorProof, sc.evalProbe
 		}
 		ann["evaluation_proven"] = sc.evaluatorProof != ""
 		v := sstiOne(slot, triage.StateFinding, sstiErrorReason(sc), ords, untested, ann,
-			triage.TriageEvidence{Phrase: "error_signature " + phrase})
+			triage.TriageEvidence{Ordinal: sc.ordinals[probe], Phrase: "error_signature " + phrase})
 		v[0].Grade = triage.GradeMedium
 		v[0].Oracle = "error_signature"
 		v[0].Label = sstiLabel(sc)

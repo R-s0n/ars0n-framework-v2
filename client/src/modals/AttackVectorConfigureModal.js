@@ -176,6 +176,25 @@ const NumberField = ({ label, field, value, step, onChange, index, help }) => (
   </div>
 );
 
+// One of the two switches for requests that may change data, with what it leaves out.
+const WriteSwitch = ({ id, label, help, checked, count, onChange }) => (
+  <div>
+    <Form.Check
+      type="switch"
+      id={id}
+      label={label}
+      checked={checked}
+      onChange={(e) => onChange(e.target.checked)}
+    />
+    <div className="af-option-hint">
+      {help}
+      {count === 0 && ' None of the chosen inputs needs this.'}
+      {count > 0 && ` ${count} of the chosen inputs ${count === 1 ? 'is' : 'are'} ${
+        checked ? 'tested this way.' : 'left out because this is off.'}`}
+    </div>
+  </div>
+);
+
 const newPayloadID = (existing) => {
   const used = new Set((existing || []).map((p) => p.id));
   let n = existing ? existing.length + 1 : 1;
@@ -312,7 +331,7 @@ const PayloadEditor = ({ payload, index, vocabulary, check, fieldIndex, onChange
           <Form.Select
             id={`cp-marker-${payload.id}`}
             size="sm"
-            value={payload.marker_pos || 'prefix'}
+            value={payload.marker_pos || (payload.detection?.mode === 'reflect' ? 'prefix' : 'none')}
             onChange={(e) => set({ marker_pos: e.target.value })}
             aria-label={`Marker position for ${payload.id}`}
           >
@@ -1024,6 +1043,7 @@ export const InvestigateSettings = ({
   const [localValidation, setLocalValidation] = useState(null);
   const [localRetired, setLocalRetired] = useState([]);
   const [localRenewalGate, setLocalRenewalGate] = useState(null);
+  const [localWriteInputs, setLocalWriteInputs] = useState(null);
   const [localLoading, setLocalLoading] = useState(false);
   const [localSaving, setLocalSaving] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -1049,6 +1069,7 @@ export const InvestigateSettings = ({
       setLocalValidation(body.validation || null);
       setLocalRetired(body.retired_classes || []);
       setLocalRenewalGate(body.renewal_gate || null);
+      setLocalWriteInputs(body.write_inputs || null);
     } catch (err) {
       setLocalError(`Could not load the Investigate settings: ${err.message}`);
     } finally {
@@ -1066,6 +1087,7 @@ export const InvestigateSettings = ({
   const validation = isControlled ? controlled.validation : localValidation;
   const retired = isControlled ? controlled.retired : localRetired;
   const renewalGate = isControlled ? controlled.renewalGate : localRenewalGate;
+  const writeInputs = (isControlled ? controlled.writeInputs : localWriteInputs) || {};
   const loading = isControlled ? controlled.loading : localLoading;
   const error = isControlled ? controlled.error : localError;
   const proving = isControlled ? controlled.proving : localProving;
@@ -1344,6 +1366,31 @@ export const InvestigateSettings = ({
             ),
           },
           {
+            key: 'writes',
+            title: 'Requests that change data',
+            fullWidth: true,
+            content: (
+              <>
+                <WriteSwitch
+                  id="triage-allow-writes"
+                  label="Also test POST, PUT and PATCH (this writes to the target)"
+                  help="Each check sends the request many times with changed values, so expect many new or changed records. A POST that only reads, such as a search, is always tested."
+                  checked={!!cfg.pacing.allow_writes}
+                  count={writeInputs.writes}
+                  onChange={(on) => setPacing({ allow_writes: on })}
+                />
+                <WriteSwitch
+                  id="triage-allow-deletes"
+                  label="Also test DELETE (this deletes data on the target)"
+                  help="The recorded DELETE requests are sent for real, so the objects they name are gone afterwards."
+                  checked={!!cfg.pacing.allow_deletes}
+                  count={writeInputs.deletes}
+                  onChange={(on) => setPacing({ allow_deletes: on })}
+                />
+              </>
+            ),
+          },
+          {
             key: 'pacing',
             title: 'Pacing',
             content: (
@@ -1356,13 +1403,7 @@ export const InvestigateSettings = ({
                   index={fieldIndex}
                   onChange={(v) => setPacing({ requests_per_second: v })}
                 />
-                <NumberField
-                  label="Concurrency"
-                  field="pacing.concurrency"
-                  value={cfg.pacing.concurrency}
-                  index={fieldIndex}
-                  onChange={(v) => setPacing({ concurrency: v })}
-                />
+
                 <NumberField
                   label="Probes per slot"
                   field="pacing.per_slot_probes"
@@ -1377,20 +1418,7 @@ export const InvestigateSettings = ({
                   index={fieldIndex}
                   onChange={(v) => setPacing({ per_run_probes: v })}
                 />
-                <NumberField
-                  label="Mutating allowance"
-                  field="pacing.mutating_allowance"
-                  value={cfg.pacing.mutating_allowance}
-                  index={fieldIndex}
-                  onChange={(v) => setPacing({ mutating_allowance: v })}
-                />
-                <NumberField
-                  label="Browser allowance"
-                  field="pacing.browser_allowance"
-                  value={cfg.pacing.browser_allowance}
-                  index={fieldIndex}
-                  onChange={(v) => setPacing({ browser_allowance: v })}
-                />
+
                 <div style={{ gridColumn: '1 / -1' }}>
                   <Form.Check
                     type="switch"
@@ -1497,7 +1525,8 @@ export const InvestigateSettings = ({
                           encoder: '',
                           tier: '',
                           risk: '',
-                          marker_pos: 'prefix',
+                          // Empty follows the detection: only "reflect" needs the marker.
+                          marker_pos: '',
                           detection: { mode: '' },
                           enabled: true,
                           notes: '',
@@ -1553,6 +1582,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
   const [validation, setValidation] = useState(null);
   const [retired, setRetired] = useState([]);
   const [renewalGate, setRenewalGate] = useState(null);
+  const [writeInputs, setWriteInputs] = useState(null);
   const [settingsError, setSettingsError] = useState('');
   const [proving, setProving] = useState('');
   const [refreshProof, setRefreshProof] = useState(null);
@@ -1616,6 +1646,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
         setValidation(body.validation || null);
         setRetired(body.retired_classes || []);
         setRenewalGate(body.renewal_gate || null);
+        setWriteInputs(body.write_inputs || null);
       }
 
       return {
@@ -1826,6 +1857,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
                 vocabulary,
                 validation,
                 retired,
+                writeInputs,
                 renewalGate,
                 loading: draft.status === 'loading',
                 error: settingsError,

@@ -5886,8 +5886,8 @@ function App() {
 
   useEffect(() => { loadAttackVectorReflection(); }, [loadAttackVectorReflection]);
 
-  // NO OPTIONS AND NO CONFIRM. Investigate sends no request that may change data unless the user set
-  // the mutating allowance, so there is nothing to consent to here.
+  // NO OPTIONS AND NO CONFIRM. Investigate sends no request that may change data unless the user
+  // turned on one of the two switches for it in its settings, so there is nothing to ask here.
   const handleProbeReflection = async () => {
     if (!activeTarget) return;
     setIsProbingReflection(true);

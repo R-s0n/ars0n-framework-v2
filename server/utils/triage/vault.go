@@ -799,14 +799,14 @@ func (o OwnedCallbacks) At(i int) (CallbackRec, error) {
 // TriageBudget caps the work. Every cap that bites produces a named unknown, never a shortened
 // clean: probe_budget_exhausted or slot_budget.
 type TriageBudget struct {
-	PerSlot           int
-	PerRun            int
-	MutatingAllowance int // how many non-idempotent requests this run may send
-	BrowserAllowance  int // how many real-browser runs the DOM classes may have
-	RemainingPerSlot  int
-	RemainingPerRun   int
-	RemainingMutating int
-	RemainingBrowser  int
+	PerSlot          int
+	PerRun           int
+	AllowWrites      bool // whether this run may send requests that may change data, DELETE excepted
+	AllowDeletes     bool // the same for DELETE
+	BrowserAllowance int  // how many real-browser runs the DOM classes may have
+	RemainingPerSlot int
+	RemainingPerRun  int
+	RemainingBrowser int
 }
 
 // Exhausted reports whether anything is left. A class that stops here must say which probes it did

@@ -733,7 +733,7 @@ func sqlFlowProbeAllowed(ctx triage.PlanCtx) bool {
 	if m == "" || m == "GET" || m == "HEAD" || m == "OPTIONS" || m == "DELETE" {
 		return false
 	}
-	return ctx.Budget.RemainingMutating > 0
+	return ctx.Budget.AllowWrites
 }
 
 // sqlSkipReason says why a declared probe is not planned on this slot, or "" when it is. Every
@@ -1907,6 +1907,7 @@ func sqlDecide(ctx triage.ClassifyCtx, ev *sqlEvidence, drifted bool) []triage.C
 				"rank 5 is the ceiling, the next move is a tool that can widen the pattern and read the extra rows, and if this class had also broken the parser this row would not be the top of the ladder",
 			sqlL1, sqlL2)), ordinals, untested, anno, ev)
 		out.Oracle = "like_widening"
+		out.Evidence = triage.TriageEvidence{Ordinal: l1.ordinal, Phrase: "like_widening"}
 		out.Grade = triage.GradeLow
 		out.Ordinals = sqlOrdinalsOf(l1, l2)
 		out.Label = sqlLabel(ev.engine)

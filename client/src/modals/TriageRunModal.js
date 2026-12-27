@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AppModal,
   Button,
@@ -583,11 +583,8 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
 
   const targetId = activeTarget && activeTarget.id;
 
-  const load = useCallback(async () => {
-    if (!show || !targetId) return;
-    setLoading(true);
+  const readStatus = useCallback(async () => {
     setStatusError('');
-    setVerdictError('');
     try {
       const res = await fetch(`/api/triage/${targetId}/run/status`);
       if (!res.ok) {
@@ -606,6 +603,13 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
         + 'How much of this target was measured is unknown, which is not the same as clean.'
       );
     }
+  }, [targetId]);
+
+  const load = useCallback(async () => {
+    if (!show || !targetId) return;
+    setLoading(true);
+    setVerdictError('');
+    await readStatus();
 
     try {
       const res = await fetch(`/api/triage/${targetId}/run/verdicts`);
@@ -624,7 +628,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
       setVerdictError(`The verdicts could not be read: ${err.message}.`);
     }
     setLoading(false);
-  }, [show, targetId]);
+  }, [show, targetId, readStatus]);
 
   useEffect(() => {
     load();
@@ -650,14 +654,25 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
     };
   }, [show, targetId]);
 
+  // The verdicts of a large run are tens of megabytes, so a poll reads the status only. They are read
+  // when the window opens, with Refresh, and once when the run ends.
   const running = Boolean(status && status.running);
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && status && !running) load();
+    if (status) wasRunning.current = running;
+  }, [status, running, load]);
   useEffect(() => {
     if (!show || !targetId || !running) return undefined;
-    const timer = setInterval(() => {
-      load();
+    let pending = false;
+    const timer = setInterval(async () => {
+      if (pending) return;
+      pending = true;
+      await readStatus();
+      pending = false;
     }, 3000);
     return () => clearInterval(timer);
-  }, [show, targetId, running, load]);
+  }, [show, targetId, running, readStatus]);
 
   const act = useCallback(async (kind) => {
     if (!targetId) return;
