@@ -19,7 +19,8 @@ func vectorScopeRefusal(scope *ScanScope, vector vectorRow) string {
 	}
 	target := vector.EvidenceURL
 	if vector.Domain != "" {
-		target = vector.toInput().origin()
+		in := vector.toInput()
+		target = in.origin() + in.storedPath()
 	}
 	// A token need not come from a page, and jwt_tool sends its forgeries to an address of its own.
 	if !vector.IsToken || target != "" {
@@ -34,28 +35,17 @@ func vectorScopeRefusal(scope *ScanScope, vector vectorRow) string {
 }
 
 func scopeRefusalFor(scope *ScanScope, target, domain string) string {
-	// The whole authority and not only the host, because a rule can name a port.
 	subject, ok := NormalizeAuthority(target, "")
 	host := subject.Host
 	if !ok {
-		host = domain
+		host, target = domain, domain
 	}
-
-	why := "it is outside the scope boundary: " + scope.Describe()
-	if len(scope.rules) > 0 && !scope.refuseAll {
-		verdict := DecideScope(scope.rules, subject, ok, ScopeDecisionInput{})
-		if verdict.Allowed {
-			return ""
-		}
-		why = "no scope rule allows it"
-		if verdict.Rule != nil {
-			why = "the scope rule is: " + RenderScopeRule(*verdict.Rule)
-		}
-	} else if scope.Allows(host) {
+	why := scope.WhyNot(target)
+	if why == "" {
 		return ""
 	}
 	return fmt.Sprintf("Out of scope: nothing was sent to %s because %s. Change the scope rules if this "+
-		"host should be tested.", firstNonEmpty(host, "this vector"), strings.TrimSuffix(why, "."))
+		"address should be tested.", firstNonEmpty(host, "this vector"), strings.TrimSuffix(why, "."))
 }
 
 // stampScopeRefusals records on each row whether scope forbids it.
