@@ -605,7 +605,8 @@ func planDetectedFlowRun(in detectedFlowPlanInput) *DetectedFlowRunPlan {
 		overridden := false
 		if edited, ok := in.Options.Overrides[node.CaptureID]; ok {
 			used[node.CaptureID] = true
-			raw = edited
+			// The same as in a single replay. With the recorded Content-Length a longer body would be cut.
+			raw = normalizeRawRequest(edited)
 			overridden = true
 		}
 
@@ -1111,7 +1112,7 @@ func sendDetectedFlowRequest(ctx context.Context, raw, capturedURL string, jar h
 
 	out := detectedFlowResponse{}
 
-	req, body, err := readRawRequest(raw)
+	req, body, err := readRawRequest(decodeBinaryBody(raw))
 	if err != nil {
 		return out, fmt.Errorf("these bytes are not a request an HTTP client can send: %w", err)
 	}

@@ -10,6 +10,7 @@ import {
   PanelHead,
 } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
+import { indentJsonText } from '../utils/rawRequestText';
 
 const DEFAULT_OBJECTS = [
   'User Object',
@@ -311,13 +312,8 @@ export const NotableObjectsModal = ({
   );
 
   const formatJson = (jsonString) => {
-    try {
-      if (!jsonString || !jsonString.trim()) return '';
-      const parsed = JSON.parse(jsonString);
-      return JSON.stringify(parsed, null, 2);
-    } catch (e) {
-      return jsonString;
-    }
+    if (!jsonString || !jsonString.trim()) return '';
+    return indentJsonText(jsonString) ?? jsonString;
   };
 
   return (

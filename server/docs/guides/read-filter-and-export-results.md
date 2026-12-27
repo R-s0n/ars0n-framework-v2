@@ -25,7 +25,7 @@ summary: Tables, filters, copies and files.
 ### 3. Copy or send rows to your next tool
 
 - **Copy:** Use row copy buttons or bulk **Copy URLs / domains** actions to put clean newline-separated values onto your clipboard.
-- **Send to Burp:** From live server and endpoint tables, send selected URLs straight to the **Tools** page (**Burp URL Populator**) to load them into your local Burp Suite site map. See [Send URLs or an API file to Burp](./send-urls-or-an-api-file-to-burp.md).
+- **Send to Burp:** From live server and endpoint tables, send selected URLs straight to the **Tools** page (**URL populator**) to load them into your local Burp Suite site map. See [Send URLs or an API file to Burp](./send-urls-or-an-api-file-to-burp.md).
 - **Promote to child workflow:** In Company and Wildcard consolidation/decision steps, promote selected domains or live servers into child Wildcard or URL targets.
 
 ### 4. Export to CSV or `.rs0n`
