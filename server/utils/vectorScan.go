@@ -187,6 +187,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 	budgetClient := NewScanClient(budgetPace, vectorBudgetTimeout, "", nil).
 		WithScope(LoadScanScope(scopeTargetID))
 	budgetAuth := LoadScopedAuthContext(scopeTargetID)
+	targetHost := scopeTargetHost(scopeTargetID)
 	budgetPaced := map[string]bool{}
 	budgetUntested := 0
 	// Vectors whose host did not answer at all. Counted apart from the rate limited ones because the
@@ -355,7 +356,8 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 			continue
 		}
 
-		findings, warnings, err := runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, settings,
+		hostSettings, typedNote := vectorSettingsFor(tool, settings, targetHost, vector.Domain)
+		findings, warnings, err := runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, hostSettings,
 			sectionSettings, targetHeaderWords, targetParamWords, 1)
 
 		// A FLAKY detector gets more than one go before its silence is believed. Findings end the
@@ -363,7 +365,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		// times in 6 identical runs against a URL it demonstrably detects, so at one run per vector
 		// half of everything it could find was being recorded clean.
 		for attempt := 2; attempt <= tool.AttemptsWhenEmpty && err == nil && len(findings) == 0; attempt++ {
-			findings, warnings, err = runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, settings,
+			findings, warnings, err = runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, hostSettings,
 				sectionSettings, targetHeaderWords, targetParamWords, attempt)
 			if len(findings) > 0 {
 				warnings = append(warnings, fmt.Sprintf("Found on attempt %d of %d; this detector is "+
@@ -384,6 +386,9 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		// depends on it.
 		after := budgetControl("after", vector)
 
+		if typedNote != "" {
+			warnings = append(warnings, typedNote)
+		}
 		status, reason := "clean", strings.Join(warnings, " ")
 		if err != nil {
 			status = "error"
@@ -770,12 +775,13 @@ func vectorScanCancelled(ctx context.Context, scanID string) bool {
 // and stdout_truncated says it happened, so the row never pretends to be complete.
 const vectorTraceStdoutLimit = 4 * 1024 * 1024
 
-// recordVectorTrace stores one docker exec verbatim: what was run, what came back, how long it took.
+// recordVectorTrace stores one docker exec: what was run, what came back, how long it took. The output is
+// verbatim, the command has its credentials masked.
 //
 // Failures here are logged and swallowed. A scan must not die because its audit trail could not be
 // written, and this table is diagnostic rather than load-bearing.
 func recordVectorTrace(ctx context.Context, scanID string, vector vectorRow, tool VectorTool,
-	run string, attempt int, execArgs []string, output []byte, err error, timedOut bool,
+	run string, attempt int, command string, output []byte, err error, timedOut bool,
 	elapsed time.Duration) {
 
 	full := len(output)
@@ -796,11 +802,8 @@ func recordVectorTrace(ctx context.Context, scanID string, vector vectorRow, too
 	// that fail to store.
 	body = sanitizeForPostgres(body)
 
-	// The command is stored as it was actually executed, so it can be pasted into a shell and re-run.
-	// This is the field that would have made the ghauri and Forbidden defects a thirty second read
-	// rather than an afternoon of reconstruction.
-	command := "docker " + strings.Join(execArgs, " ")
-
+	// Apart from the credentials the command is stored as it was executed. This is the field that would have
+	// made the ghauri and Forbidden defects a thirty second read rather than an afternoon of reconstruction.
 	if _, dbErr := dbPool.Exec(ctx, `
 		INSERT INTO vector_scan_traces (scan_id, vector_id, target_url, run_label, attempt,
 		    command, stdout, stdout_bytes, stdout_truncated, exit_detail, timed_out, duration_ms)
@@ -1120,6 +1123,13 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		limit = 30 * time.Minute
 	}
 
+	credentials := LoadScopedAuthContext(scopeTargetID)
+	var cookieFlags []string
+	for _, key := range []string{"cookie", "cookies", "authCred"} {
+		if meta, ok := typedCredentialOption(tool, key); ok && meta.Flag != "" {
+			cookieFlags = append(cookieFlags, meta.Flag)
+		}
+	}
 	var all []VectorFinding
 	refused := 0
 	for _, run := range runs {
@@ -1163,7 +1173,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// Written BEFORE any of the branches below, all of which can return. A run that refused its
 			// arguments, timed out, or produced nothing is the run whose output is worth reading, so the
 			// trace has to survive the early exits rather than being recorded at the happy-path end.
-			recordVectorTrace(ctx, scanID, vector, tool, run, attempt, execArgs, output, err, timedOut, elapsed)
+			recordVectorTrace(ctx, scanID, vector, tool, run, attempt,
+				"docker "+credentials.MaskedCommand(execArgs, cookieFlags...), output, err, timedOut, elapsed)
 
 			// A busy machine refuses a new process now and then. That is over in seconds, and one
 			// retry costs less than an untested vector.

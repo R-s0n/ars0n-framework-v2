@@ -128,6 +128,9 @@ func runFuzzCanary(ctx context.Context, scopeTargetID string, control FuzzStep, 
 	if err := os.WriteFile(reqFile, []byte(rendered.Raw), 0o644); err != nil {
 		return report, outFile, err
 	}
+	if err := writeFuzzLists(rendered); err != nil {
+		return report, outFile, err
+	}
 
 	// Short and hard. A control is one request per position; if it has not answered in two minutes it
 	// is not going to.

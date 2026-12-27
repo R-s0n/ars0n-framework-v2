@@ -121,7 +121,8 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 
 		if tool == "arjun" {
 			cfg := arjun.ForVerb(g.Verb)
-			cfg.Headers = ParamAuthHeaders(auth, g.Host, cfg.Headers)
+			typed, typedNote := ParamTypedHeaders(scopeTargetID, g.Host, cfg.Headers)
+			cfg.Headers = ParamAuthHeaders(auth, g.Host, typed)
 			args := buildArjunArgs(cfg, g.Mode, urlsFile, outFile)
 			p.Command = "docker exec ars0n-framework-v2-arjun-1 arjun " + strings.Join(args, " ")
 			headerLines = ParamHeaderLines(cfg.Headers)
@@ -149,12 +150,11 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 			case "POST":
 				p.Note += " Candidates go in a form-encoded body."
 			}
+			p.Note = strings.TrimSpace(p.Note + " " + typedNote)
 		} else {
 			cfg := x8.ForPlace(g.Mode)
-			cfg.Headers = ParamAuthHeaders(auth, g.Host, cfg.Headers)
-			if sel.StayOnHost {
-				cfg.FollowRedirects = false
-			}
+			typed, typedNote := ParamTypedHeaders(scopeTargetID, g.Host, cfg.Headers)
+			cfg.Headers = ParamAuthHeaders(auth, g.Host, typed)
 			seenVerb := map[string]bool{}
 			var verbs []string
 			for _, t := range g.Targets {
@@ -188,9 +188,10 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 					"for headers, 512 for a body), then bisects to find which one caused a " +
 					"difference, so the batch below is illustrative."
 			}
-			if sel.StayOnHost && x8.ForPlace(g.Mode).FollowRedirects {
-				p.Note += " Following redirects is off for this target: " + x8RedirectNote
+			if cfg.FollowRedirects {
+				p.Note += " " + x8RedirectNote
 			}
+			p.Note = strings.TrimSpace(p.Note + " " + typedNote)
 			if strings.HasSuffix(g.Mode, "!") {
 				p.Note += " This pass carries --invert, because x8 would otherwise put candidates " +
 					"in the other place for these verbs."

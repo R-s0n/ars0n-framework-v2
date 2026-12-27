@@ -128,8 +128,8 @@ func crawlOnce(t *testing.T, ctx context.Context, targetID, address string, limi
 	t.Helper()
 	var last finishedRun
 	executeCrawlerScan(ctx, "katana_url", "katana", "katana_url_scans", uuid.New().String(), address, targetID,
-		[]ScanHostTarget{{Host: extractDomain(address), URL: address, IsDirect: true, Selected: true}}, limit, false, "",
-		func(seedURL string, _ ScanHostTarget, _ crawlAuth) []string {
+		[]ScanHostTarget{{Host: extractDomain(address), URL: address, IsDirect: true, Selected: true}}, limit, false, "", nil, "",
+		func(seedURL string, _ ScanHostTarget, _ *crawlAuth) []string {
 			return []string{"docker", "katana", "-u", seedURL}
 		},
 		func(_, status, result, errorMsg, _, _ string) { last = finishedRun{status, result, errorMsg} })
@@ -394,7 +394,7 @@ func TestParameterToolsSkipADeniedHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sel.Targets) != 1 || sel.Targets[0].RequestURL() != "https://app.example.test/a" || !sel.StayOnHost {
+	if len(sel.Targets) != 1 || sel.Targets[0].RequestURL() != "https://app.example.test/a" {
 		t.Errorf("selected %+v, want only the endpoint the rules admit", sel.Targets)
 	}
 }
@@ -483,5 +483,45 @@ func TestTheControlIgnoresFlowFilters(t *testing.T) {
 	if strings.Contains(args, "-fc") || strings.Contains(args, "-fs") || strings.Contains(args, "-ac") ||
 		!strings.Contains(args, "-mc all") || !strings.Contains(args, "-t 3") {
 		t.Errorf("control runs with %q", args)
+	}
+}
+
+// The canonical address is a name for the endpoint. A server can answer 404 to it.
+func TestInvestigateRequestsTheAddressThatWasSeen(t *testing.T) {
+	ctx := triageTestDB(t)
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.RequestURI())
+		mu.Unlock()
+		if r.URL.Path != "/strict/" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	target := urlFlowTarget(t, ctx, srv.URL)
+	seedDiscovered(t, ctx, target, srv.URL+"/strict/")
+	consolidateOnce(t, ctx, target)
+	if _, err := dbPool.Exec(ctx, `UPDATE consolidated_url_endpoints SET validation_status = 'valid', validation_testable = TRUE,
+		url = $2, observed_url = $3 WHERE scope_target_id = $1`, target, srv.URL+"/strict", srv.URL+"/strict/"); err != nil {
+		t.Fatal(err)
+	}
+	scanID := uuid.New().String()
+	if _, err := dbPool.Exec(ctx, `INSERT INTO endpoint_investigation_scans (scan_id, scope_target_id, status) VALUES ($1, $2, 'pending')`, scanID, target); err != nil {
+		t.Fatal(err)
+	}
+	ExecuteEndpointInvestigation(scanID, target)
+	var status, result string
+	if err := dbPool.QueryRow(ctx, `SELECT status, COALESCE(result::text, '') FROM endpoint_investigation_scans WHERE scan_id = $1`, scanID).
+		Scan(&status, &result); err != nil {
+		t.Fatal(err)
+	}
+	seen := strings.Join(asked, " ")
+	if !strings.Contains(seen, "/strict/") || strings.Contains(seen+" ", "/strict ") {
+		t.Errorf("run %s asked for %q, want only the address with the slash", status, seen)
+	}
+	if !strings.Contains(result, srv.URL+`/strict"`) {
+		t.Errorf("the result does not name the endpoint by its canonical address: %.300s", result)
 	}
 }
