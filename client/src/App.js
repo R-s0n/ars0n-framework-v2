@@ -79,7 +79,7 @@ import consolidateSubdomains from './utils/consolidateSubdomains.js';
 import fetchConsolidatedSubdomains from './utils/fetchConsolidatedSubdomains.js';
 import consolidateCompanyDomains from './utils/consolidateCompanyDomains.js';
 import consolidateAttackSurface from './utils/consolidateAttackSurface.js';
-import investigateFQDNs from './utils/investigateFQDNs.js';
+import { followFQDNInvestigation, startFQDNInvestigation } from './utils/investigateFQDNs.js';
 import fetchConsolidatedCompanyDomains from './utils/fetchConsolidatedCompanyDomains.js';
 import fetchAttackSurfaceAssetCounts from './utils/fetchAttackSurfaceAssetCounts.js';
 import consolidateNetworkRanges from './utils/consolidateNetworkRanges.js';
@@ -934,7 +934,7 @@ function App() {
     enabled: showMetaDataModal,
   });
   const roiReportQuery = useTargetURLs(activeTarget?.id, {
-    projection: 'no-screenshot',
+    projection: 'roi',
     enabled: showROIReport,
   });
 
@@ -963,7 +963,7 @@ function App() {
   const setRoiTargetURLs = useCallback((value) => {
     setTargetURLs(value);
     if (activeTarget?.id) {
-      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'no-screenshot'), value);
+      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'roi'), value);
     }
   }, [activeTarget, queryClient]);
 
@@ -1440,7 +1440,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {
@@ -1713,6 +1713,7 @@ function App() {
       fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
       fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
       fetchAttackSurfaceAssetCounts(activeTarget, setAttackSurfaceASNsCount, setAttackSurfaceNetworkRangesCount, setAttackSurfaceIPAddressesCount, setAttackSurfaceLiveWebServersCount, setAttackSurfaceCloudAssetsCount, setAttackSurfaceFQDNsCount);
+      if (activeTarget.type === 'Company') followInvestigateFQDNs(activeTarget);
       // G1.8: AmassEnum/Intel/DNSx config already load via their own dedicated
       // [activeTarget?.id] effects above; the duplicate calls here were removed (storm cut).
       fetchGoogleDorkingDomains();
@@ -3879,84 +3880,38 @@ function App() {
 
   const handleConsolidateAttackSurface = async () => {
     if (!activeTarget) return;
-    
+
     setIsConsolidatingAttackSurface(true);
     try {
-      const result = await consolidateAttackSurface(activeTarget);
-      if (result) {
-        console.log('Attack surface consolidation result:', result);
-        setConsolidatedAttackSurfaceResult(result);
-        
-        // Fetch updated counts after consolidation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (countError) {
-          console.error('Error fetching attack surface asset counts:', countError);
-        }
-      }
+      setConsolidatedAttackSurfaceResult(await consolidateAttackSurface(activeTarget));
+      handleAttackSurfaceAssetChange();
     } catch (error) {
-      console.error('Error during attack surface consolidation:', error);
+      notify('Consolidate failed', `${error.message} The assets of the last Consolidate are still shown.`, 'warning');
     } finally {
       setIsConsolidatingAttackSurface(false);
     }
   };
 
+  const followInvestigateFQDNs = (target) => followFQDNInvestigation(target, {
+    setRunning: setIsInvestigatingFQDNs,
+    onEnd: (run) => {
+      if (run.status === 'error') {
+        notify('Investigate failed', run.error || 'The server gave no reason. Start it again.', 'warning');
+      }
+      handleAttackSurfaceAssetChange();
+    },
+  });
+
   const handleInvestigateFQDNs = async () => {
     if (!activeTarget) return;
-    
+
     setIsInvestigatingFQDNs(true);
     try {
-      const result = await investigateFQDNs(activeTarget);
-      if (result) {
-        console.log('FQDN investigation result:', result);
-        
-        // Fetch updated counts after investigation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (error) {
-          console.error('Error fetching updated asset counts:', error);
-        }
-      }
+      await startFQDNInvestigation(activeTarget);
+      followInvestigateFQDNs(activeTarget);
     } catch (error) {
-      console.error('Error investigating FQDNs:', error);
-    } finally {
       setIsInvestigatingFQDNs(false);
+      notify('Investigate did not start', error.message, 'warning');
     }
   };
 
@@ -4158,8 +4113,8 @@ function App() {
   };
 
   const handleOpenROIReport = () => {
-    // G1.7: target-urls are loaded by roiReportQuery (projection 'no-screenshot' - keeps the
-    // HTTP body for client-side scoring, drops base64 screenshots), enabled on open.
+    // G1.7: target-urls are loaded by roiReportQuery (projection 'roi' - scored from the page
+    // bodies while they arrive, without keeping them), enabled on open.
     setShowROIReport(true);
   };
 
@@ -7096,7 +7051,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {

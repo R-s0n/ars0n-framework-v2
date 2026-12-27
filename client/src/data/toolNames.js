@@ -720,6 +720,16 @@ export const TOOL_NAMES = Object.freeze({
     kind: 'investigate',
     configKey: null,
   }),
+  'investigate-fqdns': Object.freeze({
+    ...TOOLS.investigate,
+    id: 'investigate-fqdns',
+    name: 'Investigate domains',
+    oneLine: 'DNS, certificate, network owner and web server of every domain on the attack surface.',
+    cancel: CANCEL_KEEP_TARGET,
+    toolKey: 'investigate-fqdns',
+    kind: 'investigate_fqdns',
+    configKey: null,
+  }),
   'amass-enum-company': Object.freeze({
     ...TOOLS['amass-enum'],
     cancel: CANCEL_KEEP_NOW,
