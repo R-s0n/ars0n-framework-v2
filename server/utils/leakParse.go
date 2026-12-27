@@ -2,6 +2,7 @@ package utils
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -120,10 +121,7 @@ func parseGitToolsOutput(stdout, report string, row vectorRow) []VectorFinding {
 // created and empty.
 func parseGitManifest(stdout, report string, row vectorRow, tool string) []VectorFinding {
 	sections := splitManifest(report)
-	fileCount := 0
-	if raw := strings.TrimSpace(strings.Join(sections["FILECOUNT"], "")); raw != "" {
-		fileCount, _ = strconv.Atoi(strings.Fields(raw)[0])
-	}
+	fileCount := manifestCount(sections["FILECOUNT"])
 
 	if fileCount == 0 {
 		// Nothing was recovered. Not a finding, and not an error either: most directories have no
@@ -150,6 +148,18 @@ func parseGitManifest(stdout, report string, row vectorRow, tool string) []Vecto
 	severity := "high"
 	confidence := "the repository was reconstructed, so the source tree and its history are readable. " +
 		"That is the finding: what it contains decides how bad it is."
+
+	if _, reported := sections["OBJECTS"]; reported && len(commits) == 0 && manifestCount(sections["OBJECTS"]) == 0 {
+		// Files came back but no git object did. If HEAD is a real one, .git is still exposed; if not,
+		// the site answers every path with the same page and there is nothing here.
+		head := strings.TrimSpace(strings.Join(sections["HEAD"], ""))
+		if !gitHeadPattern.MatchString(head) {
+			return nil
+		}
+		severity = "medium"
+		confidence = ".git/HEAD is readable, but no git object could be downloaded, so the source was not " +
+			"recovered. Read .git/config by hand: it can name the remote and hold a credential."
+	}
 
 	// A credential in the history is the thing worth reporting, and it survives deletion: a secret
 	// committed and then removed in a later commit is still in the object store, so the manifest
@@ -184,6 +194,18 @@ func parseGitManifest(stdout, report string, row vectorRow, tool string) []Vecto
 		IsLeakTarget: row.IsLeakTarget,
 	}}
 	return findings
+}
+
+// gitHeadPattern is what .git/HEAD holds in every real repository: a branch or a commit hash.
+var gitHeadPattern = regexp.MustCompile(`^(ref: refs/|[0-9a-f]{40}([0-9a-f]{24})?$)`)
+
+func manifestCount(lines []string) int {
+	fields := strings.Fields(strings.Join(lines, " "))
+	if len(fields) == 0 {
+		return 0
+	}
+	n, _ := strconv.Atoi(fields[0])
+	return n
 }
 
 // splitManifest reads the "## NAME" sections the manifest script emits.

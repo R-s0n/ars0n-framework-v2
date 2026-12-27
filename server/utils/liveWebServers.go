@@ -773,6 +773,7 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to get base domain: %v", err)
 	}
+	baseDomain = strings.ToLower(baseDomain)
 	log.Printf("[INFO] Base domain for consolidation: %s", baseDomain)
 
 	uniqueSubdomains := make(map[string]bool)
@@ -804,7 +805,8 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 				log.Printf("[ERROR] Failed to scan Amass subdomain: %v", err)
 				continue
 			}
-			if strings.HasSuffix(subdomain, baseDomain) {
+			subdomain = strings.ToLower(strings.TrimSpace(subdomain))
+			if hostWithinDomain(subdomain, baseDomain) {
 				if !uniqueSubdomains[subdomain] {
 					log.Printf("[DEBUG] Found new subdomain from amass: %s", subdomain)
 					count++
@@ -973,8 +975,8 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 					log.Printf("[ERROR] Failed to parse URL %s: %v", gauResult.URL, err)
 					continue
 				}
-				hostname := parsedURL.Hostname()
-				if strings.HasSuffix(hostname, baseDomain) {
+				hostname := strings.ToLower(parsedURL.Hostname())
+				if hostWithinDomain(hostname, baseDomain) {
 					if !uniqueSubdomains[hostname] {
 						log.Printf("[DEBUG] Found new subdomain from GAU: %s", hostname)
 						count++
@@ -986,11 +988,11 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 			lines := strings.Split(result.String, "\n")
 			log.Printf("[DEBUG] Processing %d lines from %s", len(lines), q.table)
 			for _, line := range lines {
-				subdomain := strings.TrimSpace(line)
+				subdomain := strings.ToLower(strings.TrimSpace(line))
 				if subdomain == "" {
 					continue
 				}
-				if strings.HasSuffix(subdomain, baseDomain) {
+				if hostWithinDomain(subdomain, baseDomain) {
 					if !uniqueSubdomains[subdomain] {
 						log.Printf("[DEBUG] Found new subdomain from %s: %s", q.table, subdomain)
 						count++

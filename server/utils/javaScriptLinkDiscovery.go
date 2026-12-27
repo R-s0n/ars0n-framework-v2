@@ -424,7 +424,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 					if matchURL, err := url.Parse(match); err == nil {
 						hostname := matchURL.Hostname()
 						log.Printf("[DEBUG] Extracted hostname: %s", hostname)
-						if strings.Contains(hostname, domain) {
+						if hostWithinDomain(hostname, domain) {
 							if !seen[hostname] {
 								log.Printf("[DEBUG] Found new subdomain from URL match: %s", hostname)
 								seen[hostname] = true
@@ -445,7 +445,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 
 			hostname := parsedURL.Hostname()
 			log.Printf("[DEBUG] Processing valid URL with hostname: %s", hostname)
-			if strings.Contains(hostname, domain) {
+			if hostWithinDomain(hostname, domain) {
 				if !seen[hostname] {
 					log.Printf("[DEBUG] Found new subdomain from URL: %s", hostname)
 					seen[hostname] = true
@@ -462,7 +462,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			if len(pathParts) > 0 {
 				log.Printf("[DEBUG] Checking %d path segments for potential subdomains", len(pathParts))
 				for _, part := range pathParts {
-					if strings.Contains(part, domain) && strings.Contains(part, ".") {
+					if hostWithinDomain(strings.Trim(part, "."), domain) {
 						cleanPart := strings.Trim(part, ".")
 						log.Printf("[DEBUG] Found potential subdomain in path: %s", cleanPart)
 						if !seen[cleanPart] {
@@ -837,7 +837,7 @@ func subdomainizerSANHostnames(stdout, domain string) []string {
 		if !hostname.MatchString(line) {
 			continue
 		}
-		if !strings.Contains(line, domain) {
+		if !hostWithinDomain(strings.TrimPrefix(line, "*."), domain) {
 			continue
 		}
 		out = append(out, strings.TrimPrefix(line, "*."))
@@ -1024,7 +1024,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		lines := strings.Split(outputContent.String(), "\n")
 		for _, line := range lines {
 			line = strings.TrimSpace(line)
-			if line != "" && strings.Contains(line, domain) && !seen[line] {
+			if hostWithinDomain(line, domain) && !seen[line] {
 				seen[line] = true
 				allSubdomains = append(allSubdomains, line)
 			}

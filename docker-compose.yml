@@ -53,7 +53,8 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
-    pids_limit: 128
+    # Counts threads. Each running tool holds about a dozen here; the broker queues past 96 tools.
+    pids_limit: 2048
     restart: unless-stopped
     networks:
       - control-net
@@ -341,13 +342,15 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
+    # Reaps the browsers that screenshots leave behind.
+    init: true
     shm_size: '2g'
     restart: "no"
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 512
+    pids_limit: 2048
     networks:
       - scanner-net
 

@@ -1,17 +1,13 @@
 """Build-time hardening of git-dumper 1.0.9's sanitize_file(), then a self-test.
 
-git-dumper comments out "unsafe" keys in the downloaded .git/config before it runs `git checkout .`,
-but its pattern `^\\s*fsmonitor|sshcommand|...` has no MULTILINE flag, so `^` only matches the start
-of the file and an ordinary indented `fsmonitor = ...` line survives (upstream issue #42). It also
-leaves out other keys that make git run a program or touch files outside the repository.
+git-dumper comments out "unsafe" keys in the downloaded .git/config before it runs `git checkout .`.
+That config belongs to the scanned host, and a list of bad keys is never complete: the first pattern
+missed indented keys (upstream issue #42), and the longer one that replaced it missed
+`[protocol "ext"] allow = always` with a promisor remote on `ext::sh -c ...`, which git runs by itself
+when it meets a missing object. So nothing from the host's config is kept: the file is replaced by one
+written here, and the original is kept next to it under a name git does not read.
 
-The replacement drops the anchor entirely, as upstream already does for its other keywords: every
-occurrence of a listed word gets "# " inserted before it, so the rest of that line is a comment. That
-also covers a key written on the same line as its section header ("[core] fsmonitor = ..."). Values
-that merely contain a word (a URL with "path" in it) are truncated, which is harmless; a config this
-turns invalid makes git refuse to run, which fails closed.
-
-Fails the build if the upstream line is not found exactly once, so a changed wheel cannot silently
+Fails the build if the upstream function is not found exactly once, so a changed wheel cannot silently
 skip the patch.
 """
 import importlib.util
@@ -20,37 +16,40 @@ import pathlib
 import subprocess
 import tempfile
 
-OLD = '    UNSAFE=r"^\\s*fsmonitor|sshcommand|askpass|editor|pager"\n'
-NEW = (
-    '    UNSAFE=r"(fsmonitor|sshcommand|askpass|editor|pager|hookspath|worktree|gitproxy|smudge|'
-    'clean|process|textconv|program|external|helper|command|path)"\n'
-)
+ANCHOR = '    assert os.path.isfile(filepath), "%s is not a file" % filepath\n\n    UNSAFE='
+REPLACEMENT = """    assert os.path.isfile(filepath), "%s is not a file" % filepath
+
+    with open(filepath, errors="replace") as f:
+        original = f.read()
+    with open(filepath + ".downloaded", "w") as f:
+        f.write(original)
+    sha256 = re.search(r"(?im)^\\s*objectformat\\s*=\\s*sha256\\s*$", original)
+    with open(filepath, "w") as f:
+        f.write("[core]\\n\\trepositoryformatversion = %d\\n\\tbare = false\\n" % (1 if sha256 else 0))
+        if sha256:
+            f.write("[extensions]\\n\\tobjectformat = sha256\\n")
+    return
+
+    UNSAFE="""
 
 path = pathlib.Path(importlib.util.find_spec("git_dumper").origin)
 source = path.read_text()
-assert source.count(OLD) == 1, "git_dumper.sanitize_file no longer matches the reviewed 1.0.9 source"
-path.write_text(source.replace(OLD, NEW))
+assert source.count(ANCHOR) == 1, "git_dumper.sanitize_file no longer matches the reviewed 1.0.9 source"
+path.write_text(source.replace(ANCHOR, REPLACEMENT))
 
-# Self-test against the patched module: every key below must be gone as far as git itself is
-# concerned. Values are inert placeholders.
 import git_dumper  # noqa: E402  (imported after patching on purpose)
 
 sample = (
     "[core]\n"
     "\tfsmonitor = x\n"
     "  hooksPath = x\n"
-    "\tworktree = x\n"
-    "\tsshCommand = x\n"
-    "\tpager = x\n"
     "[core] fsMonitor = x\n"
-    '[filter "f"]\n'
-    "\tsmudge = x\n"
-    "\tclean = x\n"
-    "\tprocess = x\n"
-    '[diff "d"]\n'
-    "\ttextconv = x\n"
-    "[gpg]\n"
-    "\tprogram = x\n"
+    '[protocol "ext"]\n'
+    "\tallow = always\n"
+    '[remote "origin"]\n'
+    "\turl = ext::sh -c x\n"
+    "\tpromisor = true\n"
+    "\tpartialCloneFilter = blob:none\n"
     "[include]\n"
     "\tpath = x\n"
 )
@@ -62,6 +61,8 @@ with tempfile.TemporaryDirectory() as tmp:
     listed = subprocess.run(
         ["git", "config", "--file", config, "--list"],
         capture_output=True, text=True, check=True,
-    ).stdout
-assert listed.strip() == "", "sanitize_file left keys active:\n" + listed
+    ).stdout.split()
+    kept = open(config + ".downloaded").read()
+assert listed == ["core.repositoryformatversion=0", "core.bare=false"], "sanitize_file left keys active: %s" % listed
+assert kept == sample, "the downloaded config was not kept for reading"
 print("git-dumper sanitize_file hardened and self-tested")

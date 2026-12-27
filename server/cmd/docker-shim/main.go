@@ -135,10 +135,26 @@ func runCopy(ctx context.Context, brokerURL, token, src, dst string) int {
 	return out.ExitCode
 }
 
+// maxStdinBytes is what fits in the broker's request limit once it is base64.
+const maxStdinBytes = 40 << 20
+
+// streamMediaType asks the broker for output while the tool runs. See docker/docker-broker/run.go.
+const streamMediaType = "application/x-ndjson"
+
 func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 	var stdinB64 string
 	if hasInteractiveFlag(args) {
-		if raw, err := io.ReadAll(io.LimitReader(os.Stdin, 32<<20)); err == nil && len(raw) > 0 {
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxStdinBytes+1))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "docker-shim: cannot read stdin: %v\n", err)
+			return 1
+		}
+		if len(raw) > maxStdinBytes {
+			// Refused, not cut: a target list or wordlist missing its end looks like a clean scan.
+			fmt.Fprintf(os.Stderr, "docker-shim: input is larger than %d MB\n", maxStdinBytes>>20)
+			return 1
+		}
+		if len(raw) > 0 {
 			stdinB64 = base64.StdEncoding.EncodeToString(raw)
 		}
 	}
@@ -152,6 +168,7 @@ func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 		return 1
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", streamMediaType)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -161,7 +178,11 @@ func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 		return 1
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), streamMediaType) {
+		return copyStream(resp.Body, os.Stdout, os.Stderr)
+	}
 
+	// A broker from before streaming, or a refusal: one JSON object.
 	var out struct {
 		ExitCode  int    `json:"exit_code"`
 		StdoutB64 string `json:"stdout_b64"`
@@ -185,4 +206,32 @@ func runExec(ctx context.Context, brokerURL, token string, args []string) int {
 		}
 	}
 	return out.ExitCode
+}
+
+// copyStream writes a streamed reply out as it arrives and returns the tool's exit code. A reply that
+// ends without an exit code was cut off, which is an error and not an empty success.
+func copyStream(body io.Reader, stdout, stderr io.Writer) int {
+	dec := json.NewDecoder(body)
+	for {
+		var frame struct {
+			Stdout   []byte `json:"o"`
+			Stderr   []byte `json:"e"`
+			ExitCode *int   `json:"exit_code"`
+		}
+		if err := dec.Decode(&frame); err != nil {
+			fmt.Fprintf(stderr, "docker-shim: the broker connection ended before the command did: %v\n", err)
+			return 1
+		}
+		if len(frame.Stdout) > 0 {
+			if _, err := stdout.Write(frame.Stdout); err != nil {
+				return 1
+			}
+		}
+		if len(frame.Stderr) > 0 {
+			_, _ = stderr.Write(frame.Stderr)
+		}
+		if frame.ExitCode != nil {
+			return *frame.ExitCode
+		}
+	}
 }

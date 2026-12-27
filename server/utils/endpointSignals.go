@@ -249,7 +249,7 @@ func analyzeCookieScope(in SignalInput) []Signal {
 
 		if c.Domain != "" {
 			domain := strings.TrimPrefix(c.Domain, ".")
-			if !strings.EqualFold(domain, host) && strings.HasSuffix(host, domain) {
+			if !strings.EqualFold(domain, host) && hostWithinDomain(host, domain) {
 				sev := "p2"
 				if isSession {
 					sev = "p1"

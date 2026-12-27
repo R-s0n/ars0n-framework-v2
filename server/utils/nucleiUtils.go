@@ -568,7 +568,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	dockerCmd, stopNuclei := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, dockerArgs...))
 
 	stdoutWriter := &capturingLogWriter{prefix: "[NUCLEI]"}
-	stderrWriter := &logWriter{prefix: "[NUCLEI-ERR]"}
+	stderrWriter := &capturingLogWriter{prefix: "[NUCLEI-ERR]"}
 
 	dockerCmd.Stdout = stdoutWriter
 	dockerCmd.Stderr = stderrWriter
@@ -596,9 +596,9 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		if len(templateNotes) > 0 {
 			// Measured: when every uploaded template is an unsigned javascript one, nuclei exits 1 with
 			// "no templates provided for scan", so the reason belongs on the error.
-			return nucleiCommand, fmt.Errorf("nuclei execution failed: %v (%s)", err, strings.Join(templateNotes, "; "))
+			return nucleiCommand, fmt.Errorf("Nuclei stopped: %s (%s)", nucleiFailureReason(err, stderrWriter.buf.String()), strings.Join(templateNotes, "; "))
 		}
-		return nucleiCommand, fmt.Errorf("nuclei execution failed: %v", err)
+		return nucleiCommand, fmt.Errorf("Nuclei stopped: %s", nucleiFailureReason(err, stderrWriter.buf.String()))
 	}
 
 	if isCancelled {
@@ -742,7 +742,7 @@ func ExecuteNucleiScanForScopeTarget(ctx context.Context, scanID string, scopeTa
 			findings, _ := parseNucleiResults(outputFile)
 			return outputFile, findings, ErrCancelledByOperator
 		}
-		return "", nil, fmt.Errorf("scan execution failed: %v", err)
+		return "", nil, err
 	}
 
 	findings, err := parseNucleiResults(outputFile)
@@ -815,7 +815,7 @@ func ExecuteNucleiScanDirect(ctx context.Context, scanID string, targets []strin
 			findings, _ := parseNucleiResults(outputFile)
 			return outputFile, findings, ErrCancelledByOperator
 		}
-		return "", nil, fmt.Errorf("scan execution failed: %v", err)
+		return "", nil, err
 	}
 
 	findings, err := parseNucleiResults(outputFile)
