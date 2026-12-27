@@ -11,8 +11,8 @@ import "time"
 //     placeholder, so it maps onto an attack vector directly. Measured: found the inclusion through
 //     the query string, the body, a cookie and a custom header.
 //   - LFIHunt, whose menu is interactive but which ships scanner.py, an argparse batch scanner that
-//     takes a FILE OF URLS. Its checks are PHP's: filter chains, php://input, data://,
-//     /proc/self/environ. Measured: found the PHP filter chain and filter wrapper on the same target.
+//     takes a FILE OF URLS. Its checks are path traversal and PHP's own: filter chains, php://input,
+//     data://, /proc/self/environ. Measured: found the PHP filter chain and filter wrapper on the same target.
 //
 // VhostFinder was in this section and is not any more. Its required inputs are an IP address and a
 // wordlist of candidate hostnames, so its unit of work is neither a vector nor a URL, and nothing in
@@ -74,7 +74,7 @@ var lfimapOptions = map[string]VectorOptionMeta{
 	"proxy":        {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-P"},
 	"delay":        {Kind: "int", Group: "Request", Label: "Delay between requests", Flag: "--delay", Placeholder: "milliseconds"},
 	"maxTimeout":   {Kind: "int", Group: "Request", Label: "Timeout", Flag: "--max-timeout", Placeholder: "5 seconds"},
-	"httpOk":       {Kind: "string", Group: "Request", Label: "Status codes to treat as valid", Flag: "--http-ok"},
+	"httpOk":       {Kind: "string", Group: "Request", Label: "Status codes to treat as valid", Flag: "--http-ok", Placeholder: "400, 500. 200, 204, 301, 302, 303 and 404 are already accepted"},
 	"forceSSL":     {Kind: "bool", Group: "Request", Label: "Force HTTPS", Flag: "--force-ssl"},
 	"csrfParam":    {Kind: "string", Group: "Request", Label: "CSRF token parameter", Flag: "--csrf-param"},
 	"csrfURL":      {Kind: "string", Group: "Request", Label: "CSRF token URL", Flag: "--csrf-url"},
@@ -165,13 +165,14 @@ func init() {
 			ScanUnit:   "URL",
 			Compose:    ComposeLFIHunt,
 			Parse:      parseLFIHuntReport,
+			Incomplete: lfihuntIncomplete,
 			SkipReason: lfihuntSkipReason,
 			Timeout:    20 * time.Minute,
 			Limitation: "LFIHunt's menu is interactive, but it ships a batch scanner and that is what runs " +
-				"here. Five of its seven checks run headless: PHP filter chains, the filter wrapper, " +
-				"php://input, data:// and /proc/self/environ. The other two are behind a prompt that " +
-				"defaults to no, so they are skipped whether or not there is a terminal. Its checks are " +
-				"PHP's, so a target that is not PHP will correctly report nothing. IT CANNOT BE " +
+				"here. Six of its seven checks run: path traversal, PHP filter chains, the filter wrapper, " +
+				"php://input, data:// and /proc/self/environ. The seventh, PEAR, is left out because it " +
+				"writes a file on the target. Path traversal applies to any target and counts only when " +
+				"/etc/passwd or the Windows hosts file comes back. The others are for PHP. IT CANNOT BE " +
 				"AUTHENTICATED: scanner.py declares only an input file, an output file and a thread " +
 				"count, and its checkers build requests carrying no cookie and no header, so every " +
 				"result here is an anonymous one however many session tokens the framework holds. On an " +

@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -646,6 +647,24 @@ func TestDalfox324ReportsAreClassifiedAsMeasured(t *testing.T) {
 		}
 		if got := len(parseDalfoxJSONL("", c.report, vectorRow{InsertionPoint: "query"})); got != c.findings {
 			t.Errorf("%s: expected %d findings, got %d", c.name, c.findings, got)
+		}
+	}
+}
+
+// A composer that refuses sends nothing, so the vector is untested. It used to be stored as clean with
+// the refusal as its note.
+func TestARefusedVectorIsNotClean(t *testing.T) {
+	refuse := func(VectorInput, map[string]any, string) ([]string, []string) {
+		return nil, []string{"This request cannot be tested."}
+	}
+	parse := func(string, string, vectorRow) []VectorFinding { return nil }
+	row := vectorRow{ID: "11111111-1111-4111-8111-111111111111", Method: "GET", Domain: "app.example.com"}
+	for _, runs := range [][]string{nil, {"cd", "cp"}} {
+		tool := VectorTool{Key: "refuser", Compose: refuse, Parse: parse, Runs: runs}
+		_, _, err := runVectorOnce(context.Background(), "22222222-2222-4222-8222-222222222222", "", tool, row,
+			nil, nil, nil, nil, 1)
+		if err == nil || !strings.HasPrefix(err.Error(), "UNTESTED: This request cannot be tested.") {
+			t.Errorf("runs %v: a refused vector must be untested, got %v", runs, err)
 		}
 	}
 }

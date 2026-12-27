@@ -34,6 +34,19 @@ func TestEndpointListSurvivesEveryShapeItArrivesIn(t *testing.T) {
 		}
 	}
 
+	// A comma or semicolon that belongs to the address does not cut it in two.
+	for _, url := range []string{"https://host.test/a;v=1/b", "https://host.test/x?ids=1,2",
+		"https://host.test/x?files=a,b.txt/c", "https://host.test/a,b/c"} {
+		if got := splitEndpointList(url + ","); len(got) != 1 || got[0] != url {
+			t.Errorf("%s was split into %v", url, got)
+		}
+	}
+	for _, list := range []string{"a.test/x;b.test/y;c.test/z", "a.test,b.test:8080,c.test"} {
+		if got := splitEndpointList(list); len(got) != 3 {
+			t.Errorf("%s: three addresses without a scheme became %v", list, got)
+		}
+	}
+
 	// The specific corruption, called out on its own so a regression names itself.
 	for _, url := range splitEndpointList("https://a/admin; https://a/b") {
 		if strings.HasSuffix(url, ";") {

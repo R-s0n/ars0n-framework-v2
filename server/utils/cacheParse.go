@@ -115,6 +115,20 @@ func parseWCVSReport(stdout, report string, row vectorRow) []VectorFinding {
 	return findings
 }
 
+// cacheBoomIncomplete spots a run that reached no conclusion. CacheBoom exits 0 when the target does not
+// answer, and a run stopped at the time limit may have printed nothing. Both used to read as clean.
+func cacheBoomIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	switch {
+	case strings.Contains(text, "[+] "), strings.Contains(text, "[-] Not Vulnerable to Cache Deception"),
+		strings.Contains(text, "[-] [Not vulnerable]"):
+		return ""
+	case strings.Contains(text, "Error during request"), strings.Contains(text, "[!] Error with header"):
+		return "The target did not answer. Check that it is up, then run it again. " + tailOf(text)
+	}
+	return "It ended without a result. " + tailOf(text)
+}
+
 // parseCacheBoomOutput reads CacheBoom's stdout.
 //
 // stdout rather than the report file, because -o is only wired up for the poisoning mode: scanner.py
