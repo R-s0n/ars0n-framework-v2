@@ -713,6 +713,9 @@ type OOBConfig struct {
 	// ServesContent distinguishes a collaborator that can answer with a body (which RFI needs)
 	// from one that only records the hit.
 	ServesContent bool
+	// ReadsCallbacks is whether this run is handed the callbacks that arrive. Without it a probe can
+	// still make the target call, but no callback here means nothing, so no class may call it clean.
+	ReadsCallbacks bool
 }
 
 type OOBMode string

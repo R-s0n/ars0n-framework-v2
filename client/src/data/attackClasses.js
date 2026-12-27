@@ -1,0 +1,35 @@
+// The attack classes come from the server with a short code, and results are stored under that code.
+// These are the names people read. A class that is not listed here shows its code.
+export const ATTACK_CLASS_NAMES = {
+  SSTI: 'Server-side template injection',
+  ELI: 'Expression language injection',
+  CMDI: 'Command injection',
+  SQL: 'SQL injection',
+  NOSQL: 'NoSQL injection',
+  LDAP: 'LDAP injection',
+  XPATH: 'XPath injection',
+  GRAPHQL: 'GraphQL injection',
+  'XSS-R': 'Reflected cross-site scripting',
+  CSTI: 'Client-side template injection',
+  'XSS-DOM': 'DOM cross-site scripting',
+  'XSS-STORED': 'Stored cross-site scripting',
+  TRAVERSAL: 'Path traversal',
+  LFI: 'Local file inclusion',
+  RFI: 'Remote file inclusion',
+  XXE: 'XML external entities',
+  SSRF: 'Server-side request forgery',
+  REDIRECT: 'Open redirect',
+  CRLF: 'Header injection',
+  HOSTHDR: 'Host header injection',
+  CACHE: 'Cache poisoning',
+  'PP-SERVER': 'Server-side prototype pollution',
+  'PP-CLIENT': 'Client-side prototype pollution',
+  DESER: 'Unsafe deserialization',
+  MASSASSIGN: 'Mass assignment',
+  HPP: 'HTTP parameter pollution',
+  CSVI: 'CSV injection',
+  CORS: 'Cross-origin access',
+  'ORM-LEAK': 'Data leak through query filters',
+};
+
+export const attackClassName = (code) => ATTACK_CLASS_NAMES[code] || String(code || '');

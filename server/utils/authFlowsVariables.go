@@ -406,8 +406,8 @@ func prepareStepRequest(raw string, vars map[string]string) (string, []string, s
 	out, used, unresolved := substituteAuthFlowVars(raw, vars)
 	if len(unresolved) > 0 {
 		return "", used, fmt.Sprintf(
-			"not sent: no captured value for %s. Add a capture to an earlier step that produces it, "+
-				"or check that step's capture actually matched.",
+			"Not sent: there is no value for %s. Read it from the response of an earlier step, or check "+
+				"that the earlier step found it.",
 			strings.Join(asPlaceholders(unresolved), ", "))
 	}
 	if len(used) == 0 {

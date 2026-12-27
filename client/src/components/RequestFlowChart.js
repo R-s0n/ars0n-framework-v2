@@ -1,78 +1,32 @@
 import { useMemo, useState } from 'react';
-import { Button } from './ui';
+import { Button, HttpStatusCode, StatusPill, TreeGuides } from './ui';
+import { computeTreeGuides } from '../workspace/sections/derive';
+import { countOf, formatExactTime } from '../utils/formatters';
 
-// RequestFlowChart: a hand-built vertical tree of the requests that make up one flow through the
-// application. No graph library, status-coloured nodes, click to select with a red border.
+// RequestFlowChart: the requests of one recorded flow as a tree. The point is the links, not the
+// requests: every row says how the browser came to it, such as a redirect with its status, and the
+// lines join it to the request it came from.
 //
-// The point of this view is the EDGES, not the nodes. A list of requests already exists in the
-// Single Request sitemap. What that list cannot show is that a POST answered 302, which pulled a
-// GET, whose parser pulled three XHRs. So every connector is drawn in the style of its kind and
-// carries a label, and a redirect connector carries its status code, because a redirect chain is
-// the thing the operator opened this tab to see.
-//
-// Two rules this file exists to protect:
-//
-//   1. The filter is never silent. The caller filters subresources out of `nodes` before they get
-//      here and reports how many with `hiddenCount`. That number is painted at the top, in words,
-//      next to the toggle that reveals them. If every node in a flow was filtered away, the empty
-//      state says so rather than claiming the flow was empty.
-//
-//   2. Double-click is never the only way. Double-click opens a request in the repeater, but a
-//      gesture with no affordance is a gesture nobody finds, so it is also a hint line at the top,
-//      a tooltip on every node, a chip on hover, and a plain button on the selected node.
+// The filter is never silent. The caller leaves page resources out of `nodes` and says how many with
+// `hiddenCount`. That number stands at the top, next to the button that shows them.
 
-const INDENT_PX = 20;
-const MAX_INDENT_DEPTH = 10; // deeper than this, stop indenting and print the depth on the card
-const RENDER_CAP = 300;      // display cap only, announced in the UI, never a silent drop
+const RENDER_CAP = 300; // the view says so when it draws fewer rows than there are
 
-// Card colours, inline rather than by utility class. See the note at the card itself: every
-// Bootstrap colour utility ships !important and would win against the inline styles that mark the
-// root and the hover row. These are the values those utilities paint.
-const CARD_BG = 'var(--flow-card-bg)';
-const HOVER_BG = 'var(--flow-card-bg-alt)';
-const BORDER_COLOR = 'var(--flow-border)';
-const SELECTED_COLOR = 'var(--danger-icon)';
-const ROOT_COLOR = 'var(--warning-icon)';
-
-// Connector styling per edge kind. The redirect colour is deliberately the same cyan the status
-// badge paints a 3xx with, so the "302" on the connector and the "302" on the card that issued it
-// read as one fact.
+// Why a request is linked to the one above it.
 const EDGE_KINDS = {
-  redirect: {
-    label: 'redirect', color: 'var(--flow-cyan)', width: 3, dashed: false, height: 26,
-    hint: 'The response redirected here. This is a real, server-driven link between two requests.',
-  },
-  initiator: {
-    label: 'initiator', color: 'var(--flow-muted)', width: 2, dashed: false, height: 20,
-    hint: 'The parent request issued this one: the HTML parser or a script asked for it.',
-  },
-  preflight: {
-    label: 'CORS preflight', color: 'var(--flow-purple)', width: 2, dashed: false, height: 12,
-    hint: 'A CORS preflight paired with the request it clears.',
-  },
-  sequence: {
-    label: 'sequence', color: 'var(--flow-slate)', width: 2, dashed: true, height: 20,
-    hint: 'A guess from timestamp order only. There was no redirect or initiator to link these.',
-  },
+  redirect: { word: 'Redirect', hint: 'The response of the request above redirected here.' },
+  initiator: { word: 'Loaded by the page', hint: 'The request above loaded this one.' },
+  preflight: { word: 'Cleared by a CORS preflight', hint: 'The browser asked with a preflight request first.' },
+  // The common case, so it gets no word on the row.
+  sequence: { word: '', hint: 'Sent later in this flow. The recording does not say what caused it.' },
 };
 
 // Higher wins when a node has more than one incoming edge. A redirect is an explicit fact, a
 // sequence edge is only a temporal guess, so the redirect must be the one that shapes the tree.
 const EDGE_PRIORITY = { redirect: 4, preflight: 3, initiator: 2, sequence: 1 };
 
-const EDGE_ORDER = ['redirect', 'initiator', 'preflight', 'sequence'];
-
 function edgeKindOf(kind) {
   return EDGE_KINDS[kind] ? kind : 'sequence';
-}
-
-function statusVariant(status) {
-  const code = Number(status);
-  if (!code) return 'secondary';
-  if (code < 300) return 'success';
-  if (code < 400) return 'info';
-  if (code < 500) return 'warning';
-  return 'danger';
 }
 
 function formatBytes(value) {
@@ -193,117 +147,44 @@ function buildRows(nodes, edges) {
 
   const rows = [];
   const visited = new Set();
-  const stack = roots.slice().reverse().map((id) => ({ id, depth: null }));
-
-  while (stack.length) {
-    const frame = stack.pop();
-    if (visited.has(frame.id)) continue;
-    visited.add(frame.id);
-
-    const entry = byId.get(frame.id);
-    const link = parentOf.get(frame.id);
-    const supplied = Number(entry.node && entry.node.depth);
-    // A linked node is drawn one level under its parent. An unlinked one keeps whatever depth the
-    // caller gave it, so a caller that already computed depths does not get them thrown away.
-    const depth = frame.depth != null
-      ? frame.depth
-      : (Number.isFinite(supplied) && supplied >= 0 ? supplied : 0);
-
-    rows.push({
-      node: entry.node,
-      id: frame.id,
-      depth,
-      edgeKind: link ? link.kind : null,
-      parent: link ? (byId.get(link.parentId) || {}).node : null,
-      extras: extraKinds.get(frame.id) || [],
-    });
-
-    const kids = childrenOf.get(frame.id) || [];
-    for (let i = kids.length - 1; i >= 0; i -= 1) {
-      if (!visited.has(kids[i])) stack.push({ id: kids[i], depth: depth + 1 });
-    }
-  }
-
-  // Belt and braces: anything the walk somehow missed still gets drawn.
-  byId.forEach((entry, id) => {
-    if (visited.has(id)) return;
+  const stack = roots.slice().reverse();
+  const push = (id) => {
     visited.add(id);
-    const supplied = Number(entry.node && entry.node.depth);
+    const link = parentOf.get(id);
     rows.push({
-      node: entry.node,
+      node: byId.get(id).node,
       id,
-      depth: Number.isFinite(supplied) && supplied >= 0 ? supplied : 0,
-      edgeKind: null,
-      parent: null,
+      edgeKind: link ? link.kind : null,
+      parent: link ? byId.get(link.parentId).node : null,
       extras: extraKinds.get(id) || [],
     });
-  });
+  };
+
+  while (stack.length) {
+    const id = stack.pop();
+    if (visited.has(id)) continue;
+    push(id);
+    stack.push(...(childrenOf.get(id) || []).filter((kid) => !visited.has(kid)).reverse());
+  }
 
   return { rows, duplicates };
 }
 
-function EdgeSwatch({ kind }) {
-  const spec = EDGE_KINDS[kind];
-  return (
-    <span className="d-inline-flex align-items-center me-3" title={spec.hint}>
-      <span
-        style={{
-          display: 'inline-block',
-          width: 22,
-          borderTop: `${spec.width}px ${spec.dashed ? 'dashed' : 'solid'} ${spec.color}`,
-          marginRight: 6,
-        }}
-      />
-      <span style={{ color: spec.color, fontSize: 'var(--font-size-12)' }}>{spec.label}</span>
-    </span>
-  );
-}
-
-// The connector drawn above a node: a vertical line in the style of the edge kind, a label chip,
-// and an arrowhead pointing into the card below it.
-function Connector({ kind, indent, label, title }) {
-  const spec = EDGE_KINDS[kind];
-  const prominent = kind === 'redirect';
-  return (
-    <div style={{ paddingLeft: indent }} aria-hidden="true">
-      <div className="d-flex align-items-center" style={{ height: spec.height }}>
-        <div
-          style={{
-            width: 14,
-            height: '100%',
-            borderRight: `${spec.width}px ${spec.dashed ? 'dashed' : 'solid'} ${spec.color}`,
-          }}
-        />
-        <span
-          className="ms-2 d-inline-flex align-items-center"
-          title={title || spec.hint}
-          style={{
-            fontSize: 'var(--font-size-12)',
-            color: prominent ? 'var(--flow-cyan-bg)' : spec.color,
-            background: prominent ? spec.color : 'transparent',
-            border: prominent ? 'none' : `1px solid ${spec.color}`,
-            borderRadius: 3,
-            padding: prominent ? '1px 6px' : '0 5px',
-            fontWeight: prominent ? 700 : 400,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {label}
-        </span>
-      </div>
-      <div
-        style={{
-          marginLeft: 8,
-          color: spec.color,
-          fontSize: 'var(--font-size-12)',
-          lineHeight: '8px',
-          height: 10,
-        }}
-      >
-        &#9660;
-      </div>
-    </div>
-  );
+// What the second line of a row says about the link: a redirect with its status, or what loaded it.
+function linkOf(row) {
+  const spec = EDGE_KINDS[row.edgeKind];
+  if (row.edgeKind === 'redirect') {
+    const code = Number(row.parent && row.parent.status_code);
+    return code >= 300 && code < 400
+      ? { word: `Redirect (${code})`, hint: `The request above answered ${code} and pointed here.` }
+      : spec;
+  }
+  if (row.edgeKind === 'initiator') {
+    const init = String((row.node && row.node.initiator) || '').trim();
+    if (init === 'script') return { word: 'Loaded by a script', hint: 'A script on the page above sent this request.' };
+    if (init && init !== 'parser') return { word: `Initiator: ${init}`, hint: spec.hint };
+  }
+  return spec;
 }
 
 const RequestFlowChart = ({
@@ -311,13 +192,11 @@ const RequestFlowChart = ({
   edges = [],
   selectedId = null,
   onSelect,
-  onOpenInRepeater,
   hiddenCount = 0,
   showAll = false,
   onToggleShowAll,
   redirectsPromised = false,
 }) => {
-  const [hoveredId, setHoveredId] = useState(null);
   const [renderAll, setRenderAll] = useState(false);
 
   const { rows, duplicates } = useMemo(() => buildRows(
@@ -325,339 +204,133 @@ const RequestFlowChart = ({
     Array.isArray(edges) ? edges : [],
   ), [nodes, edges]);
 
+  const guidesById = useMemo(() => computeTreeGuides(
+    rows.map((row) => ({ id: row.id, parent: row.parent ? String(row.parent.id) : null })),
+  ), [rows]);
+
   const hidden = Number(hiddenCount) > 0 ? Number(hiddenCount) : 0;
   const rootHost = hostOf(rows.length ? rows[0].node : null);
   const capped = !renderAll && rows.length > RENDER_CAP;
   const visibleRows = capped ? rows.slice(0, RENDER_CAP) : rows;
 
-  const kindsPresent = useMemo(() => {
-    const present = new Set();
-    rows.forEach((row) => { if (row.edgeKind) present.add(row.edgeKind); });
-    return EDGE_ORDER.filter((kind) => present.has(kind));
-  }, [rows]);
-
-  // The flow list badges this flow as having redirects and the graph draws none. Saying nothing
-  // there is the worst option: an unexplained absence reads as a broken diagram, and the operator
-  // goes looking for a bug in the tool instead of understanding the data. Two real causes, both
-  // upstream of this component: the recorder writes some hops with from == location, which is a
-  // self-loop and correctly refused; and a hop whose destination was never captured has no node to
-  // point at, since every node here must be a row the repeater can actually open.
+  // The flow summary says redirects happened and not one could be drawn. The recorder can store a
+  // redirect with the same URL on both ends, and its target can be missing from the recording. The
+  // list says "redirects", so a map without one needs a sentence.
   const redirectsMissing = redirectsPromised
     && rows.length > 0
     && !rows.some((row) => row.edgeKind === 'redirect');
 
-  const filterLine = (() => {
-    if (showAll) {
-      return (
-        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-          Showing every request in this flow, subresources included.
+  return (
+    <div>
+      {rows.length > 0 && (hidden > 0 || showAll) && (
+        <div className="af-rq-note af-rq-line">
+          <span className="af-rq-text">
+            {showAll
+              ? 'Every request of this flow is shown, with images, styles and other page resources.'
+              : `${countOf(hidden, 'page resources')} ${hidden === 1 ? 'is' : 'are'} hidden, such as images and styles.`}
+          </span>
           {onToggleShowAll && (
-            <button
-              type="button"
-              className="btn btn-link btn-sm p-0 ms-2 align-baseline text-info text-decoration-underline"
-              style={{ fontSize: 'var(--font-size-12)' }}
-              onClick={onToggleShowAll}
-            >
-              hide subresources
-            </button>
+            <Button tier="link" size="sm" onClick={onToggleShowAll}>
+              {showAll ? 'Hide page resources' : 'Show all'}
+            </Button>
           )}
-        </span>
-      );
-    }
-    if (hidden > 0) {
-      return (
-        <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
-          <i className="bi bi-funnel-fill me-1" />
-          {hidden.toLocaleString()} subresource{hidden === 1 ? '' : 's'} hidden
-          {onToggleShowAll && (
-            <button
-              type="button"
-              className="btn btn-link btn-sm p-0 ms-2 align-baseline text-warning text-decoration-underline"
-              style={{ fontSize: 'var(--font-size-12)' }}
-              onClick={onToggleShowAll}
-            >
-              show all
-            </button>
-          )}
-        </span>
-      );
-    }
-    return (
-      <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-        Nothing filtered: this is every request in the flow.
-      </span>
-    );
-  })();
-
-  const header = (
-    <div className="border-bottom border-secondary pb-2 mb-2">
-      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
-        {filterLine}
-        <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-          <i className="bi bi-mouse2 me-1" />
-          Click a request for its details.
-          <span className="text-info ms-1">Double-click to open it in Single Request.</span>
-        </span>
-      </div>
-      {kindsPresent.length > 0 && (
-        <div className="mt-2 d-flex flex-wrap align-items-center">
-          <span className="text-white-50 me-2" style={{ fontSize: 'var(--font-size-12)' }}>edges:</span>
-          {kindsPresent.map((kind) => <EdgeSwatch key={kind} kind={kind} />)}
         </div>
       )}
       {redirectsMissing && (
-        <div className="mt-2 text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
-          <i className="bi bi-exclamation-triangle me-1" />
-          This flow is marked as having redirects, but none could be drawn. Either the recorder
-          stored the hop with the same URL on both ends, or the destination was never captured, so
-          there is no request here to point at. The grouping is still right: the requests either
-          side of the redirect are in this flow.
-        </div>
+        <p className="af-rq-note af-rq-text">
+          This flow has a redirect that is not drawn here, because the recording does not hold the
+          request it led to.
+        </p>
       )}
       {duplicates > 0 && (
-        <div className="text-warning mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-          <i className="bi bi-exclamation-triangle me-1" />
-          {duplicates.toLocaleString()} request{duplicates === 1 ? '' : 's'} shared an id with another
-          and {duplicates === 1 ? 'is' : 'are'} drawn once.
-        </div>
+        <p className="af-rq-note af-rq-text">
+          {countOf(duplicates, 'requests')} {duplicates === 1 ? 'has' : 'have'} the same ID as another
+          one, so each pair is drawn once.
+        </p>
       )}
-    </div>
-  );
 
-  if (!rows.length) {
-    return (
-      <div className="d-flex flex-column">
-        {header}
-        <div className="text-center text-white-50 py-4 fst-italic">
-          {hidden > 0 ? (
-            <>
-              Every request in this flow was filtered out as a subresource.
-              {' '}
-              {hidden.toLocaleString()} hidden.
-              {onToggleShowAll && (
-                <Button
-                  tier="secondary"
-                  size="sm"
-                  className="ms-2"
-                  onClick={onToggleShowAll}
-                >
-                  Show all resources
-                </Button>
-              )}
-            </>
-          ) : (
-            'No requests in this flow.'
+      {rows.length === 0 && (
+        <div className="af-rq-pad af-rq-text">
+          {hidden > 0
+            ? 'This flow has only page resources, such as images and styles.'
+            : 'This flow has no requests.'}
+          {hidden > 0 && onToggleShowAll && (
+            <div className="mt-2">
+              <Button tier="secondary" size="sm" onClick={onToggleShowAll}>Show all</Button>
+            </div>
           )}
         </div>
-      </div>
-    );
-  }
+      )}
 
-  return (
-    <div className="d-flex flex-column">
-      {header}
-
-      <div style={{ overflowX: 'auto' }}>
-        <div style={{ minWidth: 420 }}>
-          {visibleRows.map((row, idx) => {
-            const node = row.node || {};
-            const id = row.id;
-            const selected = selectedId != null && String(selectedId) === String(id);
-            const hovered = String(hoveredId) === String(id);
-            const indent = Math.min(row.depth, MAX_INDENT_DEPTH) * INDENT_PX;
-            const clippedDepth = row.depth > MAX_INDENT_DEPTH;
-            const host = hostOf(node);
-            const crossHost = Boolean(rootHost && host && host !== rootHost);
-            const size = formatBytes(node.size);
-            const duration = formatDuration(node.duration_ms);
-            const path = node.path || node.url || '/';
-            const isRoot = Boolean(node.is_root) || (idx === 0 && !row.edgeKind);
-            const inPreflightPair = row.edgeKind === 'preflight';
-
-            let connectorLabel = null;
-            let connectorTitle = null;
-            if (row.edgeKind === 'redirect') {
-              const parentStatus = row.parent && Number(row.parent.status_code);
-              const code = parentStatus && parentStatus >= 300 && parentStatus < 400 ? parentStatus : null;
-              connectorLabel = code ? `${code} redirect` : 'redirect';
-              if (crossHost) connectorLabel += ` → ${host}`;
-              connectorTitle = code
-                ? `The parent request answered ${code} and pointed here.`
-                : EDGE_KINDS.redirect.hint;
-            } else if (row.edgeKind === 'initiator') {
-              const init = node.initiator ? String(node.initiator) : '';
-              connectorLabel = init && init !== 'preflight' ? `initiator: ${init}` : 'initiator';
-              connectorTitle = init === 'parser'
-                ? 'The HTML parser of the parent document requested this.'
-                : (init === 'script' ? 'Javascript requested this.' : EDGE_KINDS.initiator.hint);
-            } else if (row.edgeKind === 'preflight') {
-              connectorLabel = 'CORS preflight cleared this';
-            } else if (row.edgeKind === 'sequence') {
-              connectorLabel = 'sequence (timing only)';
-            }
-
-            const title = [
-              node.url || path,
-              node.mime_type ? `type: ${node.mime_type}` : null,
-              node.timestamp ? `time: ${node.timestamp}` : null,
-              'Double-click to open in Single Request',
-            ].filter(Boolean).join('\n');
-
-            // The card's border and background are inline longhands on purpose. Bootstrap's
-            // `.border`, `.border-secondary` and `.bg-dark` utilities all carry !important, so a
-            // utility class here would quietly beat the root's gold rail and the hover tint, and
-            // the loss would be invisible until someone wondered why roots looked like children.
-            // These are the same hex values those utilities paint, minus the specificity fight.
-            const edgeColor = selected ? SELECTED_COLOR : BORDER_COLOR;
-            const leftColor = selected
-              ? SELECTED_COLOR
-              : (isRoot ? ROOT_COLOR : BORDER_COLOR);
-
-            return (
-              <div key={`${id}-${idx}`}>
-                {row.edgeKind && (
-                  <Connector
-                    kind={row.edgeKind}
-                    indent={indent}
-                    label={connectorLabel}
-                    title={connectorTitle}
-                  />
-                )}
-
-                <div
-                  role="button"
-                  tabIndex={0}
-                  title={title}
-                  onClick={() => onSelect && onSelect(id)}
-                  onDoubleClick={() => onOpenInRepeater && onOpenInRepeater(id)}
-                  onMouseEnter={() => setHoveredId(id)}
-                  onMouseLeave={() => setHoveredId((prev) => (String(prev) === String(id) ? null : prev))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      if (onSelect) onSelect(id);
-                    } else if (e.key === 'o' || e.key === 'O') {
-                      e.preventDefault();
-                      if (onOpenInRepeater) onOpenInRepeater(id);
-                    }
-                  }}
-                  className="rounded px-2 py-1"
-                  style={{
-                    cursor: 'pointer',
-                    marginLeft: indent,
-                    marginTop: inPreflightPair ? 0 : 2,
-                    marginBottom: 2,
-                    backgroundColor: hovered ? HOVER_BG : CARD_BG,
-                    borderStyle: 'solid',
-                    borderTopWidth: 1,
-                    borderRightWidth: 1,
-                    borderBottomWidth: 1,
-                    borderLeftWidth: isRoot ? 4 : 1,
-                    borderTopColor: edgeColor,
-                    borderRightColor: edgeColor,
-                    borderBottomColor: edgeColor,
-                    borderLeftColor: leftColor,
-                  }}
-                >
-                  <div className="d-flex align-items-center gap-2">
-                    <span
-                      className="badge bg-dark border border-secondary text-white-50"
-                      style={{ fontSize: 'var(--font-size-12)', minWidth: 46 }}
-                    >
-                      {node.method || '?'}
-                    </span>
-
-                    <code
-                      className={`flex-grow-1 text-truncate ${selected ? 'text-light' : 'text-white-50'}`}
-                      style={{ fontSize: 'var(--font-size-12)', minWidth: 0 }}
-                    >
-                      {shortenPath(path)}
-                    </code>
-
-                    {node.has_body && (
-                      <span
-                        className="badge bg-dark border border-info text-info"
-                        style={{ fontSize: 'var(--font-size-12)' }}
-                        title="This request carried a body"
-                      >
-                        body
-                      </span>
-                    )}
-
-                    <span className={`badge bg-${statusVariant(node.status_code)}`} style={{ fontSize: 'var(--font-size-12)' }}>
-                      {node.status_code || '?'}
-                    </span>
-                  </div>
-
-                  <div
-                    className="d-flex flex-wrap align-items-center gap-2 mt-1 text-white-50"
-                    style={{ fontSize: 'var(--font-size-12)' }}
-                  >
-                    {isRoot && (
-                      <span className="badge bg-warning text-dark" style={{ fontSize: 'var(--font-size-12)' }}>
-                        <i className="bi bi-signpost-2 me-1" />
-                        flow root
-                      </span>
-                    )}
-                    {node.resource_type && <span>{node.resource_type}</span>}
-                    {crossHost && (
-                      <span className="text-info" title={`Different host to the flow root (${rootHost})`}>
-                        <i className="bi bi-box-arrow-up-right me-1" />
-                        {host}
-                      </span>
-                    )}
-                    {size && <span>{size}</span>}
-                    {duration && <span>{duration}</span>}
-                    {clippedDepth && <span title="Nesting depth, beyond what the indentation shows">{`depth ${row.depth}`}</span>}
-                    {row.extras.map((kind) => (
-                      <span
-                        key={kind}
-                        style={{ color: EDGE_KINDS[kind].color }}
-                        title={`Also linked to another request by a ${EDGE_KINDS[kind].label} edge.`}
-                      >
-                        {`+${EDGE_KINDS[kind].label}`}
-                      </span>
-                    ))}
-
-                    <span className="ms-auto d-flex align-items-center gap-2">
-                      {hovered && !selected && (
-                        <span className="text-info" style={{ fontSize: 'var(--font-size-12)' }}>
-                          double-click to open
+      <div className="af-rq-steps">
+        {visibleRows.map((row, index) => {
+          const node = row.node || {};
+          const { guides = [], hasChildren = false } = guidesById.get(row.id) || {};
+          const selected = selectedId != null && String(selectedId) === row.id;
+          const host = hostOf(node);
+          const path = node.path || node.url || '/';
+          const link = row.edgeKind ? linkOf(row) : null;
+          const facts = [
+            row.edgeKind ? null : (node.is_root || index === 0) && 'First request',
+            node.resource_type,
+            node.has_body && 'Request body',
+            host && host !== rootHost && host,
+            formatBytes(node.size),
+            formatDuration(node.duration_ms),
+          ].filter(Boolean);
+          return (
+            <div
+              key={`${row.id}-${index}`}
+              role="button"
+              tabIndex={0}
+              aria-pressed={selected}
+              className={`af-rq-step${selected ? ' is-active' : ''}`}
+              title={[node.url || path, node.mime_type, node.timestamp && formatExactTime(node.timestamp), link && link.hint]
+                .filter(Boolean).join('\n')}
+              onClick={() => onSelect && onSelect(row.id)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                if (onSelect) onSelect(row.id);
+              }}
+            >
+              <TreeGuides guides={guides} stem={hasChildren} />
+              <span className="af-rq-node" aria-hidden="true" />
+              <div className="af-rq-step-body">
+                <div className="af-rq-line is-tight">
+                  <span className="af-rq-method">{node.method || '?'}</span>
+                  <span className="af-rq-mono af-rq-strong af-rq-clip">{shortenPath(path)}</span>
+                  <span className="af-rq-end af-rq-line is-tight">
+                    {node.run_state
+                      ? (
+                        <span title={node.run_state.hint}>
+                          <StatusPill label={node.run_state.label} tone={node.run_state.tone} spinner={Boolean(node.run_state.busy)} />
                         </span>
-                      )}
-                      {selected && onOpenInRepeater && (
-                        <Button
-                          tier="secondary"
-                          size="sm"
-                          title="Open this request in the Single Request repeater. Double-clicking the row does the same."
-                          onClick={(e) => { e.stopPropagation(); onOpenInRepeater(id); }}
-                          onDoubleClick={(e) => e.stopPropagation()}
-                        >
-                          <i className="bi bi-arrow-repeat me-1" />
-                          Open in Single Request
-                        </Button>
-                      )}
-                    </span>
-                  </div>
+                      )
+                      : <HttpStatusCode code={node.status_code} />}
+                  </span>
                 </div>
+                {((link && link.word) || facts.length > 0) && (
+                  <div className="af-rq-line af-rq-meta">
+                    {link && link.word && <span>{link.word}</span>}
+                    {row.extras.filter((kind) => EDGE_KINDS[kind].word).map((kind) => (
+                      <span key={kind} title={EDGE_KINDS[kind].hint}>{`Also: ${EDGE_KINDS[kind].word}`}</span>
+                    ))}
+                    {facts.map((fact) => <span key={fact}>{fact}</span>)}
+                  </div>
+                )}
               </div>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })}
       </div>
 
       {capped && (
-        <div className="text-center py-2 border-top border-secondary mt-2">
-          <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
-            Drawing the first {RENDER_CAP} of {rows.length.toLocaleString()} requests in this flow.
-            Nothing is filtered, this is a display cap.
+        <div className="af-rq-note af-rq-line">
+          <span className="af-rq-text">
+            The first {RENDER_CAP} of {countOf(rows.length, 'requests')} are drawn.
           </span>
-          <Button
-            tier="secondary"
-            size="sm"
-            className="ms-2"
-            onClick={() => setRenderAll(true)}
-          >
+          <Button tier="secondary" size="sm" onClick={() => setRenderAll(true)}>
             Draw all {rows.length.toLocaleString()}
           </Button>
         </div>

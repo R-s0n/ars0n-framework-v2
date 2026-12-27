@@ -49,17 +49,19 @@ describe('the repeater display controls do not change the bytes', () => {
   let calls;
   let captureRaw;
   let versions;
+  let captures;
 
   beforeEach(() => {
     vi.useFakeTimers();
     calls = [];
     captureRaw = RAW;
     versions = [];
+    captures = [];
     global.fetch = vi.fn((url, init) => {
       const u = String(url);
       const method = (init && init.method) || 'GET';
       calls.push({ url: u, method, body: init && init.body ? JSON.parse(init.body) : null });
-      if (u.includes('/captures?')) return respond({ captures: [], matched: 0, total: 0 });
+      if (u.includes('/captures?')) return respond({ captures, matched: captures.length, total: captures.length });
       if (u.includes(`/capture/${CAPTURE}/raw`)) {
         return respond({
           id: CAPTURE, url: 'https://lucerne.example/api/x', method: 'GET',
@@ -292,19 +294,87 @@ describe('the repeater display controls do not change the bytes', () => {
     const pane = document.querySelector('pre:not([aria-hidden])');
     expect(pane.textContent).toContain('403 Forbidden');
     expect(document.body.textContent).toContain('Only the first 2 MB are shown');
-    expect(document.body.textContent).toMatch(/saved .*2026/);
+    expect(document.body.textContent).toMatch(/Saved .*2026/);
     expect(document.body.textContent).toContain('31 ms');
 
     // The next answer replaces it, and stays when nothing else is opened.
     await clickReplay();
     expect(sends()[1].body.version_id).toBe(EDIT);
     expect(document.querySelector('pre:not([aria-hidden])').textContent).toContain('"ok"');
-    expect(document.body.textContent).not.toMatch(/saved .*2026/);
+    expect(document.body.textContent).not.toMatch(/Saved .*2026/);
   });
 
   test('a request the crawl has no response for shows the one an earlier replay got', async () => {
     versions = [{ id: EDIT, label: 'Original', raw_request: RAW, is_original: true, response_status: 403 }];
     await open();
     expect(document.querySelector('pre:not([aria-hidden])').textContent).toContain('403 Forbidden');
+  });
+
+  test('every option of the repeater is in one panel that Escape closes', async () => {
+    await open();
+    const panel = document.querySelector('[role="dialog"][aria-label="Options"]');
+    expect(panel.hidden).toBe(true);
+    await click(button('Options'));
+    expect(panel.hidden).toBe(false);
+    ['#replay-formatted-view', '#replay-wrap-toggle', '#replay-eol-toggle', '#replay-follow-redirects',
+      '#replay-raw-mode', '#replay-eol', 'select[aria-label="Most redirects to follow"]']
+      .forEach((id) => expect(panel.querySelector(id), id).toBeTruthy());
+
+    await act(async () => {
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(panel.hidden).toBe(true);
+    // The window stays open, and the keyboard is back where it was.
+    expect(editor()).toBeTruthy();
+    expect(document.activeElement).toBe(button('Options'));
+  });
+
+  test('raw mode, redirects and line endings are sent as they are set in the panel', async () => {
+    captureRaw = post('a');
+    await open();
+    await clickReplay();
+    expect(sends()[0].body).toMatchObject({ raw_mode: false, follow_redirects: true, max_redirects: 10 });
+
+    await act(async () => { document.querySelector('#replay-raw-mode').click(); });
+    await act(async () => { document.querySelector('#replay-follow-redirects').click(); });
+    await act(async () => {
+      const select = document.querySelector('#replay-eol');
+      select.value = 'LF';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await clickReplay();
+    expect(sends()[1].body).toMatchObject({
+      raw_mode: true, follow_redirects: false, raw_request: captureRaw.replace(/\r\n/g, '\n'),
+    });
+  });
+
+  test('the site map joins its rows with lines and works with the arrow keys', async () => {
+    const at = '2026-04-01T12:00:00Z';
+    captures = [
+      { id: CAPTURE, url: 'https://lucerne.example/shop/cart', method: 'GET', status_code: 200, timestamp: at },
+      { id: ORIGINAL, url: 'https://lucerne.example/shop/pay', method: 'POST', status_code: 403, timestamp: at },
+    ];
+    await open();
+    const rows = () => Array.from(document.querySelectorAll('[role="treeitem"]'));
+    const lines = (row) => Array.from(row.querySelectorAll('.af-gd')).map((el) => el.className.slice(-1));
+    const press = async (row, key) => {
+      await act(async () => { row.focus(); });
+      await act(async () => { row.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+      await settle();
+    };
+
+    expect(rows().map((row) => row.textContent)).toEqual(['lucerne.example2', 'shop2']);
+    await press(rows()[0], 'ArrowDown');
+    expect(document.activeElement).toBe(rows()[1]);
+    await press(rows()[1], 'ArrowRight');
+    expect(rows().map((row) => row.textContent)).toEqual(['lucerne.example2', 'shop2', 'GETcart200', 'POSTpay403']);
+    // The host and the folder start a line, the first request branches off it and the last one ends it.
+    expect(rows().map((row) => Boolean(row.querySelector('.af-gd-stem')))).toEqual([true, true, false, false]);
+    expect(rows().map(lines)).toEqual([[], ['e'], ['p', 't'], ['p', 'e']]);
+
+    await press(rows()[2], 'Enter');
+    expect(rows()[2].getAttribute('aria-selected')).toBe('true');
+    await press(rows()[2], 'ArrowLeft');
+    expect(document.activeElement).toBe(rows()[1]);
   });
 });

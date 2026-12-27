@@ -110,15 +110,11 @@ func GetAttackVectorCoverage(w http.ResponseWriter, r *http.Request) {
 // learns only that the framework does not know.
 func insertionPointGapConsequence(point string) string {
 	if point == "fragment" {
-		return "No fragment vectors exist. A fragment never leaves the browser, so this is not a " +
-			"gap the other sections share: domdig is the only tool that can test one, and only " +
-			"where a fragment was actually observed. On an application that uses history routing " +
-			"rather than hash routing, and whose captured URLs carry no hash, zero is the correct " +
-			"count and not a hole in coverage."
+		return "There are no attack vectors in the hash, the part of a URL after #. It never leaves the " +
+			"browser, so only domdig can test it. If this site has no links with #, zero is the correct count."
 	}
-	return "No " + point + " vectors exist, so every tool in every section will report nothing " +
-		"wrong with " + point + " input on this target. That is a gap in coverage, not a clean " +
-		"result."
+	return "There are no " + point + " vectors, so no tool tests " + point + " input on this target. That is " +
+		"a gap in coverage, not a clean result."
 }
 
 // insertionPointGapReason explains why a point is usually empty, in terms of how this framework
@@ -126,30 +122,23 @@ func insertionPointGapConsequence(point string) string {
 func insertionPointGapReason(point string) string {
 	switch point {
 	case "header":
-		return "Header vectors only come from a manual crawl, and a browser sends an unremarkable " +
-			"set of headers, so a crawl rarely produces one. Endpoint discovery cannot produce them " +
-			"at all. Add them by hand on endpoints that log, cache, or build URLs from a header."
+		return "Header vectors only come from a manual crawl, and a browser sends few headers that matter. " +
+			"Add them by hand on pages that log, cache or build links from a header."
 	case "cookie":
-		return "Cookie vectors come only from a manual crawl. Endpoint discovery cannot produce " +
-			"them. Look for any response cookie whose value echoes a request parameter: that is the " +
-			"same input arriving by a second route that nothing has tested."
+		return "Cookie vectors only come from a manual crawl. Look for a cookie in a response that repeats " +
+			"the value of a parameter, and add it by hand."
 	case "path":
-		return "Path vectors need a segment that was observed varying. Add them by hand on routes " +
-			"that end in an identifier, a filename or a template name."
+		return "Path vectors need a part of the path that changes between requests. Add them by hand on paths " +
+			"that end in an id, a file name or a template name."
 	case "fragment":
-		return "Fragment vectors are only produced where a fragment was actually observed: a " +
-			"captured URL carrying one, or a client route consolidation recognised. A fragment " +
-			"never reaches the server, so no crawler, archive or parameter miner can find one, and " +
-			"an application using history routing rather than hash routing genuinely has none. " +
-			"Zero here is usually the truth rather than a gap. Where it is not, the fragment is " +
-			"where DOM XSS lives and domdig is the only tool that can test it."
+		return "Hash vectors are only made when a recorded URL has a # or the app builds pages from it. No " +
+			"crawler or archive can find them, because the hash never reaches the server. Zero is usually " +
+			"correct. If it is not, look for DOM XSS there with domdig, the only tool that can test it."
 	case "body":
-		return "Body vectors come from requests that were actually submitted. A form nobody " +
-			"submitted during the crawl produces none, and neither does a widget that posts JSON " +
-			"without being a form element."
+		return "Body vectors come from requests that were really sent. Submit the forms of the site during a " +
+			"crawl to get them."
 	default:
-		return "Query vectors are the easiest to discover, so an empty count here usually means " +
-			"consolidation has not been run rather than that the target has no query parameters."
+		return "Query vectors are the easiest to find, so zero usually means that Consolidate has not run yet."
 	}
 }
 

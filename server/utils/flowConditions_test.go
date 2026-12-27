@@ -792,7 +792,7 @@ func TestFlowConditionRunnerStopsAnInfiniteLoop(t *testing.T) {
 		t.Fatalf("an infinite loop was not capped: %s / %s / %s",
 			result.Outcome, result.StopReason, result.StopDetail)
 	}
-	if !strings.Contains(result.StopDetail, "MAX EXECUTED STEPS") {
+	if !strings.Contains(result.StopDetail, "limit of") {
 		t.Errorf("the run does not say which cap stopped it, in those words: %s", result.StopDetail)
 	}
 	if result.Executions > caps.MaxExecutions {
@@ -820,7 +820,7 @@ func TestFlowConditionRunnerStopsOnThePerStepCap(t *testing.T) {
 	if result.StopReason != FlowStopPerStepCap {
 		t.Fatalf("the per-step cap did not fire: %s / %s", result.StopReason, result.StopDetail)
 	}
-	if !strings.Contains(result.StopDetail, "PER-STEP EXECUTION CAP") ||
+	if !strings.Contains(result.StopDetail, "times in one run") ||
 		!strings.Contains(result.StopDetail, "Spin") {
 		t.Errorf("the reason names neither the cap nor the step: %s", result.StopDetail)
 	}
@@ -850,7 +850,7 @@ func TestFlowConditionRunnerRetryCapAndDelay(t *testing.T) {
 	if result.StopReason != FlowStopRetryCap {
 		t.Fatalf("the retry cap did not fire: %s / %s", result.StopReason, result.StopDetail)
 	}
-	if !strings.Contains(result.StopDetail, "RETRY CAP") {
+	if !strings.Contains(result.StopDetail, "which is the limit") {
 		t.Errorf("the reason does not name the retry cap: %s", result.StopDetail)
 	}
 	// One first attempt plus two retries.
@@ -883,7 +883,7 @@ func TestFlowConditionRunnerStopsOnTheWallClock(t *testing.T) {
 	if result.StopReason != FlowStopWallClock {
 		t.Fatalf("the wall clock did not stop the run: %s / %s", result.StopReason, result.StopDetail)
 	}
-	if !strings.Contains(result.StopDetail, "WALL CLOCK") {
+	if !strings.Contains(result.StopDetail, "time limit") {
 		t.Errorf("the reason does not name the cap: %s", result.StopDetail)
 	}
 }
@@ -909,7 +909,7 @@ func TestFlowConditionRunnerHonoursTheEngagementRequestBudget(t *testing.T) {
 	if len(runner.sent) != 4 {
 		t.Errorf("a budget of 4 sent %d requests", len(runner.sent))
 	}
-	if !strings.Contains(result.StopDetail, "ENGAGEMENT REQUEST BUDGET") {
+	if !strings.Contains(result.StopDetail, "request limit of this target") {
 		t.Errorf("the reason does not name the budget: %s", result.StopDetail)
 	}
 }
