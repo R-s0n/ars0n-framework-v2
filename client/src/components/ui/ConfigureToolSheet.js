@@ -146,6 +146,15 @@ function ConfigureToolSheet({
     if (blockedReason) {
       return <span className="af-config-blocked">{blockedReason}</span>;
     }
+    if (draft?.saveNotice && !dirty) {
+      const isWarn = draft.saveNoticeTone === 'warning';
+      return (
+        <span className={`af-config-saved${isWarn ? ' af-config-saved--warn' : ''}`}>
+          <i className={`bi ${isWarn ? 'bi-exclamation-circle-fill' : 'bi-check-circle-fill'}`} aria-hidden="true" />
+          <span>{isWarn ? 'Saved with warnings' : 'Saved'}</span>
+        </span>
+      );
+    }
     const base = metaText !== null && metaText !== undefined
       ? metaText
       : (draft && typeof draft.optionCount === 'number' && draft.optionCount > 0
@@ -265,19 +274,21 @@ function ConfigureToolSheet({
 
   const renderFeedback = () => {
     if (!draft) return null;
+    const showNotice = Boolean(draft.saveNotice && (!dirty || draft.saveNoticeTone === 'warning'));
+    if (!draft.saveError && !showNotice) return null;
     return (
-      <>
+      <div className="mb-3 d-flex flex-column gap-2" role="status" aria-live="polite">
         {draft.saveError && (
-          <Callout tone="danger" compact className="mt-3">
+          <Callout tone="danger" compact>
             {draft.saveError}
           </Callout>
         )}
-        {draft.saveNotice && (
-          <Callout tone={draft.saveNoticeTone || 'success'} compact className="mt-3">
+        {showNotice && (
+          <Callout tone={draft.saveNoticeTone || 'success'} compact>
             {draft.saveNotice}
           </Callout>
         )}
-      </>
+      </div>
     );
   };
 
@@ -339,7 +350,7 @@ function ConfigureToolSheet({
             requestClose();
           }}
         >
-          Cancel
+          {dirty ? 'Cancel' : 'Close'}
         </Button>
       </>
     )
@@ -394,14 +405,14 @@ function ConfigureToolSheet({
             })}
           </nav>
           <div className="af-config-rail-body">
-            {renderActiveContent()}
             {renderFeedback()}
+            {renderActiveContent()}
           </div>
         </div>
       ) : (
         <div className="pt-3">
-          {renderActiveContent()}
           {renderFeedback()}
+          {renderActiveContent()}
         </div>
       )}
     </AppModal>

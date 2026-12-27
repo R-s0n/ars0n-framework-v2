@@ -102,5 +102,37 @@ func TestMetabigorStdinKeepsTheSubjectOutOfArgv(t *testing.T) {
 		if got := cmd.Path; strings.Contains(got, "sh") && !strings.Contains(got, "docker") {
 			t.Errorf("subject %q is being run through %q rather than docker", subject, got)
 		}
+		if len(cmd.Args) == 0 || cmd.Args[0] != "docker" {
+			t.Errorf("subject %q argv[0] = %q, want \"docker\" (resolved via PATH to /usr/local/bin/docker shim)", subject, cmd.Args[0])
+		}
+	}
+}
+
+// The api container installs the broker client shim at /usr/local/bin/docker, not /usr/bin/docker.
+// Hardcoding /usr/bin/docker causes fork/exec ENOENT at runtime even though unit tests never exec it.
+func TestNoProductionRunnerHardcodesUsrBinDocker(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("cannot list server/utils: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("cannot read %s: %v", name, err)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			code := strings.TrimSpace(line)
+			if strings.HasPrefix(code, "//") {
+				continue
+			}
+			if strings.Contains(code, `"/usr/bin/docker"`) {
+				t.Errorf("%s:%d hardcodes \"/usr/bin/docker\" (use \"docker\" so PATH resolves /usr/local/bin/docker): %s",
+					name, i+1, code)
+			}
+		}
 	}
 }

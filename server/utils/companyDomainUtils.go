@@ -146,23 +146,14 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	// MEASURED CLIENT-SIDE TRAP, which is why this one header is switchable and the rest are not. Go's
 	// http.Transport only transparently decompresses a response when IT set Accept-Encoding itself;
-	// setting the header by hand hands the raw gzip bytes to json.Unmarshal. ON by default because
-	// that is what this runner has always sent.
+	// setting the header by hand hands the raw gzip bytes to json.Unmarshal.
 	if plan.SendAcceptEncoding {
 		req.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	}
-	req.Header.Set("DNT", "1")
 	req.Header.Set("Connection", "keep-alive")
-	req.Header.Set("Upgrade-Insecure-Requests", "1")
 
-	// THE RETRY LOOP IS A NO-OP AT THE DEFAULT. plan.Retries is 0 unless somebody set it, so this runs
-	// the request exactly once and takes exactly the paths it always took. crt.sh 5xx responses were
-	// measured coming back in 0.52 to 0.67 seconds, so three retries would add under two seconds to a
-	// healthy run - and ctl_company, unlike the Wildcard ctl step, has NO certspotter fallback, so a
-	// single 502 is a total zero for certificate-transparency root-domain discovery.
-	//
-	// A transport failure is retried on the same budget as a 5xx. It is at least as transient and it
-	// currently ends the scan outright.
+	// Retry transient crt.sh failures (transport errors, 5xx, 429, and intermittent 404 responses
+	// returned by crt.sh's overloaded backend on valid ?O=...&output=json queries).
 	var resp *http.Response
 	for attempt := 0; ; attempt++ {
 		if ScanStopped(ctx, "ctl_company", scanID) {
@@ -175,7 +166,7 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 			}
 			return
 		}
-		retryable := err != nil || (resp != nil && resp.StatusCode >= 500)
+		retryable := err != nil || (resp != nil && (resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusNotFound))
 		if !retryable || attempt >= plan.Retries {
 			break
 		}
@@ -214,6 +205,8 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 			errorMsg = fmt.Sprintf("crt.sh is temporarily unavailable (503 Service Unavailable). This typically occurs when:\n\n• crt.sh servers are experiencing high load or maintenance\n• The query for '%s' would return too many results and was rejected\n• Database timeout occurred due to query complexity\n\nRecommendations:\n• Try again in a few minutes\n• Use a more specific company name if '%s' is too broad\n• Consider that large companies may have thousands of certificates", companyName, companyName)
 		case 400:
 			errorMsg = fmt.Sprintf("crt.sh rejected the request (400 Bad Request). This usually means:\n\n• Invalid characters in company name '%s'\n• Query format is not accepted by crt.sh\n• Company name contains special characters that need encoding\n\nRecommendations:\n• Try using only alphanumeric characters\n• Remove special symbols from the company name\n• Use a simplified version of the company name", companyName)
+		case 404:
+			errorMsg = fmt.Sprintf("crt.sh returned 404 Not Found for organization '%s' after retrying. crt.sh intermittently returns 404 or 502 under heavy load when querying ?O=.\n\nRecommendations:\n• Wait a minute and re-run CTL\n• In Configure, try increasing retries or switching the crt.sh search field from O to q", companyName)
 		case 429:
 			errorMsg = fmt.Sprintf("crt.sh rate limit exceeded (429 Too Many Requests). This means:\n\n• Too many requests have been made to crt.sh recently\n• Your IP address is temporarily blocked\n\nRecommendations:\n• Wait 5-10 minutes before trying again\n• Avoid running multiple company scans simultaneously\n• Try again during off-peak hours")
 		case 500:

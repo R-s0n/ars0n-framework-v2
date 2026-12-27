@@ -92,8 +92,8 @@ func ctlCompanyPlanFor(companyName string, settings map[string]any) ctlCompanyPl
 	plan.RequestURL = requestURL
 
 	plan.Timeout = companySecondsSetting(settings, "requestTimeoutSeconds", plan.Timeout)
-	plan.Retries = companyIntSetting(settings, "retries", 0)
-	plan.RetryBackoff = companySecondsSetting(settings, "retryBackoffSeconds", 0)
+	plan.Retries = companyIntSetting(settings, "retries", 2)
+	plan.RetryBackoff = companySecondsSetting(settings, "retryBackoffSeconds", 3*time.Second)
 	plan.UserAgent = companyStringSetting(settings, "userAgent", plan.UserAgent)
 	plan.SendAcceptEncoding = companyBoolSetting(settings, "sendExplicitAcceptEncoding", false)
 
