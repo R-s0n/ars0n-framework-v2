@@ -4,6 +4,7 @@ import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
+import { nucleiEstimateSeconds, useNucleiPlan } from '../../hooks/useNucleiPlan';
 import { calculateEstimatedScanSeconds, countNucleiSeverities } from '../../utils/scanMetrics';
 import { domainsFromScan, cloudEnumAssetCount } from '../sections/metricHelpers';
 
@@ -669,8 +670,8 @@ export function CompanyAttackSurfaceBody({ ws }) {
 export function CompanyNucleiBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
   const selTargets = ws.getNucleiSelectedTargetsCount?.() ?? 0;
-  const selTemplates = ws.getNucleiSelectedTemplatesCount?.() ?? 0;
-  const estSeconds = selTargets > 0 && selTemplates > 0 ? selTargets * selTemplates * 0.5 : null;
+  const plan = useNucleiPlan(ws.nucleiConfig);
+  const estSeconds = nucleiEstimateSeconds(selTargets, plan.total, ws.nucleiConfig?.advanced_config?.rate_limit);
   const totalFindings = ws.getNucleiTotalFindings?.() ?? 0;
   const severities = countNucleiSeverities(ws.mostRecentNucleiScan?.result);
   const disabled = Boolean(ws.isNucleiScanDisabled?.());
@@ -690,7 +691,7 @@ export function CompanyNucleiBody({ ws }) {
               span="full"
               metrics={[
                 { label: 'Selected targets', value: selTargets },
-                { label: 'Selected templates', value: selTemplates },
+                { label: 'Selected templates', value: plan.total, loading: plan.total === null && !plan.failed },
                 { label: 'Est. scan time', value: formatEstimate(estSeconds) },
                 { label: 'Findings', value: totalFindings },
               ]}

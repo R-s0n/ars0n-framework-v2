@@ -81,12 +81,14 @@ COPY --from=build /root/nuclei-templates /opt/nuclei-templates
 RUN chmod 0755 /root && ln -s /opt/nuclei-templates /root/nuclei-templates
 
 # Seed the two config-directory files that -update-templates used to leave behind.
+# system-resolvers: without it Nuclei asks public DNS servers in turn, and a host on a private network is then
+# skipped without a word. Here and not in the runners, so that every way Nuclei is started has it.
 ARG NUCLEI_TEMPLATES_VERSION=v10.4.7
 RUN mkdir -p /home/ars0n/.config/nuclei && \
     cp /opt/nuclei-templates/.nuclei-ignore /home/ars0n/.config/nuclei/.nuclei-ignore && \
     printf '{"nuclei-templates-directory":"/opt/nuclei-templates","nuclei-templates-version":"%s"}\n' \
         "${NUCLEI_TEMPLATES_VERSION}" > /home/ars0n/.config/nuclei/.templates-config.json && \
-    printf 'disable-update-check: true\nupdate-template-dir: /opt/nuclei-templates\n' \
+    printf 'disable-update-check: true\nupdate-template-dir: /opt/nuclei-templates\nsystem-resolvers: true\n' \
         > /home/ars0n/.config/nuclei/config.yaml && \
     mkdir -p /app/screenshots /tmp/nuclei-mounts && \
     chown -R 1000:1000 /home/ars0n /app

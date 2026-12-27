@@ -1033,12 +1033,13 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	// to its shipped lists, so the scan covers both the infrastructure headers and the ones this
 	// target was actually observed using.
 	if tool.Key == "wcvs" {
-		if err := writeContainerFile(ctx, tool.Container, wcvsHeaderWordlistPath,
+		headerList, paramList := wcvsWordlists(reportPath)
+		if err := writeContainerFile(ctx, tool.Container, headerList+".found",
 			strings.Join(targetHeaderWords, "\n")+"\n"); err != nil {
 			warnings = append(warnings, "The headers found on this target could not be added to the "+
 				"word list: "+err.Error())
 		}
-		if err := writeContainerFile(ctx, tool.Container, wcvsParamWordlistPath,
+		if err := writeContainerFile(ctx, tool.Container, paramList+".found",
 			strings.Join(targetParamWords, "\n")+"\n"); err != nil {
 			warnings = append(warnings, "The parameters found on this target could not be added "+
 				"to the word list: "+err.Error())
@@ -1048,8 +1049,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// change with the target.
 		const joinScript = `cat -- "$1" "$2" 2>/dev/null | awk 'NF && !seen[$0]++' > "$3"`
 		for _, pair := range [][3]string{
-			{wcvsShippedHeaderPath, wcvsHeaderWordlistPath, wcvsCombinedHeaderPath},
-			{wcvsShippedParamPath, wcvsParamWordlistPath, wcvsCombinedParamPath},
+			{wcvsShippedHeaderPath, headerList + ".found", headerList},
+			{wcvsShippedParamPath, paramList + ".found", paramList},
 		} {
 			if !IsSafeContainerPath(pair[0]) || !IsSafeContainerPath(pair[1]) || !IsSafeContainerPath(pair[2]) {
 				warnings = append(warnings, "The word lists could not be joined.")
@@ -1200,7 +1201,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			runCtx, cancel := context.WithTimeout(ctx, limit)
 			// tempDir stays out of execArgs, which is stored so that a person can run it again: by then the
 			// folder is gone.
-			execArgs := append([]string{"exec", tool.Container, tool.Binary}, args...)
+			execArgs := append(vectorExecPrefix(tool, path), args...)
 			cmd, stopWatch := vectorToolCommand(runCtx, scanID,
 				slices.Concat([]string{"docker", "exec"}, tempDir, scopeArgs, execArgs[1:]))
 			startedAt := time.Now()
@@ -1578,6 +1579,15 @@ func storeVectorFindings(ctx context.Context, scanID string, vector vectorRow,
 // vectorANSI matches the colour escapes these tools write. ghauri and xssFuzz both print results
 // through a colour library, and the codes sit in the middle of the words the parsers match on.
 var vectorANSI = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+
+// vectorExecPrefix is what comes before the arguments of a tool. Ghauri keeps a session per host in the
+// home folder and every run deletes it first, so two runs on one host would delete each other's.
+func vectorExecPrefix(tool VectorTool, reportPath string) []string {
+	if tool.Key == "ghauri" {
+		return []string{"exec", "-e", "HOME=" + reportPath + ".home", tool.Container, tool.Binary}
+	}
+	return []string{"exec", tool.Container, tool.Binary}
+}
 
 func stripANSI(s string) string { return vectorANSI.ReplaceAllString(s, "") }
 

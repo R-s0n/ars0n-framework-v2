@@ -396,7 +396,9 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 		writeCmd.Stdin = strings.NewReader(strings.Join(urls, "\n") + "\n")
 		var writeStderr bytes.Buffer
 		writeCmd.Stderr = &writeStderr
-		started, limited := false, false
+		limited := false
+		var stored, missing []string
+		var collectErr error
 		if writeErr := writeCmd.Run(); writeErr != nil {
 			err = writeErr
 			log.Printf("[WARN] Failed to write screenshot URL list %s for scan ID %s: %v (stderr: %s)", urlsPath, scanID, writeErr, writeStderr.String())
@@ -410,10 +412,11 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			} else if releaseSlot, ok := takeHeadlessSlot(runCtx, "metadata", scanID); !ok {
 				err = runCtx.Err()
 			} else {
-				started = true
 				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), screenshotPages()))
 				nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
-				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, append([]string{"docker"}, nucleiArgs...))
+				nucleiArgs = append(nucleiArgs, nucleiBrowserScopeArgs(scope)...)
+				shotArgv := append([]string{"docker"}, nucleiArgs...)
+				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, shotArgv)
 
 				var screenshotStdout, screenshotStderr bytes.Buffer
 				screenshotStdoutWriter := &ScreenshotLogWriter{prefix: "[NUCLEI-SCREENSHOT]"}
@@ -430,6 +433,14 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 					limited = true
 				}
 				shotCancel()
+				// A run that failed or was cut off still left the images it took before that.
+				stored, missing, collectErr = shots.collect(context.Background(), scopeTargetID, urls)
+				if err == nil && collectErr == nil && !limited {
+					var more []string
+					more, missing = shots.tryAgain(runCtx, scanID, scopeTargetID, shotArgv, urlsPath, missing)
+					stored = append(stored, more...)
+				}
+				log.Printf("[INFO] Stored %d screenshots for scan ID: %s", len(stored), scanID)
 				releaseSlot()
 			}
 		}
@@ -437,18 +448,15 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			log.Printf("[WARN] Screenshot command failed for scan ID %s: %v (continuing with other steps)", scanID, err)
 		}
 		if runCtx.Err() == nil {
-			var stored, missing []string
-			var collectErr error
-			if started {
-				// A run that failed or was cut off still left the images it took before that.
-				stored, missing, collectErr = shots.collect(context.Background(), scopeTargetID, urls)
-				log.Printf("[INFO] Stored %d screenshots for scan ID: %s", len(stored), scanID)
-			}
 			switch {
 			case limited:
 				stepFailed("screenshots", fmt.Sprintf("stopped at the time limit after %d of %d pages", len(stored), len(urls)))
 			case err != nil:
-				stepFailed("screenshots", nucleiFailureReason(err, shotErrors))
+				reason := nucleiFailureReason(err, shotErrors)
+				if note := missingScreenshotsNote(missing, len(urls)); note != "" {
+					reason += ". " + strings.TrimSuffix(note, ".")
+				}
+				stepFailed("screenshots", reason)
 			case collectErr != nil:
 				stepFailed("screenshots", collectErr.Error())
 			case len(stored) == 0:
@@ -1053,7 +1061,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	}()
 
 	techSkipFile := "/tmp/meta-tech-" + fileToken + "-skip.txt"
-	inScope, _, err := nucleiScopeArgs(parentCtx, scope, scopeTargetID, urls, "", techSkipFile)
+	inScope, _, err := nucleiScopeArgs(parentCtx, scope, scopeTargetID, urls, techSkipFile)
 	if err != nil {
 		return err
 	}

@@ -118,6 +118,18 @@ This table is generated directly from the application registries so names, defau
 | Deduplicate identical requests across the scan (`-project`) | Off. Not currently sent by the runner. Persisted key: use_project. | On or off | Caches responses so the same request is not re-sent, which meaningfully cuts traffic on a large estate of near-identical hosts. Warning: THE CACHE PERSISTS BETWEEN RUNS inside the container, under the project path (default /tmp). A second scan can be answered from the first scan's cached responses, so a fix or a regression between runs is invisible. Never enable it for re-scan comparisons. |
 <!-- /generated -->
 
+## Choose the templates
+
+Everything you choose runs. The three choices do not limit each other:
+
+- **Categories:** the severities, the exclusions and the filters under **Options** choose within them.
+- **Uploaded templates:** they run when **Custom templates** is ticked.
+- **Individual templates:** every template you pick runs, also when its severity is not chosen.
+
+The line at the top of the **Templates** tab says how many templates a scan runs. Choose the category **Headless** to run the browser templates. It turns the browser on by itself.
+
+A scan that could not run all of your templates names them on the scan. The command of the scan lists how many templates each choice ran.
+
 ## Read the results
 
 Press **Results** or the count on the **Nuclei** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.

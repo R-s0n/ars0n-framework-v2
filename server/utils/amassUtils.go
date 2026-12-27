@@ -629,7 +629,7 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] Amass scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 

@@ -25,6 +25,8 @@ Most failed or empty scans come from one of six causes: missing prerequisite dat
 - **httpx, Screenshots, Metadata, or Nuclei found nothing:** Confirm **Consolidate** ran in the current round and produced subdomains or live web servers first.
 - **"The last httpx run found no live web servers":** Later tools use the newest finished **httpx** run, also when it found nothing. Check the ports and filters under **Configure** on the **httpx** card, then run it again.
 - **A server is missing from Metadata or the ROI report:** It did not answer the last **httpx** run. Turn on **Show servers that are no longer live** to see it.
+- **"N of M pages gave no screenshot":** These pages did not load in time, also not on a second try alone. Open one in your browser. If it loads there, run **Screenshots** again.
+- **Nuclei says that templates did not run:** The scan names them and the reason. Change your choice under **Configure** on the **Nuclei** card.
 - **URL crawlers or attack steps found nothing:** Confirm you ran **Manual crawling** or **Target URL endpoints > Consolidate** and **Consolidate attack vectors** so endpoints and insertion points exist.
 
 ### 3. Check API keys and provider quotas

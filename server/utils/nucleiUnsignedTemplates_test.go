@@ -46,7 +46,7 @@ func TestUnsignedJavascriptTemplateUploadIsNotSilent(t *testing.T) {
 		"crlf upload": strings.ReplaceAll(measuredUnsignedJSTemplate, "\n", "\r\n"),
 	} {
 		note := nucleiUnsignedJSTemplateNote(content, "probe.yaml")
-		if !strings.HasPrefix(note, "skipped: unsigned") || !strings.Contains(note, "probe.yaml") {
+		if !strings.HasPrefix(note, "probe.yaml did not run") || !strings.Contains(note, "unsigned") {
 			t.Errorf("%s: an unsigned javascript template nuclei will refuse must produce a note naming it, got %q", name, note)
 		}
 	}

@@ -249,11 +249,12 @@ func ComposeWCVS(v VectorInput, settings map[string]any, reportPath string) ([]s
 
 	// The combined wordlists, but only where the operator has not named one of their own. A wordlist
 	// they chose deliberately must not be silently swapped for ours.
+	headerList, paramList := wcvsWordlists(reportPath)
 	if stringifySetting(settings["headerwordlist"]) == "" {
-		args = append(args, "--headerwordlist", wcvsCombinedHeaderPath)
+		args = append(args, "--headerwordlist", headerList)
 	}
 	if stringifySetting(settings["parameterwordlist"]) == "" {
-		args = append(args, "--parameterwordlist", wcvsCombinedParamPath)
+		args = append(args, "--parameterwordlist", paramList)
 	}
 
 	// Framework owned, appended last so a stored setting cannot displace them.
@@ -378,16 +379,14 @@ func TargetCacheWordlists(vectors []vectorRow) (headers, parameters []string) {
 	return headers, parameters
 }
 
-// Where the discovered wordlists are written inside the WCVS container. Fixed paths rather than per
-// scan: they are rewritten at the start of every run, and a stale file from a previous target would
-// be worse than none.
+// WCVS's own word lists, as installed by its Dockerfile.
 const (
-	wcvsHeaderWordlistPath = "/tmp/wcvs-discovered-headers.txt"
-	wcvsParamWordlistPath  = "/tmp/wcvs-discovered-parameters.txt"
-	// WCVS's own lists, as installed by its Dockerfile.
 	wcvsShippedHeaderPath = "/opt/wcvs/wordlists/headers"
 	wcvsShippedParamPath  = "/opt/wcvs/wordlists/parameters"
-	// The two concatenated and de-duplicated. This is what a scan is actually given.
-	wcvsCombinedHeaderPath = "/tmp/wcvs-headers.txt"
-	wcvsCombinedParamPath  = "/tmp/wcvs-parameters.txt"
 )
+
+// wcvsWordlists is where one run keeps the lists that WCVS is given: its own list together with the names
+// found on this target. The names belong to the run, because a second scan would replace them.
+func wcvsWordlists(reportPath string) (headers, params string) {
+	return reportPath + ".headers", reportPath + ".params"
+}

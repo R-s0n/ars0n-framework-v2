@@ -94,6 +94,32 @@ func TestPagesWithoutAScreenshotAreNamed(t *testing.T) {
 	}
 }
 
+func TestPagesWithoutAScreenshotAreTriedOnceMoreAlone(t *testing.T) {
+	ctx := wildcardTestDB(t)
+	useFakeDocker(t, "", 0)
+	target := targetWithHTTP(t, ctx, TargetHTTP{})
+	run := nucleiScreenshotRun{id: "first"}
+	answerDocker(t,
+		dockerReply{When: "ls -1", Out: "https:__late.example.com.png\n"},
+		dockerReply{When: "cat /app/screenshots/", Out: "image"},
+	)
+	argv := append([]string{"docker", "exec", nucleiContainer, "nuclei", "-l", "/tmp/list", "-hbs", "5", "-headc", "1"}, run.templateArgs()...)
+	var results, missing []string
+	log := dockerCommands(t, func() {
+		results, missing = run.tryAgain(ctx, "", target, argv, "/tmp/list", []string{"https://late.example.com", "https://gone.example.com"})
+	})
+	if len(results) != 1 || !strings.Contains(results[0], "late.example.com") || len(missing) != 1 || missing[0] != "https://gone.example.com" {
+		t.Errorf("results %v, still missing %v", results, missing)
+	}
+	again := commandWith(t, log, " nuclei ")
+	if argvValue(again, "-hbs") != "1" || argvValue(again, "-V") != "dir=screenshots/first-again" || !strings.Contains(log, "/tmp/list\nhttps://late.example.com\nhttps://gone.example.com\n") {
+		t.Errorf("the second try has to open only the missing pages, one at a time, into its own folder:\n%s", log)
+	}
+	if argv[7] != "5" {
+		t.Error("the command of the first run was changed")
+	}
+}
+
 func TestSavedScreenshotSettingsStayValid(t *testing.T) {
 	ctx := wildcardTestDB(t)
 	migration, err := os.ReadFile("../migrations/0022_screenshot_pages.sql")

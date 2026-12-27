@@ -124,7 +124,6 @@ type HttpxScanConfig struct {
 	Filters        map[string]interface{} `json:"filters"`
 	Matchers       map[string]string      `json:"matchers"`
 	Misc           map[string]interface{} `json:"misc"`
-	Headless       map[string]interface{} `json:"headless"`
 	Extractors     map[string]interface{} `json:"extractors"`
 	CustomHeaders  string                 `json:"customHeaders"`
 	HttpProxy      string                 `json:"httpProxy"`
@@ -193,6 +192,10 @@ const defaultHttpxRetries = 2
 // defaultHttpxMatchCodes is every status code a web server answers with, so by default httpx keeps
 // any server that answers at all.
 const defaultHttpxMatchCodes = "100,101,200,201,202,203,204,205,206,207,208,226,300,301,302,303,304,305,307,308,400,401,402,403,404,405,406,407,408,409,410,411,412,413,414,415,416,417,418,421,422,423,424,426,428,429,431,451,500,501,502,503,504,505,506,507,508,510,511"
+
+// containerDNS is the DNS server that Docker gives every container. It knows the names of the computer's own
+// network and passes the rest on.
+const containerDNS = "127.0.0.11"
 
 // ExecuteAndParseHttpxScan runs the httpx scan and processes its results
 func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig) {
@@ -495,18 +498,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 			}
 		}
 
-		if scanConfig.Headless != nil {
-			if val, ok := scanConfig.Headless["screenshot"].(bool); ok && val {
-				// -system-chrome stops httpx (rod) from downloading an unverified Chromium build at
-				// runtime. The httpx image ships no browser, so a screenshot request now fails with
-				// "chrome browser is not installed" instead of fetching one.
-				dockerCmd = append(dockerCmd, "-screenshot", "-system-chrome")
-				if st, ok := scanConfig.Headless["screenshotTimeout"].(float64); ok && int(st) != 10 {
-					dockerCmd = append(dockerCmd, "-screenshot-timeout", fmt.Sprintf("%d", int(st)))
-				}
-			}
-		}
-
 		if scanConfig.Extractors != nil {
 			if val, ok := scanConfig.Extractors["extractRegex"].(string); ok && val != "" {
 				dockerCmd = append(dockerCmd, "-extract-regex", val)
@@ -532,10 +523,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 			dockerCmd = append(dockerCmd, "-http-proxy", scanConfig.HttpProxy)
 		}
 
-		if scanConfig.Resolvers != "" {
-			dockerCmd = append(dockerCmd, "-resolvers", scanConfig.Resolvers)
-		}
-
 		if scanConfig.Path != "" {
 			dockerCmd = append(dockerCmd, "-path", scanConfig.Path)
 		}
@@ -549,7 +536,13 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		}
 	}
 
-	dockerCmd = append(dockerCmd, "-o", containerOutputFile)
+	// httpx asks public DNS servers when it is not told otherwise. Those do not know the names of a private
+	// network, and even a name they share with this computer was missed in one of six lookups.
+	resolvers := containerDNS
+	if scanConfig != nil && strings.TrimSpace(scanConfig.Resolvers) != "" {
+		resolvers = strings.TrimSpace(scanConfig.Resolvers)
+	}
+	dockerCmd = append(dockerCmd, "-resolvers", resolvers, "-o", containerOutputFile)
 
 	if ScanStopped(ctx, "httpx", scanID) {
 		return
@@ -575,7 +568,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 			UpdateHttpxScanStatus(scanID, "cancelled", "", stderr.String(), MaskedCommand(cmd.Args), execTime)
 			return
 		}
-		errMsg := stderr.String()
+		errMsg := toolErrorText(err, stderr.String())
 		log.Printf("[ERROR] httpx scan failed for %s: %v\nStderr: %s", domain, err, errMsg)
 		log.Printf("[DEBUG] Command stdout: %s", stdout.String())
 		UpdateHttpxScanStatus(scanID, "error", "", errMsg, MaskedCommand(cmd.Args), execTime)

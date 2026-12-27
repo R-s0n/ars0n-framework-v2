@@ -24,6 +24,9 @@ const nucleiContainer = "ars0n-framework-v2-nuclei-1"
 const (
 	defaultScreenshotPages = 5
 	maxHeadlessPages       = 20
+	// A page that hangs costs up to 45 seconds, and a second try is not worth hours when a whole network
+	// went away.
+	maxScreenshotRetryTime = 15 * time.Minute
 )
 
 // screenshotPages is how many pages a screenshot run opens at once when its own settings do not say so.
@@ -110,6 +113,9 @@ func limitHeadlessPages(args []string) ([]string, string) {
 // nucleiFailureReason picks the line that says why Nuclei stopped. Its exit status is 1 for every
 // cause, so without this the person sees "exit status 1".
 func nucleiFailureReason(runErr error, stderr string) string {
+	if toolWasKilled(runErr) {
+		return toolKilledReason
+	}
 	var last string
 	for _, line := range strings.Split(stripANSI(stderr), "\n") {
 		line = strings.TrimSpace(line)

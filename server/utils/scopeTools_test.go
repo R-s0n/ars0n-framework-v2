@@ -126,7 +126,7 @@ func TestNucleiLeavesTemplatesForDeniedPathsOut(t *testing.T) {
 	// A template appends its path to the address of the target, which can have one of its own.
 	for target, lines := range map[string]map[string]bool{
 		"https://app.example.test": {
-			`  - "{{BaseURL}}/shop/admin/login"`: true, `GET /Shop/Admin HTTP/1.1`: true, `  - "{{BaseURL}}/shop/administration"`: false, `  - "{{BaseURL}}/admin"`: false,
+			`  - "{{BaseURL}}/shop/admin/login"`: true, `GET /Shop/Admin HTTP/1.1`: true, `  - "{{BaseURL}}/shop/administration"`: false, `        - '/shop/admin/login.php'`: true, `      path: /shop/admin`: true, `  - "{{BaseURL}}/admin"`: false,
 		},
 		"https://app.example.test/shop": {`  - "{{BaseURL}}/admin"`: true, `  - "{{BaseURL}}/login"`: false},
 	} {
@@ -137,9 +137,20 @@ func TestNucleiLeavesTemplatesForDeniedPathsOut(t *testing.T) {
 			}
 		}
 	}
-	args, _, err := nucleiScopeArgs(context.Background(), newScanScope("app.example.test", nil, nil), "", []string{"https://app.example.test"}, "", "")
+	args, _, err := nucleiScopeArgs(context.Background(), newScanScope("app.example.test", nil, nil), "", []string{"https://app.example.test"}, "")
 	if err != nil || !slices.Contains(args, "-fhr") {
 		t.Errorf("Nuclei runs with %v (%v), so a template may follow a redirect to any host", args, err)
+	}
+}
+
+func TestTheBrowserOfNucleiOpensNoDeniedHost(t *testing.T) {
+	args := nucleiBrowserScopeArgs(newScanScope("example.test", nil, scopeRulesFor(t, "!dev.example.test", "!=one.example.test", "!*.below.example.test", "!/logout")))
+	want := `"--host-resolver-rules=MAP dev.example.test ~NOTFOUND,MAP *.dev.example.test ~NOTFOUND,MAP one.example.test ~NOTFOUND,MAP *.below.example.test ~NOTFOUND"`
+	if len(args) != 2 || args[0] != "-ho" || args[1] != want {
+		t.Errorf("the browser gets %q, want %s", args, want)
+	}
+	if args := nucleiBrowserScopeArgs(newScanScope("example.test", nil, nil)); args != nil {
+		t.Errorf("without a rule the browser gets %q", args)
 	}
 }
 
