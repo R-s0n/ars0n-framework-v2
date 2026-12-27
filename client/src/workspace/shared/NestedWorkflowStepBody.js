@@ -349,7 +349,12 @@ export default function NestedWorkflowStepBody({
               key: 'name',
               label: colPrimaryLabel,
               sortable: false,
-              render: (row) => <span className="af-nested-name">{row.name}</span>,
+              render: (row) => (
+                <>
+                  <span className="af-nested-name">{row.name}</span>
+                  {row.linked_to && <span className="af-nested-step"> Linked to {row.linked_to}</span>}
+                </>
+              ),
             },
             {
               key: 'status',
