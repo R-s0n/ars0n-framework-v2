@@ -55,6 +55,47 @@ describe('metadata settings', () => {
   });
 });
 
+describe('metadata settings on the server', () => {
+  const URLS = [{ id: 1, url: 'https://one.a.test' }];
+  const view = (extra) => (
+    <ConfigureMetaDataModal show handleClose={() => {}} activeTarget={A} targetURLs={URLS} {...extra} />
+  );
+  const katana = () => screen.findByLabelText('Katana crawl for endpoints');
+  const openOptions = () => fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+
+  test('the steps saved for a target are shown again after a reload', async () => {
+    const stored = {};
+    global.fetch = vi.fn(async (url, init) => {
+      if (init?.method === 'POST') Object.assign(stored, JSON.parse(init.body).settings);
+      return answer({ settings: stored });
+    });
+    const { unmount } = render(view());
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    openOptions();
+    fireEvent.click(await katana());
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(/^Saved\./)).toBeInTheDocument();
+    expect(posts()[0][0]).toBe('/api/wildcard-tools/a/metadata/settings');
+    expect(stored).toEqual({ runScreenshots: true, runKatana: true, runFfuf: false, runTech: true, runSSL: true });
+    unmount();
+
+    render(view());
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    openOptions();
+    expect(await katana()).toBeChecked();
+  });
+
+  test('a refused save is shown as an error', async () => {
+    global.fetch = vi.fn(async (url, init) => answer({ settings: {} }, init?.method === 'POST' ? 500 : 200));
+    const onSaveConfig = vi.fn();
+    render(view({ onSaveConfig }));
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(saveButton());
+    expect(await screen.findByText('Could not save the metadata settings.')).toBeInTheDocument();
+    expect(onSaveConfig).not.toHaveBeenCalled();
+  });
+});
+
 describe('httpx settings', () => {
   const view = (extra) => <ConfigureHttpxModal show handleClose={() => {}} activeTarget={A} {...extra} />;
   const stored = { a: { ports: [11] }, b: { ports: [22] } };
