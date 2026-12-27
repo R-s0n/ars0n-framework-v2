@@ -71,7 +71,7 @@ var nucleiDastOptions = map[string]VectorOptionMeta{
 		Placeholder: "ssrf,redirect,rfi,xxe,xinclude", Help: "Add crlf to test for header injection too."},
 	"severity":         {Kind: "csv", Group: "Templates", Label: "Only these severities", Flag: "-severity", Choices: []string{"info", "low", "medium", "high", "critical"}, Placeholder: "all"},
 	"excludeTemplates": {Kind: "string", Group: "Templates", Label: "Leave out these templates", Flag: "-et", Repeatable: true},
-	"extraTemplates":   {Kind: "path", Group: "Templates", Label: "Own templates", Flag: "-t", Repeatable: true, Placeholder: "a directory inside the container", Help: "A folder inside the Nuclei container."},
+	"extraTemplates":   {Kind: "path", Group: "Templates", Label: "Own templates", Flag: "-t", Repeatable: true, Placeholder: "/app/wordlists/...", Help: "Put the templates in the framework's wordlists folder and write /app/wordlists/ before the name of their folder.", OwnFile: true},
 
 	// Fuzzing
 	"fuzzAggression": {Kind: "enum", Group: "Fuzzing", Label: "Number of payloads", Flag: "-fa", Choices: []string{"low", "medium", "high"},
