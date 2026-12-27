@@ -73,6 +73,7 @@ var scopeSenders = map[string]string{
 	"metabigorCompanyUtils.go metabigorStdin":                  "none: asks public network registers",
 	"arjunUtils.go runArjunGroup":                              "SelectParamEnumTargets",
 	"authFlowsUtils.go sendRawRequestWithNote":                 "sendInScope",
+	"authFlowsUtils.go sendStoredRequest":                      "sendInScope",
 	"bruteForceUtils.go ExecuteAndParseShuffleDNSScan":         "shuffleDNSScope",
 	"bruteForceUtils.go ExecuteAndParseShuffleDNSWithWordlist": "shuffleDNSScope",
 	"bypassControl.go bypassScanClient":                        "liveBypassControlProbe",
@@ -93,7 +94,7 @@ var scopeSenders = map[string]string{
 	"urlCrawlerRun.go seedAnswer":                              "crawlStart",
 	"urlScanUtils.go fetchStatusCode":                          "processURLGroup",
 
-	"apiPopulatorUtils.go ProcessApiRequest":         "none: a person types each address, without a target",
+	"apiPopulatorUtils.go SendRequestToBurp":         "none: a person sees each address before it is sent, without a target",
 	"burpsuiteUtils.go PopulateBurpsuiteWithContext": "none: the handler in main.go filters the list of a target, and a person types the other lists",
 
 	"amassIntelUtils.go ExecuteAmassIntelScan":                       "none: see amass_intel in scopeKinds",
@@ -122,7 +123,6 @@ var scopeSenders = map[string]string{
 // scopeInfrastructure is code that every sender goes through, or that only looks after files and processes
 // in a container.
 var scopeInfrastructure = map[string]string{
-	"authFlowsUtils.go sendRawRequest":           "only for tests",
 	"hackeroneProxyUtils.go hackeroneHTTPClient": "asks HackerOne",
 	"ipPortScanUtils.go checkForWebService":      "only for tests",
 	"dbImportExport.go newImportDownloadClient":  "downloads a database file that a person chose",
@@ -156,7 +156,7 @@ var scopeInfrastructure = map[string]string{
 var senderNames = []string{"http.Client", "http.Get", "http.Head", "http.Post", "http.PostForm", "http.DefaultClient",
 	"exec.Command", "exec.CommandContext", "net.Dialer", "net.Dial", "net.DialTimeout", "tls.Dial", "tls.Dialer", "tls.Client",
 	"NewTaggedDockerCommand", "NewTaggedDockerPartCommand", "NewNoFollowClient", "NewScanClient", "NewSafeHTTPClient",
-	"TargetEgressDialContext", "dialTargetTLS", "sendRawRequest", "sendRawRequestWithNote", "sendRawRequestFor"}
+	"TargetEgressDialContext", "dialTargetTLS", "sendStoredRequest", "sendRawRequestWithNote", "sendRawRequestFor"}
 
 var scopeAskers = []string{"LoadScanScope", "loadScanScopeWith", "LiveWebServersInScope", "sendInScope"}
 

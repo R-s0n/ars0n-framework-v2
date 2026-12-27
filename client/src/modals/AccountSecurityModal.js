@@ -450,6 +450,8 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
       size="xl"
       bodyFlush
       title="Account security"
+      dirty={[mfaCode, currentPassword, newPassword, confirmPassword, passkeyLabel, tokenName]
+        .some((text) => text.trim() !== '')}
       lead={lead}
       closeInFooter
       footerMeta="Each panel saves on its own"

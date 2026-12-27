@@ -6,11 +6,17 @@ export const FFUFConfigModal = ({ show, handleClose, onHide, activeTarget }) => 
   const closeFn = onHide || handleClose;
   const composerRef = useRef(null);
   const [runControl, setRunControl] = useState({ running: false, canRun: false });
+  const unsaved = Boolean(activeTarget && runControl.unsaved);
+  const saveAndClose = async () => {
+    if (!unsaved && await composerRef.current?.saveDraft?.() === false) return;
+    closeFn?.();
+  };
 
   return (
     <AppModal
       show={show}
-      onHide={closeFn}
+      onHide={saveAndClose}
+      dirty={unsaved}
       size="full"
       surface="workspace"
       bodyFlush

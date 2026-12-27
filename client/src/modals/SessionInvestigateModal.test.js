@@ -401,7 +401,7 @@ test('a credential with no value in the report says so', async () => {
   reportBody.credentials[0].value = '';
   await openModal();
   const box = container.ownerDocument.querySelector('[data-testid="value-tok-bearer"]');
-  expect(box.textContent).toBe('this report carries no value for this credential');
+  expect(box.textContent).toBe('no value');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -616,7 +616,7 @@ test('a run length the operator typed is labelled as their question and not as a
   const whatIf = runLengthQuestion(measured, true, '45');
   expect(whatIf.source).toBe(RUN_LENGTH_OPERATOR);
   expect(whatIf.minutes).toBe(45);
-  expect(whatIf.label).toContain('the figure you asked about and not a measurement');
+  expect(whatIf.label).toContain('your number and not a measurement');
 
   // No measurement and no typed figure is UNKNOWN, not a default.
   const unknown = runLengthQuestion(
@@ -624,7 +624,7 @@ test('a run length the operator typed is labelled as their question and not as a
   );
   expect(unknown.known).toBe(false);
   expect(unknown.source).toBe(RUN_LENGTH_UNKNOWN);
-  expect(unknown.label).toMatch(/cannot be asked/);
+  expect(unknown.label).toMatch(/length of the run is unknown/);
   expect(unknown.label).not.toMatch(/29/);
 });
 
@@ -646,7 +646,7 @@ test('the screen asks the server about the measured run and says so beside every
   // Every survival verdict names the run it was asked about.
   const asked = document.querySelectorAll('[data-run-source]');
   expect(asked.length).toBeGreaterThan(1);
-  expect(text()).toContain('asked about the configured Investigate run');
+  expect(text()).toContain('for the configured Investigate run');
   expect(text()).not.toContain('Against a run of');
 });
 
@@ -659,7 +659,7 @@ test('a settings endpoint that cannot be read leaves the run length UNKNOWN rath
 
   const basis = document.querySelector('[data-testid="run-length-basis"]');
   expect(basis.getAttribute('data-run-source')).toBe(RUN_LENGTH_UNKNOWN);
-  expect(text()).toContain('The configured run length is UNKNOWN here');
+  expect(text()).toContain('The length of the configured run is unknown');
   // The credential report still rendered: one endpoint being down does not blank the other.
   expect(text()).toContain('app bearer');
   // And no number was invented.
@@ -796,7 +796,7 @@ test('the wire answer is on every credential row, with the reason it is not the 
 
   // Where the credential came from is on the row: typed in, or caught from a real browser.
   expect(document.querySelector('[data-testid="source-tok-bearer"]').textContent)
-    .toContain('stored in the Session Manager');
+    .toContain('the Session Manager');
 });
 
 test('an unconsulted source leaves every credential row UNKNOWN rather than silently no', async () => {
@@ -823,7 +823,7 @@ test('a source that held a credential and holds none now says so, which is not n
   const panel = document.querySelector('[data-testid="wire-reading"]');
   expect(panel.getAttribute('data-wire-known')).toBe('true');
   expect(document.querySelector('[data-testid="wire-on-wire"]').textContent).toBe('0');
-  expect(panel.textContent).toContain('has none now');
+  expect(panel.textContent).toContain('there is none now');
   expect(panel.textContent).toContain('3 rejected');
   expect(panel.textContent).toContain('every captured credential for this host has expired');
 });
@@ -836,7 +836,7 @@ test('a consulted source with no count says UNKNOWN in a sentence that cannot be
   expect(panel.getAttribute('data-wire-known')).toBe('true');
   expect(document.querySelector('[data-testid="wire-on-wire"]').textContent.trim()).toBe(TTL_UNKNOWN);
   // "UNKNOWN credentials would be sent" would read as credentials nobody recognises.
-  expect(panel.textContent).toContain('UNKNOWN is how many credentials would go out to');
+  expect(panel.textContent).toContain('UNKNOWN: it is not known how many credentials a scan would send to');
   expect(panel.textContent).not.toContain('UNKNOWN credentials would be sent');
 });
 
@@ -859,5 +859,5 @@ test('a refresh state the server names is shown in English and never as its raw 
   expect(badge.textContent).not.toContain('not_characterised');
   // And it must not be flattened into the answer of a search that never ran.
   expect(badge.textContent).not.toMatch(/none observed/i);
-  expect(badge.textContent).toMatch(/not characterised yet/i);
+  expect(badge.textContent).toMatch(/not examined yet/i);
 });

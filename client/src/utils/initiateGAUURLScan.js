@@ -43,7 +43,7 @@ export const initiateGAUURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('GAUURL scan', error);
+    notifyScanError('gau-url', error, activeTarget?.id);
     console.error('[GAU-URL] Error initiating GAU URL scan:', error);
     setIsGAUURLScanning(false);
     return false;

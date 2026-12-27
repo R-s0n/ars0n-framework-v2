@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { parseBurpScope, parseCsvRows, parseHackerOneCsv, targetFromAsset } from './scopeImport';
+import { parseBurpScope, parseCsvRows, parseHackerOneCsv, readHackerOneAssets } from './scopeImport';
 
 const names = (result) => result.targets.map((t) => `${t.type} ${t.scope_target}`);
 
@@ -42,10 +42,37 @@ describe('HackerOne CSV', () => {
     expect(result.notes[0]).toMatch(/no eligible_for_submission column/);
   });
 
-  test('the API import gives a bare host the same scheme', () => {
-    expect(targetFromAsset('URL', 'api.example.com').scope_target).toBe('https://api.example.com');
-    expect(targetFromAsset('URL', 'http://api.example.com').scope_target).toBe('http://api.example.com');
-    expect(targetFromAsset('CIDR', '192.0.2.0/24')).toBeNull();
+  const read = (type, name) => {
+    const result = readHackerOneAssets([{ type, name, eligible: true }]);
+    return [...names(result), ...result.skipped.map((entry) => `left out ${entry.name}`)];
+  };
+
+  test('a name that holds a list, a path or a scheme becomes targets that work', () => {
+    expect(read('URL', 'api.example.com')).toEqual(['URL https://api.example.com']);
+    expect(read('URL', 'http://api.example.com')).toEqual(['URL http://api.example.com']);
+    expect(read('URL', '192.0.2.10:8080')).toEqual(['URL https://192.0.2.10:8080']);
+    expect(read('WILDCARD', '*.one.example,*.two.example')).toEqual(['Wildcard *.one.example', 'Wildcard *.two.example']);
+    expect(read('URL', 'https://three.example, four.example\nfive.example'))
+      .toEqual(['URL https://three.example', 'URL https://four.example', 'URL https://five.example']);
+    expect(read('WILDCARD', 'https://*.api.example.com/*')).toEqual(['Wildcard *.api.example.com']);
+    expect(read('URL', 'https://*.app.example.com')).toEqual(['Wildcard *.app.example.com']);
+    expect(read('WILDCARD', 'example.com')).toEqual(['Wildcard *.example.com']);
+    expect(read('URL', 'https://app.example.com/api/*')).toEqual(['URL https://app.example.com/api/']);
+    expect(read('WILDCARD', '*.example.*')).toContain('Wildcard *.example.net');
+  });
+
+  test('a list that is out of scope is split, and a sentence stays whole', () => {
+    const out = (name) => readHackerOneAssets([{ type: 'OTHER', name, eligible: false }]).skipped.map((entry) => entry.outOfScope);
+    expect(out('a.example.com, *.b.example.com')).toEqual(['a.example.com', '*.b.example.com']);
+    expect(out('Everything about our staff')).toEqual(['Everything about our staff']);
+  });
+
+  test('what cannot become a target is left out with its name', () => {
+    expect(read('WILDCARD', 'acme*.example.com')).toEqual(['left out acme*.example.com']);
+    expect(read('WILDCARD', '*.*.example.com, *.good.example.com')).toEqual(['Wildcard *.good.example.com', 'left out *.*.example.com']);
+    expect(read('URL', 'ftp://files.example.com')).toEqual(['left out ftp://files.example.com']);
+    expect(read('URL', 'localhost')).toEqual(['left out localhost']);
+    expect(read('CIDR', '192.0.2.0/24')).toEqual(['left out 192.0.2.0/24']);
   });
 });
 
@@ -64,6 +91,12 @@ describe('Burp scope', () => {
       'Wildcard *.example.com', 'URL https://one.example.net', 'URL http://two.example.net',
       'URL http://three.example.net', 'URL https://four.example.net:8443',
     ]);
+  });
+
+  test('a pattern that is no host name is left out', () => {
+    const result = read([entry('^(a|b)\\.example\\.com$'), entry('^.*example\\.org$'), entry('^app\\.example\\.net$')]);
+    expect(names(result)).toEqual(['URL https://app.example.net']);
+    expect(result.skipped.map((s) => s.name)).toEqual(['(a|b).example.com', '*example.org']);
   });
 
   test('exclusions remove their includes, and the others are listed', () => {

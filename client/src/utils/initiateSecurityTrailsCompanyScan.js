@@ -48,7 +48,7 @@ const initiateSecurityTrailsCompanyScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Security Trails Company scan', error);
+    notifyScanError('securitytrails-company', error, activeTarget?.id);
     console.error('[SECURITYTRAILS-COMPANY] Error initiating SecurityTrails Company scan:', error);
     setIsSecurityTrailsCompanyScanning(false);
     return false;

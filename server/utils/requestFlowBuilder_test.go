@@ -133,7 +133,7 @@ func mustParseRequestFlowStep(t *testing.T, raw string) *http.Request {
 func TestRequestFlowBuilderSeedsDetectedFlowInOrder(t *testing.T) {
 	flow, detail := requestFlowTestFlow()
 
-	steps := seedStepsFromFlow(flow, detail, false, nil)
+	steps := seedStepsFromFlow(flow, detail, false, nil, nil)
 
 	// The default selection mirrors the diagram: root, xhr, the POST. The script and the image are
 	// the 90% of the corpus the flow view hides, and seeding them would hand back a flow that does
@@ -196,7 +196,7 @@ func TestRequestFlowBuilderSeedsDetectedFlowInOrder(t *testing.T) {
 func TestRequestFlowBuilderIncludeAllSeedsEveryRequest(t *testing.T) {
 	flow, detail := requestFlowTestFlow()
 
-	steps := seedStepsFromFlow(flow, detail, true, nil)
+	steps := seedStepsFromFlow(flow, detail, true, nil, nil)
 	if len(steps) != 5 {
 		t.Fatalf("include_all seeded %d steps, want all 5", len(steps))
 	}
@@ -218,7 +218,7 @@ func TestRequestFlowBuilderExplicitSelectionKeepsFlowOrder(t *testing.T) {
 		"aaaaaaaa-0000-4000-8000-000000000004": true, // the POST, last in the flow
 		"aaaaaaaa-0000-4000-8000-000000000002": true, // the script, second in the flow
 	}
-	steps := seedStepsFromFlow(flow, detail, false, only)
+	steps := seedStepsFromFlow(flow, detail, false, only, nil)
 
 	if len(steps) != 2 {
 		t.Fatalf("selected 2 captures, got %d steps", len(steps))
@@ -238,7 +238,7 @@ func TestRequestFlowBuilderSkipsCapturesWithNoBytes(t *testing.T) {
 	flow, detail := requestFlowTestFlow()
 	delete(detail, "aaaaaaaa-0000-4000-8000-000000000003")
 
-	steps := seedStepsFromFlow(flow, detail, false, nil)
+	steps := seedStepsFromFlow(flow, detail, false, nil, nil)
 	if len(steps) != 2 {
 		t.Fatalf("got %d steps, want 2 (the xhr's bytes are gone)", len(steps))
 	}
@@ -347,7 +347,7 @@ func TestRequestFlowBuilderKeepsMultipartBodyByteForByte(t *testing.T) {
 func TestRequestFlowBuilderSeedsEveryVerbEnabled(t *testing.T) {
 	flow, detail := requestFlowWriteVerbFlow()
 
-	steps := seedStepsFromFlow(flow, detail, true, nil)
+	steps := seedStepsFromFlow(flow, detail, true, nil, nil)
 	if len(steps) != 5 {
 		t.Fatalf("expected all 5 captures to seed, got %d", len(steps))
 	}

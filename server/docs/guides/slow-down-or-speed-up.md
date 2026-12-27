@@ -24,8 +24,8 @@ GAU, CTL, CeWL, GoSpider and Subdomainizer have no option for a rate. For GoSpid
 
 1. Navigate to the tool's step in your target workspace and click **Configure** on that tool card (for example **Katana**, **FFUF**, **httpx**, or **Nuclei**).
 2. Lower the **Rate limit**, **Threads**, or **Concurrency** setting (or increase request delay) for that specific target.
-   - For **FFUF**, you can save per-target defaults once in **FFUF Settings** so every FFUF step on that target inherits the slower speed automatically.
-3. Save the configuration and click **Start**.
+   - For **FFUF**, you can save per-target defaults once under **Tool settings** in the **More actions** menu of its card, so every FFUF step on that target inherits the slower speed automatically.
+3. Save the configuration and start the tool.
 
 To slow down every tool on one target at once, set **Rate limit** under **Engagement rules** of that target. A rate typed in a tool's own settings wins over it, and both win over the sliders. See [The rate limit of a target](../reference/custom-http.md#the-rate-limit-of-a-target) for the tools that cannot keep it.
 
