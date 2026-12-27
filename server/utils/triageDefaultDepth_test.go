@@ -103,6 +103,13 @@ func plainBugServer(t *testing.T) *httptest.Server {
 			// ping -c1 <q>
 			first, rest, _ := strings.Cut(q, ";echo ")
 			page = "<pre>ping: bad address '" + first + "'\n" + echoed(strings.TrimSuffix(rest, ";")) + "</pre>"
+		case "/ping-cookie", "/ping-cookie-safe":
+			// The same command with a cookie, which ends at the first semicolon.
+			host, _, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Cookie"), "host="), ";")
+			if r.URL.Path == "/ping-cookie" {
+				host = echoed(host)
+			}
+			page = "<pre>ping: bad address '" + host + "'</pre>"
 		case "/find":
 			// find({name: q}), where q[$ne]=x has already become an object
 			for key := range r.URL.Query() {
