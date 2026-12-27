@@ -526,7 +526,8 @@ func knowledgeIntParam(v string, def int) int {
 //
 // Line level, and case insensitive substring by default, because the corpus is one report per line:
 // a query for "IDOR" should come back as report lines with their links and bounty amounts rather
-// than as "idor-reports.md matched". Ranking is described on knowledgeScore.
+// than as "idor-reports.md matched". Several words must all be on the line or in its heading.
+// Ranking is described on knowledgeScore.
 func SearchKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -540,7 +541,7 @@ func SearchKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(q.Get("q"))
 	if query == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing_query",
-			"Pass q=<text>. Search is a case insensitive substring match over every line of the corpus.")
+			"Pass q=<words>. A line matches when every word is on it or in its heading.")
 		return
 	}
 
@@ -585,7 +586,7 @@ func SearchKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 	// caller who has just watched "rce" return every line containing the word "source".
 	wholeWord := knowledgeBoolParam(q.Get("whole_word"))
 
-	needle := strings.ToLower(query)
+	phrase := strings.ToLower(query)
 	hits := []KnowledgeHit{}
 	total := 0
 	capped := false
@@ -606,9 +607,13 @@ func SearchKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 			if isKnowledgeHeading(line) {
 				heading = knowledgeHeadingText(line)
 			}
-			idx := knowledgeMatchIndex(strings.ToLower(line), needle, wholeWord)
+			idx, needle := knowledgeMatch(line, heading, phrase, wholeWord)
 			if idx < 0 {
 				continue
+			}
+			score := knowledgeScore(line, heading, needle, idx)
+			if needle == phrase {
+				score += knowledgePhraseBonus
 			}
 			total++
 			if len(hits) >= knowledgeSearchScanCap {
@@ -622,7 +627,7 @@ func SearchKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 				Heading:    heading,
 				Category:   f.Category,
 				Title:      f.Title,
-				Score:      knowledgeScore(line, heading, needle, idx),
+				Score:      score,
 			})
 		}
 	}
@@ -651,7 +656,8 @@ func SearchKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 		"max":           max,
 		"scan_capped":   capped,
 		"whole_word":    wholeWord,
-		"note": "Ordered methodology and checklists first, then accepted reports, then rejected. " +
+		"note": "Every word of q is on the line or in its heading, and lines with the exact phrase come " +
+			"first. Ordered methodology and checklists first, then accepted reports, then rejected. " +
 			"Open a hit with /knowledge-base/file?path=<path>&offset=<line_number>. Short queries " +
 			"match inside longer words, so pass whole_word=true if a term like rce is pulling in source " +
 			"and resource.",
@@ -693,6 +699,9 @@ func knowledgeSelect(hits []KnowledgeHit, max int) []KnowledgeHit {
 	return selected
 }
 
+// More than every other bonus together, so the exact phrase leads its category.
+const knowledgePhraseBonus = 100
+
 // knowledgeScore ranks within a category. Category order itself is NOT negotiable and is applied
 // before this, so a strong corpus hit can never outrank the methodology.
 //
@@ -715,6 +724,35 @@ func knowledgeScore(line, heading, needle string, idx int) int {
 		score += 10
 	}
 	return score
+}
+
+// knowledgeMatch finds the query on a line: the whole phrase, or every word on the line or in its
+// heading. At least one word must be on the line itself, or every line under a matching heading would
+// be a hit. It returns the offset and the text that matched there, or -1.
+func knowledgeMatch(line, heading, phrase string, wholeWord bool) (int, string) {
+	lower := strings.ToLower(line)
+	if idx := knowledgeMatchIndex(lower, phrase, wholeWord); idx >= 0 {
+		return idx, phrase
+	}
+	words := strings.Fields(phrase)
+	if len(words) < 2 {
+		return -1, ""
+	}
+	above := strings.ToLower(heading)
+	first, matched := -1, ""
+	for _, word := range words {
+		idx := knowledgeMatchIndex(lower, word, wholeWord)
+		if idx < 0 {
+			if knowledgeMatchIndex(above, word, wholeWord) < 0 {
+				return -1, ""
+			}
+			continue
+		}
+		if first < 0 || idx < first {
+			first, matched = idx, word
+		}
+	}
+	return first, matched
 }
 
 // knowledgeMatchIndex returns the offset of the match to report, or -1. Under wholeWord it keeps

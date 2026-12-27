@@ -33,7 +33,7 @@ test('every Wildcard tool is started with its target id and its domain', async (
 
 test('the Wildcard workflow names the target in every run', async () => {
   POSTED.length = 0;
-  await runWildcardWorkflow({ target_id: TARGET, phases: ['subdomain_discovery', 'httpx'] });
+  for (const phase of ['subdomain_discovery', 'httpx']) await runWildcardWorkflow({ target_id: TARGET, phase });
   assert.equal(POSTED.length, 7);
   for (const { path, body } of POSTED) assert.equal(body.scope_target_id, TARGET, path);
 });

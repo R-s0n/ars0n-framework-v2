@@ -50,6 +50,20 @@ function normalizeInitialTab(tab) {
   return tab || 'rate-limits';
 }
 
+// On your own computer the MCP server has its own port. On a server it answers on the app's address.
+function mcpAddress() {
+  const { hostname, origin } = window.location;
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+    ? 'http://127.0.0.1:3001/mcp'
+    : `${origin}/mcp`;
+}
+
+function mcpStatusText({ online, enabled, tools }) {
+  if (!online) return 'Not reachable. Check that the mcp-server container is running.';
+  if (!enabled) return 'Turned off. Assistants are refused until you turn it on and save.';
+  return `Online (${tools} tools available)`;
+}
+
 export default function SettingsModal({
   show,
   handleClose,
@@ -116,7 +130,6 @@ export default function SettingsModal({
   // MCP server
   const [mcpConfig, setMcpConfig] = useState({
     enabled: true,
-    port: 3001,
     max_results: 50,
     result_truncation_length: 3000,
   });
@@ -596,7 +609,12 @@ export default function SettingsModal({
       const res = await fetch('/api/mcp-config/health', { signal: AbortSignal.timeout(4000) });
       if (res.ok) {
         const data = await res.json();
-        setMcpStatus({ online: Boolean(data.online), tools: data.tools, version: data.version });
+        setMcpStatus({
+          online: Boolean(data.online),
+          enabled: data.enabled !== false,
+          tools: data.tools,
+          version: data.version,
+        });
       } else {
         setMcpStatus({ online: false });
       }
@@ -610,11 +628,14 @@ export default function SettingsModal({
   const saveMcpConfig = async () => {
     setSavingPanel('mcp-server');
     setFeedbackFor('mcp-server', null, '');
+    // The port is set where the containers are set up, not here.
+    const config = { ...mcpConfig };
+    delete config.port;
     try {
       const res = await fetch('/api/mcp-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(mcpConfig),
+        body: JSON.stringify(config),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -1510,15 +1531,13 @@ export default function SettingsModal({
                   )}
 
                   {mcpStatus && (
-                    <Callout tone={mcpStatus.online ? 'success' : 'warning'} compact>
-                      {mcpStatus.online
-                        ? `Online (${mcpStatus.tools} tools available)`
-                        : 'Offline - verify the MCP container is running.'}
+                    <Callout tone={mcpStatus.online && mcpStatus.enabled ? 'success' : 'warning'} compact>
+                      {mcpStatusText(mcpStatus)}
                     </Callout>
                   )}
 
                   <pre className="af-a5-well">
-                    {`claude mcp add --transport http ars0n http://127.0.0.1:${mcpConfig.port || 3001}/mcp --header "Authorization: Bearer <your_ars0n_mcp_token>"`}
+                    {`claude mcp add --transport http ars0n ${mcpAddress()} --header "Authorization: Bearer <your_ars0n_mcp_token>"`}
                   </pre>
 
                   <Form.Check
@@ -1530,24 +1549,14 @@ export default function SettingsModal({
                     onChange={(e) => setMcpConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
                   />
 
+                  <div className="af-a5-muted">
+                    These limits apply when the assistant does not ask for its own. A change takes a few
+                    seconds to take effect.
+                  </div>
                   <div className="af-a5-form-grid">
                     <div>
-                      <Form.Label htmlFor="af-mcp-port" className="af-a5-muted mb-1">Port</Form.Label>
-                      <Form.Control
-                        id="af-mcp-port"
-                        size="sm"
-                        type="number"
-                        min={1024}
-                        max={65535}
-                        value={mcpConfig.port || 3001}
-                        onChange={(e) =>
-                          setMcpConfig((prev) => ({ ...prev, port: parseInt(e.target.value, 10) || 3001 }))
-                        }
-                      />
-                    </div>
-                    <div>
                       <Form.Label htmlFor="af-mcp-max" className="af-a5-muted mb-1">
-                        Max results per query
+                        Results per query
                       </Form.Label>
                       <Form.Control
                         id="af-mcp-max"
@@ -1566,7 +1575,7 @@ export default function SettingsModal({
                     </div>
                     <div>
                       <Form.Label htmlFor="af-mcp-trunc" className="af-a5-muted mb-1">
-                        Result truncation length
+                        Length of scan output, in characters
                       </Form.Label>
                       <Form.Control
                         id="af-mcp-trunc"

@@ -2195,10 +2195,14 @@ func DeleteTargetURL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `DELETE FROM target_urls WHERE id = $1`
-	_, err := dbPool.Exec(context.Background(), query, id)
+	result, err := dbPool.Exec(context.Background(), query, id)
 	if err != nil {
 		log.Printf("Error deleting target URL from database: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	if result.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_target_url", "There is no target URL with this id.")
 		return
 	}
 

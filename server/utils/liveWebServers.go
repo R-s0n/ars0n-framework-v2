@@ -1773,14 +1773,19 @@ func UpdateTargetURLROIScore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `UPDATE target_urls SET roi_score = $1 WHERE id = $2`
-	_, err := dbPool.Exec(context.Background(), query, payload.ROIScore, targetID)
+	result, err := dbPool.Exec(context.Background(), query, payload.ROIScore, targetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update ROI score: %v", err)
 		http.Error(w, "Failed to update ROI score", http.StatusInternalServerError)
 		return
 	}
+	if result.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_target_url", "There is no target URL with this id.")
+		return
+	}
 
-	w.WriteHeader(http.StatusOK)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"id": targetID, "roi_score": payload.ROIScore})
 }
 
 type domainSourceQuerier interface {
