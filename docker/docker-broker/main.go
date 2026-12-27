@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,6 +20,7 @@ import (
 )
 
 const (
+	dockerSocket      = "/var/run/docker.sock"
 	defaultListenAddr = ":23750"
 	maxExecBodyBytes  = 64 << 20 // 64 MiB max stdin/file transfer
 )
@@ -55,6 +57,15 @@ func checkAuth(r *http.Request) bool {
 	return subtle.ConstantTimeCompare(cand[:], brokerTokenHash[:]) == 1
 }
 
+// checkDockerSocket returns why the Docker socket cannot be used, or nil.
+func checkDockerSocket(path string) error {
+	conn, err := net.DialTimeout("unix", path, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
 func writeJSON(w http.ResponseWriter, status int, payload interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -74,6 +85,7 @@ func verifyContainerHasScanLabel(ctx context.Context, containerID string) error 
 
 // ensureScannerContainerRunning checks whether an allowlisted scanner container is running and
 // starts it automatically if stopped (for example after a host reboot or light-profile startup).
+// Only docker compose can create a container, so a missing one gets an error that says how.
 func ensureScannerContainerRunning(ctx context.Context, container string) error {
 	if container == "" || !isAllowedScannerContainer(container) {
 		return nil
@@ -82,7 +94,7 @@ func ensureScannerContainerRunning(ctx context.Context, container string) error 
 	defer cancel()
 	out, err := exec.CommandContext(checkCtx, "docker", "inspect", "--format", "{{.State.Running}}", container).Output()
 	if err != nil {
-		return nil // Let the subsequent docker exec/cp surface the exact daemon error.
+		return inspectProblem(container, err)
 	}
 	if strings.TrimSpace(string(out)) == "true" {
 		return nil
@@ -103,6 +115,16 @@ func ensureScannerContainerRunning(ctx context.Context, container string) error 
 		time.Sleep(150 * time.Millisecond)
 	}
 	return nil
+}
+
+// inspectProblem explains a failed docker inspect. Anything but a missing container is left to the
+// docker exec that follows, which reports the exact daemon error.
+func inspectProblem(container string, err error) error {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || !strings.Contains(strings.ToLower(string(ee.Stderr)), "no such object") {
+		return nil
+	}
+	return errors.New("the container " + container + " does not exist. Create it with: docker compose --profile full up --no-start")
 }
 
 func handleExec(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +160,8 @@ func handleExec(w http.ResponseWriter, r *http.Request) {
 	if vc.TargetContainer != "" {
 		if aerr := ensureScannerContainerRunning(r.Context(), vc.TargetContainer); aerr != nil {
 			log.Printf("[BROKER][WARN] %v", aerr)
+			writeCommandFailure(w, r, aerr.Error())
+			return
 		}
 	}
 
@@ -205,6 +229,8 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 
 	if aerr := ensureScannerContainerRunning(r.Context(), req.Container); aerr != nil {
 		log.Printf("[BROKER][WARN] %v", aerr)
+		writeCommandFailure(w, r, aerr.Error())
+		return
 	}
 
 	switch req.Direction {
@@ -250,6 +276,12 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	if err := dropPrivileges(dockerSocket); err != nil {
+		log.Fatalf("[BROKER] Startup refused, could not give up root: %v", err)
+	}
+	if err := checkDockerSocket(dockerSocket); err != nil {
+		log.Printf("[BROKER] Cannot use the Docker socket, so no scan can run: %v", err)
+	}
 	if err := loadBrokerToken(); err != nil {
 		log.Fatalf("[BROKER] Startup refused: %v", err)
 	}
@@ -260,7 +292,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		socket := "ok"
+		if err := checkDockerSocket(dockerSocket); err != nil {
+			socket = err.Error()
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "docker_socket": socket})
 	})
 	mux.HandleFunc("/v1/exec", handleExec)
 	mux.HandleFunc("/v1/cp", handleCopy)

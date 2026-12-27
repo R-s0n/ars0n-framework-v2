@@ -20,7 +20,8 @@ services:
     container_name: ars0n-framework-v2-nginx-1
     build: ./nginx
     ports:
-      - "80:8080"
+      # Another port: put ARS0N_HTTP_PORT=8080 in .env. An override file would only add a second port.
+      - "${ARS0N_HTTP_PORT:-80}:8080"
     depends_on:
       - api
       - client
@@ -37,18 +38,22 @@ services:
 
   # Isolated Docker Execution Broker: the ONLY container mounting /var/run/docker.sock.
   # Lives exclusively on control-net (internal: true) and enforces strict container/flag allowlists.
+  # It starts as root only to join the group that owns the socket, which differs per host, and then
+  # becomes uid 1000 before it accepts a request (docker/docker-broker/privileges_linux.go).
   docker-broker:
     container_name: ars0n-framework-v2-docker-broker-1
     build: ./docker/docker-broker
+    user: "0:0"
     environment:
       ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
-      BROKER_SCANNER_NETWORK: ars0n-framework-v2_scanner-net
+      BROKER_SCANNER_NETWORK: ${COMPOSE_PROJECT_NAME}_scanner-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    group_add:
-      - "${DOCKER_SOCK_GID:-0}"
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID
+      - SETGID
     security_opt:
       - no-new-privileges:true
     tmpfs:
@@ -74,6 +79,9 @@ services:
       ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
       ARS0N_BROKER_URL: http://docker-broker:23750
       ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-ars0n-local-dev-broker-token-change-in-prod}
+      ARS0N_MASTER_KEY: ${ARS0N_MASTER_KEY:-}
+      ARS0N_BOOTSTRAP_TOKEN: ${ARS0N_BOOTSTRAP_TOKEN:-}
+      ARS0N_ALLOWED_ORIGINS: ${ARS0N_ALLOWED_ORIGINS:-}
       ARS0N_KEEPER_IPC_ROOT: /run/session-keeper
       DATABASE_URL: postgres://ars0n_app:${DB_APP_PASSWORD:-ars0n_app_dev}@db:5432/ars0n
       DB_HOST: db
@@ -196,7 +204,7 @@ services:
       api:
         condition: service_started
     ports:
-      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:${ARS0N_MCP_PORT:-3001}:3001"
     environment:
       DATABASE_URL: postgres://ars0n_mcp_ro:${DB_MCP_RO_PASSWORD:-ars0n_mcp_ro_dev}@db:5432/ars0n
       MCP_PORT: "3001"
@@ -215,12 +223,16 @@ services:
       - edge-net
       - control-net
 
+  # Tool containers idle in "sleep infinity" and tools are started in them with docker exec. Processes a
+  # tool leaves behind go to PID 1, and sleep never cleans them up, so init: true puts a small init
+  # there. Without it they pile up until the container can start nothing more.
   assetfinder:
     container_name: ars0n-framework-v2-assetfinder-1
     build: ./docker/assetfinder
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -236,6 +248,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -251,6 +264,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -268,6 +282,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -283,6 +298,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -309,6 +325,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -325,6 +342,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -342,7 +360,6 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
-    # Reaps the browsers that screenshots leave behind.
     init: true
     shm_size: '2g'
     restart: "no"
@@ -397,6 +414,7 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     shm_size: '1gb'
     restart: unless-stopped
     cap_drop:
@@ -414,6 +432,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -429,6 +448,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -449,6 +469,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -464,6 +485,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -479,6 +501,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -496,6 +519,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -511,6 +535,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -526,6 +551,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -541,6 +567,7 @@ services:
     depends_on:
       - api
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -569,6 +596,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -591,6 +619,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -615,6 +644,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -635,6 +665,7 @@ services:
     # and the crash reads as "target closed" rather than as anything about memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -655,6 +686,7 @@ services:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -678,6 +710,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -697,6 +730,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -714,6 +748,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -735,6 +770,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -752,6 +788,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -772,6 +809,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -789,6 +827,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -808,6 +847,7 @@ services:
     # --csti starts a headless Chromium, which needs more than the default 64MB of shared memory.
     shm_size: "1gb"
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -827,6 +867,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -844,6 +885,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -864,6 +906,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -881,6 +924,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -898,6 +942,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -915,6 +960,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -934,6 +980,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -953,6 +1000,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -972,6 +1020,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -991,6 +1040,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1010,6 +1060,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1029,6 +1080,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1048,6 +1100,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=1g
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1067,6 +1120,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1086,6 +1140,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1105,6 +1160,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1124,6 +1180,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1143,6 +1200,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     entrypoint: ["sleep", "infinity"]
+    init: true
     restart: "no"
     cap_drop:
       - ALL
@@ -1162,6 +1220,7 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m
     entrypoint: ["sleep", "infinity"]
+    init: true
     shm_size: '1gb'
     restart: "no"
     cap_drop:
