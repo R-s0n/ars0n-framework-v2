@@ -265,6 +265,11 @@ func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]Scan
 			Requests: requests,
 		})
 	}
+	// A target on a port or on plain http answers only there. Its own address wins over the default.
+	directBase := ""
+	if scheme, host, base := ScopeTargetBase(scopeTargetID); host != "" && (scheme == "http" || base != scheme+"://"+host) {
+		directBase = base
+	}
 
 	if primary != "" {
 		scheme := "https"
@@ -294,6 +299,9 @@ func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]Scan
 		}
 		return out[i].Requests > out[j].Requests
 	})
+	if directBase != "" && out[0].IsDirect {
+		out[0].URL = directBase
+	}
 
 	if hostMode != ArchiveHostModeCustom {
 		for i := range out {

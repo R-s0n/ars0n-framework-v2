@@ -575,6 +575,7 @@ function App() {
   const [scanHistory, setScanHistory] = useState([]);
   const [dnsRecords, setDnsRecords] = useState([]);
   const [showModal, setShowModal] = useState(false);
+  const [practiceOpen, setPracticeOpen] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportInitialSelectedIds, setExportInitialSelectedIds] = useState(null);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -2169,9 +2170,10 @@ function App() {
     setErrorMessage('');
   };
 
-  const handleOpen = () => {
+  const handleOpen = (options) => {
     // The type the dialog shows as selected when it opens.
-    setSelections({ type: 'Wildcard', inputText: '' });
+    setSelections({ type: options?.practice === true ? 'URL' : 'Wildcard', inputText: '' });
+    setPracticeOpen(options?.practice === true);
     setShowModal(true);
   };
 
@@ -2200,7 +2202,10 @@ function App() {
         });
 
         if (!response.ok) {
-          throw new Error('Network response was not ok');
+          // A refused target comes back with the reason in plain text.
+          const reason = response.status === 400 ? (await response.text().catch(() => '')).trim() : '';
+          setErrorMessage(reason || 'Could not save the scope target. Try again.');
+          return;
         }
 
         await fetchScopeTargets();
@@ -9102,6 +9107,7 @@ function App() {
         errorMessage={errorMessage}
         scopeTargets={scopeTargets}
         customWorkflows={customWorkflows}
+        practiceOpen={practiceOpen}
       /></Suspense>)}
 
       {showAccountSecurityModal && (<Suspense fallback={null}><AccountSecurityModal
