@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCensysCompanyScan = async (
   activeTarget,
@@ -30,9 +30,7 @@ const initiateCensysCompanyScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Censys Company scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
     console.log('[CENSYS-COMPANY] Scan initiated with ID:', data.scan_id);

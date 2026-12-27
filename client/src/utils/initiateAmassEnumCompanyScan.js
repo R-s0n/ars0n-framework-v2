@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import monitorAmassEnumCompanyScanStatus from './monitorAmassEnumCompanyScanStatus.js';
 
@@ -15,9 +15,7 @@ export const initiateAmassEnumCompanyScan = async (activeTarget, domains, setIsS
       body: JSON.stringify({ domains }),
     });
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Amass Enum Company scan');
-    }
+    await throwIfRefused(response);
 
     const result = await response.json();
     const scanId = result.scan_id;
