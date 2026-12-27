@@ -313,7 +313,7 @@ function renderPairingStatus() {
     if (pairBlock) pairBlock.classList.add('d-none');
     if (unpairBtn) unpairBtn.classList.remove('d-none');
   } else {
-    badgeEl.textContent = 'Not paired - paste a pairing code from Ars0n Framework > Account Security';
+    badgeEl.textContent = 'Not paired - paste a pairing code from Ars0n Framework > Account security';
     badgeEl.className = 'small mb-2 text-warning';
     if (pairBlock) pairBlock.classList.remove('d-none');
     if (unpairBtn) unpairBtn.classList.add('d-none');
@@ -1322,7 +1322,7 @@ async function loadURLTargets() {
       authOpt.value = '';
       authOpt.textContent = 'Pairing required - open Connection Settings to pair';
       targetSelect.appendChild(authOpt);
-      localError = 'Authentication required: open Connection Settings and paste a pairing code from Account Security.';
+      localError = 'Authentication required: open Connection Settings and paste a pairing code from Account security.';
       const panel = document.getElementById('settingsPanel');
       if (panel) panel.classList.remove('d-none');
       updateUI();
@@ -1706,7 +1706,7 @@ async function pairWithFramework() {
   const pairCode = codeInput ? codeInput.value.trim() : '';
 
   if (!pairCode) {
-    localError = 'Paste a 5-minute pairing code from Account Security first.';
+    localError = 'Paste a 5-minute pairing code from Account security first.';
     updateUI();
     return;
   }

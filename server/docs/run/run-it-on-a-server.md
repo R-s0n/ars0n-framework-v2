@@ -76,7 +76,7 @@ docker logs ars0n-framework-v2-api-1 2>&1 | grep -i bootstrap
 ```
 
 2. Open `https://ars0n.northwind.example/setup` in your browser, paste the token, and create your admin account.
-3. Immediately enroll a Passkey (bound automatically to `ARS0N_RP_ID=${ARS0N_DOMAIN}`) or TOTP MFA under **Account & Security**.
+3. Immediately enroll a Passkey (bound automatically to `ARS0N_RP_ID=${ARS0N_DOMAIN}`) or TOTP MFA under **Account security**.
 
 ### 5. Install cloud metadata and scanner egress rules
 
