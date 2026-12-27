@@ -683,8 +683,10 @@ module.exports = {
         next: 'manage_session_keeper action:"list"',
       },
       list: {
-        tool: 'The keepers for a target, with status and last_harvest. status "live" means the bearer ' +
-          'is being kept fresh; "needs_recapture" means the IdP session died and must be re-captured.',
+        tool: 'The keepers for a target, with status and last_harvest. status "live" means the last ' +
+          'reload ended signed in on the app; "seeding" means nothing is confirmed yet; "error" means ' +
+          'the page itself failed, and last_error says how; "needs_recapture" means the session ended ' +
+          'and must be captured again.',
         next: 'check_session_tokens action:"validate"',
       },
       adopt_cookies: {
