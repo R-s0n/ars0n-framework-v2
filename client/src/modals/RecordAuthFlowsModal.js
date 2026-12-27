@@ -13,6 +13,7 @@ import {
   StatusPill,
   Tabs,
 } from '../components/ui';
+import AuthFlowReplayResult from './AuthFlowReplayResult';
 import { countOf } from '../utils/formatters';
 
 // Records a real authentication against the target with the browser extension, and reviews what
@@ -127,6 +128,8 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   const [requests, setRequests] = useState([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [previewId, setPreviewId] = useState(null);
+  const [replay, setReplay] = useState(null); // { flowId, before: { stepId: status } }
+  const selectedIdRef = useRef(null);
 
   const pollRef = useRef(null);
   // The id of a recording the operator just stopped, so a poll that was already in flight cannot
@@ -178,6 +181,8 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
   useEffect(() => {
     if (!show) {
       setSelection(null);
+      selectedIdRef.current = null;
+      setReplay(null);
       setSteps([]);
       setRequests([]);
       setPreviewId(null);
@@ -254,11 +259,36 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
 
   const select = (kind, id) => {
     setSelection({ kind, id });
+    selectedIdRef.current = id;
+    setReplay(null);
     setPreviewId(null);
     setSteps([]);
     setRequests([]);
     if (kind === 'flow') loadFlowSteps(id);
     else loadRecordingRequests(id);
+  };
+
+  const replayFlow = async (flowId) => {
+    setBusy('replay');
+    setError('');
+    setNotice('');
+    setReplay(null);
+    const before = Object.fromEntries(steps.map((s) => [s.id, s.response_status]));
+    try {
+      const res = await fetch(`/api/auth-flows/flow/${flowId}/replay`, { method: 'POST' });
+      if (!res.ok) {
+        setError((await res.text()) || `Could not replay the flow (${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      if (selectedIdRef.current !== flowId) return; // another flow was opened while this one ran
+      setSteps(Array.isArray(data) ? data : []);
+      setReplay({ flowId, before });
+    } catch (e) {
+      setError('Could not replay the flow: ' + e.message);
+    } finally {
+      setBusy('');
+    }
   };
 
   const startRecording = async () => {
@@ -669,16 +699,27 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
                   <div className="af-a5-stack">
                     <PanelHead
                       title={selectedFlow ? selectedFlow.name : 'Flow'}
-                      lead={`${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · nothing is re-sent until replayed`}
+                      lead={`${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · Replay sends them to the target again, in this order`}
                       actions={
-                        <Button
-                          tier="secondary"
-                          size="sm"
-                          disabled={busy === 'delete-flow'}
-                          onClick={() => setPendingDelete({ kind: 'flow', id: selection.id })}
-                        >
-                          Delete flow
-                        </Button>
+                        <div className="af-a5-inline">
+                          <Button
+                            tier="primary"
+                            size="sm"
+                            busy={busy === 'replay'}
+                            disabled={busy === 'replay' || steps.length === 0}
+                            onClick={() => replayFlow(selection.id)}
+                          >
+                            Replay
+                          </Button>
+                          <Button
+                            tier="secondary"
+                            size="sm"
+                            disabled={busy === 'delete-flow' || busy === 'replay'}
+                            onClick={() => setPendingDelete({ kind: 'flow', id: selection.id })}
+                          >
+                            Delete flow
+                          </Button>
+                        </div>
                       }
                     />
 
@@ -694,11 +735,23 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
                       onConfirm={() => confirmDeleteFlow(selection.id)}
                     />
 
+                    {steps.some((s) => s.interaction && s.interaction.kind !== 'none') && (
+                      <Callout tone="info" compact>
+                        This login needs something from you, such as a code. Replay cannot ask for it. Refresh a
+                        session that is linked to this flow instead.
+                      </Callout>
+                    )}
+                    {replay && replay.flowId === selection.id && selectedFlow && (
+                      <AuthFlowReplayResult steps={steps} flow={selectedFlow} scopeTargetId={scopeTargetId} />
+                    )}
+
                     {steps.length === 0 ? (
                       <span className="af-a5-hint">This flow has no steps.</span>
                     ) : (
                       steps.map((s) => {
                         const summary = summariseRawRequest(s.raw_request);
+                        const before = replay && replay.before[s.id];
+                        const location = replay && s.response_headers && (s.response_headers.Location || [])[0];
                         return (
                           <div key={s.id} className="af-a5-card">
                             <div className="af-a5-split-head">
@@ -709,13 +762,33 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
                                   {summary.url || '(unparsed request)'}
                                 </code>
                               </div>
-                              {s.response_status ? (
-                                <HttpStatusCode code={s.response_status} />
-                              ) : (
-                                <span className="af-a5-hint">-</span>
-                              )}
+                              <div className="af-a5-inline">
+                                {replay && s.response_time_ms > 0 && (
+                                  <span className="af-a5-hint">{Math.round(s.response_time_ms)} ms</span>
+                                )}
+                                {s.response_status ? (
+                                  <HttpStatusCode code={s.response_status} />
+                                ) : (
+                                  <span className="af-a5-hint">-</span>
+                                )}
+                                {before > 0 && before !== s.response_status && (
+                                  <span className="af-a5-hint">was {before}</span>
+                                )}
+                              </div>
                             </div>
                             {s.name && <div className="af-a5-hint">{s.name}</div>}
+                            {location && <div className="af-a5-hint">Redirects to {location}</div>}
+                            {(s.issued || []).length > 0 && (
+                              <div className="af-a5-hint">Gave out {s.issued.map((v) => v.name).join(', ')}</div>
+                            )}
+                            {(s.substituted || []).length > 0 && (
+                              <div className="af-a5-hint">Filled in {s.substituted.join(', ')} from an earlier step</div>
+                            )}
+                            {(s.captured || []).map((c) => (
+                              c.matched
+                                ? <div key={c.name} className="af-a5-hint">Kept {c.name} for later steps</div>
+                                : <Callout key={c.name} tone="warning" compact>{c.name} was not found in the answer. {c.problem}</Callout>
+                            ))}
                             {s.error && <Callout tone="danger" compact>{s.error}</Callout>}
                           </div>
                         );
