@@ -1,5 +1,6 @@
 // Reads scope files of bug bounty platforms into scope targets. Every reader returns
-// { targets, skipped: [{ name, reason }], notes: [text] }, so the review can show what was left out.
+// { targets, skipped: [{ name, reason }], notes: [text] }, so the review can show what was left out. A
+// skipped entry that the program puts out of scope has it as `outOfScope`: its host, URL or pattern.
 
 export const COMMON_TLDS = ['com', 'net', 'org', 'io', 'app'];
 
@@ -29,10 +30,6 @@ function expandTLDWildcard(target) {
   return [target];
 }
 
-function hostOf(name) {
-  return name.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0].replace(/:\d+$/, '').toLowerCase();
-}
-
 function patternMatches(pattern, host) {
   if (pattern === host) return true;
   if (!pattern.includes('*')) return false;
@@ -47,7 +44,8 @@ function wildcardCovering(targets, host) {
 }
 
 function describeSkipped(entries, targets) {
-  return entries.map(({ name, reason, host }) => {
+  return entries.map(({ name, reason, host, outOfScope }) => {
+    if (outOfScope) return { name, reason, outOfScope };
     const wildcard = host && wildcardCovering(targets, host);
     return wildcard
       ? { name, reason: `${reason} ${wildcard.scope_target} still covers it, so scans can reach it.`, covered: true }
@@ -102,16 +100,33 @@ export function parseHackerOneCsv(text) {
     throw new Error('the CSV file needs the columns "identifier" and "asset_type".');
   }
 
+  const value = (cells, index) => String(cells[index] || '').trim();
+  const assets = rows.map((cells) => ({
+    name: value(cells, identifierIndex),
+    assetType: value(cells, assetTypeIndex).toUpperCase(),
+    eligible: eligibleIndex === -1 || value(cells, eligibleIndex).toLowerCase() === 'true',
+  }));
+  return {
+    ...readAssets(assets),
+    notes: eligibleIndex === -1
+      ? ['This file has no eligible_for_submission column. Check in the program which of these targets are in scope.']
+      : [],
+  };
+}
+
+// An app or a repository is no address that a scan could reach.
+const ADDRESS_TYPES = ['URL', 'WILDCARD', 'CIDR', 'IP_ADDRESS', 'DOMAIN', 'API', 'OTHER', ''];
+
+/** Splits the assets of a HackerOne program, [{ name, assetType, eligible }], into targets and the rest. */
+export function readAssets(assets) {
   const targets = [];
   const skipped = [];
   const seen = new Set();
-  rows.forEach((cells) => {
-    const value = (index) => String(cells[index] || '').trim();
-    const name = value(identifierIndex);
-    const assetType = value(assetTypeIndex).toUpperCase();
+  assets.forEach(({ name, assetType, eligible }) => {
     if (!name) return;
-    if (eligibleIndex !== -1 && value(eligibleIndex).toLowerCase() !== 'true') {
-      skipped.push({ name, reason: 'Not eligible for submission.', host: hostOf(name) });
+    if (!eligible) {
+      const outOfScope = ADDRESS_TYPES.includes(assetType) ? name : undefined;
+      skipped.push({ name, reason: 'Not eligible for submission.', outOfScope });
       return;
     }
     const target = targetFromAsset(assetType, name);
@@ -123,14 +138,7 @@ export function parseHackerOneCsv(text) {
     seen.add(target.scope_target);
     targets.push(...expandTLDWildcard(target));
   });
-
-  return {
-    targets,
-    skipped: describeSkipped(skipped, targets),
-    notes: eligibleIndex === -1
-      ? ['This file has no eligible_for_submission column. Check in the program which of these targets are in scope.']
-      : [],
-  };
+  return { targets, skipped: describeSkipped(skipped, targets) };
 }
 
 // Burp writes hosts and ports as patterns, such as ^.*\\.example\\.com$ and ^443$.
@@ -140,12 +148,13 @@ const burpHost = (pattern) => withoutAnchors(pattern).replace(/\\\./g, '.').repl
 const ownPort = (port) => (['80', '443'].includes(port) ? '' : port);
 
 function readBurpExclusion(item) {
-  const file = withoutAnchors(item.file);
+  // ^/admin.*$ is everything below /admin.
+  const file = withoutAnchors(item.file).replace(/\.\*$/, '').replace(/\\([./-])/g, '$1');
   return {
     name: item.host ? '' : item.prefix || 'Unnamed entry',
     host: item.host ? burpHost(item.host) : '',
     port: withoutAnchors(item.port),
-    path: ['', '/', '.*', '/.*'].includes(file) ? '' : file,
+    path: file === '/' ? '' : file,
   };
 }
 
@@ -202,6 +211,7 @@ export function parseBurpScope(json) {
       name: label,
       host,
       reason: reason || (onePort || path ? 'Excluded in Burp for this port or path only.' : 'Excluded in Burp.'),
+      outOfScope: host && reason !== 'Switched off in Burp.' ? label : undefined,
     });
   });
 

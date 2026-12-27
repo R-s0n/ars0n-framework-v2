@@ -138,6 +138,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 
 	// --- Authenticated read-only catalogs, reference metadata & target listing ---
 	"/scopetarget/add":           {Kind: PolicyAuth},
+	"/scope-rules/from-import":   {Kind: PolicyAuth},
 	"/scopetarget/read":          {Kind: PolicyAuth, ExtScope: "targets:read"},
 	"/workflows":                 {Kind: PolicyAuth},
 	"/workflows/{id}":            {Kind: PolicyAuth},

@@ -1149,6 +1149,7 @@ func buildRouter() *mux.Router {
 	// allowed to affect anything.
 	r.HandleFunc("/scope-rules/{scope_target_id}", utils.GetScopeRules).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scope-rules/preview", utils.PreviewScopeRule).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scope-rules/from-import", utils.ScopeRulesFromImport).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scope-rules", utils.CreateScopeRule).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scope-rules/{rule_id}", utils.DeleteScopeRule).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scope-rules/{rule_id}", utils.SetScopeRuleEnabled).Methods("PATCH", "OPTIONS")

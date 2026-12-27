@@ -8,12 +8,12 @@ import {
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
-import { importScopeTargets } from '../utils/addChildTarget';
+import { EMPTY_REVIEW, ImportResult, ImportReview } from '../components/ImportReview';
+import { importScopeTargets, planOutOfScope } from '../utils/addChildTarget';
 import { countOf, formatCount } from '../utils/formatters';
-import { targetFromAsset } from '../utils/scopeImport';
+import { readAssets } from '../utils/scopeImport';
 
-function extractScopeTargets(programData, includedData = []) {
-  const targets = [];
+function readProgramAssets(programData, includedData = []) {
   const relationships = programData?.relationships || {};
   const scopeRefs = relationships?.structured_scopes?.data || [];
 
@@ -24,17 +24,11 @@ function extractScopeTargets(programData, includedData = []) {
     structuredScopes = scopeRefs;
   }
 
-  for (const scope of structuredScopes) {
-    const attrs = scope?.attributes || {};
-    if (!attrs.eligible_for_submission) continue;
-    const assetType = attrs.asset_type || '';
-    const assetIdentifier = attrs.asset_identifier || '';
-    if (!assetIdentifier) continue;
-
-    const target = targetFromAsset(assetType, assetIdentifier);
-    if (target) targets.push(target);
-  }
-  return targets;
+  return structuredScopes.map(({ attributes: attrs = {} }) => ({
+    name: String(attrs.asset_identifier || '').trim(),
+    assetType: String(attrs.asset_type || '').toUpperCase(),
+    eligible: Boolean(attrs.eligible_for_submission),
+  }));
 }
 
 function Stepper({ step }) {
@@ -105,15 +99,22 @@ export default function APIIntegrationModal({
   const [step, setStep] = useState(1);
   const [parsedTargets, setParsedTargets] = useState([]);
   const [selectedTargets, setSelectedTargets] = useState(() => new Set());
+  const [review, setReview] = useState(EMPTY_REVIEW);
   const [isImporting, setIsImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
 
-  const openReviewStep = (targets) => {
-    const unique = Array.from(new Map(targets.map((t) => [t.scope_target, t])).values());
-    const withIds = unique.map((t, idx) => ({ ...t, id: `target-${idx}` }));
+  // False when nothing in the assets can be a target.
+  const openReviewStep = async (assets) => {
+    const { targets, skipped } = readAssets(assets);
+    if (targets.length === 0) return false;
+    const plan = await planOutOfScope(targets, skipped);
+    const withIds = targets.map((t, idx) => ({ ...t, id: `target-${idx}` }));
     setParsedTargets(withIds);
-    setSelectedTargets(new Set(withIds.map((t) => t.id)));
+    // A target with an original is a guess.
+    setSelectedTargets(new Set(withIds.filter((t) => !t.original).map((t) => t.id)));
+    setReview({ skipped: plan.skipped.map((entry, idx) => ({ ...entry, id: `skipped-${idx}` })), notes: [], rules: plan.rules });
     setStep(2);
+    return true;
   };
 
   const testApiKey = async () => {
@@ -186,11 +187,8 @@ export default function APIIntegrationModal({
       }
       if (response.status === 200) {
         const data = await response.json();
-        const targets = extractScopeTargets(data.data || data, data.included || []);
-        if (targets.length === 0) {
+        if (!await openReviewStep(readProgramAssets(data.data || data, data.included || []))) {
           setSearchError('No eligible scope targets found for this program.');
-        } else {
-          openReviewStep(targets);
         }
       } else {
         setSearchError(`API error: HTTP ${response.status}`);
@@ -236,11 +234,8 @@ export default function APIIntegrationModal({
       );
       if (detailResponse.status === 200) {
         const detailData = await detailResponse.json();
-        const targets = extractScopeTargets(detailData.data || detailData, detailData.included || []);
-        if (targets.length === 0) {
+        if (!await openReviewStep(readProgramAssets(detailData.data || detailData, detailData.included || []))) {
           setSearchError('Selected program has no eligible scope targets. Try again.');
-        } else {
-          openReviewStep(targets);
         }
       }
     } catch (err) {
@@ -280,7 +275,7 @@ export default function APIIntegrationModal({
     setIsLoadingPrograms(true);
     setSearchError('');
     try {
-      const allTargets = [];
+      const allAssets = [];
       const selectedList = programs.filter((p) => selectedPrograms.has(String(p.id)));
       for (const program of selectedList) {
         const handle = program.attributes?.handle;
@@ -293,13 +288,11 @@ export default function APIIntegrationModal({
         if (response.status === 200) {
           // eslint-disable-next-line no-await-in-loop
           const data = await response.json();
-          allTargets.push(...extractScopeTargets(data.data || data, data.included || []));
+          allAssets.push(...readProgramAssets(data.data || data, data.included || []));
         }
       }
-      if (allTargets.length === 0) {
+      if (!await openReviewStep(allAssets)) {
         setSearchError('No eligible scope targets found in the selected programs.');
-      } else {
-        openReviewStep(allTargets);
       }
     } catch (err) {
       setSearchError(err.message);
@@ -315,7 +308,7 @@ export default function APIIntegrationModal({
     setSearchError('');
     setImportResult(null);
     try {
-      const result = await importScopeTargets(targetsToImport.map(({ id, ...payload }) => payload));
+      const result = await importScopeTargets(targetsToImport.map(({ id, original, ...payload }) => payload), review.rules);
       setImportResult(result);
       setStep(1);
       setParsedTargets([]);
@@ -516,21 +509,7 @@ export default function APIIntegrationModal({
       }
     >
       <div className="af-form-stack">
-        {importResult && (
-          <Callout tone={importResult.failed > 0 ? 'warning' : 'success'} compact>
-            <strong>Import complete.</strong> Imported {importResult.success} of {importResult.total}{' '}
-            targets.
-            {importResult.alreadyAdded > 0
-              && ` ${formatCount(importResult.alreadyAdded)} ${importResult.alreadyAdded === 1 ? 'was' : 'were'} already in your target list.`}
-            {importResult.errors.length > 0 && (
-              <ul className="af-drawer-md-list mt-1 mb-0">
-                {importResult.errors.map((e, idx) => (
-                  <li key={idx}>{e}</li>
-                ))}
-              </ul>
-            )}
-          </Callout>
-        )}
+        {importResult && <ImportResult result={importResult} />}
 
         {step === 1 ? (
           <>
@@ -704,17 +683,19 @@ export default function APIIntegrationModal({
             )}
           </>
         ) : (
-          <PickerTable
-            tableId="h1-review-targets"
-            noun={{ one: 'target', many: 'targets' }}
-            rows={parsedTargets}
-            columns={reviewColumns}
-            rowKey={(t) => t.id}
-            selection={selectedTargets}
-            onSelectionChange={setSelectedTargets}
-            searchPlaceholder="Filter targets…"
-            maxHeight="44vh"
-          />
+          <ImportReview targets={parsedTargets} selected={selectedTargets} review={review}>
+            <PickerTable
+              tableId="h1-review-targets"
+              noun={{ one: 'target', many: 'targets' }}
+              rows={parsedTargets}
+              columns={reviewColumns}
+              rowKey={(t) => t.id}
+              selection={selectedTargets}
+              onSelectionChange={setSelectedTargets}
+              searchPlaceholder="Filter targets…"
+              maxHeight="44vh"
+            />
+          </ImportReview>
         )}
 
         {searchError && <Callout tone="danger" compact>{searchError}</Callout>}
