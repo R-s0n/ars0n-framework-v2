@@ -368,6 +368,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         method: editing.method,
+        scheme: editing.scheme,
         domain: editing.domain,
         path: editing.path,
         insertion_point: editing.insertion_point,
@@ -550,7 +551,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
   const rowActions = useMemo(
     () =>
       standardRowActions({
-        copy: (v) => `${v.method} https://${v.domain}${v.path}`,
+        copy: (v) => `${v.method} ${v.scheme || 'https'}://${v.domain}${v.path}`,
         extra: (v) => [
           {
             key: 'edit',
@@ -660,7 +661,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
                 },
               }}
               rowActions={rowActions}
-              copyAccessor={(v) => `${v.method} https://${v.domain}${v.path}`}
+              copyAccessor={(v) => `${v.method} ${v.scheme || 'https'}://${v.domain}${v.path}`}
               exportFilename="attack-vectors"
               onFooterMetaChange={setFooterMeta}
               empty={{
@@ -692,7 +693,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         {editing && (
           <div className="d-flex flex-column gap-3">
             <div className="row g-2">
-              <div className="col-4">
+              <div className="col-3">
                 <FormField label="Verb" htmlFor="edit-vec-method">
                   <Form.Select
                     id="edit-vec-method"
@@ -705,7 +706,19 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
                   </Form.Select>
                 </FormField>
               </div>
-              <div className="col-8">
+              <div className="col-3">
+                <FormField label="Scheme" htmlFor="edit-vec-scheme">
+                  <Form.Select
+                    id="edit-vec-scheme"
+                    value={editing.scheme || 'https'}
+                    onChange={(e) => setEditing({ ...editing, scheme: e.target.value })}
+                  >
+                    <option value="https">https</option>
+                    <option value="http">http</option>
+                  </Form.Select>
+                </FormField>
+              </div>
+              <div className="col-6">
                 <FormField label="Host" htmlFor="edit-vec-domain">
                   <Form.Control
                     id="edit-vec-domain"

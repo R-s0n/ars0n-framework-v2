@@ -115,8 +115,8 @@ func ComposeDalfox(v VectorInput, settings map[string]any, reportPath string) ([
 	// raw_request was never captured produced `-X POST -p name:body` with no -d, so dalfox posted an
 	// empty body, tested nothing, and the vector was recorded clean. All 10 POST vectors on
 	// ginandjuice.shop are in exactly that state.
-	if v.InsertionPoint == "body" {
-		args = append(args, "-d", vectorBodyFor(v))
+	if body := vectorRequestBody(v); body != "" {
+		args = append(args, "-d", body)
 	}
 
 	// The target header, lower-cased, so it can be removed from the user's -H list regardless of how
@@ -127,7 +127,30 @@ func ComposeDalfox(v VectorInput, settings map[string]any, reportPath string) ([
 		suppressedHeader = strings.ToLower(v.Parameters[0])
 	}
 
-	var skipKeys map[string]bool
+	creds := cmdiCredentialsFor(v, settings, suppressedHeader)
+	warnings = append(warnings, cmdiCredentialWarnings("dalfox", creds)...)
+	skipKeys := map[string]bool{"cookies": true}
+	aimedAt := func(name, point string) bool {
+		if v.InsertionPoint != point {
+			return false
+		}
+		for _, target := range v.Parameters {
+			if strings.EqualFold(strings.TrimSpace(name), target) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, pair := range creds.Cookies {
+		if name, _, _ := strings.Cut(pair, "="); !aimedAt(name, "cookie") {
+			args = append(args, "--cookies", pair)
+		}
+	}
+	for _, header := range creds.Headers {
+		if name, _, _ := strings.Cut(header, ":"); !aimedAt(name, "header") {
+			args = append(args, "-H", header)
+		}
+	}
 
 	if location, ok := dalfoxLocationFor(v.InsertionPoint, v.ContentType); ok {
 		for _, name := range v.Parameters {
@@ -150,7 +173,6 @@ func ComposeDalfox(v VectorInput, settings map[string]any, reportPath string) ([
 
 		// The operator's mining settings are dropped rather than emitted, so --skip-mining below
 		// cannot end up on the same command line as --skip-mining-dict or a -W wordlist.
-		skipKeys = map[string]bool{}
 		for _, key := range dalfoxMiningKeys {
 			skipKeys[key] = true
 		}
@@ -185,23 +207,8 @@ func ComposeDalfox(v VectorInput, settings map[string]any, reportPath string) ([
 	return args, warnings
 }
 
-// dalfoxTargetURL is TargetURL with any TEMPLATED path segment made concrete.
-//
-// A consolidated endpoint stores an identifier segment as a template, so the path arrives here as
-// /rest/products/{id}/reviews. Sent literally that is a route the application does not have: it
-// answers 404 or a catch-all page, dalfox's path probe sees its token come back nowhere, and the
-// path is never injected into. sqliTargetURL has done this for sqlmap and ghauri since the marker
-// rules were established; dalfox was left sending the braces.
-//
-// EVERY templated segment is replaced, not only the last one. sqlmap needs one concrete segment to
-// hang its * marker on; dalfox probes every segment in turn, so any brace left anywhere breaks the
-// route for all of them.
-//
-// Edited as text rather than through net/url, for the same reason sqliTargetURL is: round-tripping
-// through url.URL re-encodes the path and changes the bytes on the wire.
-func dalfoxTargetURL(v VectorInput) string {
-	return vectorConcreteTemplatedURLFrom(v.TargetURL(), v.EvidenceURL)
-}
+// dalfoxTargetURL is the URL dalfox is given. TargetURL has already made templated segments concrete.
+func dalfoxTargetURL(v VectorInput) string { return v.TargetURL() }
 
 // parseDalfoxForVector reads dalfox's report and then holds it to the vector it was aimed at.
 //
@@ -314,12 +321,45 @@ func ComposeDomdig(v VectorInput, settings map[string]any, reportPath string) ([
 	}
 
 	args := []string{"/app/domdig.js"}
-	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+	creds := cmdiCredentialsFor(v, settings, "")
+	warnings = append(warnings, cmdiCredentialWarnings("domdig", creds)...)
+	skipKeys := map[string]bool{}
+	// domdig's own cookie setting may also be JSON or a file inside the container. Neither can be
+	// merged with anything here, so either one is passed on exactly as the operator wrote it.
+	own := stringifySetting(settings["cookies"])
+	if len(creds.Cookies) > 0 && (own == "" || (strings.Contains(own, "=") && !strings.ContainsAny(own[:1], "[{/"))) {
+		args = append(args, "-c", strings.Join(creds.Cookies, "; "))
+		skipKeys["cookies"] = true
+	}
+	if len(creds.Headers) > 0 {
+		args = append(args, "-E", domdigHeaders(settings["extraHeaders"], creds.Headers))
+		skipKeys["extraHeaders"] = true
+	}
+	args = append(args, composeVectorSettings(tool, settings, "", skipKeys, &warnings)...)
 	// -J prints findings as JSON on stdout and -q silences the progress chatter that would otherwise
 	// be interleaved with it. domdig has no --output, so the report is the captured stdout.
 	args = append(args, "-J", "-q", v.TargetURL())
 	_ = reportPath
 	return args, warnings
+}
+
+// domdigHeaders writes the operator's headers and the credentials as one JSON object. -E also takes
+// name=value and may be repeated, but domdig cannot read a mix of the two forms.
+func domdigHeaders(own any, credentials []string) string {
+	merged := map[string]string{}
+	for _, item := range settingValues(own) {
+		if json.Unmarshal([]byte(item), &merged) == nil {
+			continue
+		}
+		if name, value, ok := strings.Cut(item, "="); ok {
+			merged[strings.TrimSpace(name)] = value
+		}
+	}
+	for _, header := range credentials {
+		name, value, _ := strings.Cut(header, ":")
+		merged[name] = strings.TrimSpace(value)
+	}
+	return string(mustJSON(merged))
 }
 
 // ComposeXSSFuzz builds the xssFuzz argv for one vector.
@@ -346,7 +386,33 @@ func ComposeXSSFuzz(v VectorInput, settings map[string]any, reportPath string) (
 	if len(v.Parameters) > 0 {
 		args = append(args, "--param", strings.Join(v.Parameters, ","))
 	}
-	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+
+	// xssFuzz takes one -H holding every header, separated by commas, and has no cookie option.
+	creds := cmdiCredentialsFor(v, settings, "")
+	warnings = append(warnings, cmdiCredentialWarnings("xssFuzz", creds)...)
+	held := creds.Headers
+	if len(creds.Cookies) > 0 {
+		held = append(held, "Cookie: "+strings.Join(creds.Cookies, "; "))
+	}
+	var headers []string
+	if own := stringifySetting(settings["headers"]); own != "" {
+		headers = append(headers, own)
+	}
+	for _, header := range held {
+		if strings.Contains(header, ",") {
+			name, _, _ := strings.Cut(header, ":")
+			warnings = append(warnings, "The "+name+" credential contains a comma, which xssFuzz reads as "+
+				"the start of the next header, so it was left out and this run may be logged out. Use "+
+				"dalfox for a result behind the login.")
+			continue
+		}
+		headers = append(headers, header)
+	}
+	if len(headers) > 0 {
+		args = append(args, "-H", strings.Join(headers, ","))
+	}
+	args = append(args, composeVectorSettings(tool, settings, "",
+		map[string]bool{"headers": true}, &warnings)...)
 	args = append(args, "-o", reportPath)
 	return args, warnings
 }

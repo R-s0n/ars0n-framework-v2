@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -53,6 +54,9 @@ type FindingForRepro struct {
 
 	VectorRawRequest  string
 	VectorEvidenceURL string
+
+	// composed is set by BuildFindingReproduction when RawRequest was written by this framework.
+	composed bool
 }
 
 // curlInEvidence matches a complete curl command embedded in an evidence string. The access bypass
@@ -71,7 +75,7 @@ func BuildFindingReproduction(f FindingForRepro) FindingReproduction {
 	// column in rather than leaving a finding with nothing at all. The banner is stripped here so
 	// the block stays paste-into-Repeater bytes, and the marking survives as RequestOrigin.
 	stored, storedWasComposed := SplitReconstructedRequest(f.RawRequest)
-	f.RawRequest = stored
+	f.RawRequest, f.composed = stored, storedWasComposed
 
 	out := buildFindingReproductionFor(f)
 
@@ -191,8 +195,7 @@ func reproducePphack(f FindingForRepro) FindingReproduction {
 		"pphack is NOT deterministic: measured at 3 hits in 6 identical runs against a URL it does " +
 			"detect. If the console check fails, reload a few times before concluding anything.",
 		"To turn the primitive into an impact, find a gadget: a place where the page reads a " +
-			"property it never set. On this target searchLogger.js reads `config.transport_url` and " +
-			"assigns it to a script src, so `?__proto__[transport_url]=//host/x.js` loads script.",
+			"property it never set and uses it, for example as the src of a script it adds.",
 	}
 	return out
 }
@@ -216,38 +219,43 @@ func reproduceSQLi(f FindingForRepro) FindingReproduction {
 	if strings.EqualFold(firstNonEmpty(f.Method, "GET"), "GET") {
 		out.URL = target
 	}
-	out.Curl = fmt.Sprintf("curl -i -sS %s", quoteForShell(target))
 	composed, _ := ComposeFindingRequest(f)
 	out.RawRequest = firstNonEmpty(f.RawRequest, composed)
+	out.Curl = curlForFinding(out.RawRequest, target)
 
 	blind := strings.Contains(strings.ToLower(f.Kind), "blind")
 	out.Steps = []string{
 		fmt.Sprintf("Send the request below. It puts the payload in the %s parameter.",
 			quoteForShell(firstNonEmpty(param, "target"))),
 	}
-	if blind {
+	first, second, timed := sqliArms(value, observedFindingValue(f, param))
+	inQuery := placesInQuery(f.InsertionPoint, base, param) && param != ""
+	// Both the readable value AND the encoded URL. The URL alone shows the operator 1%3D1, which is
+	// correct on the wire and unreadable as a payload. Where the payload does not live in the URL an
+	// arm cannot be a link: a URL carrying a cookie payload tests an input the application does not
+	// read, so it is spelled out as an edit to the request below.
+	arm := func(name, value string) string {
+		if inQuery {
+			return fmt.Sprintf("%s: set %s to  %s  with this URL: %s", name, param, value,
+				withQueryParam(base, param, value))
+		}
+		return fmt.Sprintf("%s: in the request below, set the %s %s value to  %s  and send it from "+
+			"Repeater or curl.", name, firstNonEmpty(param, "marked"),
+			firstNonEmpty(f.InsertionPoint, "input"), value)
+	}
+	switch {
+	case blind && timed:
+		out.Steps = append(out.Steps,
+			"This technique is read from the CLOCK and not from the page. Send the payload with its "+
+				"delay and again without it, and compare how long the two take.",
+			arm("SLOW arm", first), arm("FAST arm", second),
+			"Repeat both at least twice. The slow arm has to be slow every time and the fast arm fast "+
+				"every time. One slow answer is a busy server.")
+	case blind:
 		out.Steps = append(out.Steps,
 			"This technique proves nothing from ONE request. It infers one bit at a time, so you "+
-				"must send a TRUE arm and a FALSE arm and compare.")
-		if placesInQuery(f.InsertionPoint, base, param) && param != "" {
-			out.Steps = append(out.Steps,
-				// Both the readable payload AND the encoded URL. The URL alone shows the operator
-				// 1%3D1, which is correct on the wire and unreadable as a payload.
-				fmt.Sprintf("TRUE arm, append  ' AND 1=1--  to the %s value: %s",
-					param, suffixPayload(base, param, "' AND 1=1-- ")),
-				fmt.Sprintf("FALSE arm, append  ' AND 1=2--  to the %s value: %s",
-					param, suffixPayload(base, param, "' AND 1=2-- ")))
-		} else {
-			// The payload does not live in the URL here, so the arms cannot be links. Spelling them
-			// out as edits to the request below is the only honest form: a URL carrying a cookie
-			// payload tests an input the application does not read.
-			out.Steps = append(out.Steps,
-				fmt.Sprintf("TRUE arm: in the request below, append  ' AND 1=1--  to the %s %s value. "+
-					"This is not a link, so it has to be sent from Repeater or curl.",
-					firstNonEmpty(param, "marked"), firstNonEmpty(f.InsertionPoint, "input")),
-				fmt.Sprintf("FALSE arm: the same request with  ' AND 1=2--  appended to that %s value "+
-					"instead.", firstNonEmpty(f.InsertionPoint, "input")))
-		}
+				"must send a TRUE arm and a FALSE arm and compare.",
+			arm("TRUE arm", first), arm("FALSE arm", second))
 		out.Steps = append(out.Steps,
 			"Compare the two response BODIES and their lengths. A real injection makes the true arm "+
 				"match the ordinary page and the false arm differ, consistently, on repeat requests.",
@@ -257,7 +265,7 @@ func reproduceSQLi(f FindingForRepro) FindingReproduction {
 				"does not exist answers 200 with the same shell, so a payload that breaks the route "+
 				"produces a length difference that looks exactly like a boolean oracle. If the false "+
 				"arm is the application's generic shell rather than a real page, this is that.")
-	} else {
+	default:
 		out.Steps = append(out.Steps,
 			"This technique RETURNS data rather than inferring it, so the response body itself is "+
 				"the evidence. Look for the injected marker or the retrieved values in the body.",
@@ -274,20 +282,74 @@ func reproduceSQLi(f FindingForRepro) FindingReproduction {
 	return out
 }
 
+var (
+	sqliDelay = regexp.MustCompile(`(?i)(sleep\(\s*|waitfor\s+delay\s+'(?:\d+:)*)\d+`)
+	// A number compared with itself, or a quoted word with itself. That is how these tools write the
+	// condition they know the answer to.
+	sqliSameNumbers = regexp.MustCompile(`(\d+)(\s*=\s*)(\d+)`)
+	sqliSameStrings = regexp.MustCompile(`(?i)'([^'=]+)'(\s*(?:=|like)\s*)'([^'=]+)`)
+)
+
+// sqliArms returns the two values a blind finding is checked with: true then false, or slow then fast
+// when timed. They are the tool's own payload with only its condition or its delay changed. A fixed
+// "' AND 1=1-- " breaks the query on a numeric parameter, both arms then answer with the same error
+// page, and a real finding looks false.
+func sqliArms(payload, observed string) (first, second string, timed bool) {
+	if sqliDelay.MatchString(payload) {
+		return payload, sqliDelay.ReplaceAllString(payload, "${1}0"), true
+	}
+	for _, at := range sqliSameNumbers.FindAllStringSubmatchIndex(payload, -1) {
+		left, right := payload[at[2]:at[3]], payload[at[6]:at[7]]
+		if strings.TrimLeft(left, "0") == strings.TrimLeft(right, "0") {
+			return payload, payload[:at[6]] + right + "1" + payload[at[7]:], false
+		}
+	}
+	for _, at := range sqliSameStrings.FindAllStringSubmatchIndex(payload, -1) {
+		if payload[at[2]:at[3]] == payload[at[6]:at[7]] {
+			return payload, payload[:at[7]] + "x" + payload[at[7]:], false
+		}
+	}
+	if payload == "" || strings.ContainsAny(payload, `'"`) {
+		return observed + "' AND 1=1-- ", observed + "' AND 1=2-- ", false
+	}
+	return observed + " AND 1=1", observed + " AND 1=2", false
+}
+
+// observedFindingValue is the ordinary value of the parameter, from the request the vector was
+// recorded with. An arm has to start from it, or both select nothing and return the same page.
+func observedFindingValue(f FindingForRepro, param string) string {
+	for _, raw := range []string{f.VectorEvidenceURL, f.URL} {
+		if value := observedQueryValues(raw)[param]; value != "" {
+			return value
+		}
+	}
+	return observedRequestValues(f.VectorRawRequest, f.InsertionPoint)[param]
+}
+
 // reproduceReflected handles dalfox and xssFuzz, which record a proof-of-concept URL directly.
 func reproduceReflected(f FindingForRepro) FindingReproduction {
 	out := FindingReproduction{}
 	target := normaliseReproURL(firstNonEmpty(f.URL, f.VectorEvidenceURL))
-	if strings.EqualFold(firstNonEmpty(f.Method, "GET"), "GET") {
+	method := strings.ToUpper(firstNonEmpty(f.Method, "GET"))
+	firstStep := "Open the URL above in a browser and watch for the payload executing, for example an alert."
+	if point := strings.ToLower(f.InsertionPoint); method != "GET" {
+		firstStep = "Send the request below with curl or Repeater. It is a " + method + " request, so " +
+			"opening the URL in a browser does not send the payload. To watch it execute, open the " +
+			"response in a browser."
+	} else if point == "header" || point == "cookie" {
+		firstStep = "Send the request below with curl or Repeater. The payload is in a " + point +
+			", so opening the URL in a browser does not send it. To watch it execute, open the " +
+			"response in a browser."
+	} else {
 		out.URL = target
 	}
-	out.Curl = fmt.Sprintf("curl -i -sS %s", quoteForShell(target))
 	composed, _ := ComposeFindingRequest(f)
 	out.RawRequest = firstNonEmpty(f.RawRequest, composed)
+	out.Curl = curlForFinding(out.RawRequest, target)
 
 	static := f.Tool == "dalfox" && f.Kind == "A"
 	out.Steps = []string{
-		"Open the URL above in a browser and watch for the payload executing, for example an alert.",
+		firstStep,
 		"If nothing executes, view source and find where the payload landed. The CONTEXT decides " +
 			"whether it is exploitable: inside a script string, inside an attribute, or as text.",
 		"Read the RAW response, not the rendered page. A payload that comes back percent-encoded, " +
@@ -333,8 +395,8 @@ func reproduceDomdig(f FindingForRepro) FindingReproduction {
 		target = withQueryParam(base, param, f.Payload)
 	}
 	out.URL = target
-	out.Curl = fmt.Sprintf("curl -i -sS %s", quoteForShell(target))
 	out.RawRequest, _ = ComposeFindingRequest(f)
+	out.Curl = curlForFinding(out.RawRequest, target)
 	out.Steps = []string{
 		"Open the URL above in a browser with the developer tools console open.",
 		"domdig drives a real Chromium and reported that this EXECUTED, so unlike the other XSS " +
@@ -360,17 +422,22 @@ func reproduceDomdig(f FindingForRepro) FindingReproduction {
 func reproduceGeneric(f FindingForRepro) FindingReproduction {
 	out := FindingReproduction{}
 	target := normaliseReproURL(firstNonEmpty(f.URL, f.VectorEvidenceURL))
+	param := normaliseFindingParam(f.Param)
+	if value := payloadValueFor(param, f.Payload); isAbsoluteURL(value) && sameHost(value, target) {
+		target = normaliseReproURL(value)
+	} else if param != "" && value != "" && !strings.Contains(target, value) &&
+		placesInQuery(strings.ToLower(f.InsertionPoint), target, param) {
+		target = withQueryParam(target, param, value)
+	}
 	if target != "" && strings.EqualFold(firstNonEmpty(f.Method, "GET"), "GET") {
 		out.URL = target
-	}
-	if target != "" {
-		out.Curl = fmt.Sprintf("curl -i -sS %s", quoteForShell(target))
 	}
 	composed, note := ComposeFindingRequest(f)
 	stored := strings.TrimSpace(f.RawRequest)
 	switch {
 	case looksLikeRawRequest(stored):
 		out.RawRequest = f.RawRequest
+		out.Curl = curlForFinding(out.RawRequest, target)
 	case strings.HasPrefix(stored, "curl"):
 		// WCVS and graphql-cop put a curl COMMAND in the request column. It is what the tool
 		// reported and it belongs in the curl block: pasted into Repeater, which is what the raw
@@ -379,6 +446,7 @@ func reproduceGeneric(f FindingForRepro) FindingReproduction {
 		out.RawRequest = composed
 	default:
 		out.RawRequest = firstNonEmpty(composed, f.RawRequest)
+		out.Curl = curlForFinding(composed, target)
 	}
 	out.Steps = []string{
 		"Send the request below and compare it against the same request with the payload removed.",
@@ -388,7 +456,12 @@ func reproduceGeneric(f FindingForRepro) FindingReproduction {
 			"path that does not exist answers 200 with the same shell, so a status or length " +
 			"difference is usually that shell rather than a vulnerability.",
 	}
-	if f.RawRequest == "" && strings.Contains(note, "NOT placed") {
+	switch {
+	case param != "" && f.Payload == "" && (f.RawRequest == "" || f.composed):
+		out.Steps = append([]string{firstNonEmpty(f.Tool, "The tool") + " did not report the payload it " +
+			"used. The request below is the one it was aimed at, so put a payload of your own in the " +
+			param + " value before you send it."}, out.Steps...)
+	case f.RawRequest == "" && strings.Contains(note, "NOT placed"):
 		out.Caveat = "The payload could not be placed into the request below, so it is the request " +
 			"the scan was aimed at rather than the one that found this. The payload is on the " +
 			"finding itself and has to be inserted by hand."
@@ -523,9 +596,9 @@ func FindingResponseOrigin(raw string) string {
 // cookies, headers and body live: a request rebuilt from a URL alone reproduces a logged-out page,
 // and a logged-out page injects nothing.
 //
-// The payload is placed only where it can be placed faithfully. A body or path finding is returned as
-// the vector's own request with the payload NOT inserted, and the note says so, because guessing at
-// where a value belongs in a JSON body produces a request that tests something nobody scanned.
+// The payload is placed only where it can be placed faithfully. Anything else is returned as the
+// vector's own request with the payload NOT inserted, and the note says so, because guessing at where
+// a value belongs produces a request that tests something nobody scanned.
 func ComposeFindingRequest(f FindingForRepro) (string, string) {
 	param := normaliseFindingParam(f.Param)
 	value := payloadValueFor(param, f.Payload)
@@ -583,6 +656,12 @@ func ComposeFindingRequest(f FindingForRepro) (string, string) {
 			note = "composed from the finding's URL with the payload placed in the " + param +
 				" query parameter. The vector has no captured request, so there are no cookies here."
 		}
+		if placeable && point == "body" {
+			return rawRequestFor(method, target, []string{"Content-Type: application/x-www-form-urlencoded"},
+					url.QueryEscape(param)+"="+url.QueryEscape(value)),
+				"composed from the finding's URL with the payload in a form field called " + param +
+					". The vector has no captured request, so there are no cookies and no other fields here."
+		}
 		return rawRequestFor(method, target, nil, ""), note
 	}
 
@@ -598,11 +677,154 @@ func ComposeFindingRequest(f FindingForRepro) (string, string) {
 	case placeable && point == "header":
 		return rawRequestWithHeader(base, param, value),
 			"the vector's captured request with the payload placed in the " + param + " header."
+	case placeable && point == "body":
+		if raw, ok := rawRequestWithBodyValue(base, param, value); ok {
+			return raw, "the vector's captured request with the payload placed in the " + param +
+				" field of the body."
+		}
+	case point == "path" && urlCarries(target, value):
+		return rawRequestAtURL(base, target),
+			"the vector's captured request sent to the URL " + firstNonEmpty(f.Tool, "the tool") +
+				" reported, which carries the payload in its path."
 	}
 	return base, "the vector's captured request with the payload NOT placed: nothing here says where " +
 		"a " + firstNonEmpty(point, "value") + " payload belongs in it, so this is the request the " +
 		"scan was aimed at rather than the one that produced the finding. The payload is on the " +
 		"finding itself."
+}
+
+// urlCarries reports whether a URL's path already holds the payload.
+func urlCarries(rawURL, value string) bool {
+	parsed, err := url.Parse(rawURL)
+	return err == nil && value != "" && strings.Contains(parsed.Path, value)
+}
+
+// rawRequestWithBodyValue puts the payload in one field of a captured form or JSON body. It answers
+// false for any other body and for a JSON field that is not there.
+func rawRequestWithBodyValue(raw, name, value string) (string, bool) {
+	head, body, _ := strings.Cut(strings.ReplaceAll(raw, "\r\n", "\n"), "\n\n")
+	contentType, _ := rawRequestBody(raw)
+	contentType = strings.ToLower(contentType)
+	body = strings.TrimSpace(body)
+	switch {
+	case strings.Contains(contentType, "json") || strings.HasPrefix(body, "{"):
+		var ok bool
+		if body, ok = jsonWithValue(body, name, value); !ok {
+			return "", false
+		}
+	case contentType == "" || strings.Contains(contentType, "urlencoded"):
+		body = formWithValue(body, name, value)
+	default:
+		return "", false
+	}
+	lines := strings.Split(head, "\n")
+	for i := 1; i < len(lines); i++ {
+		if headerNameIs(lines[i], "Content-Length") {
+			lines[i] = fmt.Sprintf("Content-Length: %d", len(body))
+		}
+	}
+	return strings.Join(lines, "\n") + "\n\n" + body, true
+}
+
+// jsonWithValue replaces one top-level value and leaves every other byte of the document alone.
+func jsonWithValue(document, name, value string) (string, bool) {
+	dec := json.NewDecoder(strings.NewReader(document))
+	if opened, err := dec.Token(); err != nil || opened != json.Delim('{') {
+		return "", false
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return "", false
+		}
+		var old json.RawMessage
+		if dec.Decode(&old) != nil {
+			return "", false
+		}
+		if key == name {
+			encoded, err := triageMarshalJSON(value)
+			end := int(dec.InputOffset())
+			return document[:end-len(old)] + string(encoded) + document[end:], err == nil
+		}
+	}
+	return "", false
+}
+
+func formWithValue(form, name, value string) string {
+	field := url.QueryEscape(name) + "=" + url.QueryEscape(value)
+	var pairs []string
+	placed := false
+	for _, pair := range strings.Split(form, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		if decoded, err := url.QueryUnescape(key); err == nil && decoded == name && !placed {
+			pair, placed = field, true
+		}
+		if pair != "" {
+			pairs = append(pairs, pair)
+		}
+	}
+	if !placed {
+		pairs = append(pairs, field)
+	}
+	return strings.Join(pairs, "&")
+}
+
+// curlSkipsHeader names the headers curl writes itself, and the ones that would hide the answer: a
+// compressed body prints as noise and a cache header turns the page into an empty 304.
+var curlSkipsHeader = map[string]bool{"host": true, "content-length": true, "connection": true,
+	"accept-encoding": true, "if-none-match": true, "if-modified-since": true}
+
+// curlForFinding writes the request below as a curl command: its method, its headers and its body.
+// target is the finding's own URL, which is where the scheme comes from. On a GET it is also the
+// address, because several tools report a complete proof there.
+func curlForFinding(raw, target string) string {
+	if !looksLikeRawRequest(raw) {
+		if target == "" {
+			return ""
+		}
+		return "curl -i -sS " + quoteForShell(target)
+	}
+	head, body, _ := strings.Cut(strings.ReplaceAll(raw, "\r\n", "\n"), "\n\n")
+	body = strings.TrimRight(body, "\n")
+	lines := strings.Split(strings.TrimSpace(head), "\n")
+	method, address, _ := strings.Cut(strings.TrimSpace(lines[0]), " ")
+	if at := strings.LastIndex(address, " HTTP/"); at > 0 {
+		address = address[:at]
+	}
+	method = strings.ToUpper(method)
+
+	command := "curl -i -sS"
+	if method != "GET" || body != "" {
+		command += " -X " + method
+	}
+	if method != "GET" || target == "" {
+		scheme, host := "https", ""
+		if parsed, err := url.Parse(target); err == nil && parsed.Host != "" {
+			scheme, host = parsed.Scheme, parsed.Host
+		}
+		if host = firstNonEmpty(headerValue(lines, "host"), host); host == "" {
+			return ""
+		}
+		target = scheme + "://" + host + strings.ReplaceAll(strings.TrimSpace(address), " ", "%20")
+	}
+	// curl reads brackets and braces in a URL as a pattern, and tidies ../ away before sending.
+	if strings.ContainsAny(target, "[]{}") {
+		command += " -g"
+	}
+	if strings.Contains(target, "/.") {
+		command += " --path-as-is"
+	}
+	command += " " + quoteForShell(target)
+	for _, line := range lines[1:] {
+		name, _, ok := strings.Cut(line, ":")
+		if ok && !curlSkipsHeader[strings.ToLower(strings.TrimSpace(name))] {
+			command += " -H " + quoteForShell(strings.TrimSpace(line))
+		}
+	}
+	if body != "" {
+		command += " --data-binary " + quoteForShell(body)
+	}
+	return command
 }
 
 // placesInQuery decides whether the query string is the honest home for this payload.
@@ -831,24 +1053,6 @@ func withQueryParam(rawURL, param, value string) string {
 	}
 	q := parsed.Query()
 	q.Set(param, value)
-	parsed.RawQuery = q.Encode()
-	return parsed.String()
-}
-
-// suffixPayload appends a payload to a parameter's EXISTING value rather than replacing it, which is
-// what a boolean arm needs: the base value has to keep selecting a real row or both arms return the
-// same empty page and the comparison proves nothing.
-func suffixPayload(rawURL, param, suffix string) string {
-	rawURL = normaliseReproURL(rawURL)
-	if param == "" || rawURL == "" {
-		return rawURL
-	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	q := parsed.Query()
-	q.Set(param, q.Get(param)+suffix)
 	parsed.RawQuery = q.Encode()
 	return parsed.String()
 }
