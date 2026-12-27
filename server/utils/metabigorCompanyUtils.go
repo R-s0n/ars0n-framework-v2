@@ -1034,7 +1034,7 @@ func metabigorStdin(ctx context.Context, scanID, subject string, args ...string)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	argv := append([]string{"/usr/bin/docker", "exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
+	argv := append([]string{"docker", "exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
 	runCtx, runCancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
@@ -1056,7 +1056,7 @@ func metabigorCommandLog(subject string, args ...string) string {
 // metabigorStdinCommandForTest exposes the constructed command without running it, so the injection
 // guard can assert on argv, scan tagging and stdin rather than trusting a description.
 func metabigorStdinCommandForTest(scanID, subject string, args ...string) *exec.Cmd {
-	argv := append([]string{"/usr/bin/docker", "exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
+	argv := append([]string{"docker", "exec", "-i", "ars0n-framework-v2-metabigor-1"}, args...)
 	tagged := TagDockerArgsWithScanID(argv, scanID)
 	cmd := exec.Command(tagged[0], tagged[1:]...)
 	cmd.Stdin = strings.NewReader(subject + "\n")

@@ -196,8 +196,12 @@ func TestCTLCompanyDefaultPlanIsUnchanged(t *testing.T) {
 	if plan.Timeout != 60*time.Second {
 		t.Errorf("the unconfigured crt.sh client timeout changed: %s", plan.Timeout)
 	}
-	if plan.Retries != 0 || plan.RetryBackoff != 0 {
-		t.Error("the unconfigured runner makes exactly ONE request with no backoff")
+	if plan.Retries != 2 || plan.RetryBackoff != 3*time.Second {
+		t.Errorf("default crt.sh retries/backoff = %d / %s, want 2 / 3s", plan.Retries, plan.RetryBackoff)
+	}
+	noRetry := ctlCompanyPlanFor("Acme Widgets", map[string]any{"retries": 0, "retryBackoffSeconds": 5})
+	if noRetry.Retries != 0 || noRetry.RetryBackoff != 5*time.Second {
+		t.Errorf("explicit retries/backoff override gave %d / %s, want 0 / 5s", noRetry.Retries, noRetry.RetryBackoff)
 	}
 	if plan.UserAgent != ctlCompanyDefaultUserAgent {
 		t.Error("the pinned Chrome User-Agent changed")

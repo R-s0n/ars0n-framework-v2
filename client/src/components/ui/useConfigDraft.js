@@ -311,13 +311,23 @@ export function draftFromToolSettings(ctl, extra = {}) {
       if (!selOk) return false;
       selectionSavedNow = true;
     }
-    if (ctl.hasVocabulary) {
+    const shouldSaveSettings = Boolean(
+      ctl.hasVocabulary &&
+      (typeof saveSelection !== 'function' || ctl.dirty || (ctl.orphaned && ctl.orphaned.length > 0))
+    );
+    if (shouldSaveSettings) {
       const ok = await ctl.save();
       if (!ok) {
         if (selectionSavedNow && !ctl.error) {
           ctl.setError('Targets saved. Settings could not be saved.');
         }
         return false;
+      }
+    } else if (selectionSavedNow) {
+      if (typeof ctl.flashNotice === 'function') {
+        ctl.flashNotice('Saved. The next scan uses these settings.', 'success');
+      } else if (typeof ctl.setNotice === 'function') {
+        ctl.setNotice('Saved. The next scan uses these settings.');
       }
     }
     return true;
@@ -338,7 +348,9 @@ export function draftFromToolSettings(ctl, extra = {}) {
   const optionCount = ctl.optionCount ?? Object.keys(ctl.options || {}).length;
 
   return {
-    status: ctl.loading ? 'loading' : (ctl.error && !ctl.data && !saveSelection ? 'error' : 'ready'),
+    status: (ctl.loading && !ctl.data && typeof saveSelection !== 'function')
+      ? 'loading'
+      : (ctl.error && !ctl.data && !saveSelection ? 'error' : 'ready'),
     loadError: ctl.error && !ctl.data ? ctl.error : '',
     reload: ctl.reload,
     values: ctl.values,

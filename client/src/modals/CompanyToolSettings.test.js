@@ -558,3 +558,53 @@ test('the Katana picker mounts with its settings tabs', async () => {
   fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
   await waitFor(() => expect(screen.getByText('Invented Group A')).toBeInTheDocument());
 });
+
+test('saving domain selection in Amass Enum and DNSx shows Saved notice without collapsing into a loading spinner', async () => {
+  const cases = [
+    ['AmassEnumConfigModal', AmassEnumConfigModal, '/api/amass-enum-config/'],
+    ['DNSxConfigModal', DNSxConfigModal, '/api/dnsx-config/'],
+  ];
+
+  for (const [, ModalCmp, expectedEndpoint] of cases) {
+    const calls = mockFetch({ other: { domains: ['invented-domain.example'] } });
+    const onSaveConfig = vi.fn();
+    const handleClose = vi.fn();
+    const { unmount } = render(
+      <ModalCmp
+        show
+        handleClose={handleClose}
+        activeTarget={TARGET}
+        consolidatedCompanyDomains={['invented-domain.example', 'second.example']}
+        onSaveConfig={onSaveConfig}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText('invented-domain.example')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Save \(1 domain\)/ })).toBeInTheDocument());
+
+    // Select a second domain and save.
+    fireEvent.click(screen.getByText('second.example'));
+    fireEvent.click(screen.getByRole('button', { name: /Save \(2 domains\)/ }));
+
+    await waitFor(() => expect(onSaveConfig).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/Saved\. The next scan uses these settings\./)).toBeInTheDocument();
+    // Domain table stays mounted throughout save (no spinner flash / collapse).
+    expect(screen.getByText('invented-domain.example')).toBeInTheDocument();
+    expect(handleClose).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.url.includes(expectedEndpoint) && c.init?.method === 'POST')).toBe(true);
+    unmount();
+  }
+});
+
+test('saving tool options preserves the Saved confirmation after background refresh', async () => {
+  mockFetch({ settings: ORDINARY });
+  openOrdinary();
+  await waitFor(() => expect(document.getElementById('company-ordinarytool-ordinaryCount')).toBeInTheDocument());
+
+  fireEvent.change(document.getElementById('company-ordinarytool-ordinaryCount'), { target: { value: '12' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  expect(await screen.findByText(/Saved\. The next scan uses these settings\./)).toBeInTheDocument();
+  // Form input remains mounted without flashing back to a loading state.
+  expect(document.getElementById('company-ordinarytool-ordinaryCount')).toBeInTheDocument();
+});
