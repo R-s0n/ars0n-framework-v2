@@ -4314,6 +4314,7 @@ function App() {
             steps_run: session.steps_run,
             skipped_steps: session.skipped_steps,
             failed_steps: session.failed_steps,
+            error_message: session.error_message,
           };
         }) : [];
         
