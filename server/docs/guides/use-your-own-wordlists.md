@@ -15,17 +15,17 @@ summary: Add, choose and reuse lists.
 ### 1. Upload a custom wordlist in the app
 
 1. Open a URL target and go to **Hidden vectors: brute force** (**FFUF** card).
-2. Click **Configure** on the **FFUF** card (or open **Wordlists** inside the FFUF configuration sheet).
-3. Click **Upload wordlist**, pick a plain-text newline-separated `.txt` file from your computer (for example `northwind-api-paths.txt`), and save.
-4. Ars0n Framework stores the list under `./wordlists` and makes it available to FFUF and supported container tools immediately.
+2. Click **Configure** on the **FFUF** card, then click **Wordlists** above the request editor.
+3. Click **Upload wordlist** and pick a plain-text file with one word on each line, up to 64 MB. Empty files and files that are not text are refused.
+4. The list is stored under `./wordlists/ffuf`. Choose it in the **Wordlist** column of a position. To remove it later, click **Delete** next to it.
 
 ### 2. Add large wordlists directly on disk (optional)
 
 If you maintain a large SecLists or Assetnote collection on your machine:
 
-1. Copy your `.txt` wordlist files into the `./wordlists` directory inside your `ars0n-framework-v2` checkout.
+1. Copy your `.txt` wordlist files into the `./wordlists` directory inside your `ars0n-framework-v2` checkout. Put them directly in that directory, not in a folder below it. The file name must not have a comma or a colon in it.
 2. On Linux, confirm file permissions allow UID `1000` to read them.
-3. Reopen the wordlist picker in the UI to select the new list.
+3. Click **Wordlists** in the FFUF configuration again. The new list is under **Wordlists folder** in the picker. To remove it, delete the file.
 
 ### 3. Reuse a wordlist across runs
 
@@ -39,6 +39,7 @@ If you maintain a large SecLists or Assetnote collection on your machine:
 
 ## If something goes wrong
 
+- **A position shows "Missing list":** The list was deleted. Choose another one, or the round cannot run.
 - **Upload returns `403 admin_required`:** Only `admin` accounts can upload or delete global wordlists. Ask an admin to upload the list.
 - **Upload fails with permission denied on Linux:** Run `chown -R 1000:1000 ./wordlists` on the host and retry.
 - **Custom wordlists during updates:** `update.sh` and `update.ps1` back up local changes in `./wordlists` automatically. Keep a separate copy in your backups as well.

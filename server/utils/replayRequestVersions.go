@@ -152,12 +152,18 @@ type ReplayRequestVersion struct {
 	// because "Cookie edited" does not say which request had its cookie edited.
 	Summary   string `json:"summary"`
 	SizeBytes int    `json:"size_bytes"`
+
+	// The last response this version got, if it was sent. The body is behind its own request, because
+	// a list of versions that carried up to 2 MB each would be slow to open.
+	ResponseStatus int        `json:"response_status,omitempty"`
+	ResponseAt     *time.Time `json:"response_at,omitempty"`
 }
 
 const replayVersionColumns = `id::text, scope_target_id::text,
 	COALESCE(capture_id::text,''), COALESCE(parent_version_id::text,''),
 	COALESCE(label,''), COALESCE(label_auto,true), COALESCE(raw_request,''),
-	COALESCE(base_url,''), is_original, created_at, updated_at`
+	COALESCE(base_url,''), is_original, created_at, updated_at,
+	COALESCE(response_status, 0), response_at`
 
 // replayVersionRow is the shared shape of pgx.Row and pgx.Rows, so one scan function serves the
 // single-row reads and the list.
@@ -168,7 +174,8 @@ type replayVersionRow interface {
 func scanReplayVersion(row replayVersionRow) (ReplayRequestVersion, error) {
 	var v ReplayRequestVersion
 	err := row.Scan(&v.ID, &v.ScopeTargetID, &v.CaptureID, &v.ParentVersionID, &v.Label,
-		&v.LabelAuto, &v.RawRequest, &v.BaseURL, &v.IsOriginal, &v.CreatedAt, &v.UpdatedAt)
+		&v.LabelAuto, &v.RawRequest, &v.BaseURL, &v.IsOriginal, &v.CreatedAt, &v.UpdatedAt,
+		&v.ResponseStatus, &v.ResponseAt)
 	if err != nil {
 		return v, err
 	}
@@ -631,9 +638,15 @@ func UpdateReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A saved response answers the bytes that were sent, so it goes when the bytes change.
+	clearResponse := ""
+	if contentChanged {
+		clearResponse = `, response_status = NULL, response_headers = NULL, response_body = NULL,
+			response_size_bytes = NULL, response_time_ms = NULL, response_note = NULL, response_at = NULL`
+	}
 	row := dbPool.QueryRow(context.Background(), `
 		UPDATE replay_request_versions
-		SET label = $2, label_auto = $3, raw_request = $4, base_url = $5, updated_at = NOW()
+		SET label = $2, label_auto = $3, raw_request = $4, base_url = $5, updated_at = NOW()`+clearResponse+`
 		WHERE id = $1 AND NOT is_original
 		RETURNING `+replayVersionColumns,
 		versionID, label, labelAuto, newRaw, newBase)
@@ -839,7 +852,7 @@ type replayVersionSendResponse struct {
 // Sends the version's stored bytes, including the original: replaying the original is how an
 // operator establishes what the target does now versus what it did when the capture was recorded,
 // and refusing it would make the immutability rule mean "cannot be used" rather than "cannot be
-// changed". Nothing is written back, the version is not modified by being sent.
+// changed". The request is not modified by being sent. The response is saved with it.
 func SendReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if !replayVersionsReady(w) {
@@ -878,6 +891,7 @@ func SendReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result := executeReplaySend(version.RawRequest, baseURL, payload.RawMode)
+	saveReplayVersionResponse(version.ScopeTargetID, version.ID, baseURL, result)
 	json.NewEncoder(w).Encode(replayVersionSendResponse{
 		VersionID:   version.ID,
 		Label:       version.Label,
@@ -890,6 +904,98 @@ func SendReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 		Error:       result.Error,
 		Note:        result.Note,
 	})
+}
+
+// saveReplayVersionResponse keeps the last response of a version, so opening the version again shows
+// what the target answered. It returns the version id when it saved. A send that got no response
+// keeps the older one: a refused connection should not replace the evidence.
+func saveReplayVersionResponse(scopeTargetID, versionID, baseURL string, result replaySendResponse) string {
+	if result.Status == 0 || dbPool == nil {
+		return ""
+	}
+	if _, err := uuid.Parse(versionID); err != nil {
+		return ""
+	}
+	if _, err := uuid.Parse(scopeTargetID); err != nil {
+		return ""
+	}
+	note := result.Note
+	if last := len(result.Hops) - 1; last > 0 {
+		redirects := fmt.Sprintf("This is the last response, after %d redirects", last)
+		if last == 1 {
+			redirects = "This is the last response, after 1 redirect"
+		}
+		note = replayJoinNotes(note, redirects, result.Hops[last].Note)
+	}
+	headers, err := json.Marshal(result.Headers)
+	if err != nil {
+		headers = []byte("{}")
+	}
+	// The target is part of the match, so a version of another target can never be written to.
+	tag, err := dbPool.Exec(context.Background(), `
+		UPDATE replay_request_versions
+		SET response_status = $3, response_headers = $4, response_body = $5, response_size_bytes = $6,
+			response_time_ms = $7, response_at = NOW(),
+			response_note = CASE WHEN $9 IN ('', base_url) THEN $8::text
+				ELSE concat_ws('. ', 'Sent to ' || $9::text, NULLIF($8::text, '')) END
+		WHERE id = $1 AND scope_target_id = $2`,
+		versionID, scopeTargetID, result.Status, headers, sanitizeForTextColumn(result.Body),
+		result.SizeBytes, result.TimeMs, sanitizeForTextColumn(note), strings.TrimSpace(baseURL))
+	if err != nil {
+		log.Printf("[REPLAY-VERSIONS] Could not save the response of version %s: %v", versionID, err)
+		return ""
+	}
+	if tag.RowsAffected() == 0 {
+		return ""
+	}
+	return versionID
+}
+
+type replayVersionSavedResponse struct {
+	VersionID   string              `json:"version_id"`
+	Status      int                 `json:"status"`
+	Headers     map[string][]string `json:"headers"`
+	Body        string              `json:"body"`
+	RawResponse string              `json:"raw_response"`
+	TimeMs      float64             `json:"time_ms"`
+	SizeBytes   int                 `json:"size_bytes"`
+	Note        string              `json:"note,omitempty"`
+	ReceivedAt  time.Time           `json:"received_at"`
+}
+
+// GetReplayRequestVersionResponse handles GET /replay-request/versions/{id}/response.
+func GetReplayRequestVersionResponse(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if !replayVersionsReady(w) {
+		return
+	}
+	versionID := mux.Vars(r)["id"]
+	if _, err := uuid.Parse(versionID); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "version_id_required", "version id must be a UUID")
+		return
+	}
+
+	out := replayVersionSavedResponse{VersionID: versionID, Headers: map[string][]string{}}
+	var headers []byte
+	err := dbPool.QueryRow(r.Context(), `
+		SELECT response_status, COALESCE(response_headers, '{}'::jsonb), COALESCE(response_body, ''),
+			COALESCE(response_size_bytes, 0), COALESCE(response_time_ms, 0), COALESCE(response_note, ''),
+			COALESCE(response_at, updated_at)
+		FROM replay_request_versions WHERE id = $1 AND response_status IS NOT NULL`, versionID).
+		Scan(&out.Status, &headers, &out.Body, &out.SizeBytes, &out.TimeMs, &out.Note, &out.ReceivedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSONError(w, http.StatusNotFound, "no_saved_response",
+			"No response is saved for this version. Send it to get one.")
+		return
+	}
+	if err != nil {
+		log.Printf("[REPLAY-VERSIONS] Could not load the response of version %s: %v", versionID, err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", "Failed to load the saved response")
+		return
+	}
+	_ = json.Unmarshal(headers, &out.Headers)
+	out.RawResponse = buildRawHTTPResponse(out.Status, out.Headers, out.Body)
+	json.NewEncoder(w).Encode(out)
 }
 
 // executeReplaySend is the send path POST /replay-request/send performs, as a function rather than
@@ -909,9 +1015,10 @@ func executeReplaySend(rawRequest, baseURL string, rawMode bool) replaySendRespo
 		return result
 	}
 
-	request := rawRequest
+	request, note := requestLineAsHTTP11(rawRequest)
+	result.Note = note
 	if rawMode {
-		result.Note = rawModeFramingNote(request)
+		result.Note = replayJoinNotes(note, rawModeFramingNote(request))
 	} else {
 		request = normalizeRawRequest(request)
 	}
@@ -929,8 +1036,9 @@ func executeReplaySend(rawRequest, baseURL string, rawMode bool) replaySendRespo
 	}
 
 	jar, _ := cookiejar.New(nil)
-	status, headers, body, elapsed, sendErr := sendRawRequest(request, baseURL, jar)
+	status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestWithNote(request, baseURL, jar)
 
+	result.Note = replayJoinNotes(result.Note, bodyNote)
 	result.Status = status
 	result.Headers = headers
 	result.Body = body

@@ -166,7 +166,7 @@ func TestAReplaySendsEachCookieOnce(t *testing.T) {
 			return err
 		},
 		"flow builder": func(raw string, jar http.CookieJar) error {
-			_, _, _, _, err := sendFlowStepRequest(raw, srv.URL, jar, time.Second*5)
+			_, _, _, _, _, err := sendFlowStepRequest(raw, srv.URL, jar, time.Second*5)
 			return err
 		},
 		"detected flow": func(raw string, jar http.CookieJar) error {

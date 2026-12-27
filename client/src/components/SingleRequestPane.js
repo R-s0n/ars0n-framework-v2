@@ -840,6 +840,10 @@ export const SingleRequestPane = ({
   // A recorded response next to a request the operator has since edited is flagged, because at that
   // point the two no longer belong together.
   const [responseSource, setResponseSource] = useState(null);
+  // When the response shown was saved with its version, the time it arrived.
+  const [savedAt, setSavedAt] = useState('');
+  // Goes up whenever the response pane is given something new, so a slow load cannot overwrite it.
+  const responseSeq = useRef(0);
 
   // The redirect chain, when one was followed. Every hop, in order, the last of which is the final
   // response. hopIndex is which one the response pane is showing.
@@ -1265,6 +1269,27 @@ export const SingleRequestPane = ({
   // Versions
   // ---------------------------------------------------------------------------
 
+  // Shows the last response this version got. Skipped when the pane has moved on to something else
+  // while it was loading.
+  const showSavedResponse = useCallback(async (version) => {
+    const seq = responseSeq.current;
+    try {
+      const res = await fetch(`/api/replay-request/versions/${version.id}/response`);
+      const data = JSON.parse(await res.text());
+      if (seq !== responseSeq.current) return;
+      if (!res.ok) throw new Error((data && data.message) || `Framework returned ${res.status}`);
+      setRawResponse(data.raw_response || '');
+      setRespStatus(data.status || null);
+      setRespBytes(pickNumber(data, ['size_bytes']));
+      setRespMs(pickNumber(data, ['time_ms']));
+      setRespNote(data.note || '');
+      setSavedAt(data.received_at || '');
+      setResponseSource('saved');
+    } catch (err) {
+      if (seq === responseSeq.current) setRespNote(`Could not load the saved response: ${err.message}`);
+    }
+  }, []);
+
   // The list for one capture. The GET materialises the original if it is not there yet, so this is
   // also what puts the observed request at the top of the column the first time a capture is
   // opened; there is no separate "start versioning" call to forget to make.
@@ -1272,6 +1297,7 @@ export const SingleRequestPane = ({
     const target = targetIdRef.current;
     if (!target || !captureId) return;
     const selectOriginal = !!(options && options.selectOriginal);
+    const responseAtStart = responseSeq.current;
     const seq = versionsSeq.current + 1;
     versionsSeq.current = seq;
     setVersionsLoading(true);
@@ -1310,6 +1336,10 @@ export const SingleRequestPane = ({
         const next = original ? original.id : null;
         setActiveVersionId(next);
         activeVersionRef.current = next;
+        // The crawl has no response for this request, but an earlier replay got one.
+        if (options.showSaved && original && original.response_status && responseAtStart === responseSeq.current) {
+          showSavedResponse(original);
+        }
       }
     } catch (err) {
       if (seq === versionsSeq.current) {
@@ -1318,7 +1348,7 @@ export const SingleRequestPane = ({
     } finally {
       if (seq === versionsSeq.current) setVersionsLoading(false);
     }
-  }, []);
+  }, [showSavedResponse]);
 
   // The buffer becomes the new baseline. Written to the ref as well as to state, because a second
   // save can be decided in the same tick and would otherwise still see the old baseline and send
@@ -1459,8 +1489,9 @@ export const SingleRequestPane = ({
 
   // Puts a stored version into the editor. The response pane is cleared for the same reason a
   // capture load clears it: a response sitting next to bytes that did not produce it is a claim
-  // about a request nobody sent.
+  // about a request nobody sent. The response this version got itself is loaded in its place.
   const applyVersion = useCallback((version) => {
+    responseSeq.current += 1;
     const raw = typeof version.raw_request === 'string' ? version.raw_request : '';
     setRawRequest(raw);
     setLoadedRequest(raw);
@@ -1487,7 +1518,8 @@ export const SingleRequestPane = ({
     setRedirectCapped(false);
     setFormatNote('');
     setVersionNote('');
-  }, []);
+    if (version.response_status) showSavedResponse(version);
+  }, [showSavedResponse]);
 
   const selectVersion = async (version) => {
     if (!version || !version.id) return;
@@ -1587,6 +1619,7 @@ export const SingleRequestPane = ({
 
   const loadCapture = useCallback(async (captureId) => {
     requestedCaptureRef.current = captureId;
+    responseSeq.current += 1;
     setLoadingCapture(true);
     try {
       const res = await fetch(`/api/replay-request/capture/${captureId}/raw`);
@@ -1683,7 +1716,9 @@ export const SingleRequestPane = ({
       setVersionNote('');
       setRenamingId(null);
       setHandoverNote('');
-      if (versionsAvailableRef.current) loadVersions(captureId, { selectOriginal: true });
+      if (versionsAvailableRef.current) {
+        loadVersions(captureId, { selectOriginal: true, showSaved: originalRaw.trim() === '' });
+      }
 
       if (onLoadedRef.current) onLoadedRef.current(captureId);
     } catch (err) {
@@ -1736,6 +1771,7 @@ export const SingleRequestPane = ({
   // list that fired a request because a button was clicked in it would be a scan nobody asked for.
   const loadRawBytes = useCallback((payload) => {
     requestedRawRef.current = payload;
+    responseSeq.current += 1;
     // The capture id this pane last fetched is no longer what is on screen. Left set, a later
     // handover of that same capture would be skipped as "already loaded" and the button that sent
     // it would do nothing.
@@ -1956,6 +1992,10 @@ export const SingleRequestPane = ({
     // to send them because a bookkeeping row could not be written would be the framework deciding
     // it matters more than the test. The failure shows in the versions column.
     await saveVersionIfDirty();
+    // The response is saved with the open version, but only when these are the bytes it holds.
+    const versionId = versionsAvailableRef.current && rawRequest === baselineRef.current
+      ? activeVersionRef.current : null;
+    responseSeq.current += 1;
 
     setReplaying(true);
     setHops([]);
@@ -1973,6 +2013,7 @@ export const SingleRequestPane = ({
           raw_mode: rawMode,
           follow_redirects: followRedirects,
           max_redirects: maxRedirects,
+          ...(versionId ? { scope_target_id: targetIdRef.current, version_id: versionId } : {}),
         }),
       });
       const body = await res.text();
@@ -2019,6 +2060,10 @@ export const SingleRequestPane = ({
       setRespStatus(reportedStatus ? reportedStatus : null);
       setHasReplayed(true);
       setResponseSource('live');
+      if (data && data.version_id) {
+        setVersions((prev) => prev.map((v) => (v && v.id === data.version_id
+          ? { ...v, response_status: reportedStatus } : v)));
+      }
     } catch (err) {
       setRawResponse(`Transport error.\n\n${err.message}`);
       setRespBytes(null);
@@ -2066,7 +2111,7 @@ export const SingleRequestPane = ({
   // There is a response worth putting numbers under when one was recorded by the crawl or produced
   // by a live send. An 'unrecorded' capture and a fresh scratch buffer have none, and the footer
   // says so rather than showing a zero.
-  const haveShownResponse = responseSource === 'recorded' || responseSource === 'live';
+  const haveShownResponse = ['recorded', 'live', 'saved'].includes(responseSource);
 
   // Is the response body JSON, and what does it look like formatted?
   //
@@ -3101,6 +3146,18 @@ export const SingleRequestPane = ({
                 >
                   <i className="bi bi-record-circle me-1" />
                   {dirty ? 'recorded · request edited since' : 'recorded'}
+                </span>
+              )}
+              {responseSource === 'saved' && (
+                <span
+                  className={`ms-2 ${dirty ? 'text-warning' : 'text-white-50'}`}
+                  style={{ fontSize: 'var(--font-size-12)' }}
+                  title={dirty
+                    ? 'You have edited the request since this response arrived. Replay to get a new one.'
+                    : 'The last response this version got. Replay to send it again.'}
+                >
+                  <i className="bi bi-clock-history me-1" />
+                  saved {savedAt ? new Date(savedAt).toLocaleString() : ''}{dirty ? ' · request edited since' : ''}
                 </span>
               )}
               {activeHop && hops.length > 1 && (

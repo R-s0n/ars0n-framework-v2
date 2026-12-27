@@ -150,3 +150,76 @@ func TestCheckWebhookResultsSince_GenericAndErrors(t *testing.T) {
 		t.Fatalf("expected 401 auth error, got %v", err)
 	}
 }
+
+// A saved key was sent to whatever results URL was being tested, so trying out another provider
+// handed that provider the rs0n.io key.
+func TestSavedWebhookKeyOnlyGoesWhereItWasSavedFor(t *testing.T) {
+	ctx := triageTestDB(t)
+	seen := map[string]string{}
+	receiver := func(name string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen[name] = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	mine, other := receiver("mine"), receiver("other")
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `UPDATE oob_webhook_settings SET provider = '', listening_url = '', results_url = '', auth_header = '', api_key = ''`)
+	})
+	post := func(h http.HandlerFunc, body map[string]any) map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodPost, "/oob-webhook", strings.NewReader(string(raw))))
+		out := map[string]any{}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		out["http"] = rec.Code
+		return out
+	}
+	save := func(provider, results, header string) map[string]any {
+		return post(SaveOOBWebhookSettings, map[string]any{"provider": provider, "listening_url": "https://in.example.com/a", "results_url": results, "auth_header": header})
+	}
+	if got := save(OOBProviderCustom, mine.URL+"/r", "Authorization: Bearer KEY-1"); got["saved"] != true {
+		t.Fatalf("save: %v", got)
+	}
+
+	for _, c := range []struct {
+		name, provider, url, server, want string
+	}{
+		{"the saved provider and host", OOBProviderCustom, mine.URL + "/r2", "mine", "Bearer KEY-1"},
+		{"another provider", OOBProviderWebhookSite, mine.URL + "/r", "mine", ""},
+		{"another host", OOBProviderCustom, other.URL + "/r", "other", ""},
+	} {
+		seen[c.server] = "not called"
+		got := post(TestOOBWebhook, map[string]any{"provider": c.provider, "results_url": c.url, "send_canary": false})
+		if seen[c.server] != c.want {
+			t.Errorf("testing %s sent %q, want %q (%v)", c.name, seen[c.server], c.want, got)
+		}
+	}
+	if got := resolveRs0nAPIKey(ctx, ""); got != "" {
+		t.Errorf("a key saved for another provider would go to rs0n.io: %q", got)
+	}
+
+	target := triageTestTarget(t, ctx)
+	if _, err := dbPool.Exec(ctx, `INSERT INTO vector_section_settings (scope_target_id, category, settings) VALUES ($1, 'redirect-ssrf', $2)`,
+		target, `{"resultsWebhookURL":"`+other.URL+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	section := loadVectorSectionSettings(ctx, target, "redirect-ssrf")
+	if section["resultsWebhookURL"] != mine.URL+"/r" || section["resultsAuthHeader"] != "Authorization: Bearer KEY-1" {
+		t.Errorf("the global key is mixed with the target's own URL: %v", section)
+	}
+
+	if got := save(OOBProviderCustom, mine.URL+"/new", ""); loadGlobalOOBWebhook(ctx).AuthHeader != "Authorization: Bearer KEY-1" {
+		t.Errorf("a new path on the same host lost the key: %v", got)
+	}
+	got := save(OOBProviderWebhookSite, other.URL+"/r", "")
+	if rec := loadGlobalOOBWebhook(ctx); rec.hasSecret() {
+		t.Errorf("the old key was kept for the new provider: %q %q", rec.AuthHeader, rec.APIKey)
+	}
+	if msg, _ := got["message"].(string); !strings.Contains(msg, "old key was removed") {
+		t.Errorf("the user is not told: %v", got)
+	}
+}

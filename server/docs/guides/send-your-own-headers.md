@@ -32,7 +32,7 @@ Ars0n Framework passes these headers to supported HTTP scanners, crawlers, and f
 
 ## If something goes wrong
 
-- **Header rejected on save:** Check for newline characters (`\r` or `\n`) or malformed `Name: Value` syntax. Header names must use valid HTTP token characters.
+- **Header rejected on save:** Write a name, a colon and a value on one line, such as `X-Bug-Bounty: your-handle`. The name can have letters, digits and hyphens, but no spaces.
 - **Third-party SSO login rejects your custom header:** Make sure your target's [Scope rules](./set-scope-rules.md) include only the target application host so `session-keeper` does not attach program headers to external identity provider hosts.
 
 ## Related pages

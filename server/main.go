@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -1039,6 +1040,7 @@ func buildRouter() *mux.Router {
 	// /{scope_target_id}/versions below and goes first for the reason given above: the two are the
 	// same shape with the literal in opposite positions, so declaration order is what separates them.
 	r.HandleFunc("/replay-request/versions/{id}/send", utils.SendReplayRequestVersion).Methods("POST", "OPTIONS")
+	r.HandleFunc("/replay-request/versions/{id}/response", utils.GetReplayRequestVersionResponse).Methods("GET", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.UpdateReplayRequestVersion).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/replay-request/versions/{id}", utils.DeleteReplayRequestVersion).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/replay-request/{scope_target_id}/captures", utils.GetReplayRequestCaptures).Methods("GET", "OPTIONS")
@@ -1436,6 +1438,14 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 
 const maskedSecretPlaceholder = "********"
 
+// customHeaderRe is a header name, a colon, and a value with something in it and no line break or
+// other control character. Anything else is dropped or refused by the tools, without a word.
+var customHeaderRe = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+:[^\\x00-\\x08\\x0A-\\x1F\\x7F]*[^\\s\\x00-\\x1F\\x7F][^\\x00-\\x08\\x0A-\\x1F\\x7F]*$")
+
+func validCustomHeader(header string) bool {
+	return header == "" || customHeaderRe.MatchString(header)
+}
+
 func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	// Read the request body
 	var settings map[string]interface{}
@@ -1447,6 +1457,21 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 
 	// Never log raw settings payloads: they may include burp_api_key or auth custom_header values.
 	log.Println("[SETTINGS] Updating user settings")
+
+	// Checked only when it changes, so an old bad value cannot block saving the other settings.
+	if header, ok := settings["custom_header"].(string); ok {
+		trimmed := strings.TrimSpace(header)
+		if !validCustomHeader(trimmed) {
+			stored := ""
+			_ = dbPool.QueryRow(r.Context(), `SELECT COALESCE(custom_header, '') FROM user_settings LIMIT 1`).Scan(&stored)
+			if header != stored {
+				utils.WriteError(w, http.StatusBadRequest, "invalid_custom_header",
+					"The custom header needs a name, a colon and a value on one line, such as X-Bug-Bounty: your-handle.")
+				return
+			}
+		}
+		settings["custom_header"] = trimmed
+	}
 
 	// Preserve the stored burp_api_key when the field is omitted or still holds the masked sentinel.
 	burpKeyParam := maskedSecretPlaceholder
