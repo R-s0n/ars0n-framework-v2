@@ -262,24 +262,24 @@ func CanManageScopeTargetAccess(ctx context.Context, user *AuthUser, scopeTarget
 	return false, false, nil
 }
 
-// ResolveScopeTargetIDByDomain looks up a scope_targets.id from a domain/target string (used by
-// legacy scan launch routes that send {"fqdn":"example.com"} or {"company_name":"Acme"} in JSON).
-func ResolveScopeTargetIDByDomain(ctx context.Context, targetValue string) (string, error) {
-	if dbPool == nil || strings.TrimSpace(targetValue) == "" {
-		return "", pgx.ErrNoRows
+// ScopeTargetIDsByName returns every target a scan route could mean when it gets a domain, a company
+// name or a URL instead of an id. It has to match the way those handlers look a target up: by the
+// exact name, or for a Wildcard target by its domain in any case.
+func ScopeTargetIDsByName(ctx context.Context, targetType, name string) ([]string, error) {
+	if dbPool == nil || strings.TrimSpace(name) == "" {
+		return nil, nil
 	}
-	v := strings.TrimSpace(targetValue)
-	var id string
-	err := dbPool.QueryRow(ctx, `
+	rows, err := dbPool.Query(ctx, `
 		SELECT id::text
 		  FROM scope_targets
-		 WHERE scope_target = $1
-		    OR scope_target = '*.' || $1
-		    OR LTRIM(scope_target, '*.') = LTRIM($1, '*.')
-		 ORDER BY active DESC, created_at DESC
-		 LIMIT 1
-	`, v).Scan(&id)
-	return id, err
+		 WHERE type = $1
+		   AND (scope_target = $2 OR (type = 'Wildcard' AND LOWER(scope_target) = LOWER('*.' || $3::text)))
+		 ORDER BY created_at, id
+	`, targetType, name, strings.TrimPrefix(strings.TrimSpace(name), "*."))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // ChildTargetLookup defines how a child resource row maps back to scope_targets.id.

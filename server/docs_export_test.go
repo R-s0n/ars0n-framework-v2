@@ -47,6 +47,12 @@ func policyKindName(k PolicyKind) string {
 
 func policyAccessDescription(p RoutePolicy, method string) string {
 	write := isWriteMethod(method, p.Write)
+	if p.SessionOnly {
+		if p.Kind == PolicyAdmin {
+			return "Admin only, from a signed-in browser"
+		}
+		return "Signed-in user, from a browser only"
+	}
 	switch p.Kind {
 	case PolicyPublic:
 		return "Public (no sign-in required)"
