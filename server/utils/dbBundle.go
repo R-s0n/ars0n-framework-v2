@@ -258,21 +258,18 @@ func collectBundleSchema(ctx context.Context) (*bundleSchema, error) {
 	}
 
 	// Foreign keys. Grouped by constraint so a composite FK contributes matched column pairs in order,
-	// not a cartesian product of the two column lists (which the naive three-way join produces).
+	// not a cartesian product of the two column lists (which the naive three-way join produces). Read from
+	// the catalog itself: the information_schema views took seconds here, and sometimes did not end.
 	fkRows, err := dbPool.Query(ctx, `
-		SELECT tc.constraint_name, tc.table_name AS child, kcu.column_name AS child_col,
-		       ccu.table_name AS parent, ccu.column_name AS parent_col, kcu.ordinal_position
-		  FROM information_schema.table_constraints tc
-		  JOIN information_schema.key_column_usage kcu
-		    ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-		  JOIN information_schema.referential_constraints rc
-		    ON rc.constraint_name = tc.constraint_name AND rc.constraint_schema = tc.table_schema
-		  JOIN information_schema.key_column_usage ccu
-		    ON ccu.constraint_name = rc.unique_constraint_name
-		   AND ccu.table_schema = rc.unique_constraint_schema
-		   AND ccu.ordinal_position = kcu.position_in_unique_constraint
-		 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
-		 ORDER BY tc.constraint_name, kcu.ordinal_position`)
+		SELECT con.conname, child.relname, child_col.attname, parent.relname, parent_col.attname, k.ord::int
+		  FROM pg_constraint con
+		  CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(child_num, parent_num, ord)
+		  JOIN pg_class child ON child.oid = con.conrelid
+		  JOIN pg_class parent ON parent.oid = con.confrelid
+		  JOIN pg_attribute child_col ON child_col.attrelid = con.conrelid AND child_col.attnum = k.child_num
+		  JOIN pg_attribute parent_col ON parent_col.attrelid = con.confrelid AND parent_col.attnum = k.parent_num
+		 WHERE con.contype = 'f' AND con.connamespace = 'public'::regnamespace
+		 ORDER BY con.conname, child.relname, k.ord`)
 	if err != nil {
 		return nil, fmt.Errorf("read foreign keys: %w", err)
 	}
