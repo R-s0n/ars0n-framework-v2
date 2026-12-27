@@ -1158,7 +1158,8 @@ func (d *TriageSessionRenewalDriver) Runtime() map[string]any {
 // at any moment, because no request in this file measured that.
 func (d *TriageSessionRenewalDriver) Summary() string {
 	if !d.On {
-		return "This run did not renew its session. It used the same credential from start to end. " + d.Decision
+		return "This run did not renew its session: " + strings.TrimSuffix(d.Decision, ".") +
+			". It used the same credential from start to end."
 	}
 	// THE THREE OUTCOMES ARE COUNTED APART, because they are three different facts and adding
 	// them up wrong is how a sentence stops matching its own numbers: a renewal REFUSED before
@@ -1184,7 +1185,7 @@ func (d *TriageSessionRenewalDriver) Summary() string {
 	case cost.Logins == 0:
 		out += "No renewal was due, so the credential did not change during this run."
 	default:
-		out += fmt.Sprintf("The run signed in again %d times: %d new credentials were stored and %d were not.",
+		out += fmt.Sprintf("Sign-ins during the run: %d. New credentials stored: %d, not stored: %d.",
 			cost.Logins, stored, failed)
 		if failed > 0 {
 			// Only said when it happened. The stored value is left alone by a renewal that could
@@ -1194,7 +1195,7 @@ func (d *TriageSessionRenewalDriver) Summary() string {
 		}
 	}
 	if refused > 0 {
-		out += fmt.Sprintf(" %d more renewals were refused before anything was sent. The list shows why.", refused)
+		out += fmt.Sprintf(" Renewals refused before anything was sent: %d. The list shows why.", refused)
 	}
 	if cost.Logins > 0 {
 		out += fmt.Sprintf(" These sign-ins sent %d flow steps (%d of them failed). They are not part of the number of "+

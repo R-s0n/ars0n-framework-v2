@@ -695,14 +695,14 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{ExpiresAt: now.Add(2 * time.Hour), ExpiryKnown: true},
 			wantOK:    true,
 			wantKnown: true,
-			mentions:  "of life left",
+			mentions:  " left, ",
 		},
 		{
 			name:      "an expiry inside the run is a measured no",
 			profile:   SessionTokenProfile{ExpiresAt: now.Add(10 * time.Minute), ExpiryKnown: true},
 			wantOK:    false,
 			wantKnown: true,
-			mentions:  "of life left",
+			mentions:  " left, ",
 		},
 		{
 			name:      "an expiry already passed is a measured no",
@@ -716,14 +716,14 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{TTL: 15 * time.Minute, TTLKnown: true},
 			wantOK:    false,
 			wantKnown: true,
-			mentions:  "however fresh it is",
+			mentions:  "shorter than this run",
 		},
 		{
 			name:      "a lifetime longer than the run with no issue time is UNKNOWN",
 			profile:   SessionTokenProfile{TTL: 8 * time.Hour, TTLKnown: true},
 			wantOK:    false,
 			wantKnown: false,
-			mentions:  "we do not know when this value was issued",
+			mentions:  "not known when it was issued",
 		},
 		{
 			name:      "a floor and nothing else is UNKNOWN",
@@ -737,14 +737,14 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{},
 			wantOK:    false,
 			wantKnown: false,
-			mentions:  "neither the expiry nor the lifetime",
+			mentions:  "not known when this credential expires",
 		},
 		{
 			name:      "measured non-expiring is a yes",
 			profile:   SessionTokenProfile{ExpiryStyle: ExpiryStyleNonExpiring, ExpiryProvenance: ProvProbed},
 			wantOK:    true,
 			wantKnown: true,
-			mentions:  "non-expiring",
+			mentions:  "does not expire",
 		},
 		{
 			// The same style with NOTHING behind it is not a yes. Nothing in this package can
@@ -754,7 +754,7 @@ func TestSurvivesDistinguishesNoFromUnknown(t *testing.T) {
 			profile:   SessionTokenProfile{ExpiryStyle: ExpiryStyleNonExpiring},
 			wantOK:    false,
 			wantKnown: false,
-			mentions:  "unmeasured claim",
+			mentions:  "nothing confirms it",
 		},
 	}
 
@@ -773,7 +773,7 @@ func TestASlidingExpiryIsSaidOutLoudWhenItWouldOtherwiseFail(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 	p := SessionTokenProfile{ExpiresAt: now.Add(10 * time.Minute), ExpiryKnown: true, ExpiryStyle: ExpiryStyleSliding}
 	_, _, why := p.Survives(29*time.Minute, now)
-	if !strings.Contains(why, "sliding") {
+	if !strings.Contains(why, "Using it can extend its life") {
 		t.Fatalf("a sliding expiry inside the run must be mentioned: %q", why)
 	}
 }
@@ -2482,13 +2482,13 @@ func TestTheSurvivalSentenceNamesHowTheFloorWasGot(t *testing.T) {
 	if known {
 		t.Fatalf("a floor answered a survival question: %q", why)
 	}
-	if strings.Contains(why, "corpus") {
-		t.Fatalf("a probed floor was described as the corpus: %q", why)
+	if strings.Contains(why, "captured traffic") {
+		t.Fatalf("a probed floor was described as captured traffic: %q", why)
 	}
 	observed := SessionTokenProfile{TTLFloor: 20 * time.Minute, TTLFloorKnown: true,
 		TTLFloorProvenance: ProvObserved}
-	if _, _, obsWhy := observed.Survives(time.Hour, now); !strings.Contains(obsWhy, "corpus") {
-		t.Fatalf("an observed floor stopped naming the corpus: %q", obsWhy)
+	if _, _, obsWhy := observed.Survives(time.Hour, now); !strings.Contains(obsWhy, "captured traffic") {
+		t.Fatalf("an observed floor stopped naming the captured traffic: %q", obsWhy)
 	}
 }
 
@@ -2927,7 +2927,7 @@ func TestADeadCredentialStillStatesTheLifetimeThatWasRead(t *testing.T) {
 	if !strings.Contains(why, "expired") {
 		t.Errorf("the sentence no longer says it is dead: %q", why)
 	}
-	if !strings.Contains(why, "lifetime is 5m") {
+	if !strings.Contains(why, "lives for 5m") {
 		t.Errorf("the sentence drops the measured lifetime of the application's session, which is "+
 			"the one thing this dead token still knows: %q", why)
 	}
