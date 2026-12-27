@@ -1303,7 +1303,7 @@ func filterCTSubdomains(names []string, domain string) []string {
 	unique := make(map[string]bool)
 	for _, name := range names {
 		sub := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "*."))
-		if sub != "" && (sub == domain || strings.HasSuffix(sub, "."+domain)) {
+		if sub != "" && hostWithinDomain(sub, domain) {
 			unique[sub] = true
 		}
 	}

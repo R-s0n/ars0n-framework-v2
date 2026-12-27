@@ -260,7 +260,7 @@ func canonicalizePath(p string, flags map[string]bool) (string, map[string]bool)
 	}
 	if len(p) > 2048 {
 		flags["path_truncated"] = true
-		p = p[:2048]
+		p = cutText(p, 2048)
 	}
 	return p, flags
 }
