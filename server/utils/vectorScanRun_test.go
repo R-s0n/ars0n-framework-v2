@@ -175,7 +175,7 @@ func TestAPageThatDoesNotExistIsNotAScanResult(t *testing.T) {
 	}
 
 	got = runVectorScanCase(t, ctx, vectorScanCase{target: server.URL, vector: queryVector("/gone")})
-	if got.status != "error" || !strings.Contains(got.reason, "UNTESTED") ||
+	if got.status != "error" || !strings.Contains(got.reason, "Not tested") ||
 		!strings.Contains(got.reason, "/gone?q=shoes answered 404") {
 		t.Errorf("the payloads all went to a 404: got %+v", got)
 	}
@@ -234,7 +234,7 @@ func TestAToolThatNeverStartedIsRetriedAndNeverClean(t *testing.T) {
 
 	started = fakeVectorTool(t, died)
 	got = runVectorScanCase(t, ctx, vectorScanCase{target: server.URL, vector: queryVector("/a")})
-	if got.status != "error" || !strings.Contains(got.reason, "UNTESTED") || *started != 2 {
+	if got.status != "error" || !strings.Contains(got.reason, "was not tested") || *started != 2 {
 		t.Errorf("a tool that never ran: got %+v after %d starts", got, *started)
 	}
 
@@ -246,7 +246,7 @@ func TestAToolThatNeverStartedIsRetriedAndNeverClean(t *testing.T) {
 
 	fakeVectorTool(t, fakeToolRun{exit: 137, output: "testing parameter q"})
 	got = runVectorScanCase(t, ctx, vectorScanCase{target: server.URL, vector: queryVector("/a")})
-	if got.status != "error" || !strings.Contains(got.reason, "UNTESTED") {
+	if got.status != "error" || !strings.Contains(got.reason, "was not fully tested") {
 		t.Errorf("a tool that was killed: got %+v", got)
 	}
 }

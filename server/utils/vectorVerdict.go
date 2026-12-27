@@ -58,7 +58,7 @@ func vectorVerdictReasonSQL(alias string) string {
 	}
 	return `CASE WHEN ` + vectorVerdictSQL(alias) + ` IN ('` + verdictNothingTested + `', '` + verdictUnverified + `')
 		THEN REGEXP_REPLACE(BTRIM(COALESCE(NULLIF(BTRIM(` + alias + `.error), ''), ` + mostCommon("'error'") + `, ` +
-		mostCommon("'skipped'") + `, 'This target had nothing for the tool to test.')), '^UNTESTED[^:.]{0,40}: *', '')
+		mostCommon("'skipped'") + `, 'This target had nothing for the tool to test.')), '^(UNTESTED|Not tested)[^:.]{0,40}: *', '')
 		ELSE '' END`
 }
 
