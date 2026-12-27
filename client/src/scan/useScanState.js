@@ -278,7 +278,10 @@ export function useScanActions(toolKey, options = {}) {
           return { ok: false, adopted: true };
         }
 
-        const explained = explainScanError(toolKey, err?.message || 'Could not start scan.');
+        // The server's sentence already says what to pick or do first.
+        const explained = body?.error === 'nothing_to_test'
+          ? { summary: err.message, detail: null }
+          : explainScanError(toolKey, err?.message || 'Could not start scan.');
         if (store && toolKey) {
           store.setStartError(toolKey, explained);
         }

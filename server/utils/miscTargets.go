@@ -178,6 +178,7 @@ func jwtRowSource(ctx context.Context, scopeTargetID string) ([]vectorRow, error
 			InsertionPoint:  "header",
 			EvidenceURL:     jwt.URL,
 			RawRequest:      jwt.Token,
+			IsToken:         true,
 			TokenPlace:      jwt.Place,
 			IsGraphQLTarget: true,
 		}

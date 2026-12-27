@@ -11,6 +11,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
+import { unprovenRun } from '../scan/unprovenRun';
 import { formatCount } from '../utils/formatters';
 
 const KIND_STYLE = {
@@ -538,6 +539,7 @@ function VectorToolResultsModal({
   );
 
   const eligibility = status?.eligibility;
+  const unproven = unprovenRun(status?.scan);
 
   const tabs = [
     { key: 'findings', label: 'Findings', count: findings.length },
@@ -553,7 +555,9 @@ function VectorToolResultsModal({
       size="xl"
       title={`${tool?.name || 'Tool'} results`}
       lead="Findings, skipped vectors, and command traces for this attack tool"
-      status={status?.scan?.status ? <StatusPill status={status.scan.status} /> : null}
+      status={status?.scan?.status
+        ? <StatusPill status={unproven?.status || status.scan.status} label={unproven?.label} />
+        : null}
       headerActions={
         <Button
           tier="ghost"
@@ -571,7 +575,10 @@ function VectorToolResultsModal({
           <MetricGrid
             metrics={[
               { label: 'Findings', value: formatCount(findings.length) },
-              { label: 'vectors tested', value: `${formatCount(eligibility.eligible)} / ${formatCount(eligibility.total)}` },
+              {
+                label: 'vectors tested',
+                value: `${formatCount(scan?.verdict === 'nothing_tested' ? 0 : eligibility.eligible)} / ${formatCount(eligibility.total)}`,
+              },
               ...(skipped.length > 0 ? [{ label: 'never tested', value: formatCount(skipped.length), tone: 'warning' }] : []),
               ...(untested.length > 0 ? [{ label: 'unknown', value: formatCount(untested.length), tone: 'danger' }] : []),
             ]}
@@ -595,6 +602,12 @@ function VectorToolResultsModal({
           <Callout tone="danger" title="This scan is UNVERIFIED, not clean">
             {scan.error ||
               `${untested.length} vector(s) were never completed, so their results are unknown rather than clean.`}
+          </Callout>
+        )}
+
+        {scan && scan.verdict === 'nothing_tested' && (
+          <Callout tone="warning" title="Nothing tested">
+            {scan.verdict_reason} Zero findings here says nothing about the target.
           </Callout>
         )}
 

@@ -473,6 +473,7 @@ func GitCandidateEndpoints(w http.ResponseWriter, r *http.Request) {
 		JOIN vector_scans s ON s.id = f.scan_id
 		WHERE s.scope_target_id = $1
 		  AND f.triage <> 'dismissed'
+		  AND NOT (`+controlURLSQL("f.url")+`)
 		  AND (f.kind IN ('leak-git_dir', 'leak-svn_dir') OR f.url ILIKE '%/.git/%')
 		ORDER BY f.url`, scopeTargetID)
 	if err != nil {

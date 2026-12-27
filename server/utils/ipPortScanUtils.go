@@ -319,6 +319,7 @@ func mergeHostDiscoveryPorts(discoveryPorts, candidateWebPorts []int) []int {
 func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []ConsolidatedNetworkRange, plan ipPortScanPlan) ([]string, error) {
 	log.Printf("[IP-PORT-SCAN] [INFO] Starting IP discovery for %d network ranges", len(networkRanges))
 
+	loadOwnServiceAddrs()
 	config := plan.Config
 	probePorts := mergeHostDiscoveryPorts(plan.HostDiscoveryPorts, plan.WebPorts)
 
@@ -418,7 +419,7 @@ func isHostAlive(ctx context.Context, ip string, discoveryPorts []int, timeout t
 	probeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	dialer := &net.Dialer{Timeout: timeout}
+	dial := TargetEgressDialContext(&net.Dialer{Timeout: timeout})
 	found := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 
@@ -427,7 +428,7 @@ func isHostAlive(ctx context.Context, ip string, discoveryPorts []int, timeout t
 		go func(p int) {
 			defer wg.Done()
 			address := net.JoinHostPort(ip, strconv.Itoa(p))
-			conn, err := dialer.DialContext(probeCtx, "tcp", address)
+			conn, err := dial(probeCtx, "tcp", address)
 			if err == nil {
 				_ = conn.Close()
 				select {
@@ -519,6 +520,7 @@ func discoverLiveWebServers(ctx context.Context, scanID string, liveIPs []string
 
 	config := plan.Config
 	transport := &http.Transport{
+		DialContext: TargetEgressDialContext(nil),
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true,
 		},
@@ -608,7 +610,7 @@ func scanTCPPorts(ctx context.Context, ip string, ports []int, timeout time.Dura
 	}
 	close(portCh)
 
-	dialer := &net.Dialer{Timeout: timeout}
+	dial := TargetEgressDialContext(&net.Dialer{Timeout: timeout})
 	var openPorts []int
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -622,7 +624,7 @@ func scanTCPPorts(ctx context.Context, ip string, ports []int, timeout time.Dura
 					return
 				}
 				address := net.JoinHostPort(ip, strconv.Itoa(p))
-				conn, err := dialer.DialContext(ctx, "tcp", address)
+				conn, err := dial(ctx, "tcp", address)
 				if err == nil {
 					_ = conn.Close()
 					mu.Lock()
@@ -651,6 +653,7 @@ func protocolsForPort(port int) []string {
 // Check if an open port is running a web service (standalone wrapper for tests/direct callers).
 func checkForWebService(scanID, ipAddr string, port int, timeout time.Duration) *LiveWebServer {
 	tr := &http.Transport{
+		DialContext:     TargetEgressDialContext(nil),
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
 	defer tr.CloseIdleConnections()

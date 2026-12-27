@@ -51,8 +51,8 @@ func runREcollapseProbe(ctx context.Context, v VectorInput, settings map[string]
 	if len(mutations) == 0 {
 		return nil, nil, fmt.Errorf("UNTESTED: REcollapse produced no mutations carrying the token " +
 			"placeholder, so nothing was sent and this vector's result is unknown rather than clean. " +
-			"Check the Listening Webhook URL on the Webhook tab, and check the REcollapse trace for a " +
-			"rejected argument")
+			"Check the Listening Webhook URL in " + webhookSettingPlaces + ", and check the REcollapse " +
+			"trace for a rejected argument")
 	}
 
 	result := ProbeSSRFVector(ctx, v, mutations, settings)

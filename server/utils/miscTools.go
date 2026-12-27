@@ -155,6 +155,7 @@ func init() {
 			Options: uploadBypassOptions, OwnedFlags: uploadBypassOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
 			RowSource:       uploadRequestRowSource,
+			Needs:           "a captured request that uploads a file, picked on its Targets tab",
 			ScanUnit:        "request",
 			UsesReportFile:  true,
 			Compose:         ComposeUploadBypass,
@@ -174,6 +175,7 @@ func init() {
 			Options: jwtToolOptions, OwnedFlags: jwtToolOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
 			RowSource:       jwtRowSource,
+			Needs:           "a JSON Web Token in the captured traffic",
 			ScanUnit:        "token",
 			Compose:         ComposeJWTTool,
 			Parse:           parseJWTToolOutput,
@@ -196,6 +198,7 @@ func init() {
 			// vector is a request spent on something that cannot fire.
 			InsertionPoints: []string{"query", "path"},
 			RowSource:       getVectorRowSource,
+			Needs:           "an attack vector on a GET request",
 			DedupeKey:       func(v VectorInput) string { return v.TargetURL() },
 			ScanUnit:        "URL",
 			Compose:         ComposePphack,

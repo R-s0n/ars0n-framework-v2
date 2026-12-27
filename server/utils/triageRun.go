@@ -7906,6 +7906,7 @@ func triagePreludeClient() *http.Client {
 		triagePreludeHTTPClient = &http.Client{
 			Transport: LocationNeutralizingTransport{Base: &http.Transport{
 				Proxy:              http.ProxyFromEnvironment,
+				DialContext:        TargetEgressDialContext(nil),
 				DisableCompression: true,
 				TLSClientConfig:    &tls.Config{InsecureSkipVerify: true},
 			}},
