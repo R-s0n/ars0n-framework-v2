@@ -16,7 +16,7 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 
 1. Review the requirements and configure any needed options on the cards in **HTTP request flows**.
 2. Start the tools (**Request flow replay**) and watch progress on the cards or in **Activity**.
-3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
+3. Open **Request flows** when the run finishes to see what was found, or **Replay requests** to change and send a single request.
 
 ## What good looks like
 

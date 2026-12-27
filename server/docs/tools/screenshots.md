@@ -19,7 +19,7 @@ summary: Screenshots of every live web server.
 ## Run it
 
 1. Open your target in the workspace and navigate to [Company: Live web servers (on-prem)](../workflows/company/live-web-servers.md).
-2. On the **Screenshots** card, press **Configure** if this tool exposes per-target options.
+2. On the **Metadata reconnaissance** card, press **Configure** if this tool exposes per-target options.
 3. Press **Capture** to start the run and monitor progress on the card or in **Activity**.
 
 ## Settings
@@ -47,7 +47,7 @@ This table is generated directly from the application registries so names, defau
 
 ## Read the results
 
-Press **Results** or the count on the **Screenshots** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
+Press **Results** or the count on the **Metadata reconnaissance** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
 
 ## Speed and safety
 

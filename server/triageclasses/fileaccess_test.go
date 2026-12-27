@@ -412,3 +412,39 @@ func TestTheMissingInflateStepIsNamedOnEveryLFIVerdictRatherThanHidden(t *testin
 			"class cannot see")
 	}
 }
+
+// A file is read when the page prints it, however the page prints it. One quoted line is what a
+// help article has.
+func TestAFileIsRecognisedInEveryLayoutAndAQuotedLineIsNot(t *testing.T) {
+	const root, daemon = "root:x:0:0:root:/root:/bin/bash", "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin"
+	read := map[string]string{
+		"plain":          root + "\n" + daemon + "\n",
+		"after a tag":    "<h1>Doc</h1>" + root + "\n" + daemon,
+		"indented":       "<div>\n    " + root + "\n    " + daemon + "\n</div>",
+		"JSON string":    `{"content":"` + root + `\n` + daemon + `\n"}`,
+		"JSON lines":     `{"lines":["` + root + `","` + daemon + `"]}`,
+		"line breaks":    "<p> " + root + "<br />" + daemon + "</p>",
+		"attribute":      `<textarea title="` + root + `&#10;` + daemon + `">`,
+		"kernel in JSON": `{"content":"Linux version 6.1.0-18-amd64 (build@example.test) (gcc-12) #1 SMP"}`,
+		"ini in JSON":    `{"content":"; for 16-bit app support\r\n[fonts]\r\n[extensions]"}`,
+	}
+	quoted := map[string]string{
+		"one line in a sentence": "<p>The first line reads " + root + " on most systems.</p>",
+		"one line in JSON":       `{"answer":"` + root + `","votes":12}`,
+		"two lines apart":        "<p>First " + root + " and then a long text about " + daemon + "</p>",
+		"kernel in a sentence":   "<p>We run Linux version 6.1 everywhere.</p>",
+		"ini in a sentence":      "<p>The file has ; for 16-bit app support in it.</p>",
+	}
+	for table, sigs := range map[string][]faSignature{"LFI": lfiContent, "TRAVERSAL": trvSignatures} {
+		for name, body := range read {
+			if hits, _ := faMatchSignatures(sigs, []byte(body)); len(hits) == 0 {
+				t.Errorf("%s missed the file: %s", table, name)
+			}
+		}
+		for name, body := range quoted {
+			if hits, _ := faMatchSignatures(sigs, []byte(body)); len(hits) > 0 {
+				t.Errorf("%s took this for the file: %s", table, name)
+			}
+		}
+	}
+}

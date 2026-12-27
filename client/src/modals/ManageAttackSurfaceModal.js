@@ -308,6 +308,7 @@ export default function ManageAttackSurfaceModal({
       onHide={closeFn}
       size="xl"
       title="Manage attack surface"
+      dirty={newAssetInput.trim() !== ''}
       lead={activeTarget?.scope_target || 'Add or remove consolidated attack surface assets'}
       headerActions={
         <Button

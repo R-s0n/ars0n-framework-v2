@@ -12,6 +12,7 @@ import {
 } from '../components/ui';
 import { ALL_SERVERS_GONE, NoLongerLiveSwitch, isNoLongerLive, renderServerUrl } from '../components/NoLongerLive';
 import { calculateROIScore } from '../components/ROIReport';
+import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
@@ -255,7 +256,7 @@ const MetaDataModal = memo(({
   const existingUrlSet = useMemo(() => {
     const s = new Set();
     for (const t of existingScopeTargets) {
-      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
+      if (t.type === 'URL' && t.scope_target) s.add(urlTargetKey(t.scope_target));
     }
     return s;
   }, [existingScopeTargets]);
@@ -320,7 +321,7 @@ const MetaDataModal = memo(({
 
   const handleAddAsScopeTarget = async (row) => {
     if (!row?.url || addingUrls.has(row.id)) return;
-    if (existingUrlSet.has(row.url)) {
+    if (existingUrlSet.has(urlTargetKey(row.url))) {
       showToast(`${row.url} is already a URL scope target`, 'info');
       return;
     }
@@ -495,7 +496,7 @@ const MetaDataModal = memo(({
           { label: 'Updated', value: item.updated_at || '' },
         ].filter((f) => f.value !== '' && f.value !== null && f.value !== undefined);
 
-        const isAdded = existingUrlSet.has(item.url);
+        const isAdded = existingUrlSet.has(urlTargetKey(item.url));
         const isDeleting = deletingIds.has(item.id);
         const showConfirm = drawerDeleteId === item.id;
 

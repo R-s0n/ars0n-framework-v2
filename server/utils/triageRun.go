@@ -6,13 +6,16 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +27,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // THE TRIAGE RUNNER. The thing that turns 323 declared probes and ten registered classifiers into
@@ -128,6 +132,29 @@ const TriageRunTool = TriageSettingsTool
 // thousand slots paced at the measured rate takes minutes and an HTTP request that waited for it
 // would be killed by the proxy long before it finished.
 func StartTriageRun(ctx context.Context, scopeTargetID string) (string, error) {
+	return startTriageRun(ctx, scopeTargetID, triageWriteChoice{})
+}
+
+// triageWriteChoice is what the start call itself says about requests that may change data. It
+// counts for that run only, and what it leaves out comes from the saved settings.
+type triageWriteChoice struct {
+	AllowWrites  *bool `json:"allow_writes"`
+	AllowDeletes *bool `json:"allow_deletes"`
+}
+
+func readTriageWriteChoice(r *http.Request) (triageWriteChoice, error) {
+	var choice triageWriteChoice
+	if r.Body == nil {
+		return choice, nil
+	}
+	err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&choice)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return choice, fmt.Errorf("allow_writes and allow_deletes must be true or false")
+	}
+	return choice, nil
+}
+
+func startTriageRun(ctx context.Context, scopeTargetID string, choice triageWriteChoice) (string, error) {
 	if strings.TrimSpace(scopeTargetID) == "" {
 		return "", fmt.Errorf("no scope target given")
 	}
@@ -149,6 +176,12 @@ func StartTriageRun(ctx context.Context, scopeTargetID string) (string, error) {
 	}
 
 	settings, unknownKeys := LoadTriageSettings(ctx, scopeTargetID)
+	if choice.AllowWrites != nil {
+		settings.Pacing.AllowWrites = *choice.AllowWrites
+	}
+	if choice.AllowDeletes != nil {
+		settings.Pacing.AllowDeletes = *choice.AllowDeletes
+	}
 
 	// THE ISOLATION LAW IS CHECKED BEFORE THE RUN STARTS, not only in CI. Two classes shipping
 	// byte-equal payloads makes a block or a rejection attributable to neither of them, and the
@@ -227,6 +260,11 @@ func StartInvestigateHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 	ctx := context.Background()
+	choice, err := readTriageWriteChoice(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
 
 	reflectionRunID, err := StartReflectionProbe(ctx, scopeTargetID)
 	if err != nil {
@@ -244,15 +282,22 @@ func StartInvestigateHandler(w http.ResponseWriter, r *http.Request) {
 					reflectionRunID, rec))
 			}
 		}()
-		if !waitForReflectionRun(context.Background(), reflectionRunID) {
-			log.Printf("[TRIAGE] reflection run %s did not reach a terminal status in time; the triage run was not started, and nothing was recorded as clean because of it",
-				reflectionRunID)
-			recordTriageChainGap(scopeTargetID, fmt.Sprintf(
-				"The triage pass of Investigate never started: reflection run %s had not reached a terminal status after %s, and the two passes are not allowed to send to the same hosts at once. No classifier probed anything, so nothing on this target was measured by triage.",
-				reflectionRunID, triageReflectionWait))
+		status, reason := waitForReflectionRun(context.Background(), reflectionRunID)
+		if status != "completed" {
+			switch status {
+			case "":
+				reason = fmt.Sprintf(
+					"The triage pass of Investigate never started: reflection run %s had not reached a terminal status after %s, and the two passes are not allowed to send to the same hosts at once. No classifier probed anything, so nothing on this target was measured by triage.",
+					reflectionRunID, triageReflectionWait)
+			case "cancelled":
+				reason = "Investigate was cancelled by the user while it looked for reflected input, so the attack checks did not start and nothing more was sent."
+			default:
+				reason = strings.TrimSpace("The attack checks did not start, because looking for reflected input failed first. " + reason)
+			}
+			recordTriageChainGap(scopeTargetID, reason)
 			return
 		}
-		triageRunID, err := StartTriageRun(context.Background(), scopeTargetID)
+		triageRunID, err := startTriageRun(context.Background(), scopeTargetID, choice)
 		if err != nil {
 			log.Printf("[TRIAGE] the triage pass of Investigate could not start for %s: %v", scopeTargetID, err)
 			recordTriageChainGap(scopeTargetID, fmt.Sprintf(
@@ -305,30 +350,36 @@ func recordTriageChainGap(scopeTargetID, reason string) {
 // number in a sentence that disagrees with the number in the loop is worse than no number.
 const triageReflectionWait = 90 * time.Minute
 
-// waitForReflectionRun blocks until the reflection run leaves 'running'.
+// waitForReflectionRun blocks until the reflection run leaves 'running' and returns its status and what
+// it says about itself, or an empty status when it did not end in time.
 //
 // It gives up after a bounded wait and says so rather than starting the triage run alongside a
 // reflection run that is still sending. Two runners against one rate-limited host is the thing
 // this wait exists to prevent, so a timeout means the triage pass does NOT run, which leaves its
 // verdicts absent. Absent is correct here: nothing is recorded, so nothing reads as clean.
-func waitForReflectionRun(ctx context.Context, runID string) bool {
+func waitForReflectionRun(ctx context.Context, runID string) (status, message string) {
 	deadline := time.Now().Add(triageReflectionWait)
 	for time.Now().Before(deadline) {
-		var status string
+		var cancelled bool
 		if err := dbPool.QueryRow(ctx,
-			`SELECT status FROM vector_reflection_runs WHERE id = $1`, runID).Scan(&status); err != nil {
-			return false
+			`SELECT status, COALESCE(error, ''), COALESCE(cancel_requested, FALSE) FROM vector_reflection_runs WHERE id = $1`,
+			runID).Scan(&status, &message, &cancelled); err != nil {
+			return "", ""
 		}
 		if status != "running" {
-			return true
+			// A cancel that arrived with the last request still means stop.
+			if cancelled {
+				status = "cancelled"
+			}
+			return status, message
 		}
 		select {
 		case <-ctx.Done():
-			return false
-		case <-time.After(2 * time.Second):
+			return "", ""
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	return false
+	return "", ""
 }
 
 // StartTriageRunHandler answers POST /triage/{scope_target_id}/run: the triage pass on its own,
@@ -337,7 +388,12 @@ func waitForReflectionRun(ctx context.Context, runID string) bool {
 // probed once.
 func StartTriageRunHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	runUUID, err := StartTriageRun(context.Background(), mux.Vars(r)["scope_target_id"])
+	choice, err := readTriageWriteChoice(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	runUUID, err := startTriageRun(context.Background(), mux.Vars(r)["scope_target_id"], choice)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "triage_run_failed", err.Error())
 		return
@@ -406,15 +462,16 @@ func GetTriageRunStatus(w http.ResponseWriter, r *http.Request) {
 	// "was my scan authenticated the whole way through", and no API served it, so the only place
 	// it existed was a log line nobody was reading. A run that quietly went anonymous has to be
 	// visible in the run record.
-	var renewalRaw []byte
+	var renewalRaw, rateRaw []byte
 	if err := dbPool.QueryRow(ctx, `
 		SELECT id::text, run_id, status, phase, planned_pairs, completed_pairs, probes_sent,
 		       cancel_requested, error, created_at::text,
-		       COALESCE(settings_snapshot->'session_renewal_runtime', 'null'::jsonb)::text
+		       COALESCE(settings_snapshot->'session_renewal_runtime', 'null'::jsonb)::text,
+		       COALESCE(settings_snapshot->'rate_used', 'null'::jsonb)::text
 		FROM triage_runs WHERE scope_target_id = $1
 		ORDER BY created_at DESC LIMIT 1`, scopeTargetID).
 		Scan(&run.RunID, &run.MarkerRun, &run.Status, &run.Phase, &run.Planned, &run.Completed,
-			&run.ProbesSent, &run.Cancel, &run.Error, &run.CreatedAt, &renewalRaw); err != nil {
+			&run.ProbesSent, &run.Cancel, &run.Error, &run.CreatedAt, &renewalRaw, &rateRaw); err != nil {
 		json.NewEncoder(w).Encode(map[string]any{
 			"run": nil,
 			"note": "No triage run has ever been started for this target. That is a gap in coverage, " +
@@ -423,7 +480,8 @@ func GetTriageRunStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := map[string]any{"run": run, "session_renewal": triageRenewalRuntimeOf(renewalRaw)}
+	out := map[string]any{"run": run, "session_renewal": triageRenewalRuntimeOf(renewalRaw),
+		"rate": json.RawMessage(rateRaw)}
 	if run.Phase == TriagePhaseNotStarted {
 		// THE THIRD READING. Above, a target with no row at all says nobody has ever run this.
 		// Here, a pass was owed and never began, and the two must not read the same. See
@@ -431,11 +489,21 @@ func GetTriageRunStatus(w http.ResponseWriter, r *http.Request) {
 		out["note"] = "A triage pass was owed on this target and never started, so nothing here was measured by the classifiers. The run's error says why. This is a gap in coverage, not a clean result."
 	}
 	if cov, err := LoadTriageRunCoverage(ctx, run.RunID); err == nil {
-		out["coverage"] = cov
 		out["renders_as_clean"] = cov.RendersAsClean()
+		out["untested_total"] = len(cov.Untested)
+		// This answer is polled every few seconds, and the list is a megabyte on a large run. The same
+		// pairs and their reasons are in the verdicts.
+		if len(cov.Untested) > triageStatusUntestedLimit {
+			cov.Untested = cov.Untested[:triageStatusUntestedLimit]
+		}
+		out["coverage"] = cov
 	}
 	json.NewEncoder(w).Encode(out)
 }
+
+// triageStatusUntestedLimit is how many untested pairs the run status names. untested_total has the
+// whole number.
+const triageStatusUntestedLimit = 100
 
 // triageRenewalRuntimeOf turns what the renewal driver recorded on the run row into what the run
 // status serves. An ABSENT record is a state of its own and says so: it means no driver ever wrote
@@ -797,6 +865,14 @@ type triageUnitPlan struct {
 	// the reason. Today the only such reason is a request-target this runner cannot resolve to a
 	// route the application actually serves. Its pairs stay eligible and are never probed.
 	Unplannable string
+	// Writes says why this request may change data on the target, and is empty for one that only
+	// reads. Such a request is sent only when the settings allow it.
+	Writes string
+	// Answered is true when a crawl got a page from this endpoint, so a redirect to the sign-in
+	// page now is the target refusing our session.
+	Answered bool
+	// SiteChecks are headers no crawl recorded, each with the one class that is asked there.
+	SiteChecks map[triage.SlotKey]triage.ClassID
 }
 
 // triagePlan is everything decided before a single request goes out.
@@ -865,30 +941,21 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 	// what the rule is actually protecting. The gap in the guard is reported rather than worked
 	// around quietly.
 	parameterNames := triageLoadVectorParameterNames(ctx, scopeTargetID)
+	answered, err := triageEndpointsThatAnswered(ctx, scopeTargetID)
+	if err != nil {
+		return plan, err
+	}
 
 	rows := make([]triageVectorRow, 0, len(vectors))
 	evidence := map[string]triage.SlotEvidence{}
 	byID := map[string]vectorRow{}
 	for _, v := range vectors {
 		byID[v.ID] = v
-		in := v.toInput()
-		// Left templated when no real value was observed, because triage refuses such a vector by
-		// name rather than sending a canary as part of the route.
-		composed := in.targetURLOn(in.observedBaseURL())
-		ctype, _ := triageRequestContentTypeAndBody([]byte(v.RawRequest))
-		rows = append(rows, triageVectorRow{
-			ID:             v.ID,
-			Method:         v.Method,
-			ComposedURL:    composed,
-			EvidenceURL:    v.EvidenceURL,
-			InsertionPoint: triage.SlotKind(v.InsertionPoint),
-			Parameters:     parameterNames[v.ID],
-			RawRequest:     []byte(v.RawRequest),
-			MediaType:      triage.MediaType(strings.ToLower(strings.TrimSpace(strings.Split(ctype, ";")[0]))),
-		})
+		row := triageRowFor(v, parameterNames[v.ID])
+		rows = append(rows, row)
 		evidence[v.ID] = triage.SlotEvidence{
 			EvidenceURL: v.EvidenceURL,
-			RawRequest:  []byte(v.RawRequest),
+			RawRequest:  row.RawRequest,
 			Canary:      "ars0n" + v.ID[:8],
 		}
 	}
@@ -914,6 +981,7 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 	plan.Degraded = triageDegradedByClass(settings)
 	plan.CustomByClass = triageCustomPayloadsByClass(settings)
 	reg := triage.RegisteredClassifiers()
+	siteChecks := triageSiteChecks(rows, deselected, plan.EnabledClasses)
 
 	for _, row := range rows {
 		v := byID[row.ID]
@@ -934,6 +1002,18 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 		}
 		unit.Template = triageRunTemplateFor(row)
 		unit.Unplannable = triageUnitUnplannable(row)
+		unit.Writes = triageTemplateWrites(unit.Template)
+		unit.Answered = answered[unit.Template.Method+" "+v.Path]
+		for _, s := range siteChecks[row.ID] {
+			if unit.SiteChecks == nil {
+				unit.SiteChecks = map[triage.SlotKey]triage.ClassID{}
+			}
+			unit.SiteChecks[s.Key] = triageSiteCheckHeaders[s.Name]
+			unit.Slots = append(unit.Slots, s)
+		}
+		if unit.Writes != "" && !triageWriteAllowed(triageBudgetFrom(settings.Pacing), unit.Template.Method) {
+			unit.Unplannable = triageWriteRefusal(unit.Writes, unit.Template.Method)
+		}
 		if unit.Selected {
 			plan.SelectedVectors++
 		} else {
@@ -949,6 +1029,95 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 		plan.Units = append(plan.Units, unit)
 	}
 	return plan, nil
+}
+
+// triageRowFor is one attack vector as triage reads it.
+func triageRowFor(v vectorRow, parameterNames []string) triageVectorRow {
+	in := v.toInput()
+	// Left templated when no real value was observed, because triage refuses such a vector by
+	// name rather than sending a canary as part of the route.
+	composed := in.targetURLOn(in.observedBaseURL())
+	var invented map[string]string
+	if v.InsertionPoint == "body" {
+		// A body parameter with no recorded body still has to be asked about.
+		v.RawRequest = SSRFmapRawRequest(in)
+		_, invented = in.completeBody()
+	}
+	ctype, _ := triageRequestContentTypeAndBody([]byte(v.RawRequest))
+	return triageVectorRow{
+		ID:             v.ID,
+		Method:         v.Method,
+		ComposedURL:    composed,
+		EvidenceURL:    v.EvidenceURL,
+		InsertionPoint: triage.SlotKind(v.InsertionPoint),
+		Parameters:     parameterNames,
+		RawRequest:     []byte(v.RawRequest),
+		Invented:       invented,
+		MediaType:      triage.MediaType(strings.ToLower(strings.TrimSpace(strings.Split(ctype, ";")[0]))),
+	}
+}
+
+// triageWriteInputs counts the chosen inputs whose request may change data, for the two switches in
+// the settings window. The run counts them with the same rule.
+func triageWriteInputs(ctx context.Context, scopeTargetID string) (writes, deletes int, err error) {
+	vectors, err := loadVectorRows(ctx, scopeTargetID)
+	if err != nil {
+		return 0, 0, err
+	}
+	deselected := LoadVectorDeselections(ctx, scopeTargetID, TriageRunTool)
+	for _, v := range vectors {
+		if deselected[v.ID] {
+			continue
+		}
+		tmpl := triageRunTemplateFor(triageRowFor(v, nil))
+		switch {
+		case triageTemplateWrites(tmpl) == "":
+		case tmpl.Method == http.MethodDelete:
+			deletes++
+		default:
+			writes++
+		}
+	}
+	return writes, deletes, nil
+}
+
+// triageSiteCheckHeaders are the headers every page can depend on, whether or not a crawl saw them.
+var triageSiteCheckHeaders = map[string]triage.ClassID{
+	"origin":           triage.ClassCORS,
+	"x-forwarded-host": triage.ClassHostHeader,
+}
+
+// triageSiteChecks gives every page those headers once, on the first of its inputs, by vector id.
+// A browser sends neither on a normal page, so an input for them is almost never recorded.
+func triageSiteChecks(rows []triageVectorRow, deselected map[string]bool, enabled []triage.ClassID) map[string][]triage.Slot {
+	page := func(row triageVectorRow) string {
+		u, _, _ := strings.Cut(row.ComposedURL, "#")
+		u, _, _ = strings.Cut(u, "?")
+		return u
+	}
+	usable := func(row triageVectorRow) bool {
+		return strings.EqualFold(row.Method, http.MethodGet) && !deselected[row.ID] && triageUnitUnplannable(row) == ""
+	}
+	done := map[string]bool{}
+	for _, row := range rows {
+		if row.InsertionPoint == triage.KindHeader && usable(row) {
+			done[page(row)] = true
+		}
+	}
+	out := map[string][]triage.Slot{}
+	for _, row := range rows {
+		if !usable(row) || done[page(row)] {
+			continue
+		}
+		done[page(row)] = true
+		slots, _ := triageHeaderSlots(row, nil)
+		for _, s := range slots {
+			if class, ok := triageSiteCheckHeaders[s.Name]; ok && slices.Contains(enabled, class) {
+				out[row.ID] = append(out[row.ID], s)
+			}
+		}
+	}
+	return out
 }
 
 // triagePairsForUnit is every cell of the eligibility matrix one vector contributes.
@@ -1034,9 +1203,10 @@ func triagePairsForUnit(unit *triageUnitPlan, enabled []triage.ClassID,
 
 	out := make([]triagePair, 0, len(unit.Slots)*askable)
 	for _, slot := range unit.Slots {
+		only, siteCheck := unit.SiteChecks[slot.Key]
 		for _, class := range enabled {
 			c, ok := reg[class]
-			if !ok {
+			if !ok || siteCheck && class != only {
 				continue
 			}
 			// THE ZERO-COST QUESTION, and the row it produces is the feature. Asking Reaches
@@ -1346,6 +1516,24 @@ func triageLoadVectorParameterNames(ctx context.Context, scopeTargetID string) m
 		out[id] = names
 	}
 	return out
+}
+
+// triageEndpointsThatAnswered is every "METHOD path" a crawl got a 2xx from.
+func triageEndpointsThatAnswered(ctx context.Context, scopeTargetID string) (map[string]bool, error) {
+	rows, err := dbPool.Query(ctx, `
+		SELECT DISTINCT UPPER(COALESCE(NULLIF(method,''),'GET')) || ' ' || path
+		FROM consolidated_url_endpoints
+		WHERE scope_target_id = $1 AND status_codes::text ~ '\m2[0-9][0-9]\M'`, scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	var key string
+	_, err = pgx.ForEachRow(rows, []any{&key}, func() error {
+		out[key] = true
+		return nil
+	})
+	return out, err
 }
 
 // triageRunTemplateFor builds the request template a vector's probes are rendered into.
@@ -1726,14 +1914,14 @@ func triageCustomPayloadsByClass(settings TriageInvestigateSettings) map[triage.
 // such a probe as well, so the two guards do not depend on each other.
 func triageBudgetFrom(p TriagePacing) triage.TriageBudget {
 	b := triage.TriageBudget{
-		PerSlot:           p.PerSlotProbes,
-		PerRun:            p.PerRunProbes,
-		MutatingAllowance: p.MutatingAllowance,
-		BrowserAllowance:  0,
+		PerSlot:          p.PerSlotProbes,
+		PerRun:           p.PerRunProbes,
+		AllowWrites:      p.AllowWrites,
+		AllowDeletes:     p.AllowDeletes,
+		BrowserAllowance: 0,
 	}
 	b.RemainingPerSlot = b.PerSlot
 	b.RemainingPerRun = b.PerRun
-	b.RemainingMutating = b.MutatingAllowance
 	b.RemainingBrowser = b.BrowserAllowance
 	return b
 }
@@ -1879,6 +2067,20 @@ type triageRunner struct {
 	// flushed and cleared as the run goes.
 	authStalePairs int
 	authGated      int
+
+	// What kept this run from asking everything: normal is how long each page took before its input was
+	// changed, checkedAside the pages that were compared with another page after they were set aside,
+	// cutShort the pairs whose requests were not all sent, and limited those answered 429 or 503.
+	normal       map[string]triagePageNormal
+	checkedAside map[string]bool
+	cutShort     map[string]string
+	limited      map[string]int
+	answers      int
+	limitedTotal int
+	// requests counts everything the run sent, controls too. requestLimit is the most the person allows
+	// for this target in one run, 0 for no limit.
+	requests     int
+	requestLimit int
 	// The part of each of those that was an endpoint refusing a run holding no credential, rather
 	// than a credential of ours going stale. Counted separately at the point the gate fires,
 	// because the run-level sentence has to send the operator to one fix or the other and a
@@ -2209,7 +2411,9 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 	// endpoint, so the rate the operator configured is the ceiling and the per-host budget is what
 	// enforces it. Acquire only ever LOWERS a host's limits, so a measurement already recorded by
 	// the endpoint validation probe cannot be raised by this run's settings.
-	rps, concurrency := rr.effectiveRate()
+	rps, concurrency, rateFrom := rr.effectiveRate()
+	saveTriageRate(ctx, runUUID, rps, rateFrom)
+	rr.requestLimit = targetRequestLimit(scopeTargetID)
 	for _, u := range plan.Units {
 		if u.Host != "" {
 			rr.pace.Acquire(u.Host, rps, concurrency, "triage")
@@ -2253,7 +2457,7 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 	rr.setPhase(ctx, "probe")
 	schedule := triageInterleave(plan.Units)
 	for i, w := range schedule {
-		if rr.checkCancelled(ctx) {
+		if rr.checkCancelled(ctx) || rr.pace.Aborted() != "" {
 			break
 		}
 		// THE RUN-LEVEL HALT. Without it, a cap that bit at item 900 of 3,450 walked the other
@@ -2265,6 +2469,9 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 			rr.budgetCut = true
 			break
 		}
+		if rr.limitReached() {
+			break
+		}
 		rr.runWorkItem(ctx, w, i)
 		rr.flush(ctx)
 	}
@@ -2274,6 +2481,10 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 	switch {
 	case rr.cancelled:
 		rr.recordUnreachedAsUntested(ctx, "cancelled: the operator cancelled the run before this pair was measured, so nothing was sent here and nothing is known about it")
+	case rr.pace.Aborted() != "":
+		rr.recordUnreachedAsUntested(ctx, triageRunStopped+triageStopWords(rr.pace.Aborted(), "the target")+", so the run stopped before this was tested. Nothing was sent.")
+	case rr.limitReached():
+		rr.recordUnreachedAsUntested(ctx, triageRunStopped+rr.limitWords()+" Nothing was sent for this one.")
 	case rr.budgetCut:
 		rr.recordUnreachedAsUntested(ctx, "probe_budget_exhausted: the per-run probe cap ran out before this pair was reached, so nothing was sent here and nothing is known about it. It is not clean, it is unasked")
 	}
@@ -2324,20 +2535,46 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 	}
 }
 
-func (rr *triageRunner) effectiveRate() (float64, int) {
-	rps, concurrency := LoadProbeContext(rr.scopeTargetID).EffectiveRate()
-	if !rr.settings.Pacing.RespectTargetBudget {
-		// The operator turned off reading the target's own published budget. Their configured rate
-		// is then the only rate there is, and it is still capped by HostBudget's own floor.
-		rps = rr.settings.Pacing.RequestsPerSecond
-		concurrency = rr.settings.Pacing.Concurrency
-	} else if rr.settings.Pacing.RequestsPerSecond > 0 && rr.settings.Pacing.RequestsPerSecond < rps {
-		rps = rr.settings.Pacing.RequestsPerSecond
+// effectiveRate is the lowest rate that applies to this run, and where it comes from: the Investigate
+// settings, a rate the WAF probe measured, or the rate set for the target.
+func (rr *triageRunner) effectiveRate() (rps float64, concurrency int, from string) {
+	rps, concurrency, from = rr.settings.Pacing.RequestsPerSecond, rr.settings.Pacing.Concurrency, "the Investigate settings"
+	if rr.settings.Pacing.RespectTargetBudget {
+		// Without a probe the rate is a guess, and a guess does not override a person.
+		if probe := LoadProbeContext(rr.scopeTargetID); probe.ScanID != "" && probe.RateConfidence != "assumed" {
+			if measured, atOnce := probe.EffectiveRate(); measured < rps || rps <= 0 {
+				rps, concurrency, from = measured, atOnce, "the WAF probe"
+			}
+		}
 	}
-	if concurrency < 1 {
-		concurrency = 1
+	if rr.scope != nil {
+		if target, err := rr.scope.http.get(); err == nil && target.MaxRPS > 0 && target.MaxRPS < rps {
+			rps, from = target.MaxRPS, "the rate set for this target"
+		}
 	}
-	return rps, concurrency
+	return rps, max(concurrency, 1), from
+}
+
+// saveTriageRate keeps the rate with the run, so the run status can say why a run is slower than its
+// settings.
+func saveTriageRate(ctx context.Context, runUUID string, rps float64, from string) {
+	if _, err := dbPool.Exec(ctx, `
+		UPDATE triage_runs
+		SET settings_snapshot = jsonb_set(COALESCE(settings_snapshot, '{}'::jsonb), '{rate_used}',
+		        jsonb_build_object('requests_per_second', $2::float8, 'from', $3::text), true)
+		WHERE id = $1`, runUUID, rps, from); err != nil {
+		log.Printf("[TRIAGE] storing the rate of %s: %v", runUUID, err)
+	}
+}
+
+// targetRequestLimit is the most requests the person allows for this target in one run, 0 when they
+// set none. The built-in number is meant for flow detection and does not count here.
+func targetRequestLimit(scopeTargetID string) int {
+	cfg, err := ResolveEngagementConfig(scopeTargetID)
+	if err != nil || !cfg.IsFromTarget("max_requests_per_run") {
+		return 0
+	}
+	return cfg.MaxRequestsPerRun
 }
 
 // writePlanRows writes the coverage denominator and the slot inventory BEFORE anything is sent.
@@ -2507,6 +2744,7 @@ func (rr *triageRunner) addProbedVerdict(v triage.ClassVerdict, vectorID, arm st
 	if gated, turned := rr.authWallGate(v, vectorID); turned {
 		v = gated
 	}
+	v = rr.unansweredGate(v, vectorID)
 	rr.stampDegradation(&v)
 	row := TriageVerdictRow{Verdict: v, VectorID: vectorID, Arm: arm}
 	if len(v.Ordinals) > 0 {
@@ -2741,8 +2979,8 @@ func (rr *triageRunner) checkCancelled(ctx context.Context) bool {
 		return true
 	}
 	var requested bool
-	if err := dbPool.QueryRow(ctx,
-		`SELECT cancel_requested FROM triage_runs WHERE id = $1`, rr.runUUID).Scan(&requested); err != nil {
+	if err := readRunValue(ctx,
+		`SELECT cancel_requested FROM triage_runs WHERE id = $1`, rr.runUUID, &requested); err != nil {
 		return false
 	}
 	if requested {
@@ -2762,7 +3000,7 @@ func (rr *triageRunner) checkCancelled(ctx context.Context) bool {
 func (rr *triageRunner) recordUnreachedAsUntested(ctx context.Context, reason string) {
 	for _, p := range rr.plan.Pairs {
 		row := rr.cov(p.Slot.VectorID, p.Slot.Key, p.Class)
-		if row.Ran {
+		if row.Ran || rr.decided[rr.coverageKey(p.Slot.VectorID, p.Slot.Key, p.Class)] {
 			continue
 		}
 		if p.Reach == triage.ReachNever || p.Slot.Constraints.IsCredential {
@@ -2899,6 +3137,9 @@ func (rr *triageRunner) terminalStatus() (status, shortfall string) {
 		return TriageRunIncomplete, ""
 	}
 	planned, decided := rr.planShortfall()
+	if rr.stoppedEarly() != "" {
+		return TriageRunIncomplete, ""
+	}
 	if decided >= planned {
 		return TriageRunCompleted, ""
 	}
@@ -3124,11 +3365,205 @@ func triageTruncationPartialLine(groups []triageTruncationGroup) string {
 // runWorkItem is one slot of one vector, in the interleaved order. `at` is the item's position in
 // the schedule and is the rotation offset for the class order; see triageRotateClasses.
 func (rr *triageRunner) runWorkItem(ctx context.Context, w triageWorkItem, at int) {
-	uc := rr.unitContext(ctx, w.Unit)
+	var uc *triageUnitCtx
+	if rr.stopped(ctx, w.Unit) == "" {
+		uc = rr.unitContext(ctx, w.Unit)
+	}
+	if why := rr.stopped(ctx, w.Unit); why != "" {
+		rr.recordNotAsked(w.Unit, w.Slot, why)
+		return
+	}
 	if uc == nil || !uc.judgeable {
 		return
 	}
 	rr.runSlot(ctx, w.Unit, w.Slot, uc.baseline, uc.samples, uc.prelude, at)
+}
+
+const (
+	triageRunStopped  = "run_stopped: "
+	triagePageStopped = "page_set_aside: "
+)
+
+// triagePageNormal is what one page answers when its input was not changed.
+type triagePageNormal struct {
+	unit *triageUnitPlan
+	ms   int64
+}
+
+// triagePage names the page of a vector for people and for the pacing rules.
+func triagePage(u *triageUnitPlan) string {
+	p, err := url.Parse(u.Template.URL)
+	if err != nil {
+		return ""
+	}
+	return strings.ToUpper(triageOrDefault(u.Template.Method, http.MethodGet)) + " " + p.Host + triageOrDefault(p.Path, "/")
+}
+
+// triageStopWords says in words what a pacing rule saw.
+func triageStopWords(rule, who string) string {
+	switch rule {
+	case "transport_collapse":
+		return who + " stopped answering"
+	case "rate_limited":
+		return who + " kept answering 429 or 503, also after the rate was lowered"
+	case "target_degraded":
+		return who + " became much slower than before the test"
+	}
+	return who + " could not be tested any further (" + rule + ")"
+}
+
+func (rr *triageRunner) limitReached() bool {
+	return rr.requestLimit > 0 && rr.requests >= rr.requestLimit
+}
+
+func (rr *triageRunner) limitWords() string {
+	return fmt.Sprintf("this target allows %d requests in one run, and they were sent.", rr.requestLimit)
+}
+
+// stopped says why nothing more may be sent for this vector, or "". Every loop that sends asks it before
+// each request, so a cancel or a target in trouble ends any phase.
+func (rr *triageRunner) stopped(ctx context.Context, u *triageUnitPlan) string {
+	if dbPool != nil && rr.checkCancelled(ctx) {
+		return "cancelled: the run was cancelled before this was tested completely."
+	}
+	if rr.pace == nil {
+		return ""
+	}
+	host, page := hostOf(u.Template.URL), triagePage(u)
+	rule := rr.pace.PageSetAside(host, page)
+	if rule != "" && !rr.checkedAside[page] {
+		if rr.checkedAside == nil {
+			rr.checkedAside = map[string]bool{}
+		}
+		rr.checkedAside[page] = true
+		rr.checkAnotherPage(ctx, host, page)
+	}
+	if reason := rr.pace.Aborted(); reason != "" {
+		return triageRunStopped + triageStopWords(reason, "the target") + ", so the run stopped."
+	}
+	if rr.limitReached() {
+		return triageRunStopped + rr.limitWords()
+	}
+	if rule != "" {
+		return triagePageStopped + triageStopWords(rule, "this page") + ". Other pages still answered, so only this one was left out."
+	}
+	if rr.pace.HostBlocked(host) {
+		return "host_waf_abandoned: " + host + " kept answering with a block page, so nothing more was sent to it. Try it in a browser."
+	}
+	return ""
+}
+
+// checkAnotherPage asks one page that answered well before, to tell a page in trouble from a target in
+// trouble. When that page does not answer as it did, the run stops.
+func (rr *triageRunner) checkAnotherPage(ctx context.Context, host, aside string) {
+	var best *triagePageNormal
+	for page, n := range rr.normal {
+		if page == aside || hostOf(n.unit.Template.URL) != host || rr.pace.PageSetAside(host, page) != "" {
+			continue
+		}
+		if best == nil || n.ms < best.ms {
+			best = &n
+		}
+	}
+	if best == nil {
+		return
+	}
+	rule := ""
+	for try := 0; try < 2; try++ {
+		obs := rr.send(ctx, best.unit, best.unit.Template, triage.ObsBaseline, triage.ClassNone, "", 0, 1)
+		ms := obs.TTotal / int64(time.Millisecond)
+		switch {
+		case obs.Status <= 0:
+			rule = "transport_collapse"
+		case triageLimitedStatus(obs.Status):
+			rule = "rate_limited"
+		case ms >= pacingLatencyFloorMS && float64(ms) >= pacingDegradeMult*float64(best.ms):
+			rule = "target_degraded"
+		default:
+			return
+		}
+	}
+	rr.pace.AbortNow(rule, fmt.Sprintf("%s was set aside and %s does not answer normally either", aside, triagePage(best.unit)))
+}
+
+// recordNotAsked writes the reason on every pair of a slot that will not be tested any more.
+func (rr *triageRunner) recordNotAsked(u *triageUnitPlan, slot triage.Slot, why string) {
+	for _, class := range rr.plan.EnabledClasses {
+		if rr.pairIsLive(u, slot, class) && !rr.decided[rr.coverageKey(u.VectorID, slot.Key, class)] {
+			rr.addPlanVerdict(triageUnknownVerdict(class, slot.Key, triage.StateNotRun, why+" Nothing was sent."), u.VectorID)
+		}
+	}
+}
+
+// stoppedEarly says why the run did not ask everything it planned, or "".
+func (rr *triageRunner) stoppedEarly() string {
+	if rr.pace == nil {
+		return ""
+	}
+	planned, decided := rr.planShortfall()
+	if rule := rr.pace.Aborted(); rule != "" {
+		return fmt.Sprintf("The run stopped early because %s. %d of %d questions were not asked. Start Investigate again when the target answers normally: what was found so far is kept.",
+			triageStopWords(rule, "the target"), planned-decided, planned)
+	}
+	var out []string
+	if rr.limitReached() {
+		out = append(out, fmt.Sprintf(`The run stopped early: %s %d of %d questions were not asked. Raise "Max requests per run" for this target to ask them.`,
+			rr.limitWords(), planned-decided, planned))
+	}
+	pages := map[string]string{}
+	for i := range rr.plan.Units {
+		u := &rr.plan.Units[i]
+		if rule := rr.pace.PageSetAside(hostOf(u.Template.URL), triagePage(u)); rule != "" {
+			pages[triagePage(u)] = rule
+		}
+	}
+	names := make([]string, 0, len(pages))
+	for page := range pages {
+		names = append(names, page)
+	}
+	sort.Strings(names)
+	for _, page := range names {
+		out = append(out, fmt.Sprintf("%s, so it was left out and the other pages were tested.", triageStopWords(pages[page], page)))
+	}
+	for _, host := range rr.pace.BlockedHosts() {
+		out = append(out, host+" kept answering with a block page, so the run stopped sending to it. Try it in a browser.")
+	}
+	return strings.Join(out, " ")
+}
+
+// rateLimitedSentence says how many answers were a refusal for sending too much.
+func (rr *triageRunner) rateLimitedSentence() string {
+	if rr.limitedTotal == 0 {
+		return ""
+	}
+	return fmt.Sprintf(`The target answered 429 or 503 to %d of %d requests, so those checks have no answer. Lower "Requests per second" and run Investigate again.`,
+		rr.limitedTotal, rr.answers)
+}
+
+func triageLimitedStatus(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable
+}
+
+// unansweredGate keeps a pair from being called clean when some of its requests were not sent or were
+// answered 429 or 503: the application never saw those payloads.
+func (rr *triageRunner) unansweredGate(v triage.ClassVerdict, vectorID string) triage.ClassVerdict {
+	key := rr.coverageKey(vectorID, v.SlotKey, v.Class)
+	why := rr.cutShort[key]
+	if n := rr.limited[key]; n > 0 {
+		why = fmt.Sprintf(`rate_limited: the target answered 429 or 503 to %d of the requests of this check, so there is no answer. Lower "Requests per second" and run it again.`, n)
+	}
+	if why == "" || v.State.Kind() == triage.StateKindPositive {
+		return v
+	}
+	// Read by the pointer list, which keeps an older finding when a later run got no answer.
+	if v.Annotations == nil {
+		v.Annotations = map[string]any{}
+	}
+	v.Annotations["no_answer"] = true
+	if v.State.Kind() == triage.StateKindNegative {
+		v.State, v.Grade, v.Reason = triage.StateCannotDetermine, triage.GradeUnrated, why
+	}
+	return v
 }
 
 // unitContext is one vector's calibration and prelude, computed on first touch and reused.
@@ -3142,15 +3577,22 @@ func (rr *triageRunner) unitContext(ctx context.Context, u *triageUnitPlan) *tri
 	if uc, ok := rr.unitCtx[u.VectorID]; ok {
 		return uc
 	}
-	if !u.Selected || len(u.Slots) == 0 {
+	if !u.Selected || len(u.Slots) == 0 || u.Unplannable != "" {
 		uc := &triageUnitCtx{}
 		rr.unitCtx[u.VectorID] = uc
 		return uc
 	}
 
-	baseline, samples, why := rr.calibrate(ctx, u)
-	uc := &triageUnitCtx{baseline: baseline, samples: samples}
+	uc := &triageUnitCtx{}
 	rr.unitCtx[u.VectorID] = uc
+	baseline, samples, why := rr.calibrate(ctx, u)
+	uc.baseline, uc.samples = baseline, samples
+	if rr.stopped(ctx, u) != "" {
+		return uc
+	}
+	if rr.refuseLimited(ctx, u, samples) {
+		return uc
+	}
 
 	// GATE 1, STALENESS, AND IT IS ASKED BEFORE THE BASELINE GATE. See section 6c. A vector whose
 	// replayed credential the target refuses has no application behind it to measure, so the
@@ -3277,9 +3719,13 @@ func (rr *triageRunner) calibrate(ctx context.Context, u *triageUnitPlan) (Triag
 			case <-time.After(schedule.Gaps[i-1]):
 			}
 		}
+		if rr.stopped(ctx, u) != "" {
+			return TriageBaseline{Gate: GateUnmeasured, GateDetail: "stopped"}, samples, "stopped"
+		}
 		obs := rr.send(ctx, u, u.Template, triage.ObsBaseline, triage.ClassNone, "", 0, i+1)
 		samples = append(samples, obs)
 	}
+	rr.rememberNormal(u, samples)
 
 	b := BuildTriageBaseline(samples, nil)
 	// The markings are learned from the samples, so the projections of the samples themselves are
@@ -3299,6 +3745,55 @@ func (rr *triageRunner) calibrate(ctx context.Context, u *triageUnitPlan) (Triag
 		return b, samples, why
 	}
 	return b, samples, ""
+}
+
+// rememberNormal keeps how long this page takes when nothing in it was changed.
+func (rr *triageRunner) rememberNormal(u *triageUnitPlan, samples []triage.Observation) {
+	page := triagePage(u)
+	if _, known := rr.normal[page]; known {
+		return
+	}
+	var took []time.Duration
+	for _, s := range samples {
+		if s.Delivered() && !triageLimitedStatus(s.Status) {
+			took = append(took, time.Duration(s.TTotal))
+		}
+	}
+	if len(took) == 0 {
+		return
+	}
+	if rr.normal == nil {
+		rr.normal = map[string]triagePageNormal{}
+	}
+	rr.normal[page] = triagePageNormal{unit: u, ms: max(medianDuration(took).Milliseconds(), 1)}
+}
+
+// refuseLimited records every input of a vector as not answered when the target answers 429 or 503 to the
+// unchanged request, and reports whether it did.
+func (rr *triageRunner) refuseLimited(ctx context.Context, u *triageUnitPlan, samples []triage.Observation) bool {
+	status := 0
+	for _, s := range samples {
+		if s.Status > 0 && !triageLimitedStatus(s.Status) {
+			return false
+		}
+		if s.Status > 0 {
+			status = s.Status
+		}
+	}
+	if status == 0 {
+		return false
+	}
+	why := fmt.Sprintf(`rate_limited: the target answered %d to the unchanged request, so nothing was tested here. Lower "Requests per second" and run it again.`, status)
+	for _, s := range u.Slots {
+		for _, class := range rr.plan.EnabledClasses {
+			if rr.pairIsLive(u, s, class) {
+				rr.addVerdict(triageUnknownVerdict(class, s.Key, triage.StateCannotDetermine, why), u.VectorID)
+				rr.markDecided(u.VectorID, s.Key, class)
+			}
+		}
+	}
+	rr.writeProgress(ctx)
+	return true
 }
 
 // triageBaselineRefusalReason is the sentence on every row of a vector no class may probe.
@@ -3335,6 +3830,61 @@ func triageBaselineRefusalReason(b TriageBaseline, why string) string {
 		what = "no usable baseline was measured for this vector, so there is nothing for a differential to be taken against"
 	}
 	return fmt.Sprintf("baseline_unstable (%s): %s, and no payload of this class was sent here", why, what)
+}
+
+// triageTemplateWrites says why sending this request may change data, or "" when it only reads.
+func triageTemplateWrites(tmpl RequestTemplate) string {
+	path := tmpl.URL
+	if u, err := url.Parse(tmpl.URL); err == nil {
+		path = u.Path
+	}
+	return requestWriteReason(tmpl.Method, path, string(tmpl.Body))
+}
+
+const triageWriteNotAllowed = "write_not_allowed: "
+
+// The two switches, by the names they have in the settings window.
+const (
+	triageWriteSwitch  = `"Also test POST, PUT and PATCH"`
+	triageDeleteSwitch = `"Also test DELETE"`
+)
+
+// triageWriteAllowed reports whether the settings let a request with this method change data.
+func triageWriteAllowed(b triage.TriageBudget, method string) bool {
+	if strings.EqualFold(method, http.MethodDelete) {
+		return b.AllowDeletes
+	}
+	return b.AllowWrites
+}
+
+// triageWriteRefusal is the reason on every input of a request that is left out because it may change
+// data.
+func triageWriteRefusal(why, method string) string {
+	name := triageWriteSwitch
+	if strings.EqualFold(method, http.MethodDelete) {
+		name = triageDeleteSwitch
+	}
+	return triageWriteNotAllowed + why + " Nothing was sent. To test it, turn on " + name + " in the Investigate settings."
+}
+
+// writes says why this request of the vector may change data, or "" when it only reads. The recorded
+// request decides, because a payload in a body does not turn a read into a write. A request with a body
+// is also judged by the path it really goes to: a payload in the last segment reaches another endpoint.
+func (u *triageUnitPlan) writes(tmpl RequestTemplate) string {
+	why := triageTemplateWrites(u.Template)
+	if why == "" && !triageSafeVerb(tmpl.Method) {
+		tmpl.Body = u.Template.Body
+		why = triageTemplateWrites(tmpl)
+	}
+	return why
+}
+
+// writeBlocked is the reason a request of this vector must not be sent now, or "".
+func (rr *triageRunner) writeBlocked(u *triageUnitPlan, tmpl RequestTemplate) string {
+	if why := u.writes(tmpl); why != "" && !triageWriteAllowed(rr.budget, tmpl.Method) {
+		return triageWriteRefusal(why, tmpl.Method)
+	}
+	return ""
 }
 
 func triageSafeVerb(m string) bool {
@@ -3414,7 +3964,39 @@ const (
 	triageAuthUnauthorized triageAuthRefusal = "401_credential_not_accepted"
 	triageAuthProxyAuth    triageAuthRefusal = "407_proxy_credential_not_accepted"
 	triageAuthTokenRefused triageAuthRefusal = "403_naming_the_token_itself"
+	triageAuthSentToSignIn triageAuthRefusal = "redirect_to_sign_in"
 )
+
+// triageSignInSegment is a path segment that names a sign-in page.
+var triageSignInSegment = regexp.MustCompile(`(?i)(?:^|/)(?:log[-_]?in|sign[-_]?in|log[-_]?on|sso|auth|oauth2?|authorize|authenticate)(?:\.[a-z]+)?(?:/|$)`)
+
+// refusalOf is triageAuthRefusalOf, plus the endpoint that gave the crawl a page and now sends us
+// to sign in. What the crawl saw decides, because some pages always redirect to a sign-in page.
+func (rr *triageRunner) refusalOf(u *triageUnitPlan, obs triage.Observation) (triageAuthRefusal, string) {
+	if kind, evidence := triageAuthRefusalOf(obs); kind != triageAuthAnswered {
+		return kind, evidence
+	}
+	switch obs.Status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return triageAuthAnswered, ""
+	}
+	page, err := url.Parse(u.Template.URL)
+	if err != nil || !u.Answered || triageSignInSegment.MatchString(page.Path) {
+		return triageAuthAnswered, ""
+	}
+	for _, h := range obs.RespHeaders {
+		if !strings.EqualFold(strings.TrimSpace(h[0]), "location") {
+			continue
+		}
+		if to, err := page.Parse(strings.TrimSpace(h[1])); err == nil && triageSignInSegment.MatchString(to.Path) {
+			return triageAuthSentToSignIn, fmt.Sprintf(
+				"%d to the sign-in page %s, although a crawl got a page from this endpoint", obs.Status, to.Path)
+		}
+	}
+	return triageAuthAnswered, ""
+}
 
 // triageAuthTokenComplaints are the phrases a response uses when it is complaining about the
 // TOKEN rather than about the caller's rights. invalid_token is RFC 6750 s3.1; the rest are the
@@ -4494,7 +5076,7 @@ func (rr *triageRunner) noteAuthResponse(u *triageUnitPlan, slot triage.SlotKey,
 	// take the Wire slot, and before this the confound that probe introduced was written
 	// precisely nowhere. It is a property of the vector, so it accumulates on the vector.
 	st.noteHeldBack(wire.HeldBack)
-	kind, evidence := triageAuthRefusalOf(*obs)
+	kind, evidence := rr.refusalOf(u, *obs)
 	// THE REFUSAL IS ITSELF A FRESHNESS SIGNAL, and it is the only one that does not depend on
 	// our arithmetic about somebody else's clock. Whatever the TTL says, what we are holding has
 	// just been disproved, so the next request re-reads instead of sending it again.
@@ -4540,7 +5122,7 @@ func (rr *triageRunner) staleSession(u *triageUnitPlan, samples []triage.Observa
 			continue
 		}
 		answered++
-		k, ev := triageAuthRefusalOf(obs)
+		k, ev := rr.refusalOf(u, obs)
 		if k == triageAuthAnswered {
 			continue
 		}
@@ -5477,12 +6059,20 @@ func (s triageClassSilence) Sentence() string {
 // plan shortfall is last, being the residue nothing else has already said out loud.
 func (rr *triageRunner) diagnosticSentences(shortfall string) []string {
 	var out []string
+	for _, line := range []string{rr.stoppedEarly(), rr.rateLimitedSentence()} {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
 	if wall := rr.authWall(); wall.Measured() {
 		out = append(out, wall.Sentence())
 	}
 	cut := rr.truncation()
 	if cut.Cut {
 		out = append(out, cut.Sentence())
+	}
+	if line := rr.writesLeftOut(); line != "" {
+		out = append(out, line)
 	}
 	if line := rr.classSilence(cut).Sentence(); line != "" {
 		out = append(out, line)
@@ -5491,6 +6081,36 @@ func (rr *triageRunner) diagnosticSentences(shortfall string) []string {
 		out = append(out, strings.TrimSpace(shortfall))
 	}
 	return out
+}
+
+// writesLeftOut says how many recorded requests were not tested because they may change data.
+func (rr *triageRunner) writesLeftOut() string {
+	writes, deletes := 0, 0
+	for i := range rr.plan.Units {
+		u := &rr.plan.Units[i]
+		if !u.Selected || len(u.Slots) == 0 || u.Writes == "" || triageWriteAllowed(rr.budget, u.Template.Method) {
+			continue
+		}
+		if u.Template.Method == http.MethodDelete {
+			deletes++
+		} else {
+			writes++
+		}
+	}
+	var out []string
+	for _, left := range []struct {
+		n    int
+		what string
+		name string
+	}{{writes, "may change data", triageWriteSwitch}, {deletes, "may delete data", triageDeleteSwitch}} {
+		switch {
+		case left.n == 1:
+			out = append(out, fmt.Sprintf("1 recorded request %s, so its inputs were not tested. To test it, turn on %s in the Investigate settings.", left.what, left.name))
+		case left.n > 1:
+			out = append(out, fmt.Sprintf("%d recorded requests %s, so their inputs were not tested. To test them, turn on %s in the Investigate settings.", left.n, left.what, left.name))
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -5522,7 +6142,7 @@ func (rr *triageRunner) runPrelude(ctx context.Context, u *triageUnitPlan) triag
 	// If dispatch's per-host breaker already abandoned this host for a WAF wall, the token fetch would
 	// just take the wall again on the prelude's own client (which does not feed the breaker). The token
 	// genuinely cannot be obtained from here, so report that without the extra doomed requests.
-	if rr.pace != nil && rr.pace.HostBlocked(hostOf(u.Template.URL)) {
+	if rr.stopped(ctx, u) != "" {
 		return triage.PreludeTokenUnobtainable
 	}
 	if rr.scope != nil {
@@ -5558,6 +6178,9 @@ func (rr *triageRunner) pairIsLive(u *triageUnitPlan, s triage.Slot, class triag
 	// says class_unavailable; letting it reach Plan here would produce the silent nothing the
 	// declaration exists to replace.
 	if _, off := rr.plan.Unavailable[class]; off {
+		return false
+	}
+	if only, siteCheck := u.SiteChecks[s.Key]; siteCheck && class != only {
 		return false
 	}
 	return rr.excluded[rr.coverageKey(u.VectorID, s.Key, class)] == ""
@@ -5617,10 +6240,14 @@ func (rr *triageRunner) runSlot(ctx context.Context, u *triageUnitPlan, slot tri
 		reserve[class] = n
 	}
 
-	for round := 0; round < triageMaxRounds; round++ {
+	why := ""
+	for round := 0; round < triageMaxRounds && why == ""; round++ {
 		anyPlanned := false
 		for _, class := range live {
-			if done[class] || rr.checkCancelled(ctx) {
+			if why = rr.stopped(ctx, u); why != "" {
+				break
+			}
+			if done[class] {
 				continue
 			}
 			c, ok := triage.ClassifierFor(class)
@@ -5654,7 +6281,7 @@ func (rr *triageRunner) runSlot(ctx context.Context, u *triageUnitPlan, slot tri
 				if spent[class] >= perSlot-reserve[class] {
 					rr.cov(u.VectorID, slot.Key, class).Skipped = append(
 						rr.cov(u.VectorID, slot.Key, class).Skipped,
-						triage.ProbeSkip{ProbeID: req.Spec, Reason: "slot_budget: the per-slot probe cap bit before this probe was sent"})
+						triage.ProbeSkip{ProbeID: req.Spec, Reason: triageSlotBudgetSkip + "the per-slot probe cap bit before this probe was sent"})
 					done[class] = true
 					break
 				}
@@ -5663,6 +6290,10 @@ func (rr *triageRunner) runSlot(ctx context.Context, u *triageUnitPlan, slot tri
 						rr.cov(u.VectorID, slot.Key, class).Skipped,
 						triage.ProbeSkip{ProbeID: req.Spec, Reason: "probe_budget_exhausted: the per-run probe cap bit before this probe was sent"})
 					done[class] = true
+					break
+				}
+
+				if why = rr.stopped(ctx, u); why != "" {
 					break
 				}
 				if rr.sendProbe(ctx, u, slot, c, req, baseline) {
@@ -5683,6 +6314,9 @@ func (rr *triageRunner) runSlot(ctx context.Context, u *triageUnitPlan, slot tri
 	for _, class := range live {
 		rr.sendCustomPayloads(ctx, u, slot, class, baseline, spent, perSlot)
 	}
+	if why = rr.stopped(ctx, u); why != "" {
+		live = rr.keepAsked(u, slot, live, done, spent, why)
+	}
 
 	// THE POST-BASELINE, TAKEN BEFORE ANY CLASS IS ASKED TO SCORE. See postBaseline.
 	sentHere := 0
@@ -5698,6 +6332,28 @@ func (rr *triageRunner) runSlot(ctx context.Context, u *triageUnitPlan, slot tri
 		rr.markDecided(u.VectorID, slot.Key, class)
 	}
 	rr.writeProgress(ctx)
+}
+
+// keepAsked is used when a slot was cut short. It returns the classes that sent something, notes which of
+// them had more to send, and records the others as not tested.
+func (rr *triageRunner) keepAsked(u *triageUnitPlan, slot triage.Slot, live []triage.ClassID,
+	done map[triage.ClassID]bool, spent map[triage.ClassID]int, why string) []triage.ClassID {
+
+	var asked []triage.ClassID
+	for _, class := range live {
+		if done[class] || spent[class] > 0 {
+			asked = append(asked, class)
+		} else {
+			rr.addPlanVerdict(triageUnknownVerdict(class, slot.Key, triage.StateNotRun, why+" Nothing was sent."), u.VectorID)
+		}
+		if !done[class] {
+			if rr.cutShort == nil {
+				rr.cutShort = map[string]string{}
+			}
+			rr.cutShort[rr.coverageKey(u.VectorID, slot.Key, class)] = why
+		}
+	}
+	return asked
 }
 
 // dropUndeliverable removes the planned probes this slot could never take, BEFORE any of them
@@ -5766,6 +6422,15 @@ func (rr *triageRunner) routeControl(samples []triage.Observation) (triage.Repla
 // not enforcing.
 const triageDefaultPerSlotProbes = 24
 
+const (
+	triageSlotBudgetSkip = "slot_budget: "
+	triageDepthSkip      = "not sent at depth "
+)
+
+// triageDepthCannotSettle matches the answers that stay the same however many probes are sent: the
+// page answers every payload alike, never shows a value back, or has no real value to start from.
+var triageDepthCannotSettle = regexp.MustCompile(`^(?:blocked|decode_depth_\w+|canary_resource|too_volatile)\b`)
+
 // perSlotCap is the per-slot probe cap this run is working to. One definition, two readers.
 func (rr *triageRunner) perSlotCap() int {
 	if rr.budget.PerSlot > 0 {
@@ -5810,7 +6475,7 @@ func (rr *triageRunner) remainingPerSlot(spent int) int {
 func (rr *triageRunner) postBaseline(ctx context.Context, u *triageUnitPlan,
 	baseline TriageBaseline, sentHere int) (triage.Replay, bool) {
 
-	if sentHere <= 0 || rr.checkCancelled(ctx) {
+	if sentHere <= 0 || rr.stopped(ctx, u) != "" {
 		return triage.Replay{}, false
 	}
 	obs := rr.send(ctx, u, u.Template, triage.ObsBaseline, triage.ClassNone, "", 0, 1)
@@ -6067,7 +6732,7 @@ func (rr *triageRunner) sendProbe(ctx context.Context, u *triageUnitPlan, slot t
 		rr.cov(u.VectorID, slot.Key, class).Skipped = append(
 			rr.cov(u.VectorID, slot.Key, class).Skipped,
 			triage.ProbeSkip{ProbeID: req.Spec, Reason: fmt.Sprintf(
-				"not sent at depth %s; set the depth of this class to %s to send it", rr.tierFor(class), spec.Tier)})
+				triageDepthSkip+"%s; set the depth of this class to %s to send it", rr.tierFor(class), spec.Tier)})
 		return false
 	}
 
@@ -6140,7 +6805,7 @@ func (rr *triageRunner) sendProbe(ctx context.Context, u *triageUnitPlan, slot t
 		return false
 	}
 
-	enc := EncodeSlotInto(placed.Template, placed.Slot, mode, placed.Logical, spec.Overrides)
+	enc := EncodeSlotInto(placed.Template, placed.Slot, placed.Mode, placed.Logical, spec.Overrides)
 	if enc.Delivered && placed.Note != "" {
 		// The container label is the only free-text field that survives onto the stored probe
 		// record, and a root-sibling probe whose record reads like an ordinary node replace is a
@@ -6167,6 +6832,11 @@ func (rr *triageRunner) sendProbe(ctx context.Context, u *triageUnitPlan, slot t
 	obs := rr.sendEncoded(ctx, u, enc, slot, class, req.Spec, minted, markerPos, baseline)
 	triageStampObservation(&fid, obs)
 	rr.recordProbeAttempt(ctx, u.VectorID, slot.Key, fid)
+	if obs.Status == http.StatusTooManyRequests {
+		// The record keeps the 429, but no class may read it: it answers the rate, not the payload.
+		obs.TransportErr, obs.TransportMsg = triage.TransportProto, "rate_limited: the target answered 429"
+		obs.Status, obs.Body, obs.RespHeaders, obs.Proj = 0, nil, nil, triage.Projections{}
+	}
 
 	p, err := rr.vault.Mint(triageRunnerCapability(), obs, class, req.Spec, minted.Ordinal, minted.Marker)
 	if err != nil {
@@ -6227,8 +6897,11 @@ const triagePlaceFilterRootSibling = "filter_root_sibling"
 var triagePlacementDescriptive = map[string]bool{
 	"none":      true,
 	"json_node": true,
-	"bracket":   true,
 }
+
+// triagePlaceBracket spells an object the way a query string or a form carries it: {"$ne":"x"} in q
+// goes out as q[$ne]=x, which PHP and qs turn back into an object.
+const triagePlaceBracket = "bracket"
 
 // triagePlacedProbe is what the encoder is actually handed after a placement is applied. On the
 // no-placement path it is the template, the slot and the payload unchanged.
@@ -6236,6 +6909,7 @@ type triagePlacedProbe struct {
 	Template RequestTemplate
 	Slot     triage.Slot
 	Logical  []byte
+	Mode     triage.EncoderMode
 	// Note is the free-text label appended to the stored container name so a placed probe's
 	// record is distinguishable from an ordinary one months later.
 	Note string
@@ -6250,18 +6924,24 @@ type triagePlacedProbe struct {
 func triagePlaceProbe(tmpl RequestTemplate, slot triage.Slot, placement string,
 	mode triage.EncoderMode, logical []byte) (triagePlacedProbe, string, string) {
 
-	plain := triagePlacedProbe{Template: tmpl, Slot: slot, Logical: logical}
+	plain := triagePlacedProbe{Template: tmpl, Slot: slot, Logical: logical, Mode: mode}
 	placement = strings.TrimSpace(placement)
 	switch {
 	case placement == "":
 		return plain, "", ""
 	case triagePlacementDescriptive[placement]:
 		return plain, "", ""
+	case placement == triagePlaceBracket:
+		// The string probes of the same class carry this placement too. They go out as they are.
+		if mode != triage.EncodeNameSlot {
+			return plain, "", ""
+		}
+		return triagePlaceInBrackets(plain)
 	case placement == triagePlaceFilterRootSibling:
 	default:
 		return plain, "placement_unknown",
-			fmt.Sprintf("this probe asked to be placed at %q and this runner implements only %q, so it was refused rather than sent somewhere else and scored as though it had gone where it asked",
-				placement, triagePlaceFilterRootSibling)
+			fmt.Sprintf("this probe asked to be placed at %q and this runner implements only %q and %q, so it was refused rather than sent somewhere else and scored as though it had gone where it asked",
+				placement, triagePlaceFilterRootSibling, triagePlaceBracket)
 	}
 
 	const notAddressable = "filter_root_not_addressable"
@@ -6342,8 +7022,77 @@ func triagePlaceProbe(tmpl RequestTemplate, slot triage.Slot, placement string,
 		Template: out,
 		Slot:     sib,
 		Logical:  value,
+		Mode:     mode,
 		Note:     "[" + triagePlaceFilterRootSibling + " " + sib.FieldPath + "]",
 	}, "", ""
+}
+
+// triagePlaceInBrackets puts the values of an object payload into the request and leaves the first
+// bracketed name to the encoder, so the record shows the operator that was sent.
+func triagePlaceInBrackets(p triagePlacedProbe) (triagePlacedProbe, string, string) {
+	const cannot = "payload_has_no_bracket_form"
+	dec := json.NewDecoder(bytes.NewReader(p.Logical))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return p, cannot, "this payload is not JSON (" + err.Error() + "), so it cannot be spelled as name[key]=value"
+	}
+	pairs := triageBracketPairs(p.Slot.Name, value)
+	if value == nil {
+		return p, cannot, "a query string has no way to write this payload, so it was not sent"
+	}
+
+	inQuery := p.Slot.Kind == triage.KindQuery
+	if len(pairs) == 1 && pairs[0][0] == p.Slot.Name {
+		p.Logical, p.Mode = []byte(pairs[0][1]), triage.EncodeForm
+		if inQuery {
+			p.Mode = triage.EncodeQuery
+		}
+		return p, "", ""
+	}
+
+	prefix, path, list, ok := triageSplitWireURL(p.Template.URL)
+	if !inQuery {
+		list = string(p.Template.Body)
+	}
+	if !ok {
+		return p, "", ""
+	}
+	list, _, _ = triageReplacePair(list, p.Slot.Name, url.QueryEscape(pairs[0][1]), false)
+	for _, pair := range pairs[1:] {
+		list = triageAppendPair(list, url.QueryEscape(pair[0]), url.QueryEscape(pair[1]))
+	}
+	p.Template = p.Template.Clone()
+	if inQuery {
+		p.Template.URL = triageJoinWireURL(prefix, path, list)
+	} else {
+		p.Template.Body = []byte(list)
+	}
+	p.Logical = []byte(pairs[0][0])
+	p.Note = "[" + triagePlaceBracket + "]"
+	return p, "", ""
+}
+
+func triageBracketPairs(name string, value any) [][2]string {
+	var out [][2]string
+	switch v := value.(type) {
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			out = append(out, triageBracketPairs(name+"["+key+"]", v[key])...)
+		}
+	case []any:
+		for _, item := range v {
+			out = append(out, triageBracketPairs(name+"[]", item)...)
+		}
+	case nil:
+	default:
+		out = append(out, [2]string{name, fmt.Sprint(v)})
+	}
+	if len(out) == 0 {
+		// Nothing inside: the name still goes out, with an empty value.
+		out = append(out, [2]string{name, ""})
+	}
+	return out
 }
 
 // triageNodeAtPointer walks to a pointer WITHOUT modifying anything. triageSetAtPointer cannot be
@@ -6474,10 +7223,16 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 
 	// The host boundary, before the request is built, so an out-of-scope URL costs nothing and
 	// reaches nothing. Refuse records it so the run's error line can name the hosts.
-	if rr.scope != nil && !rr.scope.Allows(host) {
+	if rr.scope != nil && !rr.scope.AllowsURL(tmpl.URL) {
 		rr.scope.Refuse(host)
 		obs.TransportErr = triage.TransportProto
 		obs.TransportMsg = "out_of_scope: " + host
+		return obs
+	}
+	// Here and not only in the plan, because every request of a run passes this line.
+	if why := rr.writeBlocked(u, tmpl); why != "" {
+		obs.TransportErr = triage.TransportProto
+		obs.TransportMsg = why
 		return obs
 	}
 	// This host already showed a sustained WAF wall this run; stop sending to it. Recorded as a
@@ -6497,6 +7252,12 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 			return obs
 		}
 	}
+	if rr.limitReached() {
+		obs.TransportErr = triage.TransportProto
+		obs.TransportMsg = rr.limitWords()
+		return obs
+	}
+	rr.requests++
 	if rr.scope != nil {
 		if err := rr.scope.http.wait(ctx); err != nil {
 			obs.TransportErr = triage.TransportProto
@@ -6557,7 +7318,7 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 		// transport_collapse at probe 11, so 337 of 348 never left the process. The new path sends
 		// all 348 and aborts on none.
 		if rr.pace != nil && triageErrReachedTheWire(err) {
-			rr.pace.Observe(host, 0, elapsed.Milliseconds(), true)
+			rr.pace.ObservePage(host, triagePage(u), rr.normal[triagePage(u)].ms, 0, elapsed.Milliseconds(), true)
 		}
 		return obs
 	}
@@ -6600,13 +7361,24 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 		obs.TLSCipher = resp.TLS.CipherSuite
 	}
 	if rr.pace != nil {
-		rr.pace.Observe(host, obs.Status, elapsed.Milliseconds(), false)
+		rr.pace.ObservePage(host, triagePage(u), rr.normal[triagePage(u)].ms, obs.Status, elapsed.Milliseconds(), false)
 		// Feed the per-host WAF breaker on a WAF/bot-manager response, so a sustained wall abandons the
 		// host. IsChallengeBody catches a 200/403 interstitial; the block statuses count too EXCEPT
 		// 401/403, which are ordinary auth the classes are here to probe (a plain app 403 is real
-		// surface, not a wall), so an auth-walled API never trips it.
+		// surface, not a wall), so an auth-walled API never trips it. 429 and 503 have their own rule in
+		// Observe, which lowers the rate first.
 		rr.pace.NoteBlock(host, IsChallengeBody(string(obs.Body)) ||
-			(IsBlockStatus(obs.Status) && obs.Status != 401 && obs.Status != 403))
+			(IsBlockStatus(obs.Status) && obs.Status != 401 && obs.Status != 403 && !triageLimitedStatus(obs.Status)))
+	}
+	rr.answers++
+	if triageLimitedStatus(obs.Status) {
+		rr.limitedTotal++
+		if class != triage.ClassNone {
+			if rr.limited == nil {
+				rr.limited = map[string]int{}
+			}
+			rr.limited[rr.coverageKey(u.VectorID, slot, class)]++
+		}
 	}
 	// WHAT THIS RESPONSE SAID ABOUT OUR OWN CREDENTIAL, recorded HERE because this is the one
 	// place a response arrives. Putting it at the call sites would mean four of them today and a
@@ -7289,7 +8061,7 @@ func (rr *triageRunner) sendCustomPayloads(ctx context.Context, u *triageUnitPla
 		return
 	}
 	for _, p := range payloads {
-		if rr.checkCancelled(ctx) {
+		if rr.stopped(ctx, u) != "" {
 			return
 		}
 
@@ -7438,7 +8210,9 @@ func (rr *triageRunner) sendCustomPayloads(ctx context.Context, u *triageUnitPla
 		triageStampObservation(&fid, obs)
 		rr.recordProbeAttempt(ctx, u.VectorID, slot.Key, fid)
 
-		rr.verdicts = append(rr.verdicts, triageCustomVerdict(class, slot.Key, u.VectorID, p, obs, baseline, minted.Ordinal))
+		row := triageCustomVerdict(class, slot.Key, u.VectorID, p, obs, baseline, minted.Ordinal)
+		row.Verdict = rr.unansweredGate(row.Verdict, u.VectorID)
+		rr.verdicts = append(rr.verdicts, row)
 	}
 }
 
@@ -7476,14 +8250,14 @@ func triageCustomProbeSpec(class triage.ClassID, p TriageCustomPayload) (triage.
 // payload. The shipped path expresses the same intent through Variant["marker_placement"], and
 // this maps one onto the other so the runner has ONE opt-out rather than two.
 //
-// NOT REACHABLE THROUGH THE MODAL TODAY: triageValidatePayloads accepts prefix, suffix and inline
-// only, and that file is not this one's to change. It is honoured here so that the day the field
-// grows the option, the renderer already does the right thing rather than prefixing 16 bytes onto
-// a payload whose grammar cannot take them.
+// Only the reflect detection looks for the marker. Without a position, every other payload goes out
+// exactly as typed: 16 extra bytes make another path, number or token out of it.
 func triageCustomMarkerOmitted(p TriageCustomPayload) bool {
 	switch strings.ToLower(strings.TrimSpace(p.MarkerPos)) {
-	case "omitted", "none":
+	case TriageMarkerPosNone, "omitted":
 		return true
+	case "":
+		return p.Detection.Mode != TriageDetectReflect
 	}
 	return false
 }
@@ -7559,6 +8333,11 @@ func triageCustomVerdict(class triage.ClassID, slot triage.SlotKey, vectorID str
 		return row
 	}
 
+	sent := "the operator's own payload went out exactly as typed"
+	if obs.Marker != "" {
+		sent = fmt.Sprintf("the operator's own payload went out with a test word of %d characters added (%s)",
+			triage.MarkerLen, triageOrDefault(p.MarkerPos, string(triage.MarkerPrefix)))
+	}
 	fired := false
 	switch p.Detection.Mode {
 	case TriageDetectReflect:
@@ -7626,9 +8405,11 @@ func triageCustomVerdict(class triage.ClassID, slot triage.SlotKey, vectorID str
 
 	if fired {
 		row.Verdict = mk(triage.StateSuspicious,
-			"custom_payload ("+p.ID+"): the operator's own payload fired its own declared oracle. It is suspicious and not a finding, because the oracle is the operator's and has no negative control behind it",
+			"custom_payload ("+p.ID+"): "+sent+" and fired its own declared oracle. It is suspicious and not a finding, because the oracle is the operator's and has no negative control behind it",
 			"custom:"+p.Detection.Mode)
 		row.Verdict.Grade = triage.GradeLow
+		row.Verdict.Evidence = triage.TriageEvidence{Ordinal: ordinal, ObsID: obs.ObsID,
+			Phrase: "custom:" + p.Detection.Mode, Wire: obs.Payload}
 		row.Provenance = ProvenanceNativeProbe
 		row.ProvenanceDetail = "the triage runner sent the operator's own payload and read the response itself"
 		row.DeltaChecked = baseline.Gate.ShapeJudgeable()
@@ -7636,8 +8417,11 @@ func triageCustomVerdict(class triage.ClassID, slot triage.SlotKey, vectorID str
 		return row
 	}
 	row.Verdict = mk(triage.StateClean,
-		"custom_payload ("+p.ID+"): the operator's own payload went out as asked and its own declared oracle stayed silent",
+		"custom_payload ("+p.ID+"): "+sent+" and its own declared oracle stayed silent",
 		"custom:"+p.Detection.Mode)
+	if obs.Marker != "" && p.Detection.Mode != TriageDetectReflect {
+		row.Verdict.Reason += ". Set the marker to none to send the payload exactly as typed"
+	}
 	row.Provenance = ProvenanceNativeProbe
 	row.ProvenanceDetail = "the triage runner sent the operator's own payload and read the response itself"
 	row.DeltaChecked = baseline.Gate.ShapeJudgeable()
@@ -7719,6 +8503,14 @@ func (rr *triageRunner) classify(ctx context.Context, u *triageUnitPlan, slot tr
 		ptrs[i] = &verdicts[i]
 	}
 	rr.annotateRunnerRefusals(u.VectorID, slot.Key, class, ptrs)
+	if note := rr.heldBackNote(u.VectorID, slot.Key, c, spent); note != "" {
+		for _, v := range ptrs {
+			if v.State == triage.StateCannotDetermine && !strings.Contains(v.Reason, triageDepthSkip) &&
+				!triageDepthCannotSettle.MatchString(v.Reason) {
+				v.Reason = strings.TrimRight(v.Reason, ". ") + ". " + note
+			}
+		}
+	}
 
 	seen := make(map[string]int, len(verdicts))
 	for i, v := range verdicts {
@@ -7745,6 +8537,41 @@ func (rr *triageRunner) classify(ctx context.Context, u *triageUnitPlan, slot tr
 			Baseline: baseline, Route: route, RouteOK: routeOK, Prelude: prelude,
 			Spent: spent, Post: post, PostOK: postOK})
 	}
+}
+
+// heldBackNote says which setting kept probes of this class from being sent here, so an answer that
+// could not be reached names the depth or the limit that would reach it.
+func (rr *triageRunner) heldBackNote(vectorID string, slot triage.SlotKey, c triage.Classifier, spent int) string {
+	class := c.ID()
+	row, ok := rr.coverage[rr.coverageKey(vectorID, slot, class)]
+	if !ok {
+		return ""
+	}
+	held, needs, capped := 0, triage.TierFull, rr.remainingPerSlot(spent) <= 0
+	seen := map[triage.ProbeID]bool{}
+	for _, skip := range row.Skipped {
+		if strings.HasPrefix(skip.Reason, triageSlotBudgetSkip) {
+			capped = true
+		}
+		spec, known := triageSpecFor(c, skip.ProbeID)
+		if !known || seen[skip.ProbeID] || rr.tierAllows(class, spec) {
+			continue
+		}
+		seen[skip.ProbeID] = true
+		held++
+		if spec.Tier == triage.TierOptIn {
+			needs = triage.TierOptIn
+		}
+	}
+	switch {
+	case held == 1:
+		return fmt.Sprintf("1 probe was held back at depth %s. Set the depth of this class to %s to send it", rr.tierFor(class), needs)
+	case held > 1:
+		return fmt.Sprintf("%d probes were held back at depth %s. Set the depth of this class to %s to send them", held, rr.tierFor(class), needs)
+	case capped:
+		return fmt.Sprintf("The limit of %d probes per slot was reached. Raise Probes per slot to send the rest", rr.perSlotCap())
+	}
+	return ""
 }
 
 // annotateRunnerRefusals puts the runner's own pre-flight refusals for this pair onto every
@@ -7852,6 +8679,10 @@ func (rr *triageRunner) settle(ctx context.Context) {
 		}
 		if w.PostOK {
 			settleCtx.PostBaseline = w.Post
+		}
+		// Without a callback the class has nothing new to read and would file its first answer twice.
+		if settleCtx.Callbacks.Len() == 0 {
+			continue
 		}
 		for _, v := range s.Settle(settleCtx) {
 			if v.SlotKey == "" {

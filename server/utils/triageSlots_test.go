@@ -546,6 +546,14 @@ func TestSlotsForDerivesEachInsertionPoint(t *testing.T) {
 		if k["body:/filters/status"].FieldPath != "/filters/status" {
 			t.Errorf("field path = %q, want the RFC 6901 pointer", k["body:/filters/status"].FieldPath)
 		}
+		// The whole document has the empty pointer. "/" is its member with an empty name, and the
+		// encoder refused every request for it.
+		root := k["body:/:node"]
+		enc := EncodeSlotInto(RequestTemplate{Method: "POST", URL: "https://h.example.com/o", BodyMedia: triage.BodyJSON,
+			Body: []byte(`{"symbol":"AAPL"}`)}, root, root.Encoder, []byte(`[1]`), triage.SlotOverrides{})
+		if string(enc.Req.Body) != "[1]" {
+			t.Errorf("replacing the whole document sent %q (%+v), want [1]", enc.Req.Body, enc)
+		}
 	})
 
 	t.Run("form body indexes repeated names", func(t *testing.T) {

@@ -285,7 +285,7 @@ func TestSanitizeForTextColumnMakesABodyStorable(t *testing.T) {
 func replaySenders(base string) map[string]func(raw string, jar http.CookieJar) error {
 	return map[string]func(raw string, jar http.CookieJar) error{
 		"auth flow and repeater": func(raw string, jar http.CookieJar) error {
-			_, _, _, _, err := sendRawRequest(raw, base, jar)
+			_, _, _, _, _, err := sendRawRequestWithNote(raw, base, jar)
 			return err
 		},
 		"flow builder": func(raw string, jar http.CookieJar) error {

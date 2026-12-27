@@ -290,10 +290,10 @@ func PassiveInputValues(c PassiveCapture, insertionPoint string) map[string]stri
 	return out
 }
 
-// passivePathIdentifier is the concrete value of the LAST segment the templater would replace.
+// passivePathIdentifier is the concrete value of the FIRST segment the templater would replace.
 //
-// The last one because that is the segment the active path probe replaces
-// (reflectionPathProbeURL), so both passes are talking about the same input. A path with no
+// The first one because that is the segment the active path probe replaces (markPathSegment), so
+// both passes are talking about the same input. A path with no
 // templated segment has no identifier to look for and returns empty: a fixed route name is not an
 // input, and searching for the literal string "orders" in a response about orders is the purest
 // possible false positive.
@@ -304,7 +304,7 @@ func passivePathIdentifier(path string) string {
 	if len(raw) != len(tpl) {
 		return ""
 	}
-	for i := len(raw) - 1; i >= 0; i-- {
+	for i := range raw {
 		if raw[i] != tpl[i] && strings.TrimSpace(raw[i]) != "" {
 			return raw[i]
 		}

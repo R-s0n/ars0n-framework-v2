@@ -35,6 +35,7 @@ export const byProbeInterest = (a, b) => {
 export const sortProbes = (rows) => (rows || []).slice().sort(byProbeInterest);
 
 export const NOT_MEASURED_NOTE = {
+  reflected_in_location: 'The answer was a redirect without a page, so there was no markup to look at.',
   blocked: 'The probe was rejected before it reached the application, so there is no response '
     + 'body to have measured. Unknown, not clean.',
   error: 'The probe never completed, so there is no response body to have measured. Unknown, '

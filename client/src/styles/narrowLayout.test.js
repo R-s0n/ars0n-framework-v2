@@ -11,6 +11,21 @@ const rule = (selector, from = 0) => {
   return at < 0 ? '' : css.slice(at, css.indexOf('}', at));
 };
 
+describe('room for messages', () => {
+  const sheets = ['tokens.css', 'cards.css', 'shell.css', 'tables.css', 'activity.css'].map((file) => (
+    fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')));
+  const rules = sheets.flatMap((sheet) => [...sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim(), m[2]]));
+
+  it('nothing is as high as the whole window', () => {
+    expect(rules.filter(([, body]) => /\b100d?vh\b/.test(body.replace(/--view-h:[^;]*;/, ''))).map(([name]) => name)).toEqual([]);
+  });
+
+  it('what is pinned to the bottom of the window ends above the messages', () => {
+    const pinned = rules.filter(([, body]) => /position: fixed/.test(body) && /\b(bottom|inset): /.test(body) && !/var\(--notice-h\)/.test(body));
+    expect(pinned.map(([name]) => name)).toEqual(['.af-toast-region']);
+  });
+});
+
 // jsdom has no layout, so these hold on to the rules that keep a 390 px page from scrolling sideways.
 describe('narrow screens', () => {
   it('lets the previous and next buttons wrap instead of widening the page', () => {

@@ -1,6 +1,7 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AttackSurfaceVisualizationModal from './AttackSurfaceVisualizationModal';
+import { CensysCompanyResultsModal } from './CensysCompanyResultsModal';
 import ExploreAttackSurfaceModal from './ExploreAttackSurfaceModal';
 import { HttpxResultsModal } from './httpxModals';
 import LiveWebServersResultsModal from './LiveWebServersResultsModal';
@@ -9,8 +10,9 @@ import VectorToolResultsModal from './VectorToolResultsModal';
 import { WAFProbeResultsModal } from './WAFProbeResultsModal';
 import ROIReport from '../components/ROIReport';
 
-// The graph draws on a canvas, which jsdom does not have.
-vi.mock('react-force-graph-2d', () => ({ default: () => null }));
+// The graph draws on a canvas, which jsdom does not have. The tests look at what it is given.
+const graph = vi.hoisted(() => ({ props: null }));
+vi.mock('react-force-graph-2d', () => ({ default: (props) => { graph.props = props; return null; } }));
 
 const TARGET = { id: 't1', type: 'Company', scope_target: 'Example' };
 const json = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => '' });
@@ -145,6 +147,20 @@ test('Metadata and ROI say that they are loading or failed, not that there is no
   expect(screen.getByText('No targets to score yet')).toBeInTheDocument();
 });
 
+test('a server that is a target already is not offered again because httpx wrote its default port', async () => {
+  stubFetch({ '/scopetarget/read': json([{ id: 't2', type: 'URL', scope_target: 'https://up.example' }]) });
+  const urls = [{ id: 'u1', url: 'https://up.example:443', status_code: 200, no_longer_live: false }];
+  for (const ui of [
+    <MetaDataModal showMetaDataModal targetURLs={urls} />,
+    <ROIReport show targetURLs={urls} />,
+  ]) {
+    const { unmount } = render(ui);
+    fireEvent.click(await screen.findByText('https://up.example:443'));
+    expect(await screen.findByRole('button', { name: 'Scope target added' })).toBeDisabled();
+    unmount();
+  }
+});
+
 test('Metadata and ROI leave out servers that are no longer live until asked', async () => {
   const urls = [
     { id: 'u1', url: 'https://up.example', status_code: 200, no_longer_live: false },
@@ -218,6 +234,16 @@ test('a measured but not verified WAF probe rate is not called assumed', () => {
   expect(screen.getByText('40 req/s (inferred)')).toBeInTheDocument();
 });
 
+test('a keyed scan says how much it read, and why it failed, in the words of the server', () => {
+  const partial = 'Read 500 of 1,240 certificates (5 of 13 pages). To see more, raise the number of pages.';
+  const scan = { scan_id: 'c1', status: 'success', result: JSON.stringify({ domains: ['a.example'] }), error: partial };
+  const { rerender } = render(<CensysCompanyResultsModal show handleClose={() => {}} scan={scan} />);
+  expect(screen.getByText(partial).closest('.af-callout--warning')).not.toBeNull();
+  const denied = 'Your Censys plan or role does not allow this search (403).';
+  rerender(<CensysCompanyResultsModal show handleClose={() => {}} scan={{ ...scan, status: 'error', result: '', error: denied }} />);
+  expect(screen.getByText(denied).closest('.af-callout--warning')).toBeNull();
+});
+
 test('the attack surface graph counts the assets the filter leaves and can clear it', async () => {
   const assets = ['a.example', 'b.example'].map((name) => ({ id: name, asset_type: 'fqdn', asset_identifier: name }));
   stubFetch({ '/api/attack-surface-assets/t1': json({ assets }) });
@@ -228,4 +254,36 @@ test('the attack surface graph counts the assets the filter leaves and can clear
   expect(counter).toHaveTextContent('1 of 2');
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(counter).toHaveTextContent('2 assets');
+});
+
+test('the attack surface graph shows one node for each type until it is opened', async () => {
+  const assets = [
+    ...Array.from({ length: 1200 }, (_, i) => ({
+      id: `d${i}`, asset_type: 'fqdn', asset_identifier: `h${i}.example`, fqdn: `h${i}.example`, resolved_ips: [`192.0.2.${i % 50}`],
+    })),
+    ...Array.from({ length: 50 }, (_, i) => ({
+      id: `i${i}`, asset_type: 'ip_address', asset_identifier: `192.0.2.${i}`, ip_address: `192.0.2.${i}`,
+    })),
+  ];
+  stubFetch({ '/api/attack-surface-assets/t1': json({ assets }) });
+  render(<AttackSurfaceVisualizationModal show onHide={() => {}} scopeTargetId="t1" />);
+  const domains = await screen.findByRole('button', { name: /^Domains ?1,200$/ });
+  const nodes = () => graph.props.graphData.nodes;
+  expect(nodes().map((n) => [n.type, n.total])).toEqual([['ip_address', 50], ['fqdn', 1200]]);
+  expect(graph.props.graphData.links).toEqual([expect.objectContaining({ count: 1200 })]);
+
+  const group = nodes()[1];
+  act(() => graph.props.onNodeClick(group));
+  expect(domains).toHaveAttribute('aria-pressed', 'true');
+  expect(nodes()).toHaveLength(102);
+  expect(nodes().at(-1)).toBe(group);
+  expect(screen.getByText(/shows the 100 best connected assets/)).toBeInTheDocument();
+  fireEvent.click(domains);
+  expect(nodes()).toHaveLength(2);
+
+  // Few assets are readable one by one, so a search shows what it finds.
+  typeFilter('h1199');
+  expect(nodes().filter((n) => n.asset).map((n) => n.label)).toEqual(['h1199.example']);
+  typeFilter('nothing like this');
+  expect(screen.getByText('No assets match these filters')).toBeInTheDocument();
 });

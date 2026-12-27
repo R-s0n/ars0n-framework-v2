@@ -57,7 +57,7 @@ const NOT_RUN_ALIASES = new Set([
   'ready to scan',
 ]);
 
-const QUEUED_ALIASES = new Set(['queued', 'starting', 'waiting']);
+const QUEUED_ALIASES = new Set(['queued', 'planned', 'starting', 'waiting']);
 
 const RUNNING_ALIASES = new Set([
   'running',
@@ -78,7 +78,7 @@ const RUNNING_ALIASES = new Set([
 
 const CANCELLING_ALIASES = new Set(['cancelling', 'canceling', 'cancel_requested']);
 const COMPLETED_ALIASES = new Set(['success', 'succeeded', 'completed', 'complete', 'done', 'finished']);
-const PARTIAL_ALIASES = new Set(['partial', 'partial_success', 'completed_with_errors']);
+const PARTIAL_ALIASES = new Set(['partial', 'partial_success', 'completed_with_errors', 'incomplete']);
 const CANCELLED_ALIASES = new Set(['cancelled', 'canceled', 'stopped', 'aborted']);
 const FAILED_ALIASES = new Set(['error', 'failed', 'fail', 'timeout', 'timed_out']);
 

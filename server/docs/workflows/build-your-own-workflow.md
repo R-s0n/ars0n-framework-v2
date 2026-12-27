@@ -23,12 +23,12 @@ summary: Combine steps you use into a workflow of your own.
 2. Turn off steps you do not want using each row's switch, or re-enable hidden base steps.
 3. Reorder or nest steps:
    - Drag rows with your mouse, **or**
-   - Use the keyboard-accessible **Move up**, **Move down**, and **Move under** controls on the selected step.
+   - Use **Move up**, **Move down**, and **Sits under** on the selected step. These work with the keyboard.
 4. Select any step to customize it in the right-hand inspector:
    - Uncheck individual tools you want to hide from that step (`off_tools`).
    - On a nested workflow step (**Wildcard workflow** or **URL workflow**), use **Uses** to choose which custom workflow new child targets created from this step should use by default.
 5. Watch for dependency warnings: if you placed a step before its prerequisite or turned off a step that another step needs, the editor shows a warning with a one-click fix button.
-6. Click **Save**.
+6. Click **Save workflow**.
 
 ### 3. Assign the custom workflow to a target
 
@@ -37,8 +37,8 @@ summary: Combine steps you use into a workflow of your own.
 
 ### 4. Share workflows via JSON import and export
 
-- Click **Export JSON** on any custom workflow to download a `<slug>.workflow.json` file (`ars0n-workflow` format).
-- On the **Workflows** catalog page, click **Import JSON** to upload a workflow file. Untrusted JSON is validated strictly against allowed base keys, valid step IDs, and acyclic parent links before saving.
+- Click **Export** on any custom workflow to download a `<slug>.workflow.json` file (`ars0n-workflow` format).
+- On the **Workflows** catalog page, click **Import a workflow** to upload a workflow file. Untrusted JSON is validated strictly against allowed base keys, valid step IDs, and acyclic parent links before saving.
 
 ## Check that it worked
 
@@ -48,7 +48,7 @@ summary: Combine steps you use into a workflow of your own.
 ## If something goes wrong
 
 - **Deleting a custom workflow that targets still use:** Deleting a custom workflow never deletes scan results. Any target using that workflow switches cleanly back to its built-in default workflow.
-- **Import JSON rejected:** Confirm the file uses valid JSON with a supported `base` (`company`, `wildcard`, or `url`), recognized step IDs, and no circular parent references.
+- **The import is refused:** Confirm the file uses valid JSON with a supported `base` (`company`, `wildcard`, or `url`), recognized step IDs, and no circular parent references.
 
 ## Related pages
 

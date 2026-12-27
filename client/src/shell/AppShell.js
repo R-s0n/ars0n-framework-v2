@@ -13,6 +13,7 @@ import TargetBar from './TargetBar';
 import WorkflowRail from './WorkflowRail';
 import ActivityDrawer from './ActivityDrawer';
 import HelpPanel from './HelpPanel';
+import SystemNotices from './SystemNotices';
 import { HelpPanelProvider, useOptionalHelpPanel } from '../contexts/HelpPanelContext';
 import { serializeHashRoute } from './useHashRoute';
 import { useResizablePane } from './useResizablePane';
@@ -47,6 +48,7 @@ function AppShellInner({
   drawerSlot = null,
   toolsInitialUrls = '',
   onToolsInitialUrlsUsed,
+  settingsOpen = false,
 }) {
   const ws = useWorkspace();
   const helpPanel = useOptionalHelpPanel();
@@ -266,6 +268,7 @@ function AppShellInner({
   if (route?.view === 'ai') {
     return (
       <div className="af-shell" data-bs-theme="dark">
+        <SystemNotices settingsOpen={settingsOpen} />
         <Suspense fallback={<LoadingState message="Loading AI mode…" />}>
           <AiModePage exitHref={workspaceHref || '#/'} />
         </Suspense>
@@ -304,6 +307,8 @@ function AppShellInner({
         onAddTarget={handleOpen}
         showAutoScanHistoryAndConfigure={false}
       />
+
+      <SystemNotices settingsOpen={settingsOpen} />
 
       <div
         className={`af-work${showRail ? '' : ' af-work--single'}${helpOpen ? ' has-help-panel' : ''}`}

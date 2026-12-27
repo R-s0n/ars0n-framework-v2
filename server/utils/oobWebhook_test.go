@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -214,6 +215,22 @@ func TestSavedWebhookKeyOnlyGoesWhereItWasSavedFor(t *testing.T) {
 
 	if got := save(OOBProviderCustom, mine.URL+"/new", ""); loadGlobalOOBWebhook(ctx).AuthHeader != "Authorization: Bearer KEY-1" {
 		t.Errorf("a new path on the same host lost the key: %v", got)
+	}
+
+	// With another encryption key the header cannot be read. It is kept on a save, and never sent.
+	rightKey := SetTestMasterKEK(bytes.Repeat([]byte{9}, 32), false)
+	view := save(OOBProviderCustom, mine.URL+"/other", "")
+	if raw, _ := json.Marshal(view["settings"]); !strings.Contains(string(raw), "cannot be read") || strings.Contains(string(raw), "enc:") {
+		t.Errorf("the settings do not say that the header cannot be read: %s", raw)
+	}
+	seen["mine"] = "not called"
+	post(TestOOBWebhook, map[string]any{"provider": OOBProviderCustom, "results_url": mine.URL + "/other", "send_canary": false})
+	if seen["mine"] != "" {
+		t.Errorf("the stored form of the header was sent: %q", seen["mine"])
+	}
+	rightKey()
+	if got := loadGlobalOOBWebhook(ctx).AuthHeader; got != "Authorization: Bearer KEY-1" {
+		t.Errorf("saving with another encryption key lost the header: %q", got)
 	}
 	got := save(OOBProviderWebhookSite, other.URL+"/r", "")
 	if rec := loadGlobalOOBWebhook(ctx); rec.hasSecret() {

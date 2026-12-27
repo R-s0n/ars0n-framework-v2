@@ -1,9 +1,12 @@
 package utils
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,7 +19,7 @@ import (
 // PURE apart from the two that make the request. That is why this file is mostly plan structs and
 // filters, and why the tests can cover the whole of it without a network.
 //
-// THE DEFAULT MUST NOT CHANGE. Each plan's zero-settings value is the literal the runner used
+// THE DEFAULT OF ctl_company MUST NOT CHANGE. Its plan's zero-settings value is the literal the runner used
 // inline, down to the URL string, the 60-second client timeout, the exact Chrome User-Agent, and the
 // filter predicate including the `strings.Contains(domain, "inc")` clause that deletes principal.com
 // from its own certificate-transparency results. That clause is a measured defect and it is now
@@ -233,14 +236,28 @@ func ctlTLDAllowed(tld string, allowed []string) bool {
 // securitytrails_company  (step 5)
 // ---------------------------------------------------------------------------------------------
 
+// securityTrailsAPIBase is replaced by tests, which never contact SecurityTrails.
+var securityTrailsAPIBase = "https://api.securitytrails.com"
+
+var securityTrailsService = keyedService{
+	Name:         "SecurityTrails",
+	Key:          "API key",
+	Noun:         "domains",
+	Denied:       "Your SecurityTrails plan does not allow this search (%d). Check in your SecurityTrails account which API features your plan has.",
+	NothingFound: "Check the spelling, or search another field in the settings of this tool.",
+}
+
+// securityTrailsUnwireable are options that the scan no longer needs, with the reason.
+var securityTrailsUnwireable = map[string]string{
+	"requestMethod": "SecurityTrails only documents POST for this search, so the scan always uses it.",
+	"fetchAllPages": "The scan reads as many pages as the number of pages allows.",
+}
+
 // securityTrailsCompanyPlan is everything the SecurityTrails runner reads, resolved once.
 type securityTrailsCompanyPlan struct {
-	Method      string
 	FilterField string
 	IncludeIPs  bool
-
-	FetchAllPages bool
-	MaxPages      int
+	MaxPages    int
 
 	Timeout      time.Duration
 	Retries      int
@@ -257,16 +274,14 @@ type securityTrailsCompanyPlan struct {
 
 func securityTrailsCompanyPlanFor(companyName string, settings map[string]any) securityTrailsCompanyPlan {
 	return securityTrailsCompanyPlan{
-		Method:                companyStringSetting(settings, "requestMethod", "GET"),
 		FilterField:           companyStringSetting(settings, "filterField", "whois_organization"),
 		IncludeIPs:            companyBoolSetting(settings, "includeIps", false),
-		FetchAllPages:         companyBoolSetting(settings, "fetchAllPages", false),
-		MaxPages:              companyIntSetting(settings, "maxPages", 1),
+		MaxPages:              companyIntSetting(settings, "maxPages", keyedDefaultPages),
 		Timeout:               companySecondsSetting(settings, "requestTimeoutSeconds", 60*time.Second),
 		Retries:               companyIntSetting(settings, "retries", 0),
 		RetryBackoff:          companySecondsSetting(settings, "retryBackoffSeconds", 0),
 		StoreDomainsAsStrings: companyBoolSetting(settings, "storeDomainsAsStrings", false),
-		FailOnZeroRecords:     companyBoolSetting(settings, "failOnZeroRecords", false),
+		FailOnZeroRecords:     companyBoolSetting(settings, "failOnZeroRecords", true),
 		MinResultsWarn:        companyIntSetting(settings, "minResultsWarnThreshold", 0),
 		RequireWhoisMatch:     companyBoolSetting(settings, "requireWhoisMatch", false),
 		CompanyName:           companyName,
@@ -274,61 +289,37 @@ func securityTrailsCompanyPlanFor(companyName string, settings map[string]any) s
 	}
 }
 
-// securityTrailsRequestURL builds the URL for one page. PURE.
-//
-// With the default plan and page 1 this is exactly
-// `https://api.securitytrails.com/v1/domains/list?whois_organization=<escaped>`, byte for byte: no
-// page parameter is added for page 1, because adding one would change the request every existing
-// target makes.
 func securityTrailsRequestURL(plan securityTrailsCompanyPlan, page int) string {
-	requestURL := "https://api.securitytrails.com/v1/domains/list"
-	if plan.Method == "GET" {
-		requestURL += "?" + plan.FilterField + "=" + url.QueryEscape(plan.CompanyName)
-	}
-	var extra []string
+	query := url.Values{}
 	if plan.IncludeIPs {
-		extra = append(extra, "include_ips=true")
+		query.Set("include_ips", "true")
 	}
 	if page > 1 {
-		extra = append(extra, fmt.Sprintf("page=%d", page))
+		query.Set("page", strconv.Itoa(page))
 	}
-	if len(extra) == 0 {
-		return requestURL
+	requestURL := securityTrailsAPIBase + "/v1/domains/list"
+	if len(query) > 0 {
+		requestURL += "?" + query.Encode()
 	}
-	if strings.Contains(requestURL, "?") {
-		return requestURL + "&" + strings.Join(extra, "&")
-	}
-	return requestURL + "?" + strings.Join(extra, "&")
+	return requestURL
 }
 
-// securityTrailsRequestBody is the JSON body for the POST form, or "" for GET.
-//
-// SecurityTrails documents /v1/domains/list as taking its filter in a JSON body, which is why the
-// option exists at all. NEITHER FORM COULD BE VERIFIED: both returned 401 unauthenticated, so the
-// probe proved nothing about which one the API honours. The body shape below is the documented one
-// and the option's provenance is recorded as unverified for exactly this reason. The runner emits a
-// note whenever POST is selected, so a scan that used it says so.
+// securityTrailsRequestBody holds the filter. SecurityTrails documents this search as a POST with the
+// filter in the body, and nothing says that it reads a filter from the address.
 func securityTrailsRequestBody(plan securityTrailsCompanyPlan) string {
-	if plan.Method != "POST" {
-		return ""
-	}
-	return fmt.Sprintf(`{"filter":{%q:%q}}`, plan.FilterField, plan.CompanyName)
+	body, _ := json.Marshal(map[string]any{"filter": map[string]string{plan.FilterField: plan.CompanyName}})
+	return string(body)
 }
 
-// securityTrailsPageLimit is how many pages the runner may fetch.
-//
-// ONE unless fetchAllPages is on, which is today's behaviour: exactly one request, no page
-// parameter. maxPages declares RequiresKey fetchAllPages in the vocabulary, so companySafeSettings
-// has already removed it when the switch is off - this is the same rule stated where it is read, so
-// a reader does not have to know about the filter to know the answer.
-func securityTrailsPageLimit(plan securityTrailsCompanyPlan) int {
-	if !plan.FetchAllPages {
-		return 1
+func securityTrailsRequest(apiKey string, plan securityTrailsCompanyPlan, page int) (*http.Request, error) {
+	req, err := http.NewRequest(http.MethodPost, securityTrailsRequestURL(plan, page), strings.NewReader(securityTrailsRequestBody(plan)))
+	if err != nil {
+		return nil, err
 	}
-	if plan.MaxPages < 1 {
-		return 1
-	}
-	return plan.MaxPages
+	req.Header.Set("APIKEY", apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	return req, nil
 }
 
 // securityTrailsRecord is one decoded record, reduced to what the filters and the two output shapes

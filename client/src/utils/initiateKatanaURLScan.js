@@ -31,8 +31,6 @@ export const initiateKatanaURLScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[KATANA-URL] Katana URL scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsKatanaURLScanning,
@@ -43,7 +41,7 @@ export const initiateKatanaURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Katana URL scan', error);
+    notifyScanError('katana-url', error, activeTarget?.id);
     console.error('[KATANA-URL] Error initiating Katana URL scan:', error);
     setIsKatanaURLScanning(false);
     return false;

@@ -37,6 +37,17 @@ describe('ExportModal secrets', () => {
     await waitFor(() => expect(bodies).toEqual([{ scope_target_ids: ['t1'], redact_secrets: true }]));
   });
 
+  it('saves nothing and says so when the download breaks off', async () => {
+    const load = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => (String(url).endsWith('/database-export')
+      ? { ok: true, blob: async () => { throw new TypeError('network error'); } }
+      : load(url, options)));
+    await openDatabaseExport();
+    fireEvent.click(screen.getByRole('button', { name: 'Export 1 target' }));
+    expect(await screen.findByText(/Export failed: the download broke off before the file was complete/)).toBeInTheDocument();
+    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  });
+
   it('includes them, with a warning, when switched on', async () => {
     await openDatabaseExport();
     fireEvent.click(screen.getByLabelText('Include saved tokens and passwords'));

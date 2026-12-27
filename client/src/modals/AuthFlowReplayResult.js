@@ -59,10 +59,11 @@ export default function AuthFlowReplayResult({ steps, flow, scopeTargetId }) {
     <>
       {failed.length > 0 && (
         <Callout tone="warning" title={`Something went wrong at step ${failed.join(', ')}.`}>
-          The reason is shown at each step.
+          The reason is shown at {failed.length === 1 ? 'the' : 'each'} step.
+          {names.length === 0 && ' No session came out of this replay.'}
         </Callout>
       )}
-      {names.length === 0 ? (
+      {names.length === 0 ? failed.length === 0 && (
         <Callout tone="warning" title="This login produced no session.">
           No answer set a session cookie or gave out a token. Sign out, then record the login again from the first page.
         </Callout>

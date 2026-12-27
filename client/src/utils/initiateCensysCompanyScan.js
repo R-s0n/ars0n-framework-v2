@@ -14,8 +14,6 @@ const initiateCensysCompanyScan = async (
   const companyName = activeTarget.scope_target;
 
   try {
-    console.log('[CENSYS-COMPANY] Initiating Censys Company scan for:', companyName);
-    
     const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
@@ -33,7 +31,6 @@ const initiateCensysCompanyScan = async (
     await throwIfRefused(response);
 
     const data = await response.json();
-    console.log('[CENSYS-COMPANY] Scan initiated with ID:', data.scan_id);
     setIsCensysCompanyScanning(true);
 
     if (monitorCensysCompanyScanStatus) {
@@ -48,7 +45,7 @@ const initiateCensysCompanyScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Censys Company scan', error);
+    notifyScanError('censys-company', error, activeTarget?.id);
     console.error('[CENSYS-COMPANY] Error initiating Censys Company scan:', error);
     setIsCensysCompanyScanning(false);
     return false;

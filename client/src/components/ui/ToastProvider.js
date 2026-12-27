@@ -1,6 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 const ToastContext = createContext(null);
+
+// A failure is longer to read. It leaves too: its reason stays on the card and in Activity.
+const DEFAULT_DURATION = 4000;
+export const FAILURE_DURATION = 12000;
+const MAX_SHOWN = 3;
 
 let imperativePushToast = null;
 let imperativeDismissToast = null;
@@ -43,8 +48,7 @@ function announceToastText(text) {
 function ToastItem({ toast, onDismiss }) {
   const pausedRef = useRef(false);
   const timerRef = useRef(null);
-  const defaultDuration = toast.variant === 'danger' ? 0 : 4000;
-  const duration = toast.duration ?? defaultDuration;
+  const duration = toast.duration ?? (toast.variant === 'danger' ? FAILURE_DURATION : DEFAULT_DURATION);
 
   const schedule = useCallback(() => {
     if (duration <= 0) return;
@@ -88,7 +92,7 @@ function ToastItem({ toast, onDismiss }) {
       onBlur={resume}
     >
       <i className={`bi ${icon} mt-1`} aria-hidden="true" />
-      <div className="flex-grow-1">
+      <div className="af-toast-text">
         {toast.title && <div className="fw-bold mb-1">{toast.title}</div>}
         <div style={{ whiteSpace: 'pre-wrap' }}>{toast.message}</div>
         {toast.action && toast.action.label && (
@@ -150,7 +154,7 @@ export function ToastProvider({ children }) {
         next[existingIdx] = item;
         return next;
       }
-      return [...prev.slice(-4), item];
+      return [...prev.slice(1 - MAX_SHOWN), item];
     });
     if (!item.silent) {
       const text = item.title ? `${item.title}: ${item.message}` : item.message;
@@ -168,6 +172,21 @@ export function ToastProvider({ children }) {
       if (imperativeDismissToast === dismiss) imperativeDismissToast = null;
     };
   }, [pushToast, dismiss]);
+
+  // The page gives up as much room as the messages take, so they cover none of its controls.
+  const regionRef = useRef(null);
+  useLayoutEffect(() => {
+    const region = regionRef.current;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty('--notice-h', `${region.offsetHeight}px`);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(region);
+    return () => {
+      observer?.disconnect();
+      root.style.removeProperty('--notice-h');
+    };
+  }, [toasts]);
 
   const value = useMemo(
     () => ({
@@ -187,7 +206,7 @@ export function ToastProvider({ children }) {
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}
       </div>
-      <div role="region" aria-label="Notifications" className="af-toast-region">
+      <div ref={regionRef} role="region" aria-label="Notifications" className="af-toast-region">
         {toasts.map((t) => (
           <ToastItem key={t.id} toast={t} onDismiss={dismiss} />
         ))}

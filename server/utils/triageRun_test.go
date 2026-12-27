@@ -2995,6 +2995,7 @@ func TestTheStrongestNoSQLOracleActuallyReachesTheWire(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	rr := triageUnitRunner(t, triage.ClassNoSQL)
+	rr.budget.AllowWrites = true
 	rr.settings.Tier = string(triage.TierOptIn)
 	cs := rr.settings.Classes[TriageClassKey(triage.ClassNoSQL)]
 	cs.Enabled, cs.Tier, cs.MaxRisk = true, string(triage.TierOptIn), string(triage.RiskR3)
@@ -3186,6 +3187,35 @@ func TestTheFilterRootSiblingPlacementAddsTheOperatorBesideTheSlot(t *testing.T)
 		}
 		if got == "" && out.Slot.FieldPath != slot.FieldPath {
 			t.Errorf("placement %q moved the encode slot to %q; a descriptive value must change nothing", descriptive, out.Slot.FieldPath)
+		}
+	}
+
+	// An object for a query or a form goes out in brackets, which is what turns back into an object.
+	for payload, want := range map[string]string{
+		`{"$ne":"x"}`:       "a=1&q%5B%24ne%5D=x",
+		`{"$mod":[8123,5]}`: "a=1&q%5B%24mod%5D%5B%5D=8123&q%5B%24mod%5D%5B%5D=5",
+		`{"$zqj":{}}`:       "a=1&q%5B%24zqj%5D=",
+		`["x","y"]`:         "a=1&q%5B%5D=x&q%5B%5D=y",
+		`8123`:              "a=1&q=8123",
+	} {
+		q := triage.Slot{Kind: triage.KindQuery, Key: "query:q", Name: "q", SegmentIndex: -1, ServerReachable: true,
+			Origin: triage.SlotObserved, Constraints: triage.NewSlotConstraints()}
+		f := q
+		f.Kind, f.BodyMedia = triage.KindBody, triage.BodyForm
+		for _, s := range []triage.Slot{q, f} {
+			req := RequestTemplate{Method: "POST", URL: "https://app.example.test/x?a=1&q=hello", Body: []byte("a=1&q=hello")}
+			placed, why, detail := triagePlaceProbe(req, s, triagePlaceBracket, triage.EncodeNameSlot, []byte(payload))
+			if why != "" {
+				t.Fatalf("%s in a %s was refused: %s %s", payload, s.Kind, why, detail)
+			}
+			enc := EncodeSlotInto(placed.Template, placed.Slot, placed.Mode, placed.Logical, triage.SlotOverrides{})
+			got := string(enc.Req.Body)
+			if s.Kind == triage.KindQuery {
+				_, got, _ = strings.Cut(enc.Req.URL, "?")
+			}
+			if got != want || !enc.Wire.Survived.Proven() {
+				t.Errorf("%s in a %s went out as %q (%s), want %q", payload, s.Kind, got, enc.Wire.Survived, want)
+			}
 		}
 	}
 
