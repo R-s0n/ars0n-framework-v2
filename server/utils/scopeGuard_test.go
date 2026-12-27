@@ -91,9 +91,9 @@ var scopeSenders = map[string]string{
 	"triageEncode.go SendOrdered":                              "runTriage",
 	"triageEncode.go TriageClient":                             "runTriage",
 	// Not true yet for the pages it looks for a token on, see TestInvestigateReadsNoTokenFromADeniedPath.
-	"triageRun.go triagePreludeClient":                         "runTriage",
-	"urlCrawlerRun.go seedAnswer":                              "crawlStart",
-	"urlScanUtils.go fetchStatusCode":                          "processURLGroup",
+	"triageRun.go triagePreludeClient": "runTriage",
+	"urlCrawlerRun.go seedAnswer":      "crawlStart",
+	"urlScanUtils.go fetchStatusCode":  "processURLGroup",
 
 	"apiPopulatorUtils.go SendRequestToBurp":         "none: a person sees each address before it is sent, without a target",
 	"burpsuiteUtils.go PopulateBurpsuiteWithContext": "none: the handler in main.go filters the list of a target, and a person types the other lists",
