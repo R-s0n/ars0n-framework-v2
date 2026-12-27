@@ -18,7 +18,7 @@ const initiateHttpxScan = async (
   }
   
   try {
-    const body = { fqdn };
+    const body = { scope_target_id: activeTarget.id, fqdn };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     if (httpxConfig) body.config = httpxConfig;
     const response = await targetFetch(

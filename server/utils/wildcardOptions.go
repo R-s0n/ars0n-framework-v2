@@ -1075,7 +1075,7 @@ var subdomainizerWildcardGroups = []string{"Scope", "GitHub", "Findings", "Reque
 
 var subdomainizerWildcardOwned = map[string]string{
 	"-u":          "The target URL, one per live host from the httpx results. The runner iterates.",
-	"-o":          "Output file path. The runner writes it into /tmp/subdomainizer-mounts and reads it back with a second `docker exec cat`, so a different path makes the results unreadable.",
+	"-o":          "Output file path. The runner writes it into a folder of its own and reads it back with a second `docker exec cat`, so a different path makes the results unreadable.",
 	"-l":          "Alternate input mode. argerror at SubDomainizer.py:82-98 makes -u and -l mutually exclusive and exits 1 if both or neither are given. Switching to -l would be a worthwhile RUNNER change, since it would mean one process for all live hosts instead of one process per host, which is how the 300s timeout is currently spent. It is not an operator setting.",
 	"--listfile":  "Long form of -l.",
 	"-f":          "Alternate input mode: scan a folder.",
@@ -1133,7 +1133,7 @@ var subdomainizerWildcardOptions = map[string]WildcardOptionMeta{
 	"collectSecrets": {
 		Kind: "bool", Group: "Findings", Label: "Keep secrets found in page and JavaScript",
 		Provenance:  "measured",
-		Placeholder: "The runner ALREADY passes -sop /tmp/subdomainizer-mounts/secrets.txt on every run, never reads that file, and rm -rf's the directory at javaScriptLinkDiscovery.go:638.",
+		Placeholder: "The runner ALREADY passes -sop on every run, never reads that file, and deletes it when the scan ends.",
 		Why:         "THE WORK IS ALREADY BEING DONE AND PAID FOR ON EVERY WILDCARD SCAN; only the read-back is missing. The format written by savesecretsresults (lines 660-666) is `<secret> | <location>` per line. This is close to free value.",
 		Danger:      "Like the other two collect switches it composes no argument, because the runner owns the filename. Turning it OFF would be the only change that reaches the command line today, and it would silently empty an output nothing currently reads anyway.",
 	},
@@ -1951,8 +1951,8 @@ func init() {
 				"'Use it when SSL certificate is not verified', confirmed against the installed help. The runner " +
 				"passes it on every run, so TLS verification is off today, and the option here is the inverse.\n\n" +
 				"ONE PRE-EXISTING WASTE WORTH FIXING IN THE SAME CHANGE: the runner already pays for secret " +
-				"extraction on every wildcard run, passing -sop /tmp/subdomainizer-mounts/secrets.txt, and then " +
-				"deletes the file unread at line 638. Reading it back is nearly free value.\n\n" +
+				"extraction on every wildcard run, passing -sop, and then " +
+				"deletes the file unread. Reading it back is nearly free value.\n\n" +
 				"A RUNNER CHANGE WORTH MORE THAN ANY OPTION HERE: -l/--listfile takes a file of URLs, so one process " +
 				"could handle every live host instead of one process per host, which is how the 300s timeout is " +
 				"currently spent. It is a pipeline change, not a setting, which is why -l is owned.",

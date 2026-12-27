@@ -1769,85 +1769,47 @@ func getAutoScanState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Flags left behind by a run that ended without clearing them do not mean a scan is paused.
+	if live, err := utils.AutoScanIsLive(r.Context(), targetID); err == nil && !live && state.CurrentStep != "idle" {
+		state.CurrentStep, state.IsPaused, state.IsCancelled = "completed", false, false
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(state)
 }
 
-// updateAutoScanState updates the current auto scan state for a target
+// updateAutoScanState pauses, resumes or cancels the Auto scan running on a target
 func updateAutoScanState(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	targetID := vars["target_id"]
+	targetID := mux.Vars(r)["target_id"]
 
+	// A caller may still send current_step. It is ignored: only the sequencer knows the step.
 	var requestData struct {
-		CurrentStep string `json:"current_step"`
-		IsPaused    bool   `json:"is_paused"`
-		IsCancelled bool   `json:"is_cancelled"`
+		IsPaused    bool `json:"is_paused"`
+		IsCancelled bool `json:"is_cancelled"`
 	}
-
-	err := json.NewDecoder(r.Body).Decode(&requestData)
-	if err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&requestData); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	if requestData.CurrentStep == "" {
-		http.Error(w, "Current step is required", http.StatusBadRequest)
-		return
-	}
-
-	// First check if columns exist
-	var hasPausedColumn, hasCancelledColumn bool
-	err = dbPool.QueryRow(context.Background(), `
-		SELECT 
-			EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='auto_scan_state' AND column_name='is_paused') as has_paused,
-			EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='auto_scan_state' AND column_name='is_cancelled') as has_cancelled
-	`).Scan(&hasPausedColumn, &hasCancelledColumn)
-
+	flags, running, err := utils.SetAutoScanFlags(r.Context(), targetID, requestData.IsPaused, requestData.IsCancelled)
 	if err != nil {
-		log.Printf("Error checking for columns: %v", err)
+		log.Printf("Error updating auto scan state: %v", err)
 		http.Error(w, "Failed to update auto scan state", http.StatusInternalServerError)
 		return
 	}
-
-	var execErr error
-	if hasPausedColumn && hasCancelledColumn {
-		// Use upsert with all columns
-		_, execErr = dbPool.Exec(context.Background(), `
-			INSERT INTO auto_scan_state (scope_target_id, current_step, is_paused, is_cancelled)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (scope_target_id)
-			DO UPDATE SET 
-				current_step = $2, 
-				is_paused = $3, 
-				is_cancelled = $4, 
-				updated_at = NOW()
-		`, targetID, requestData.CurrentStep, requestData.IsPaused, requestData.IsCancelled)
-	} else {
-		// Use upsert with only current_step
-		_, execErr = dbPool.Exec(context.Background(), `
-			INSERT INTO auto_scan_state (scope_target_id, current_step)
-			VALUES ($1, $2)
-			ON CONFLICT (scope_target_id)
-			DO UPDATE SET 
-				current_step = $2, 
-				updated_at = NOW()
-		`, targetID, requestData.CurrentStep)
-	}
-
-	if execErr != nil {
-		log.Printf("Error updating auto scan state: %v", execErr)
-		http.Error(w, "Failed to update auto scan state", http.StatusInternalServerError)
+	if !running {
+		http.Error(w, "No Auto scan is running on this target, so there is nothing to pause, resume or cancel.", http.StatusConflict)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success":         true,
 		"scope_target_id": targetID,
-		"current_step":    requestData.CurrentStep,
-		"is_paused":       requestData.IsPaused,
-		"is_cancelled":    requestData.IsCancelled,
+		"current_step":    flags.CurrentStep,
+		"is_paused":       flags.IsPaused,
+		"is_cancelled":    flags.IsCancelled,
 	})
 }
 
@@ -2014,17 +1976,37 @@ func startAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "scope_target_id is required", http.StatusBadRequest)
 		return
 	}
-	// config_snapshot is JSONB NOT NULL, so a caller that omits it gets a 500 from the database
-	// rather than an answer. The MCP start_auto_scan tool does exactly that today.
-	if req.ConfigSnapshot == nil {
+	var targetType string
+	err := dbPool.QueryRow(r.Context(), `SELECT type FROM scope_targets WHERE id::text = $1`, req.ScopeTargetID).Scan(&targetType)
+	if err == pgx.ErrNoRows {
+		http.Error(w, "This target does not exist. It may have been deleted.", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("[AUTO-SCAN] Could not read target %s: %v", req.ScopeTargetID, err)
+		http.Error(w, "Could not read this target. Try again.", http.StatusInternalServerError)
+		return
+	}
+	// Every step works on the subdomains of a domain, so on another target the whole run would fail.
+	if targetType != "Wildcard" {
+		http.Error(w, "Auto scan works on Wildcard targets only. This is a "+targetType+" target.", http.StatusBadRequest)
+		return
+	}
+
+	// A caller that sends no snapshot (the assistant does) still gets one, so the history can say
+	// which steps were on.
+	if snapshot, isObject := req.ConfigSnapshot.(map[string]interface{}); req.ConfigSnapshot == nil || (isObject && len(snapshot) == 0) {
 		req.ConfigSnapshot = map[string]interface{}{}
+		if config, cfgErr := utils.CurrentAutoScanConfig(); cfgErr == nil {
+			req.ConfigSnapshot = config
+		}
 	}
 
 	// Refuse a second live session rather than racing one, the same way RunFuzzFlow does. The
 	// database index is the real guard; this check exists to return an explanation instead of a
 	// constraint violation.
 	var liveSessionID string
-	err := dbPool.QueryRow(context.Background(), `
+	err = dbPool.QueryRow(context.Background(), `
 		SELECT id::text FROM auto_scan_sessions
 		WHERE scope_target_id = $1 AND status IN ('pending','running')
 		LIMIT 1`, req.ScopeTargetID).Scan(&liveSessionID)
@@ -2039,13 +2021,8 @@ func startAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Clear the control flags as the run begins.
-	//
-	// is_cancelled is otherwise cleared ONLY as a side effect of the blanket false,false write the
-	// browser sends on every step transition. Nothing else in the repository clears it: Resume
-	// clears is_paused alone. So a target that was cancelled keeps the flag, and any orchestrator
-	// that checks it before each step would stop immediately on every future run, with no way out
-	// from the UI. Clearing it here makes the start of a run mean the same thing whoever asks for it.
+	// Clear the control flags as the run begins. The end of a run clears them too, but a flag left by
+	// a run that died would stop this one at its first step.
 	if _, err := dbPool.Exec(context.Background(), `
 		UPDATE auto_scan_state SET is_paused = false, is_cancelled = false, updated_at = NOW()
 		WHERE scope_target_id = $1`, req.ScopeTargetID); err != nil {
@@ -2085,7 +2062,7 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	sessionID := vars["id"]
 	row := dbPool.QueryRow(context.Background(), `
-		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
+		SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), COALESCE(failed_steps, '{}'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 		FROM auto_scan_sessions WHERE id = $1
 	`, sessionID)
 	var session struct {
@@ -2097,11 +2074,12 @@ func getAutoScanSession(w http.ResponseWriter, r *http.Request) {
 		EndedAt                     *time.Time  `json:"ended_at"`
 		StepsRun                    interface{} `json:"steps_run"`
 		SkippedSteps                interface{} `json:"skipped_steps"`
+		FailedSteps                 interface{} `json:"failed_steps"`
 		ErrorMessage                *string     `json:"error_message"`
 		FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 		FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 	}
-	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+	err := row.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.FailedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 	if err != nil {
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
@@ -2128,12 +2106,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), COALESCE(failed_steps, '{}'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions WHERE scope_target_id = $1 ORDER BY started_at DESC
 		`, targetID)
 	} else if u != nil && !u.IsAdmin() {
 		rows, err = dbPool.Query(ctx, `
-			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, COALESCE(a.skipped_steps, '[]'::jsonb), a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+			SELECT a.id, a.scope_target_id, a.config_snapshot, a.status, a.started_at, a.ended_at, a.steps_run, COALESCE(a.skipped_steps, '[]'::jsonb), COALESCE(a.failed_steps, '{}'::jsonb), a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
 			FROM auto_scan_sessions a
 			JOIN scope_targets st ON st.id = a.scope_target_id
 			WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
@@ -2144,7 +2122,7 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 		`, u.ID)
 	} else {
 		rows, err = dbPool.Query(ctx, `
-			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
+			SELECT id, scope_target_id, config_snapshot, status, started_at, ended_at, steps_run, COALESCE(skipped_steps, '[]'::jsonb), COALESCE(failed_steps, '{}'::jsonb), error_message, final_consolidated_subdomains, final_live_web_servers
 			FROM auto_scan_sessions ORDER BY started_at DESC LIMIT 100
 		`)
 	}
@@ -2164,11 +2142,12 @@ func listAutoScanSessions(w http.ResponseWriter, r *http.Request) {
 			EndedAt                     *time.Time  `json:"ended_at"`
 			StepsRun                    interface{} `json:"steps_run"`
 			SkippedSteps                interface{} `json:"skipped_steps"`
+			FailedSteps                 interface{} `json:"failed_steps"`
 			ErrorMessage                *string     `json:"error_message"`
 			FinalConsolidatedSubdomains *int        `json:"final_consolidated_subdomains"`
 			FinalLiveWebServers         *int        `json:"final_live_web_servers"`
 		}
-		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
+		err := rows.Scan(&session.ID, &session.ScopeTargetID, &session.ConfigSnapshot, &session.Status, &session.StartedAt, &session.EndedAt, &session.StepsRun, &session.SkippedSteps, &session.FailedSteps, &session.ErrorMessage, &session.FinalConsolidatedSubdomains, &session.FinalLiveWebServers)
 		if err == nil {
 			sessions = append(sessions, session)
 		}
@@ -2181,24 +2160,6 @@ func cancelAutoScanSession(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	sessionID := vars["id"]
 	log.Printf("Cancelling session %s", sessionID)
-
-	// Honour ?completed=true exactly as before for the completed code path.
-	if r.URL.Query().Get("completed") == "true" {
-		if utils.CancelAutoScanOrchestrator(sessionID) {
-			log.Printf("Signalled the running orchestrator for session %s", sessionID)
-		}
-		_, err := dbPool.Exec(context.Background(), `
-			UPDATE auto_scan_sessions SET status = 'completed', ended_at = NOW() WHERE id = $1
-		`, sessionID)
-		if err != nil {
-			log.Printf("Error completing session: %v", err)
-			http.Error(w, "Failed to cancel session", http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"success": true, "status": "completed"}`))
-		return
-	}
 
 	res, statusCode, err := utils.CancelScan(
 		r.Context(),
@@ -2265,7 +2226,7 @@ func updateAutoScanSessionFinalStats(w http.ResponseWriter, r *http.Request) {
 		SET final_consolidated_subdomains = $1, 
 		    final_live_web_servers = $2, 
 		    ended_at = COALESCE(ended_at, NOW()),
-		    status = 'completed'
+		    status = CASE WHEN status IN ('pending','running') THEN 'completed' ELSE status END
 		WHERE id = $3
 	`, payload.FinalConsolidatedSubdomains, payload.FinalLiveWebServers, sessionID)
 

@@ -118,6 +118,8 @@ async function resolveRunBody(tool, targetId, provided) {
           `Target ${targetId} is type ${targetType}.`);
       }
       out.fqdn = String(scopeTarget || '').replace(/^\*\./, '');
+      // Two people can each hold a target for the same domain, so the run also names its target.
+      if (!provided.scope_target_id) out.scope_target_id = targetId;
     } else if (key === 'url') {
       // URL targets are stored as the full origin, which is what these handlers want verbatim.
       out.url = scopeTarget;
