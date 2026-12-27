@@ -3845,7 +3845,7 @@ function App() {
       setConsolidatedAttackSurfaceResult(await consolidateAttackSurface(activeTarget));
       handleAttackSurfaceAssetChange();
     } catch (error) {
-      notify('Consolidate failed', `${error.message} The assets of the last Consolidate are still shown.`, 'warning');
+      notify('Consolidate failed', `${error.message.replace(/\.?$/, '.')} The assets of the last Consolidate are still shown.`, 'warning');
     } finally {
       setIsConsolidatingAttackSurface(false);
     }
