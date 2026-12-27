@@ -153,6 +153,12 @@ func resolveWordlist(id, fallback string) (string, error) {
 
 	switch {
 	case id == "":
+	case strings.HasPrefix(id, folderWordlistPrefix):
+		name, ok := folderWordlistName(id)
+		if !ok {
+			return "", fmt.Errorf("%q is not a file name the wordlists folder can hold", id)
+		}
+		path = ffufWordlistDir + "/" + name
 	case strings.HasPrefix(id, "builtin-"):
 		switch id {
 		case "builtin-default":
