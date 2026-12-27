@@ -422,7 +422,8 @@ describe('App', () => {
     await click(within(dialog).getByRole('button', { name: 'Cancel Wildfire' }));
     await waitFor(() => expect(writes.map((w) => w.path)).toContain('/api/api/auto-scan/session/s-1/cancel'));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel Wildfire' })).toBeNull(), { timeout: 6000 });
-    expect(leave()).toBe(false);
+    // The warning goes in an effect after the button is gone.
+    await waitFor(() => expect(leave()).toBe(false));
     expect(writes.filter((w) => w.path.endsWith('/session/start'))).toHaveLength(1);
   }, 20000);
 
