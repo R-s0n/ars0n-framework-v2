@@ -343,8 +343,8 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
       render: () => (
         <div className="d-flex flex-column gap-3">
           <div className="af-option-help">
-            Pick one endpoint per distinct application. Endpoints are probed one at a time so latency baselines and rate limits stay accurate.
-            {candidateMeta ? ` ${candidateMeta.total} candidates across ${candidateMeta.hostCount} hosts.` : ''}
+            Pick one endpoint for each application. They are probed one at a time, so the measured speed and limits stay accurate.
+            {candidateMeta ? ` ${candidateMeta.total} endpoints to choose from.` : ''}
           </div>
 
           {noTargets && (

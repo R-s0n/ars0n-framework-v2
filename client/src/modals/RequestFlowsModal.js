@@ -4,6 +4,7 @@ import { AppModal, Callout } from '../components/ui';
 import RequestFlowChart from '../components/RequestFlowChart';
 import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
 import QueryLanguageHelp from '../components/QueryLanguageHelp';
+import { countOf } from '../utils/formatters';
 
 // Request Flows: the flow view, standing on its own.
 //
@@ -2245,7 +2246,7 @@ export const RequestFlowsModal = ({
           flow.host || '',
           built
             ? (stepsKnown ? `${steps} step${steps === 1 ? '' : 's'}` : 'step count not reported')
-            : `${flow.request_count} requests recorded`,
+            : countOf(flow.request_count, 'requests recorded'),
           verification ? `\n${VERIFY_BADGES[verification].word}: ${VERIFY_BADGES[verification].hint}` : '',
           flow.description ? `\n${flow.description}` : '',
         ].filter(Boolean).join('\n')}
@@ -3502,7 +3503,7 @@ export const RequestFlowsModal = ({
             onClick={startRun}
             title={canSend
               ? (planIsForThisConfig
-                ? `Send ${(plannedCount || 0).toLocaleString()} requests to this target now.`
+                ? `Send ${countOf(plannedCount || 0, 'requests')} to this target now.`
                 : 'Send this flow to the target now. Dry run first if you want the count.')
               : gateReason}
           >

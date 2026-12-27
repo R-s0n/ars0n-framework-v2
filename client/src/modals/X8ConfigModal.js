@@ -10,7 +10,7 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 
 const PLACES = ['query', 'body', 'headers', 'cookies'];
 
@@ -645,7 +645,7 @@ export const X8ConfigModal = ({ show, handleClose, activeTarget }) => {
         },
       }}
       saveLabel={`Save (${formatCount(draft.selection.size)} ${draft.selection.size === 1 ? 'endpoint' : 'endpoints'})`}
-      metaText={`${formatCount(draft.selection.size)} endpoints selected`}
+      metaText={countOf(draft.selection.size, 'endpoints selected')}
     />
   );
 };
