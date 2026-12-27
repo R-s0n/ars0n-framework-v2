@@ -5,16 +5,84 @@ export const COMMON_TLDS = ['com', 'net', 'org', 'io', 'app'];
 
 const newTarget = (type, scopeTarget) => ({ type, scope_target: scopeTarget, mode: 'Passive', active: false });
 
-/** The target for one HackerOne asset, or null when its type cannot be scanned here. */
-export function targetFromAsset(assetType, identifier) {
-  const name = identifier.trim();
-  if (assetType === 'WILDCARD' || (assetType === 'URL' && name.startsWith('*.'))) {
-    return newTarget('Wildcard', name);
+// The same rule as IsValidHostname on the server.
+const LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;
+const isLabels = (name) => name.split('.').every((label) => LABEL.test(label));
+const isIPv4 = (name) => /^\d{1,3}(\.\d{1,3}){3}$/.test(name);
+const isHostname = (name) => name.includes('.') && name.length <= 253 && isLabels(name) && !/^[\d.]+$/.test(name);
+
+const NOT_A_NAME = 'This is not a domain or a web address.';
+const STAR_INSIDE = 'A star can only stand in front of a domain, as in *.example.com. Add the hosts you want one by one.';
+
+/** Splits a pasted text into names. A comma inside the path of one address stays where it is. */
+export function splitNames(text) {
+  return String(text || '')
+    .split(/[\s;]+/)
+    .flatMap((piece) => piece.split(/[^/:]\//.test(piece) ? /,(?=\*\.|https?:\/\/|$)/i : /,/))
+    .filter(Boolean);
+}
+
+/** The wildcard target for a host pattern, or the reason why there is none. */
+function wildcardFromHost(host) {
+  const domain = host.replace(/^\*\./, '');
+  const isAnyTld = domain.endsWith('.*');
+  const fixed = isAnyTld ? domain.slice(0, -2) : domain;
+  if (fixed.includes('*')) return { reason: STAR_INSIDE };
+  if (!(isAnyTld ? isLabels(fixed) : isHostname(fixed))) return { reason: NOT_A_NAME };
+  return { target: newTarget('Wildcard', `*.${domain}`) };
+}
+
+function targetFromName(assetType, name) {
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(name)?.[1].toLowerCase();
+  if (scheme && scheme !== 'http' && scheme !== 'https') {
+    return { reason: 'Only http and https addresses can be scanned here.' };
   }
-  if (assetType === 'URL') {
-    return newTarget('URL', /^https?:\/\//i.test(name) ? name : `https://${name}`);
-  }
-  return null;
+  const host = hostOf(name);
+  if (assetType === 'WILDCARD' || host.includes('*')) return wildcardFromHost(host);
+  if (!isHostname(host) && !isIPv4(host)) return { reason: NOT_A_NAME };
+  // A star in the path means everything below it, so the target is the part in front of it.
+  return { target: newTarget('URL', (scheme ? name : `https://${name}`).replace(/[^/]*\*.*$/, '')) };
+}
+
+/**
+ * The targets among the assets of a HackerOne program, each { type, name, eligible }. One name can hold
+ * a list.
+ */
+export function readHackerOneAssets(assets) {
+  const targets = [];
+  const skipped = [];
+  const seen = new Set();
+  assets.forEach(({ type, name: text, eligible }) => {
+    const assetType = String(type || '').trim().toUpperCase();
+    splitNames(text).forEach((name) => {
+      if (!eligible) {
+        skipped.push({ name, reason: 'Not eligible for submission.', host: hostOf(name) });
+        return;
+      }
+      if (!['URL', 'WILDCARD', 'DOMAIN'].includes(assetType)) {
+        skipped.push({ name, reason: `Asset type ${assetType || 'unknown'} cannot be scanned here.` });
+        return;
+      }
+      const { target, reason } = targetFromName(assetType, name);
+      if (!target) {
+        skipped.push({ name, reason });
+        return;
+      }
+      if (seen.has(target.scope_target)) return;
+      seen.add(target.scope_target);
+      targets.push(...expandTLDWildcard(target));
+    });
+  });
+  return { targets, skipped: describeSkipped(skipped, targets) };
+}
+
+/** The assets of a program as the HackerOne API sends it, for readHackerOneAssets. */
+export function assetsOfProgram(answer) {
+  const included = (answer?.included || []).filter((item) => item.type === 'structured-scope');
+  const own = (answer?.data || answer)?.relationships?.structured_scopes?.data || [];
+  return (included.length > 0 ? included : own)
+    .map((item) => item.attributes || {})
+    .map((attrs) => ({ type: attrs.asset_type, name: attrs.asset_identifier, eligible: attrs.eligible_for_submission === true }));
 }
 
 function expandTLDWildcard(target) {
@@ -47,7 +115,8 @@ function wildcardCovering(targets, host) {
 }
 
 function describeSkipped(entries, targets) {
-  return entries.map(({ name, reason, host }) => {
+  const once = new Map(entries.map((entry) => [`${entry.name} ${entry.reason}`, entry]));
+  return [...once.values()].map(({ name, reason, host }) => {
     const wildcard = host && wildcardCovering(targets, host);
     return wildcard
       ? { name, reason: `${reason} ${wildcard.scope_target} still covers it, so scans can reach it.`, covered: true }
@@ -102,31 +171,12 @@ export function parseHackerOneCsv(text) {
     throw new Error('the CSV file needs the columns "identifier" and "asset_type".');
   }
 
-  const targets = [];
-  const skipped = [];
-  const seen = new Set();
-  rows.forEach((cells) => {
-    const value = (index) => String(cells[index] || '').trim();
-    const name = value(identifierIndex);
-    const assetType = value(assetTypeIndex).toUpperCase();
-    if (!name) return;
-    if (eligibleIndex !== -1 && value(eligibleIndex).toLowerCase() !== 'true') {
-      skipped.push({ name, reason: 'Not eligible for submission.', host: hostOf(name) });
-      return;
-    }
-    const target = targetFromAsset(assetType, name);
-    if (!target) {
-      skipped.push({ name, reason: `Asset type ${assetType || 'unknown'} cannot be scanned here.` });
-      return;
-    }
-    if (seen.has(target.scope_target)) return;
-    seen.add(target.scope_target);
-    targets.push(...expandTLDWildcard(target));
-  });
-
   return {
-    targets,
-    skipped: describeSkipped(skipped, targets),
+    ...readHackerOneAssets(rows.map((cells) => ({
+      type: cells[assetTypeIndex],
+      name: cells[identifierIndex],
+      eligible: eligibleIndex === -1 || String(cells[eligibleIndex] || '').trim().toLowerCase() === 'true',
+    }))),
     notes: eligibleIndex === -1
       ? ['This file has no eligible_for_submission column. Check in the program which of these targets are in scope.']
       : [],
@@ -185,7 +235,11 @@ export function parseBurpScope(json) {
     const isWildcard = host.includes('*');
     const suffix = /^\d+$/.test(port) && port !== defaultPort ? `:${port}` : '';
     // Each port of a host is a target of its own. A wildcard has no port, so it is one target.
-    const target = isWildcard ? newTarget('Wildcard', host) : newTarget('URL', `${protocol}://${host}${suffix}`);
+    const { target, reason } = targetFromName(isWildcard ? 'WILDCARD' : 'URL', isWildcard ? host : `${protocol}://${host}${suffix}`);
+    if (!target) {
+      leftOut.push({ host, reason });
+      return;
+    }
     if (!isWildcard) urlHosts.add(host);
     if (seen.has(target.scope_target)) return;
     seen.add(target.scope_target);

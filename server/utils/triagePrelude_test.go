@@ -1020,6 +1020,51 @@ func TestARealCsrfTokenIsStillHardHoweverTheRequestIsShaped(t *testing.T) {
 	}
 }
 
+// The browser sends a CSRF cookie with every request, so the cookie alone never stops the checks.
+func TestACSRFCookieIsNeverAReasonToLeaveAnInputOut(t *testing.T) {
+	page := `<p>nothing here</p>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if page == "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, page)
+	}))
+	defer srv.Close()
+	assess := func(method, body string, extra ...string) (PreludeRequirement, PreludeResult) {
+		h := http.Header{"Cookie": {"sid=1; csrftoken=stale"}, "Content-Type": {"application/x-www-form-urlencoded"}}
+		for i := 0; i+1 < len(extra); i += 2 {
+			h.Set(extra[i], extra[i+1])
+		}
+		q := AssessPreludeRequirement(PreludeRequest{Method: method, URL: srv.URL + "/items?q=1", Header: h,
+			Body: []byte(body), Media: triage.BodyForm})
+		return q, FetchPreludeTokens(context.Background(), srv.Client(), PreludeSpec{
+			URL: srv.URL + "/items?q=1", Header: h, Required: q.Slots, Basis: q.Basis})
+	}
+
+	if q, _ := assess(http.MethodGet, ""); len(q.Slots) != 0 {
+		t.Errorf("a GET with a CSRF cookie asks for %+v", q.Slots)
+	}
+	if q, res := assess(http.MethodGet, "", "X-CSRF-Token", "stale"); q.Hard() || res.Blocked() {
+		t.Errorf("a GET with a token header is left out: %+v, %s", q.Slots, res.Reason)
+	}
+	if q, res := assess(http.MethodPost, "name=a"); q.Hard() || res.Blocked() {
+		t.Errorf("a POST with only the cookie is left out: %+v, %s", q.Slots, res.Reason)
+	}
+	// The copy in the form is the one the site compares, and it still has to be fresh.
+	if q, res := assess(http.MethodPost, "name=a&csrf_token=stale"); !q.Hard() || !res.Blocked() {
+		t.Errorf("a token field that no page serves did not stop the checks: %+v, %s", q.Slots, res.State)
+	}
+	page = `<form><input type="hidden" name="csrf_token" value="fresh-771"></form>`
+	if _, res := assess(http.MethodPost, "name=a&csrf_token=stale"); res.Tokens["csrf_token"] != "fresh-771" || res.Blocked() {
+		t.Errorf("the fresh field was not used: %s, %v, %s", res.State, res.Tokens, res.Reason)
+	}
+	srv.Close()
+	if _, res := assess(http.MethodPost, "name=a"); res.Blocked() {
+		t.Errorf("no page answered, and the cookie alone left the input out: %s", res.Reason)
+	}
+}
+
 // ---------------------------------------------------------------------------------------------
 // LOOKING WHERE THE TOKEN ACTUALLY LIVES
 // ---------------------------------------------------------------------------------------------

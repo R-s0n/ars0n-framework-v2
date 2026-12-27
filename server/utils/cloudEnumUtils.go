@@ -414,7 +414,7 @@ func updateCloudEnumScanStatusFull(scanID, status, result, errText, stdout, stde
 	log.Printf("[CLOUD-ENUM] [INFO] Updating Cloud Enum scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE cloud_enum_scans SET status = $1, result = $2, error = $3, stdout = $4, stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, errText, stdout, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errText, stdout, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to update Cloud Enum scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[CLOUD-ENUM] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",

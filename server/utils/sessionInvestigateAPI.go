@@ -387,7 +387,7 @@ type InvestigatedCredential struct {
 
 var credentialKindLabels = map[CredentialKind]string{
 	CredentialKindJWT:          "JWT (signed, readable)",
-	CredentialKindJWE:          "JWE (encrypted, claims unreadable)",
+	CredentialKindJWE:          "JWE (encrypted, so its claims cannot be read)",
 	CredentialKindPASETO:       "PASETO",
 	CredentialKindBranca:       "Branca",
 	CredentialKindSAML:         "SAML assertion",
@@ -400,7 +400,7 @@ var credentialKindLabels = map[CredentialKind]string{
 	// declines these before they reach a probe, so the card only ever shows one when a human typed
 	// that carrier into the Session Manager by hand, which is exactly the case where the operator
 	// needs to be told what the engine read.
-	CredentialKindPrincipalName: "Names a principal, proves nothing",
+	CredentialKindPrincipalName: "Names a user, proves nothing",
 	CredentialKindUnknown:       "Unrecognised",
 }
 
@@ -419,12 +419,12 @@ func credentialKindLabel(k CredentialKind) string {
 // exists, so it is never shown as a bare tag.
 var provenanceLabels = map[Provenance]string{
 	ProvParsed:   "read out of the credential itself",
-	ProvDeclared: "typed in by an operator, not measured",
-	ProvObserved: "inferred from captured traffic, a lower bound only",
+	ProvDeclared: "typed in by a person, not measured",
+	ProvObserved: "seen in captured traffic, so it is only a lower limit",
 	// NOTHING IN THIS PACKAGE USES A CREDENTIAL UNTIL IT STOPS WORKING. What produces a probed
 	// figure is a validation this framework sent, where the target answered differently because of
 	// the credential, so the label says that and not a probe nobody wrote.
-	ProvProbed:  "the framework sent a request with the credential and the target answered as though it worked",
+	ProvProbed:  "tested: the framework sent a request with the credential and it worked",
 	ProvUnknown: "never measured",
 }
 
@@ -439,15 +439,15 @@ func provenanceLabel(p Provenance) string {
 }
 
 var expiryStyleLabels = map[ExpiryStyle]string{
-	ExpiryStyleAbsolute: "absolute: it dies at a fixed moment whatever you do",
-	ExpiryStyleSliding:  "sliding: using it pushes the expiry out",
-	ExpiryStyleSession:  "session: no wall-clock expiry, it dies with the browser session",
+	ExpiryStyleAbsolute: "absolute: it ends at a fixed time, whatever you do",
+	ExpiryStyleSliding:  "sliding: every use extends it",
+	ExpiryStyleSession:  "session: it has no end time and ends with the browser session",
 	// The unqualified form is deliberately the UNESTABLISHED one. Survives refuses a
 	// non-expiring style whose provenance names no method that could have established it, and
 	// this label used to say the opposite in the same payload: two fields contradicting each
 	// other is worse than either being wrong alone, because whichever the operator reads they
 	// cannot tell it is disputed. expiryStyleLabelFor is what a caller holding a profile uses.
-	ExpiryStyleNonExpiring: "recorded as non-expiring, but nothing says how that was established",
+	ExpiryStyleNonExpiring: "saved as a credential that never expires, but nothing says how that is known",
 	ExpiryStyleUnknown:     "unknown",
 }
 
@@ -460,7 +460,7 @@ func expiryStyleLabelFor(s ExpiryStyle, prov Provenance) string {
 	if s == ExpiryStyleNonExpiring {
 		switch prov {
 		case ProvParsed, ProvProbed, ProvDeclared:
-			return fmt.Sprintf("non-expiring, and that was established: %s (%s)", provenanceLabel(prov), prov)
+			return fmt.Sprintf("it never expires: %s (%s)", provenanceLabel(prov), prov)
 		}
 		return expiryStyleLabels[ExpiryStyleNonExpiring]
 	}
@@ -484,12 +484,12 @@ var claimOrder = []string{"alg", "kid", "typ", "cty", "enc", "iss", "sub", "aud"
 
 // claimNotes explain the ones whose significance is not obvious from the name.
 var claimNotes = map[string]string{
-	"alg":   "the signing algorithm the issuer used",
-	"kid":   "which key signed it",
-	"jti":   "the token's own id, which is how a revocation list would name it",
-	"scope": "what the credential is authorised for",
-	"iss":   "who minted it",
-	"sub":   "who it is for",
+	"alg":   "the algorithm that signed it",
+	"kid":   "the key that signed it",
+	"jti":   "the id of the token itself, which a list of revoked tokens would use",
+	"scope": "what the credential is allowed to do",
+	"iss":   "who issued it",
+	"sub":   "who it was issued for",
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -518,7 +518,7 @@ func buildSessionInvestigation(scopeTargetID string, tokens []SessionToken, opts
 	if !report.Wire.Known && strings.TrimSpace(report.Wire.WhyNotKnown) == "" {
 		// A caller that assembled no reading at all still gets a sentence rather than an empty
 		// string, because an empty why is indistinguishable from a why nobody wrote down.
-		report.Wire.WhyNotKnown = "the runner's credential source was not consulted for this report"
+		report.Wire.WhyNotKnown = "it was not checked for this report"
 	}
 
 	for i := range tokens {
@@ -646,7 +646,7 @@ type sessionWireCredential struct {
 // stored credential is one somebody typed into the Session Manager, and a captured one is one a
 // browser actually produced and the manual crawl caught going past.
 var wireSourceLabels = map[string]string{
-	"session_tokens":        "stored in the Session Manager",
+	"session_tokens":        "saved in the Session Manager",
 	"manual_crawl_captures": "captured from a real browser session by the manual crawl",
 }
 
@@ -704,24 +704,21 @@ func mergeWireCredentials(report *SessionInvestigation, opts sessionInvestigateO
 			// string. So it hands out nothing for one, and that is a statement about the
 			// substitution layer rather than about this credential.
 			if c.CarrierKind == tokenTypeQuery {
-				c.WireNote = "the runner's credential source does not substitute query-string " +
-					"credentials at all, by design, so nothing here says whether this one goes out; " +
-					"the captured request's own query string is what a probe carries"
+				c.WireNote = "a scan does not replace credentials in the query string, so it is not known here whether " +
+					"this one is sent. Every request keeps the query string that was captured"
 				continue
 			}
-			c.WireNote = fmt.Sprintf("the runner's credential source hands out nothing for %s on %s, "+
-				"so this row is not what a probe would carry", c.Carrier, report.Wire.Host)
+			c.WireNote = fmt.Sprintf("a scan found no value to send as the %s to %s, so it does not use this one", c.Carrier, report.Wire.Host)
 			continue
 		}
 		if wc.Fingerprint != c.wireFingerprint {
-			c.WireNote = fmt.Sprintf("a different credential for %s is what goes out: %s, %s. "+
-				"This row is not what a probe would carry",
+			c.WireNote = fmt.Sprintf("a scan sends a different credential as the %s: %s, %s. It does not use this one",
 				c.Carrier, wireSourceLabel(wc.Source), wireObservedPhrase(wc, now))
 			continue
 		}
 		matched[key] = true
 		c.OnTheWire = true
-		c.WireNote = fmt.Sprintf("this is the credential the runner hands a probe for %s", report.Wire.Host)
+		c.WireNote = fmt.Sprintf("a scan of %s sends this credential", report.Wire.Host)
 		if !wc.Expires.IsZero() {
 			exp := wc.Expires.UTC()
 			c.WireExpiresAt = &exp
@@ -742,7 +739,7 @@ func mergeWireCredentials(report *SessionInvestigation, opts sessionInvestigateO
 // than rendered as the year one, which is the shape this codebase has been bitten by before.
 func wireObservedPhrase(wc sessionWireCredential, now time.Time) string {
 	if wc.Observed.IsZero() {
-		return "when it was captured is not recorded"
+		return "the time of the capture was not recorded"
 	}
 	if wc.Observed.After(now) {
 		return "captured at " + wc.Observed.UTC().Format(time.RFC3339)
@@ -785,8 +782,7 @@ func investigateWireCredential(wc sessionWireCredential, host string, opts sessi
 	out.Source = wc.Source
 	out.SourceLabel = wireSourceLabel(wc.Source)
 	out.OnTheWire = true
-	out.WireNote = fmt.Sprintf("this is the credential the runner hands a probe for %s, and no row in "+
-		"the Session Manager holds it: %s, %s", host, wireSourceLabel(wc.Source), wireObservedPhrase(wc, now))
+	out.WireNote = fmt.Sprintf("a scan of %s sends this credential, and the Session Manager does not have it: %s, %s", host, wireSourceLabel(wc.Source), wireObservedPhrase(wc, now))
 	if !wc.Observed.IsZero() {
 		at := wc.Observed.UTC()
 		out.ObservedAt = &at
@@ -953,7 +949,8 @@ func investigateOne(tok SessionToken, opts sessionInvestigateOptions, now time.T
 				direction = "earlier than"
 			}
 			out.DeclaredDisagreement = fmt.Sprintf(
-				"the stored expires_at is %s %s the credential's own expiry; the credential is what the server checks",
+				"The expiry date that was saved for it is %s %s the expiry in the credential itself, and the "+
+					"credential is what the server checks.",
 				humaniseTTL(absDuration(drift)), direction)
 		}
 	}
@@ -1024,16 +1021,17 @@ func credentialIsSendable(tok SessionToken, now time.Time) (bool, string) {
 	// too, or the Authentication card counts it Active/Sendable and can pick it as the governing
 	// credential, reporting a session TTL off a value no scan will ever send.
 	if tok.TokenRole == tokenRoleRefresh {
-		return false, "a refresh secret is spent to mint a credential, never sent on a request"
+		return false, "this is a refresh token, which is only used to get a new credential and is not sent with " +
+			"other requests"
 	}
 	if !tok.IsActive {
-		return false, "switched off in the Session Manager, so no scan will send it"
+		return false, "it is switched off in the Session Manager"
 	}
 	if strings.TrimSpace(tok.TokenValue) == "" {
-		return false, "the row holds no value"
+		return false, "it has no value"
 	}
 	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now) {
-		return false, fmt.Sprintf("the stored expires_at passed %s ago", humaniseTTL(now.Sub(*tok.ExpiresAt)))
+		return false, fmt.Sprintf("the expiry date that was saved for it passed %s ago", humaniseTTL(now.Sub(*tok.ExpiresAt)))
 	}
 	if dead, why := credentialSaysItIsDead(tok.TokenValue, tok.ValuePrefix, tok.TokenType,
 		tok.CookieName, tok.HeaderName, tok.ParamName, now); dead {
@@ -1087,9 +1085,9 @@ func chooseGoverningCredential(creds []InvestigatedCredential, sendable []int) (
 
 	others := func(n int) string {
 		if n == 1 {
-			return "the only credential this scan would send"
+			return "This is the only credential that this scan sends"
 		}
-		return fmt.Sprintf("the first of the %d credentials this scan would send to die", n)
+		return fmt.Sprintf("Of the %d credentials that this scan sends, this is the first one known to expire", n)
 	}
 
 	best := -1
@@ -1119,12 +1117,12 @@ func chooseGoverningCredential(creds []InvestigatedCredential, sendable []int) (
 		// question sitting next to the number as though it were the answer to this one.
 		remainingProv := provenanceLabel(Provenance(creds[best].ExpiryProvenance))
 		if creds[best].RemainingSeconds <= 0 {
-			return best, fmt.Sprintf("%s: it has ALREADY EXPIRED, %s ago, %s",
+			return best, fmt.Sprintf("%s. It has already expired, %s ago. That time was %s.",
 				others(len(sendable)),
 				humaniseTTL(time.Duration(-creds[best].RemainingSeconds)*time.Second),
 				remainingProv)
 		}
-		return best, fmt.Sprintf("%s: %s of life left, %s",
+		return best, fmt.Sprintf("%s. It has %s of life left. That time was %s.",
 			others(len(sendable)), creds[best].RemainingShort, remainingProv)
 	}
 
@@ -1138,11 +1136,15 @@ func chooseGoverningCredential(creds []InvestigatedCredential, sendable []int) (
 		}
 	}
 	if best >= 0 {
-		return best, fmt.Sprintf("%s has the shortest measured lifetime of the %d this scan would send, %s; "+
-			"when it was issued is not known, so how much of that is left is not either",
+		return best, fmt.Sprintf("%s has the shortest measured lifetime of the %d that this scan sends: %s. It is not known "+
+			"when it was issued, so it is not known either how much of that is left.",
 			creds[best].Name, len(sendable), creds[best].TTLShort)
 	}
 
+	nothingMeasured := "The only credential that this scan sends has no measured lifetime."
+	if len(sendable) > 1 {
+		nothingMeasured = fmt.Sprintf("None of the %d credentials that this scan sends has a measured lifetime.", len(sendable))
+	}
 	for _, i := range sendable {
 		if !creds[i].TTLFloorKnown {
 			continue
@@ -1153,9 +1155,9 @@ func chooseGoverningCredential(creds []InvestigatedCredential, sendable []int) (
 		}
 	}
 	if best >= 0 {
-		return best, fmt.Sprintf("no lifetime was measured for any of the %d credentials this scan would send; "+
-			"%s has the shortest observed floor, %s, which is a lower bound and not a lifetime",
-			len(sendable), creds[best].Name, creds[best].TTLFloorShort)
+		return best, fmt.Sprintf("%s The shortest time that one of them was seen in use is %s, for %s. That is a lower limit, "+
+			"and the real lifetime can be longer.",
+			nothingMeasured, creds[best].TTLFloorShort, creds[best].Name)
 	}
 
 	// Nothing is measured, so the name decides: a known session cookie before cart_id or theme.
@@ -1166,9 +1168,8 @@ func chooseGoverningCredential(creds []InvestigatedCredential, sendable []int) (
 			break
 		}
 	}
-	return first, fmt.Sprintf("nothing has been measured about any of the %d credentials this scan would send; "+
-		"%s is named so the card says which credential it is silent about",
-		len(sendable), creds[first].Name)
+	return first, fmt.Sprintf("%s It is not known how long %s lives.",
+		nothingMeasured, creds[first].Name)
 }
 
 var reSessionLikeName = regexp.MustCompile(`(?i)(sess|auth|jwt|token|^sid$|[._-]sid$)`)
@@ -1265,11 +1266,9 @@ func sessionLifetimeOnlyCredentials(report SessionInvestigation, opts sessionInv
 		// "expired" there means the expiry has passed OR passes inside the 60 second margin that
 		// source refuses within, and a row an operator reads as already dead when it has fifty
 		// seconds left would be a claim nothing measured.
-		c.NotSendableReason = "the runner's credential source read this candidate and rejected it: its own " +
-			"expiry has passed, or passes inside the margin that source refuses within. It is kept only " +
-			"because a credential it will not send still states the lifetime it was issued with"
-		c.WireNote = fmt.Sprintf("the runner's credential source read this on %s and would NOT hand it to a "+
-			"probe: %s", report.Wire.Host, c.NotSendableReason)
+		c.NotSendableReason = "it has expired, or it expires within the next 60 seconds. It is listed because its lifetime " +
+			"still shows how long a session lasts"
+		c.WireNote = fmt.Sprintf("a scan of %s does not send it: %s", report.Wire.Host, c.NotSendableReason)
 		out = append(out, c)
 	}
 	return out
@@ -1401,7 +1400,7 @@ func withMeasuredLifetime(m SessionTTLMetric, report SessionInvestigation, eligi
 	// HOW MUCH OF THAT LIFETIME IS LEFT, said as its own statement rather than folded into the
 	// lifetime. Unknown stays unknown: a credential with no readable expiry has a lifetime and no
 	// answer at all to this question, and a zero there would be read as dead.
-	remaining := "how much of it is left is " + ttlUnknownWord
+	remaining := "time left unknown"
 	switch {
 	case src.RemainingKnown && src.RemainingSeconds <= 0:
 		remaining = "0 left"
@@ -1420,8 +1419,8 @@ func withMeasuredLifetime(m SessionTTLMetric, report SessionInvestigation, eligi
 			m.Detail += ", whole lifetime " + src.TTLShort
 		}
 		m.Explain = joinSentences(m.Explain, fmt.Sprintf(
-			"A session on this application lasts %s: %s lives that long, %s. That is a measurement "+
-				"and it is still true of a credential the clock has passed.",
+			"A session on this application lasts %s, which is the lifetime of %s (%s). That stays true "+
+				"after the credential has expired.",
 			src.TTLShort, src.Name, src.TTLProvenanceLabel))
 		return m
 	}
@@ -1436,20 +1435,18 @@ func withMeasuredLifetime(m SessionTTLMetric, report SessionInvestigation, eligi
 	// sessionLifetimeSource fell through to the whole set, and it only falls through when NOTHING
 	// in the eligible set has a measured lifetime; that is the fact this wording states, so it is
 	// read off the same variable rather than assumed from the state.
-	scanSentence := "Nothing this scan would send has a measured lifetime of its own, so how long " +
-		"THIS scan stays authenticated is still " + ttlUnknownWord + ": the number above was read " +
-		"from a credential this application issued and is not a measurement of the credentials " +
-		"going out."
-	scanDetail := "nothing this scan sends has a measured lifetime"
+	scanSentence := "None of the credentials that this scan sends has a measured lifetime, so it is not known " +
+		"how long this scan stays signed in. The number above comes from a credential that this scan " +
+		"does not send."
+	scanDetail := "nothing that this scan sends has a measured lifetime"
 	if goesOut {
-		scanSentence = "That credential is one this scan would send, and the credential the card " +
-			"names below has no measured lifetime of its own."
-		scanDetail = "the credential the card names has none of its own"
+		scanSentence = "This scan sends that credential. The one that is named next has no measured lifetime of its " +
+			"own."
+		scanDetail = "another credential that this scan sends has no measured lifetime"
 	}
 	deadSentence := ""
 	if src.RemainingKnown && src.RemainingSeconds <= 0 {
-		deadSentence = fmt.Sprintf("%s died %s ago, so 0 of it is left. Expiry and lifetime are "+
-			"different facts: a dead credential still answers how long a session here lasts.",
+		deadSentence = fmt.Sprintf("%s expired %s ago, so 0 of it is left. It still shows how long a session lasts here.",
 			src.Name, humaniseTTL(time.Duration(-src.RemainingSeconds)*time.Second))
 	}
 
@@ -1458,7 +1455,7 @@ func withMeasuredLifetime(m SessionTTLMetric, report SessionInvestigation, eligi
 	m.State = "lifetime_only"
 	m.Detail = fmt.Sprintf("%s lifetime, %s; %s", src.TTLShort, remaining, scanDetail)
 	m.Explain = joinSentences(
-		fmt.Sprintf("A session on this application lasts %s. That number was read from %s, %s.",
+		fmt.Sprintf("A session on this application lasts %s. That number comes from %s (%s).",
 			src.TTLShort, src.Name, src.TTLProvenanceLabel),
 		deadSentence, scanSentence, m.Explain)
 	return m
@@ -1468,22 +1465,21 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 	if governing < 0 {
 		detail := "no credential will be sent"
 		if report.Counts.Total == 0 && report.Counts.Captured == 0 {
-			detail = "no session tokens stored"
+			detail = "no session tokens saved"
 		} else if report.Counts.Total > 0 && report.Counts.Active == 0 {
-			detail = fmt.Sprintf("%d stored, none switched on", report.Counts.Total)
+			detail = fmt.Sprintf("%d saved, none switched on", report.Counts.Total)
 		} else if slices.ContainsFunc(report.Credentials, func(c InvestigatedCredential) bool {
 			return c.companion && credentialGoesOut(c, report.Wire.Known)
 		}) {
 			detail = "only CSRF or load balancer cookies would be sent, and none of them is a session"
 		} else if report.Wire.Known {
-			detail = fmt.Sprintf("nothing the runner would send to %s", report.Wire.Host)
+			detail = fmt.Sprintf("a scan of %s sends no credential", report.Wire.Host)
 		} else {
-			detail = fmt.Sprintf("%d active, none of them sendable", report.Counts.Active)
+			detail = fmt.Sprintf("%d switched on, but none of them can be sent", report.Counts.Active)
 		}
 		return SessionTTLMetric{
 			Value: "NO SESSION", Known: false, State: "none", Detail: detail,
-			Explain: "No session the framework holds for this target would go on the wire, so a scan " +
-				"started now would measure an anonymous session. " + detail + ".",
+			Explain: "This scan would send no session, so it would test the application without signing in. " + upperFirst(detail) + ".",
 		}
 	}
 
@@ -1532,20 +1528,19 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 	}
 	caveats := []string{}
 	if unmeasuredSiblings > 0 {
-		caveats = append(caveats, fmt.Sprintf("%d other credential(s) going out on this scan have no measured lifetime, "+
-			"and any of them could die sooner than this.", unmeasuredSiblings))
+		caveats = append(caveats, fmt.Sprintf("This scan also sends %s without a measured lifetime, which could expire sooner than this.",
+			plural(unmeasuredSiblings, "credential")))
 	}
 	if shorterSiblings > 0 {
-		caveats = append(caveats, fmt.Sprintf("%d other credential(s) going out on this scan have a SHORTER measured "+
-			"lifetime, the shortest being %s at %s, and this session ends when the first of them does.",
-			shorterSiblings, shortestName, humaniseTTL(time.Duration(shortestSeconds)*time.Second)))
+		caveats = append(caveats, fmt.Sprintf("This scan also sends %s with a shorter measured lifetime. The shortest is %s, which lasts %s. The session ends when the first of them expires.",
+			plural(shorterSiblings, "credential"), shortestName, humaniseTTL(time.Duration(shortestSeconds)*time.Second)))
 	}
 	// Only where nothing above already said the answer is partial: the wire sentence explains why
 	// this is a reading of the stored rows, and a credential that goes out unmeasured is the
 	// stronger fact.
 	if len(caveats) == 0 && !report.Wire.Known {
-		caveats = append(caveats, "What the runner would actually send could not be read ("+report.Wire.WhyNotKnown+
-			"), so this is the shortest STORED credential and not a reading of the wire.")
+		caveats = append(caveats, "What this scan sends could not be read ("+report.Wire.WhyNotKnown+
+			"), so this is the shortest lifetime in the Session Manager, and the scan may send something else.")
 	}
 	caveat := strings.Join(caveats, " ")
 
@@ -1568,19 +1563,19 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 		dead := humaniseTTL(time.Duration(-g.RemainingSeconds) * time.Second)
 		disagreement := ""
 		if g.OnTheWire && !g.Sendable {
-			disagreement = " The runner's own credential source would still hand it to a probe and this screen " +
-				"reads it as expired: the two disagree, and the target is what decides."
+			disagreement = " A scan would still send it, although it looks expired here. Only the target can tell which " +
+				"of the two is right."
 		}
 		return SessionTTLMetric{
 			Value: "EXPIRED", Known: false, State: "expired",
 			Detail: fmt.Sprintf("expired %s ago, %s%s", dead, g.Carrier, disagree),
 			Explain: joinSentences(
-				fmt.Sprintf("%s is the credential this scan would send and it expired %s ago, %s.",
+				fmt.Sprintf("This scan sends %s, which expired %s ago (%s).",
 					g.Name, dead, g.ExpiryDisplay),
 				strings.TrimSpace(disagreement),
-				"NOTHING HERE HAS ASKED THE APPLICATION whether it still accepts this credential; the reading "+
-					"is of the credential's own expiry. If it does not, every probe of a scan starting now "+
-					"measures the login wall, and a login wall looks like a target with nothing on it.",
+				"The framework did not ask the application whether it still accepts this credential. It only "+
+					"read the expiry in the credential itself. If the application refuses it, every request of "+
+					"this scan gets the sign-in page, and that looks like a target without any problems.",
 				why, caveat),
 		}
 	}
@@ -1590,15 +1585,14 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 		detail := fmt.Sprintf("%s, %s%s", g.TTLProvenance, g.Carrier, disagree)
 		return SessionTTLMetric{
 			Value: g.TTLShort, Known: true, State: "measured", Detail: detail,
-			Explain: fmt.Sprintf("%s lives %s. That number was %s. It governs the scan because it is %s. %s",
+			Explain: fmt.Sprintf("%s lives %s. That number was %s. %s %s",
 				g.Name, g.TTLShort, g.TTLProvenanceLabel, why, g.TTLEvidence),
 		}
 	case g.TTLKnown:
 		detail := fmt.Sprintf("at most, %s, %s%s", g.TTLProvenance, g.Carrier, disagree)
 		return SessionTTLMetric{
 			Value: "<=" + g.TTLShort, Known: false, State: "measured_partial", Detail: detail,
-			Explain: fmt.Sprintf("%s lives %s, %s. That is an UPPER BOUND on this session and not its "+
-				"length: %s It governs the scan because it is %s. %s",
+			Explain: fmt.Sprintf("%s lives %s (%s). That is the upper limit for this session and not its length. %s %s %s",
 				g.Name, g.TTLShort, g.TTLProvenanceLabel, caveat, why, g.TTLEvidence),
 		}
 	case g.TTLFloorKnown:
@@ -1608,19 +1602,18 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 			Value: ttlUnknownWord, Known: false, State: "floor_only", Detail: detail,
 			Explain: joinSentences(
 				fmt.Sprintf("The lifetime of %s has never been measured.", g.Name),
-				floorExplainPhrase(prov, g.Name, g.TTLFloorShort)+", which is a floor and not a lifetime: "+
-					"the real one is at least that and may be very much more.",
+				floorExplainPhrase(prov, g.Name, g.TTLFloorShort)+". That is a lower limit. The real lifetime is at least that long and can be much longer.",
 				g.TTLFloorEvidence, why, caveat),
 		}
 	default:
 		detail := fmt.Sprintf("not measured, %s%s", g.Carrier, disagree)
 		if !g.Measured {
-			detail = fmt.Sprintf("not characterised yet, %s%s", g.Carrier, disagree)
+			detail = fmt.Sprintf("not examined yet, %s%s", g.Carrier, disagree)
 		}
 		return SessionTTLMetric{
 			Value: ttlUnknownWord, Known: false, State: "unknown", Detail: detail,
-			Explain: fmt.Sprintf("Nothing has measured how long %s lives. Not knowing is not the same as "+
-				"it being long: a scan may outlive it and report a login wall as the application. %s %s",
+			Explain: fmt.Sprintf("It is not known how long %s lives, and that does not mean that it lives long. If it expires "+
+				"during a scan, the scan gets the sign-in page and takes it for the application. %s %s",
 				g.Name, why, caveat),
 		}
 	}
@@ -1634,22 +1627,22 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 func floorExplainPhrase(prov Provenance, name, short string) string {
 	switch prov {
 	case ProvProbed:
-		return fmt.Sprintf("The framework used %s successfully across %s of its own life", name, short)
+		return fmt.Sprintf("The framework used %s successfully over %s of its life", name, short)
 	case ProvObserved:
-		return fmt.Sprintf("Captured traffic shows one value of it still in use %s after it first appeared", short)
+		return fmt.Sprintf("In captured traffic, one value of it was still in use %s after it first appeared", short)
 	}
-	return fmt.Sprintf("A lower bound of %s is on file for it and nothing recorded how that was got", short)
+	return fmt.Sprintf("A lower limit of %s is saved for it, but not how it was found", short)
 }
 
 // floorDetailPhrase is the same distinction, tile sized.
 func floorDetailPhrase(prov Provenance, short string) string {
 	switch prov {
 	case ProvProbed:
-		return "used successfully across " + short
+		return "used successfully over " + short
 	case ProvObserved:
 		return "seen lasting " + short
 	}
-	return "a lower bound of " + short + " with no recorded provenance"
+	return "at least " + short + ", source not recorded"
 }
 
 // joinSentences joins the parts of an explanation with single spaces, dropping the empty ones so
@@ -1673,10 +1666,10 @@ func investigationNotes(report SessionInvestigation, eligible []int) []string {
 	// of one table.
 	if report.Wire.Known {
 		if report.Counts.Captured > 0 {
-			notes = append(notes, fmt.Sprintf("%d of the credentials a scan of %s would send are NOT in the "+
-				"Session Manager: the manual crawl captured them from a real browser session and the runner "+
-				"substitutes the freshest one at send time. They are listed below with their source.",
-				report.Counts.Captured, report.Wire.Host))
+			notes = append(notes, fmt.Sprintf("A scan of %s also sends %s that the Session Manager does not have. "+
+				"That comes from a real browser session that the manual crawl captured, and a scan always uses "+
+				"the newest capture. The list below shows where each credential comes from.",
+				report.Wire.Host, plural(report.Counts.Captured, "credential")))
 		}
 		substituted := 0
 		orphaned := []string{}
@@ -1692,37 +1685,37 @@ func investigationNotes(report SessionInvestigation, eligible []int) []string {
 			substituted++
 		}
 		if len(orphaned) > 0 {
-			notes = append(notes, fmt.Sprintf("%d stored credential(s) would be sent by the Session Manager's "+
-				"own rules and are NOT what the runner hands a probe for %s: %s. Each row says what goes out "+
-				"instead. Where nothing goes out at all on that carrier the two disagree, and the runner is "+
-				"what decides the bytes.", len(orphaned), report.Wire.Host, strings.Join(orphaned, ", ")))
+			notes = append(notes, fmt.Sprintf("The Session Manager marks %s as ready to send that a scan of %s does not use: %s. "+
+				"The list below shows what is sent instead. Where nothing is sent instead, this window and the scan "+
+				"disagree, and the scan decides.",
+				plural(len(orphaned), "credential"), report.Wire.Host, strings.Join(orphaned, ", ")))
 		} else if substituted > 0 {
-			notes = append(notes, fmt.Sprintf("%d stored credential(s) are not what goes out: a fresher "+
-				"credential for the same carrier was captured, or the row is switched off or expired.", substituted))
+			notes = append(notes, fmt.Sprintf("A scan does not use %s from the Session Manager, because a newer one was captured "+
+				"or because it is switched off or expired.", plural(substituted, "credential")))
 		}
 	} else {
-		notes = append(notes, "WHAT THE RUNNER WOULD ACTUALLY SEND WAS NOT READ: "+report.Wire.WhyNotKnown+
-			". Everything below is the stored credentials only. The runner substitutes the freshest captured "+
-			"credential at send time, so a credential this list does not show may be the one on the wire.")
+		notes = append(notes, "What a scan sends could not be read: "+report.Wire.WhyNotKnown+
+			". The list below only has the credentials of the Session Manager. A scan uses the newest "+
+			"captured credential, so it can send one that is not in this list.")
 	}
 
 	if report.Counts.Total == 0 && report.Counts.Captured == 0 {
-		return append(notes, "No session tokens are stored for this target, so every scan runs anonymously. "+
-			"Record an auth flow or paste a credential in Manage Sessions.")
+		return append(notes, "There are no session tokens for this target, so every scan runs without signing in. Record "+
+			"a sign-in flow or add a credential in Manage Sessions.")
 	}
 	if len(eligible) == 0 {
-		notes = append(notes, fmt.Sprintf("%d credential(s) are stored and none of them would be sent as a session. "+
-			"Each row below says why.", report.Counts.Total))
+		notes = append(notes, fmt.Sprintf("The Session Manager has %s, but a scan would send none of them as a session. The list below says why.",
+			plural(report.Counts.Total, "credential")))
 	}
 	if len(eligible) > 1 && report.Counts.TTLMeasured > 0 && report.Counts.TTLUnknown > 0 {
-		notes = append(notes, fmt.Sprintf("Of the %d credentials this scan would send, %d have a measured "+
-			"lifetime and %d do not. The card shows the shortest measured one as an upper bound; an unmeasured "+
-			"credential could die sooner and nothing here would know.",
+		notes = append(notes, fmt.Sprintf("This scan sends %d credentials. %d have a measured lifetime and %d do not. The number above "+
+			"is the shortest measured one. A credential without a measured lifetime can expire sooner "+
+			"without any sign of it here.",
 			len(eligible), report.Counts.TTLMeasured, report.Counts.TTLUnknown))
 	}
 	if len(eligible) > 0 && report.Counts.TTLMeasured == 0 {
-		notes = append(notes, "No credential this scan would send has a measured lifetime. That is an absence "+
-			"of measurement and not a long session.")
+		notes = append(notes, "None of the credentials that this scan sends has a measured lifetime. That does not mean "+
+			"that the session is long.")
 	}
 	proven, available, outOfScope := 0, 0, 0
 	for _, c := range report.Credentials {
@@ -1736,17 +1729,16 @@ func investigationNotes(report SessionInvestigation, eligible []int) []string {
 		}
 	}
 	if proven > 0 {
-		notes = append(notes, fmt.Sprintf("%d credential(s) have had a refresh actually performed, so renewal "+
-			"is a working option for them.", proven))
+		notes = append(notes, fmt.Sprintf("Renewal was tried and works for %s.", plural(proven, "credential")))
 	}
 	if available > 0 {
-		notes = append(notes, fmt.Sprintf("%d credential(s) have a refresh mechanism that nobody has exercised. "+
-			"A mechanism that exists is not a renewal that works; prove one before relying on it.", available))
+		notes = append(notes, fmt.Sprintf("There is a way to renew %s, but nobody has tried it yet. Try it once before you rely on it.",
+			plural(available, "credential")))
 	}
 	if outOfScope > 0 {
-		notes = append(notes, fmt.Sprintf("%d credential(s) are minted by a host outside this engagement, so the "+
-			"framework must not renew them automatically. Re-authenticating by hand in a browser still works.",
-			outOfScope))
+		notes = append(notes, fmt.Sprintf("A host outside this engagement issues %s, so automatic renewal is not allowed there. "+
+			"You can still sign in again by hand in a browser.",
+			plural(outOfScope, "credential")))
 	}
 	return notes
 }
@@ -1794,7 +1786,7 @@ func decodeSessionInvestigateQuery(r *http.Request) (sessionInvestigateOptions, 
 		switch key {
 		case "run_minutes":
 			if len(values) != 1 {
-				return opts, fmt.Errorf("run_minutes was given %d times; give it once", len(values))
+				return opts, fmt.Errorf("run_minutes was given %d times. Give it once", len(values))
 			}
 			n, err := strconv.Atoi(strings.TrimSpace(values[0]))
 			if err != nil {
@@ -1806,7 +1798,7 @@ func decodeSessionInvestigateQuery(r *http.Request) (sessionInvestigateOptions, 
 			}
 			opts.RunMinutes = n
 		default:
-			return opts, fmt.Errorf("unrecognised query parameter %q", key)
+			return opts, fmt.Errorf("unknown query parameter %q", key)
 		}
 	}
 	return opts, nil
@@ -1830,7 +1822,7 @@ func decodeSessionInvestigateBody(r *http.Request) (sessionInvestigateOptions, e
 		if err.Error() == "EOF" {
 			return opts, nil
 		}
-		return opts, fmt.Errorf("the request body was not something this endpoint can act on: %v", err)
+		return opts, fmt.Errorf("the request body is not something this endpoint can act on: %v", err)
 	}
 	if payload.RunMinutes != nil {
 		n := *payload.RunMinutes
@@ -1920,15 +1912,13 @@ func loadSessionWireCredentials(ctx context.Context, scopeTargetID string) ([]se
 		Sources: []string{"session_tokens", "manual_crawl_captures"},
 	}
 	if dbPool == nil {
-		reading.WhyNotKnown = "this process has no database handle, so the credential source the runner " +
-			"reads could not be queried"
+		reading.WhyNotKnown = "the database is not available"
 		return nil, reading
 	}
 	_, host, _ := ScopeTargetBase(scopeTargetID)
 	reading.Host = host
 	if host == "" {
-		reading.WhyNotKnown = "this scope target has no readable host, and the runner's credential source " +
-			"is asked per host"
+		reading.WhyNotKnown = "this target has no host name that could be read"
 		return nil, reading
 	}
 
@@ -1998,7 +1988,7 @@ var sessionInvestigateRunLength = triageConfiguredRunMinutes
 // acts on directly.
 func triageConfiguredRunMinutes(ctx context.Context, scopeTargetID string) (int, string) {
 	if dbPool == nil {
-		return 0, "the configured run length could not be read: this process has no database handle"
+		return 0, "the configured run length could not be read, because the database is not available"
 	}
 	settings, _ := LoadTriageSettings(ctx, scopeTargetID)
 	d, basis := TriageEstimatedRunDuration(settings.Pacing)
@@ -2006,8 +1996,8 @@ func triageConfiguredRunMinutes(ctx context.Context, scopeTargetID string) (int,
 		return 0, basis
 	}
 	mins := int((d + time.Minute - 1) / time.Minute)
-	return mins, fmt.Sprintf("%s, rounded UP to %d minute(s). It is the same number the renewal gate "+
-		"uses, so the two screens ask about one run", basis, mins)
+	return mins, fmt.Sprintf("%s, rounded up to %s. The check for the renewal of the session uses the same number",
+		basis, plural(mins, "minute"))
 }
 
 // InvestigateSessionTokens handles GET and POST /session-tokens/target/{scope_target_id}/investigate.

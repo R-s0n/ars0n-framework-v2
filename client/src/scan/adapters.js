@@ -622,6 +622,10 @@ export function fromTriage({
     hasEverRun: Boolean(state?.hasRun),
     runCount: 0,
     error,
+    // The server's own reason is long and stays under View details.
+    partialReason: norm.key === 'partial'
+      ? 'not every question was answered. Triage coverage says which and why, Pointers lists what was found'
+      : null,
     source: 'run',
     openResults,
   });

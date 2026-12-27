@@ -16,7 +16,7 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 
 1. Review the requirements and configure any needed options on the cards in **Authentication**.
 2. Start the tools (**Authentication**) and watch progress on the cards or in **Activity**.
-3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
+3. Open **Manage sessions** to check that the captured session is there and still valid.
 
 ## What good looks like
 

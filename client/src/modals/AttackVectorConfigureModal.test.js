@@ -87,7 +87,7 @@ const SETTINGS = {
   },
   pacing: {
     requests_per_second: 3.33, concurrency: 2, per_slot_probes: 24, per_run_probes: 4000,
-    mutating_allowance: 0, browser_allowance: 0, respect_target_budget: true,
+    browser_allowance: 0, allow_writes: false, allow_deletes: false, respect_target_budget: true,
   },
   oob: { mode: '', base: '', serves_content: false, grace_seconds: 60 },
   custom_payloads: [],
@@ -114,6 +114,7 @@ const SETTINGS_BODY = {
   vocabulary: VOCABULARY,
   validation: VALIDATION,
   retired_classes: null,
+  write_inputs: { writes: 12, deletes: 1 },
 };
 
 // THE ROUTE IS PART OF THE CONTRACT, AND THIS MOCK USED TO HIDE IT.
@@ -489,6 +490,28 @@ test('save PUTs the whole document and reports what would run', async () => {
 
   // The server's normalised document is the new baseline, so a saved form is a clean form.
   expect(screen.queryByText(/has unsaved changes/)).not.toBeInTheDocument();
+});
+
+test('requests that change data have two switches, off, with what they leave out', async () => {
+  let sent = null;
+  putHandler = (body) => {
+    sent = body;
+    return jsonResponse({ scope_target_id: TARGET.id, saved: true, settings: body.settings, validation: VALIDATION, retired_classes: [] });
+  };
+  await openTab('Investigate settings');
+  const writes = await screen.findByLabelText('Also test POST, PUT and PATCH (this writes to the target)');
+  const deletes = screen.getByLabelText('Also test DELETE (this deletes data on the target)');
+  expect(writes).not.toBeChecked();
+  expect(deletes).not.toBeChecked();
+  expect(screen.getByText(/12 of the chosen inputs are left out because this is off\./)).toBeInTheDocument();
+  expect(screen.getByText(/1 of the chosen inputs is left out because this is off\./)).toBeInTheDocument();
+
+  fireEvent.click(writes);
+  expect(screen.getByText(/12 of the chosen inputs are tested this way\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(sent).toBeTruthy());
+  expect(sent.settings.pacing.allow_writes).toBe(true);
+  expect(sent.settings.pacing.allow_deletes).toBe(false);
 });
 
 test('a refused save keeps the typed document and puts each problem on its control', async () => {

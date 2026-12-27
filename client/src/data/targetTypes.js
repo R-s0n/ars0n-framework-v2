@@ -107,12 +107,16 @@ export const TARGET_TYPES = [
       return { valid: true, message: '' };
     },
     identityKey: (raw) => {
-      const trimmed = String(raw || '').trim().toLowerCase().replace(/\/+$/, '');
-      const withScheme =
-        trimmed.startsWith('http://') || trimmed.startsWith('https://')
-          ? trimmed
-          : `https://${trimmed}`;
-      return `URL:${withScheme}`;
+      const trimmed = String(raw || '').trim();
+      const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+      let address = withScheme;
+      try {
+        // Like the server: a default port is left out, and a path keeps its case.
+        address = new URL(withScheme).href;
+      } catch {
+        // Not an address yet. It is compared as typed.
+      }
+      return `URL:${address.replace(/\/+$/, '')}`;
     },
     workflow: 'url',
     headlineMetric: { key: 'attack_vectors', noun: 'attack vectors', nounOne: 'attack vector' },
@@ -196,6 +200,9 @@ export const TARGET_TYPES_BY_ID = Object.fromEntries(
 export function targetTypeById(typeId) {
   return TARGET_TYPES_BY_ID[typeId] || null;
 }
+
+/** The form two addresses share when they are the same URL target. */
+export const urlTargetKey = (address) => targetTypeById('URL').identityKey(address);
 
 export function workflowForTargetType(typeId) {
   return TARGET_TYPES_BY_ID[typeId]?.workflow || 'wildcard';

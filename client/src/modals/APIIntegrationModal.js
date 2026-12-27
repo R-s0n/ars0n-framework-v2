@@ -10,32 +10,9 @@ import {
 } from '../components/ui';
 import { importScopeTargets } from '../utils/addChildTarget';
 import { countOf, formatCount } from '../utils/formatters';
-import { targetFromAsset } from '../utils/scopeImport';
-
-function extractScopeTargets(programData, includedData = []) {
-  const targets = [];
-  const relationships = programData?.relationships || {};
-  const scopeRefs = relationships?.structured_scopes?.data || [];
-
-  let structuredScopes = [];
-  if (includedData && includedData.length > 0) {
-    structuredScopes = includedData.filter((item) => item.type === 'structured-scope');
-  } else if (scopeRefs.length > 0 && scopeRefs[0]?.attributes) {
-    structuredScopes = scopeRefs;
-  }
-
-  for (const scope of structuredScopes) {
-    const attrs = scope?.attributes || {};
-    if (!attrs.eligible_for_submission) continue;
-    const assetType = attrs.asset_type || '';
-    const assetIdentifier = attrs.asset_identifier || '';
-    if (!assetIdentifier) continue;
-
-    const target = targetFromAsset(assetType, assetIdentifier);
-    if (target) targets.push(target);
-  }
-  return targets;
-}
+import { findProgram, hackerOnePage, isLastPage, readProgram, testHackerOneKey } from '../utils/hackerOne';
+import { assetsOfProgram, readHackerOneAssets } from '../utils/scopeImport';
+import SkippedEntries, { CoveredWarning } from './SkippedEntries';
 
 function Stepper({ step }) {
   const steps = [
@@ -104,13 +81,19 @@ export default function APIIntegrationModal({
 
   const [step, setStep] = useState(1);
   const [parsedTargets, setParsedTargets] = useState([]);
+  const [skipped, setSkipped] = useState([]);
   const [selectedTargets, setSelectedTargets] = useState(() => new Set());
   const [isImporting, setIsImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
 
-  const openReviewStep = (targets) => {
-    const unique = Array.from(new Map(targets.map((t) => [t.scope_target, t])).values());
-    const withIds = unique.map((t, idx) => ({ ...t, id: `target-${idx}` }));
+  const openReviewStep = (assets, whenEmpty) => {
+    const { targets, skipped: leftOut } = readHackerOneAssets(assets);
+    if (targets.length === 0 && leftOut.length === 0) {
+      setSearchError(whenEmpty);
+      return;
+    }
+    const withIds = targets.map((t, idx) => ({ ...t, id: `target-${idx}` }));
+    setSkipped(leftOut);
     setParsedTargets(withIds);
     setSelectedTargets(new Set(withIds.map((t) => t.id)));
     setStep(2);
@@ -127,74 +110,21 @@ export default function APIIntegrationModal({
     }
     setIsTestingKey(true);
     setKeyTestResult(null);
-    try {
-      const response = await fetch('/api/api/hackerone/test-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: apiKey }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setKeyTestResult({ success: true, message: 'API key is valid.' });
-        setIsKeyValid(true);
-      } else {
-        setKeyTestResult({ success: false, message: data.message || 'Invalid API credentials.' });
-        setIsKeyValid(false);
-      }
-    } catch (error) {
-      setKeyTestResult({ success: false, message: `Connection error: ${error.message}` });
-      setIsKeyValid(false);
-    } finally {
-      setIsTestingKey(false);
-    }
+    const result = await testHackerOneKey(apiKey);
+    setKeyTestResult(result.success ? { success: true, message: 'API key is valid.' } : result);
+    setIsKeyValid(result.success);
+    setIsTestingKey(false);
   };
 
   const searchByProgramName = async () => {
-    if (!programName.trim() || !isKeyValid) return;
+    const name = programName.trim();
+    if (!name || !isKeyValid) return;
     setIsSearching(true);
     setSearchError('');
     try {
-      let response = await fetch(
-        `/api/api/hackerone/program?handle=${encodeURIComponent(programName.trim())}`,
-        { headers: { 'X-HackerOne-API-Key': apiKey } }
-      );
-      if (response.status === 404) {
-        const searchName = programName.trim().toLowerCase();
-        const programsResponse = await fetch('/api/api/hackerone/programs?page[size]=100', {
-          headers: { 'X-HackerOne-API-Key': apiKey },
-        });
-        if (programsResponse.status === 200) {
-          const programsData = await programsResponse.json();
-          const matched = (programsData.data || []).find(
-            (p) =>
-              p.attributes?.handle?.toLowerCase() === searchName ||
-              p.attributes?.name?.toLowerCase() === searchName
-          );
-          if (matched) {
-            response = await fetch(
-              `/api/api/hackerone/program?handle=${encodeURIComponent(matched.attributes.handle)}`,
-              { headers: { 'X-HackerOne-API-Key': apiKey } }
-            );
-          } else {
-            setSearchError(`Program "${programName}" not found.`);
-            return;
-          }
-        } else {
-          setSearchError(`Program "${programName}" not found.`);
-          return;
-        }
-      }
-      if (response.status === 200) {
-        const data = await response.json();
-        const targets = extractScopeTargets(data.data || data, data.included || []);
-        if (targets.length === 0) {
-          setSearchError('No eligible scope targets found for this program.');
-        } else {
-          openReviewStep(targets);
-        }
-      } else {
-        setSearchError(`API error: HTTP ${response.status}`);
-      }
+      const program = await findProgram(name, apiKey);
+      if (program) openReviewStep(assetsOfProgram(program), 'This program lists no scope.');
+      else setSearchError(`Program "${name}" not found.`);
     } catch (err) {
       setSearchError(err.message);
     } finally {
@@ -207,15 +137,7 @@ export default function APIIntegrationModal({
     setIsLoadingRandom(true);
     setSearchError('');
     try {
-      const response = await fetch('/api/api/hackerone/programs?page[size]=100', {
-        headers: { 'X-HackerOne-API-Key': apiKey },
-      });
-      if (response.status !== 200) {
-        setSearchError(`API error: HTTP ${response.status}`);
-        return;
-      }
-      const data = await response.json();
-      let eligible = data.data || [];
+      let eligible = (await hackerOnePage(apiKey, 1)).data;
       if (randomCriteria.offersBounty === 'yes') {
         eligible = eligible.filter((p) => p.attributes?.offers_bounties === true);
       } else if (randomCriteria.offersBounty === 'no') {
@@ -229,19 +151,11 @@ export default function APIIntegrationModal({
         return;
       }
       const randomProgram = eligible[Math.floor(Math.random() * eligible.length)];
-      const handle = randomProgram.attributes?.handle;
-      const detailResponse = await fetch(
-        `/api/api/hackerone/program?handle=${encodeURIComponent(handle)}`,
-        { headers: { 'X-HackerOne-API-Key': apiKey } }
-      );
-      if (detailResponse.status === 200) {
-        const detailData = await detailResponse.json();
-        const targets = extractScopeTargets(detailData.data || detailData, detailData.included || []);
-        if (targets.length === 0) {
-          setSearchError('Selected program has no eligible scope targets. Try again.');
-        } else {
-          openReviewStep(targets);
-        }
+      const assets = assetsOfProgram(await readProgram(randomProgram.attributes?.handle, apiKey));
+      if (readHackerOneAssets(assets).targets.length === 0) {
+        setSearchError('Selected program has no eligible scope targets. Try again.');
+      } else {
+        openReviewStep(assets);
       }
     } catch (err) {
       setSearchError(err.message);
@@ -255,19 +169,10 @@ export default function APIIntegrationModal({
     setIsLoadingPrograms(true);
     setSearchError('');
     try {
-      const response = await fetch(
-        `/api/api/hackerone/programs?page[number]=${pageNum}&page[size]=100`,
-        { headers: { 'X-HackerOne-API-Key': apiKey } }
-      );
-      if (response.status !== 200) {
-        setSearchError(`API error: HTTP ${response.status}`);
-        return;
-      }
-      const data = await response.json();
-      const batch = data.data || [];
+      const batch = (await hackerOnePage(apiKey, pageNum)).data;
       setPrograms((prev) => (append ? [...prev, ...batch] : batch));
       setProgramsPage(pageNum);
-      setHasMorePrograms(batch.length === 100);
+      setHasMorePrograms(!isLastPage(batch));
     } catch (err) {
       setSearchError(err.message);
     } finally {
@@ -280,27 +185,18 @@ export default function APIIntegrationModal({
     setIsLoadingPrograms(true);
     setSearchError('');
     try {
-      const allTargets = [];
-      const selectedList = programs.filter((p) => selectedPrograms.has(String(p.id)));
-      for (const program of selectedList) {
-        const handle = program.attributes?.handle;
-        if (!handle) continue;
+      const assets = [];
+      const handles = programs
+        .filter((p) => selectedPrograms.has(String(p.id)))
+        .map((p) => p.attributes?.handle)
+        .filter(Boolean);
+      for (const handle of handles) {
         // eslint-disable-next-line no-await-in-loop
-        const response = await fetch(
-          `/api/api/hackerone/program?handle=${encodeURIComponent(handle)}`,
-          { headers: { 'X-HackerOne-API-Key': apiKey } }
-        );
-        if (response.status === 200) {
-          // eslint-disable-next-line no-await-in-loop
-          const data = await response.json();
-          allTargets.push(...extractScopeTargets(data.data || data, data.included || []));
-        }
+        assets.push(...assetsOfProgram(await readProgram(handle, apiKey).catch((err) => {
+          throw new Error(`${handle}: ${err.message}`);
+        })));
       }
-      if (allTargets.length === 0) {
-        setSearchError('No eligible scope targets found in the selected programs.');
-      } else {
-        openReviewStep(allTargets);
-      }
+      openReviewStep(assets, 'The selected programs list no scope.');
     } catch (err) {
       setSearchError(err.message);
     } finally {
@@ -320,7 +216,7 @@ export default function APIIntegrationModal({
       setStep(1);
       setParsedTargets([]);
       setSelectedTargets(new Set());
-      onSuccess?.({ imported_targets: result.success });
+      onSuccess?.({ imported_targets: result.success, first_target_id: result.firstId });
     } catch (err) {
       setSearchError(`Import failed: ${err.message}`);
     } finally {
@@ -457,10 +353,11 @@ export default function APIIntegrationModal({
       onHide={handleModalClose}
       size="lg"
       title="Connect HackerOne"
+      dirty={!importResult && [apiKey, programName].some((text) => text.trim() !== '')}
       lead="Import eligible Wildcard and URL targets directly from HackerOne programs."
       tools={<Stepper step={step} />}
       footerMeta={footerMeta}
-      footerActions={
+      footerActions={({ requestClose }) => (
         step === 2 ? (
           <>
             <Button
@@ -485,7 +382,7 @@ export default function APIIntegrationModal({
             >
               Back
             </Button>
-            <Button tier="link" size="lg" disabled={isImporting} onClick={handleModalClose}>
+            <Button tier="link" size="lg" disabled={isImporting} onClick={requestClose}>
               Cancel
             </Button>
           </>
@@ -508,12 +405,12 @@ export default function APIIntegrationModal({
                 Back
               </Button>
             )}
-            <Button tier="link" size="lg" onClick={handleModalClose}>
+            <Button tier="link" size="lg" onClick={requestClose}>
               Cancel
             </Button>
           </>
         )
-      }
+      )}
     >
       <div className="af-form-stack">
         {importResult && (
@@ -589,7 +486,7 @@ export default function APIIntegrationModal({
                     id="af-h1-handle"
                     size="sm"
                     style={{ flex: '1 1 16rem' }}
-                    placeholder="e.g. security, gitlab, shopify"
+                    placeholder="The name after hackerone.com/"
                     value={programName}
                     onChange={(e) => setProgramName(e.target.value)}
                     onKeyDown={(e) => {
@@ -704,17 +601,21 @@ export default function APIIntegrationModal({
             )}
           </>
         ) : (
-          <PickerTable
-            tableId="h1-review-targets"
-            noun={{ one: 'target', many: 'targets' }}
-            rows={parsedTargets}
-            columns={reviewColumns}
-            rowKey={(t) => t.id}
-            selection={selectedTargets}
-            onSelectionChange={setSelectedTargets}
-            searchPlaceholder="Filter targets…"
-            maxHeight="44vh"
-          />
+          <>
+            <CoveredWarning entries={skipped} />
+            <PickerTable
+              tableId="h1-review-targets"
+              noun={{ one: 'target', many: 'targets' }}
+              rows={parsedTargets}
+              columns={reviewColumns}
+              rowKey={(t) => t.id}
+              selection={selectedTargets}
+              onSelectionChange={setSelectedTargets}
+              searchPlaceholder="Filter targets…"
+              maxHeight="44vh"
+            />
+            <SkippedEntries tableId="h1-review-skipped" entries={skipped} />
+          </>
         )}
 
         {searchError && <Callout tone="danger" compact>{searchError}</Callout>}

@@ -11,6 +11,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { buildMetadataSections } from './MetaDataModal';
+import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
 
@@ -138,14 +139,14 @@ const LiveWebServersResultsModal = ({
   const existingUrlSet = useMemo(() => {
     const s = new Set();
     for (const t of existingScopeTargets) {
-      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
+      if (t.type === 'URL' && t.scope_target) s.add(urlTargetKey(t.scope_target));
     }
     return s;
   }, [existingScopeTargets]);
 
   const handleAddAsScopeTarget = async (server) => {
     if (!server?.url || addingUrls.has(server.url)) return;
-    if (existingUrlSet.has(server.url)) {
+    if (existingUrlSet.has(urlTargetKey(server.url))) {
       showToast(`${server.url} is already a URL scope target`, 'info');
       return;
     }

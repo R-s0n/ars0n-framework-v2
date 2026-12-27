@@ -124,7 +124,13 @@ func main() {
 	createTables()
 
 	if err := utils.InitMasterKEK(); err != nil {
-		log.Fatalf("[SECURITY] Master KEK initialization failed: %v", err)
+		if utils.IsPublicMode() {
+			log.Fatalf("[SECURITY] Master KEK initialization failed: %v", err)
+		}
+		// Everything but the saved secrets works without a key, and an admin reads in the app what to do.
+		log.Printf("[SECURITY] Saved secrets cannot be read and new ones cannot be saved: %v", err)
+	} else {
+		utils.LogUnreadableSecrets(context.Background())
 	}
 	if err := utils.ValidatePublicModeSecurityPosture(connStr); err != nil {
 		log.Fatalf("[SECURITY] Startup blocked by public-mode security posture check: %v", err)
@@ -617,6 +623,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/oob-webhook/rs0n/create", utils.CreateRs0nWebhookCollector).Methods("POST", "OPTIONS")
 
 	// AI API Keys routes
+	r.HandleFunc("/encryption-status", utils.HandleEncryptionStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys", getAiAPIKeys).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys", createAiAPIKey).Methods("POST", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys/{id}", updateAiAPIKey).Methods("PUT", "OPTIONS")
@@ -1471,7 +1478,7 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 		if rawKey != "" && rawKey != maskedSecretPlaceholder {
 			encKey, encErr := utils.EncryptSecretString("user_settings", "global", "burp_api_key", rawKey)
 			if encErr != nil {
-				http.Error(w, "Failed to encrypt Burp API key", http.StatusInternalServerError)
+				utils.WriteSecretNotSaved(w, encErr)
 				return
 			}
 			burpKeyParam = encKey
@@ -2613,44 +2620,30 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		decKeyValue, derr := utils.DecryptSecretString("api_keys", id, "api_key_value", apiKeyValue)
-		if derr != nil {
-			log.Printf("Error decrypting API key row %s: %v", id, derr)
-			continue
-		}
-
-		// Parse the key_values JSON
 		var keyValues struct {
-			APIKey    string `json:"api_key"`
-			AppID     string `json:"app_id"`
-			AppSecret string `json:"app_secret"`
+			APIKey         string `json:"api_key"`
+			OrganizationID string `json:"organization_id"`
+			AppID          string `json:"app_id"`
+			AppSecret      string `json:"app_secret"`
 		}
-		if err := json.Unmarshal([]byte(decKeyValue), &keyValues); err != nil {
-			log.Printf("Error parsing key values: %v", err)
-			continue
+		// A key that cannot be read is listed too, without its values. It is still there, and its name is taken.
+		unreadable := false
+		decKeyValue, derr := utils.DecryptSecretString("api_keys", id, "api_key_value", apiKeyValue)
+		if derr == nil {
+			derr = json.Unmarshal([]byte(decKeyValue), &keyValues)
+		}
+		if derr != nil {
+			log.Printf("Error reading API key row %s: %v", id, derr)
+			unreadable = true
 		}
 
 		// Mask sensitive values
-		if keyValues.APIKey != "" {
-			if len(keyValues.APIKey) > 4 {
-				keyValues.APIKey = strings.Repeat("*", len(keyValues.APIKey)-4) + keyValues.APIKey[len(keyValues.APIKey)-4:]
-			} else {
-				keyValues.APIKey = strings.Repeat("*", len(keyValues.APIKey))
+		for _, value := range []*string{&keyValues.APIKey, &keyValues.OrganizationID, &keyValues.AppID, &keyValues.AppSecret} {
+			shown := ""
+			if len(*value) > 4 {
+				shown = (*value)[len(*value)-4:]
 			}
-		}
-		if keyValues.AppID != "" {
-			if len(keyValues.AppID) > 4 {
-				keyValues.AppID = strings.Repeat("*", len(keyValues.AppID)-4) + keyValues.AppID[len(keyValues.AppID)-4:]
-			} else {
-				keyValues.AppID = strings.Repeat("*", len(keyValues.AppID))
-			}
-		}
-		if keyValues.AppSecret != "" {
-			if len(keyValues.AppSecret) > 4 {
-				keyValues.AppSecret = strings.Repeat("*", len(keyValues.AppSecret)-4) + keyValues.AppSecret[len(keyValues.AppSecret)-4:]
-			} else {
-				keyValues.AppSecret = strings.Repeat("*", len(keyValues.AppSecret))
-			}
+			*value = strings.Repeat("*", len(*value)-len(shown)) + shown
 		}
 
 		apiKeys = append(apiKeys, map[string]interface{}{
@@ -2658,6 +2651,7 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"tool_name":    toolName,
 			"api_key_name": apiKeyName,
 			"key_values":   keyValues,
+			"unreadable":   unreadable,
 			"is_selected":  isSelected,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
@@ -2668,14 +2662,17 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(apiKeys)
 }
 
+func keyNameTakenMessage(provider, name string) string {
+	return fmt.Sprintf("There is already a key named %q for %s. Use another name, or replace that key in Settings, API keys.", name, provider)
+}
+
 func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		ToolName  string `json:"tool_name"`
 		KeyName   string `json:"api_key_name"`
 		KeyValues struct {
-			APIKey    string `json:"api_key"`
-			AppID     string `json:"app_id"`
-			AppSecret string `json:"app_secret"`
+			APIKey         string `json:"api_key"`
+			OrganizationID string `json:"organization_id,omitempty"`
 		} `json:"key_values"`
 	}
 
@@ -2696,18 +2693,15 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate key values based on tool type
-	if request.ToolName == "Censys" {
-		if request.KeyValues.AppID == "" || request.KeyValues.AppSecret == "" {
-			log.Printf("[ERROR] Missing Censys credentials - App ID: %v, App Secret: %v", request.KeyValues.AppID == "", request.KeyValues.AppSecret == "")
-			http.Error(w, "Missing Censys credentials", http.StatusBadRequest)
-			return
-		}
-	} else {
-		if request.KeyValues.APIKey == "" {
-			log.Printf("[ERROR] Missing API key for tool: %s", request.ToolName)
-			http.Error(w, "Missing API key", http.StatusBadRequest)
-			return
-		}
+	if request.KeyValues.APIKey == "" {
+		log.Printf("[ERROR] Missing API key for tool: %s", request.ToolName)
+		http.Error(w, "Missing API key", http.StatusBadRequest)
+		return
+	}
+	if request.ToolName == "Censys" && request.KeyValues.OrganizationID == "" {
+		log.Printf("[ERROR] Missing Censys organization ID")
+		http.Error(w, "Missing organization ID. Censys gives one to paid plans, and a search needs it.", http.StatusBadRequest)
+		return
 	}
 
 	// Convert key_values to JSON string and encrypt at rest with row-bound AAD
@@ -2721,24 +2715,32 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	rowID := uuid.New().String()
 	encKeyValue, encErr := utils.EncryptSecretString("api_keys", rowID, "api_key_value", string(keyValuesJSON))
 	if encErr != nil {
-		log.Printf("[ERROR] Failed to encrypt API key: %v", encErr)
-		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
 	log.Printf("[DEBUG] Storing API key in database: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
 	// The first key of a tool is chosen at once, so adding a second one later does not switch the scans to it.
-	_, err = dbPool.Exec(context.Background(), `
-		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected)
-		VALUES ($1, $2::text, $3, $4, NOT EXISTS (SELECT 1 FROM api_keys WHERE tool_name = $2::text))
-	`, rowID, request.ToolName, request.KeyName, encKeyValue)
+	// They do switch if the key they use now cannot work, such as an App ID and secret of Censys.
+	replace := !utils.ToolKeyUsable(r.Context(), request.ToolName)
+	err = pgx.BeginFunc(r.Context(), dbPool, func(tx pgx.Tx) error {
+		if replace {
+			if _, err := tx.Exec(r.Context(), `UPDATE api_keys SET is_selected = FALSE WHERE tool_name = $1 AND is_selected`, request.ToolName); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected)
+			VALUES ($1, $2, $3, $4, $5)`, rowID, request.ToolName, request.KeyName, encKeyValue, replace)
+		return err
+	})
 
 	if err != nil {
 		// Check if this is a unique constraint violation
 		if strings.Contains(err.Error(), "unique constraint") {
 			log.Printf("[ERROR] API key with name '%s' already exists for tool '%s'", request.KeyName, request.ToolName)
-			http.Error(w, fmt.Sprintf("An API key with name '%s' already exists for %s", request.KeyName, request.ToolName), http.StatusConflict)
+			utils.WriteError(w, http.StatusConflict, "key_name_taken", keyNameTakenMessage(request.ToolName, request.KeyName))
 			return
 		}
 		// Any other database error
@@ -2773,8 +2775,7 @@ func updateAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	encKeyValue, encErr := utils.EncryptSecretString("api_keys", id, "api_key_value", request.APIKeyValue)
 	if encErr != nil {
-		log.Printf("Error encrypting API key: %v", encErr)
-		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -2848,17 +2849,15 @@ func getAiAPIKeys(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		decJSON, derr := utils.DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
-		if derr != nil {
-			log.Printf("Error decrypting AI key row %s: %v", id, derr)
-			continue
-		}
-
-		// Parse the key_values JSON
 		var keyValues map[string]interface{}
-		if err := json.Unmarshal([]byte(decJSON), &keyValues); err != nil {
-			log.Printf("Error parsing AI key values: %v", err)
-			continue
+		unreadable := false
+		decJSON, derr := utils.DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
+		if derr == nil {
+			derr = json.Unmarshal([]byte(decJSON), &keyValues)
+		}
+		if derr != nil {
+			log.Printf("Error reading AI key row %s: %v", id, derr)
+			unreadable = true
 		}
 
 		// Mask sensitive values
@@ -2880,6 +2879,7 @@ func getAiAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"provider":     provider,
 			"api_key_name": apiKeyName,
 			"key_values":   maskedKeyValues,
+			"unreadable":   unreadable,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
 		})
@@ -2932,8 +2932,7 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 	rowID := uuid.New().String()
 	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", rowID, "key_values", string(keyValuesJSON))
 	if encErr != nil {
-		log.Printf("[ERROR] Failed to encrypt AI key values: %v", encErr)
-		http.Error(w, "Failed to encrypt AI API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -2952,7 +2951,7 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		// Check if this is a unique constraint violation
 		if strings.Contains(err.Error(), "unique constraint") {
 			log.Printf("[ERROR] AI API key with name '%s' already exists for provider '%s'", request.KeyName, request.Provider)
-			http.Error(w, fmt.Sprintf("An API key with name '%s' already exists for %s", request.KeyName, request.Provider), http.StatusConflict)
+			utils.WriteError(w, http.StatusConflict, "key_name_taken", keyNameTakenMessage(request.Provider, request.KeyName))
 			return
 		}
 		// Any other database error
@@ -2979,6 +2978,12 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Anything less would replace the stored key with nothing.
+	if apiKey, _ := request.KeyValues["api_key"].(string); apiKey == "" || request.APIKeyName == "" {
+		http.Error(w, "api_key_name and key_values.api_key are required", http.StatusBadRequest)
+		return
+	}
+
 	// Convert key_values to JSON string and encrypt at rest
 	keyValuesJSON, err := json.Marshal(request.KeyValues)
 	if err != nil {
@@ -2988,7 +2993,7 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", id, "key_values", string(keyValuesJSON))
 	if encErr != nil {
-		http.Error(w, "Failed to encrypt AI key values", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -3672,50 +3677,31 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 }
 
 func processApiEndpoint(w http.ResponseWriter, r *http.Request) {
-	var requestBody struct {
-		Method            string                 `json:"method"`
-		Path              string                 `json:"path"`
-		BaseURL           string                 `json:"baseUrl"`
-		Body              interface{}            `json:"body"`
-		APIKey            string                 `json:"apiKey"`
-		ProxyIP           string                 `json:"proxyIP"`
-		ProxyPort         int                    `json:"proxyPort"`
-		Parameters        []interface{}          `json:"parameters"`
-		ManualInputValues map[string]interface{} `json:"manualInputValues"`
+	if utils.IsPublicMode() && strings.ToLower(strings.TrimSpace(os.Getenv("ARS0N_ENABLE_LOCAL_BURP"))) != "true" {
+		utils.WriteError(w, http.StatusForbidden, "local_burp_disabled", "Burp Suite local bridge is disabled when ARS0N_PUBLIC_MODE=true unless ARS0N_ENABLE_LOCAL_BURP=true")
+		return
 	}
-
-	err := json.NewDecoder(r.Body).Decode(&requestBody)
+	var in utils.BurpRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "invalid_body", "Send JSON with method, url, headers and body.")
+		return
+	}
+	req, err := in.Build(r.Context())
 	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		utils.WriteError(w, http.StatusBadRequest, "invalid_request", "The request cannot be sent: "+err.Error())
 		return
 	}
 
-	if requestBody.Method == "" || requestBody.Path == "" {
-		http.Error(w, "Method and Path are required", http.StatusBadRequest)
-		return
-	}
-
-	err = utils.ProcessApiRequest(
-		requestBody.Method,
-		requestBody.Path,
-		requestBody.BaseURL,
-		requestBody.Body,
-		requestBody.APIKey,
-		requestBody.ProxyIP,
-		requestBody.ProxyPort,
-		requestBody.Parameters,
-		requestBody.ManualInputValues,
-	)
+	status, err := utils.SendRequestToBurp(req)
 	if err != nil {
-		log.Printf("[ERROR] Failed to process API endpoint: %v", err)
-		http.Error(w, fmt.Sprintf("Failed to process API endpoint: %v", err), http.StatusInternalServerError)
+		utils.WriteError(w, http.StatusBadGateway, "burp_request_failed", err.Error())
 		return
 	}
-
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"status":  "success",
-		"message": fmt.Sprintf("Successfully processed %s %s", requestBody.Method, requestBody.Path),
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":      "success",
+		"message":     fmt.Sprintf("Sent %s %s", req.Method, req.URL.Path),
+		"status_code": status,
 	})
 }
 
@@ -4765,7 +4751,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		_, err := dbPool.Exec(context.Background(), `
+		_, err := utils.SaveScanRow(`
 			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1 AND status IS DISTINCT FROM 'cancelled'
 		`, scanID)
 
@@ -4800,7 +4786,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				findingsJSON = []byte("[]")
 			}
-			_, _ = dbPool.Exec(context.Background(), `
+			_, _ = utils.SaveScanRow(`
 				UPDATE nuclei_scans SET
 					status = 'cancelled',
 					result = $1,
@@ -4827,7 +4813,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			if outputFile != "" {
 				os.Remove(outputFile)
 			}
-			_, updateErr := dbPool.Exec(context.Background(), `
+			_, updateErr := utils.SaveScanRow(`
 				UPDATE nuclei_scans SET 
 					status = 'failed', 
 					error = $1, 
@@ -4851,7 +4837,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			findingsJSON = []byte("[]")
 		}
 
-		_, err = dbPool.Exec(context.Background(), `
+		_, err = utils.SaveScanRow(`
 			UPDATE nuclei_scans SET 
 				status = 'success', 
 				result = $1, 

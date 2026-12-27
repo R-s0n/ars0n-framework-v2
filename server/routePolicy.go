@@ -120,6 +120,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/api/api-keys/{id}/select":    {Kind: PolicyAdmin},
 	"/api/ai-api-keys":             {Kind: PolicyAdmin},
 	"/api/ai-api-keys/{id}":        {Kind: PolicyAdmin},
+	"/encryption-status":           {Kind: PolicyAdmin},
 	"/api/database-export":         {Kind: PolicyAdmin},
 	"/api/database-import":         {Kind: PolicyAdmin},
 	"/api/database-import-url":     {Kind: PolicyAdmin},
@@ -129,6 +130,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/api/scope-targets-for-export": {Kind: PolicyAdmin},
 	"/api/maintenance/prune":       {Kind: PolicyAdmin},
 	"/burpsuite/populate":          {Kind: PolicyAdmin},
+	"/api-populator/process":       {Kind: PolicyAdmin}, // goes through the same Burp proxy
 	"/ffuf-wordlists/upload":       {Kind: PolicyAdmin},
 	"/ffuf-wordlists/{wordlist_id}": {Kind: PolicyAdmin},
 	"/oob-webhook/test":            {Kind: PolicyAdmin},
@@ -171,7 +173,6 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/manual-crawl/cleanup":      {Kind: PolicyAuth, ExtScope: "crawl:write"},
 	"/api/auto-scan/sessions":    {Kind: PolicyAuth},
 	"/scope-rules/preview":       {Kind: PolicyAuth, ExtScope: "scope_rules:read"},
-	"/api-populator/process":     {Kind: PolicyAuth},
 
 	// --- Scope Target ID in path parameter ---
 	"/scopetarget/delete/{id}":                        {Kind: PolicyTargetParam, ParamName: "id", Write: true},
@@ -596,7 +597,7 @@ func authorizeBodyTargets(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}
 	lookupFailed := func(what string, err error) bool {
 		log.Printf("[WARN] RBAC body lookup failed (%s): %v", what, err)
-		utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+		utils.WriteTargetLookupFailed(w, err)
 		return false
 	}
 
@@ -668,7 +669,11 @@ func authorizeBodyTargets(ctx context.Context, w http.ResponseWriter, r *http.Re
 			}
 			if len(matches) > 1 {
 				for _, id := range matches {
-					if allowed, _, _, err := utils.CanAccessScopeTarget(ctx, user, id, requireWrite); err != nil || !allowed {
+					allowed, _, _, err := utils.CanAccessScopeTarget(ctx, user, id, requireWrite)
+					if utils.DatabaseUnavailable(err) {
+						return lookupFailed(policy.NameField, err)
+					}
+					if err != nil || !allowed {
 						utils.WriteError(w, http.StatusConflict, "target_ambiguous",
 							"More than one target has this "+policy.NameField+", and you cannot use all of them. Send scope_target_id to say which one you mean.")
 						return false
@@ -737,6 +742,11 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 		if user == nil {
 			var authErr error
 			user, authErr = utils.AuthenticateRequest(r.Context(), r)
+			if errors.Is(authErr, utils.ErrDatabaseUnavailable) {
+				log.Printf("[ERROR] Sign-in check for %s %s: %v", r.Method, template, authErr)
+				utils.WriteDatabaseUnavailable(w)
+				return
+			}
 			if authErr != nil || user == nil {
 				utils.WriteError(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 				return
@@ -837,7 +847,7 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 					}
 				} else if !errors.Is(cerr, pgx.ErrNoRows) {
 					log.Printf("[WARN] RBAC child lookup failed (%s=%s): %v", policy.Child.Table, resID, cerr)
-					utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+					utils.WriteTargetLookupFailed(w, cerr)
 					return
 				}
 			}
@@ -878,7 +888,7 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 					// no such run: the handler answers 404
 				default:
 					log.Printf("[WARN] RBAC tool scan lookup failed (%s=%s): %v", tool, vars["scan_id"], cerr)
-					utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+					utils.WriteTargetLookupFailed(w, cerr)
 					return
 				}
 			}
@@ -900,7 +910,7 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 						}
 					} else if !errors.Is(cerr, pgx.ErrNoRows) {
 						log.Printf("[WARN] RBAC replay flow lookup failed (%s): %v", flowID, cerr)
-						utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+						utils.WriteTargetLookupFailed(w, cerr)
 						return
 					}
 				}
@@ -942,7 +952,7 @@ func enforceTargetAccess(ctx context.Context, w http.ResponseWriter, r *http.Req
 			return true
 		}
 		log.Printf("[WARN] Target ACL check error for %s: %v", targetID, err)
-		utils.WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+		utils.WriteTargetLookupFailed(w, err)
 		return false
 	}
 	if !allowed {

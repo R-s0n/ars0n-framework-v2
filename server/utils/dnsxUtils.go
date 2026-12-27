@@ -313,7 +313,7 @@ func storeDNSxDomain(tx pgx.Tx, scopeTargetID, domain, scanID, rawOutput string,
 
 func UpdateDNSxCompanyScanStatus(scanID, status, result, errText, command, execTime string) {
 	query := `UPDATE dnsx_company_scans SET status = $1, result = $2, error = NULLIF($3, ''), command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errText, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errText, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[DNSX-COMPANY] [ERROR] Failed to update scan status: %v", err)
 	}

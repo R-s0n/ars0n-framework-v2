@@ -167,7 +167,7 @@ func toolErrorText(err error, stderr string) string {
 	if !toolWasKilled(err) {
 		return stderr
 	}
-	return strings.TrimSpace("The tool stopped halfway, because " + toolKilledReason + ". Run it again.\n" + stderr)
+	return strings.TrimSpace(stderr + "\nThe tool stopped halfway, because " + toolKilledReason + ". Run it again.")
 }
 
 // NewTaggedDockerPartCommand is NewTaggedDockerCommand for a scan that runs several commands at once in

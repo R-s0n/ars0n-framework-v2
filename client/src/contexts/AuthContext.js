@@ -3,7 +3,10 @@ import {
   installAuthFetchInterceptor,
   setCSRFToken,
   clearCSRFToken,
+  DATABASE_DOWN_TEXT,
 } from '../utils/authClient';
+
+const DATABASE_RETRY_MS = 5000;
 
 const defaultContext = {
   loading: false,
@@ -14,6 +17,8 @@ const defaultContext = {
   user: null,
   isAdmin: false,
   authError: null,
+  databaseDown: false,
+  statusKnown: true,
   refreshStatus: async () => {},
   completeLogin: () => {},
   logout: async () => {},
@@ -29,6 +34,8 @@ export function AuthProvider({ children }) {
   const [rpId, setRpId] = useState('localhost');
   const [user, setUser] = useState(null);
   const [authError, setAuthError] = useState(null);
+  const [databaseDown, setDatabaseDown] = useState(false);
+  const [statusKnown, setStatusKnown] = useState(false);
 
   const handleUnauthorized = useCallback(() => {
     clearCSRFToken();
@@ -36,11 +43,16 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const refreshStatus = useCallback(async () => {
-    setLoading(true);
-    setAuthError(null);
+  const readStatus = useCallback(async () => {
     try {
       const res = await fetch('/api/auth/status', { credentials: 'include' });
+      if (res.status === 503) {
+        const data = await res.json().catch(() => ({}));
+        if (data.error === 'database_unavailable') {
+          setDatabaseDown(true);
+          throw new Error(DATABASE_DOWN_TEXT);
+        }
+      }
       if (!res.ok) {
         throw new Error(`Auth status returned HTTP ${res.status}`);
       }
@@ -55,19 +67,35 @@ export function AuthProvider({ children }) {
       } else if (!data.authenticated) {
         clearCSRFToken();
       }
+      setAuthError(null);
+      setDatabaseDown(false);
+      setStatusKnown(true);
     } catch (err) {
+      // No answer says nothing about the session, so a signed-in person stays signed in.
       setAuthError(err.message || 'Unable to reach Ars0n API');
-      setAuthenticated(false);
-      setUser(null);
-    } finally {
-      setLoading(false);
     }
   }, []);
 
+  const refreshStatus = useCallback(async () => {
+    setLoading(true);
+    setAuthError(null);
+    await readStatus();
+    setLoading(false);
+  }, [readStatus]);
+
   useEffect(() => {
-    installAuthFetchInterceptor({ onUnauthorized: handleUnauthorized });
+    installAuthFetchInterceptor({
+      onUnauthorized: handleUnauthorized,
+      onDatabaseDown: () => setDatabaseDown(true),
+    });
     refreshStatus();
   }, [handleUnauthorized, refreshStatus]);
+
+  useEffect(() => {
+    if (!databaseDown) return undefined;
+    const timer = setInterval(readStatus, DATABASE_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [databaseDown, readStatus]);
 
   const completeLogin = useCallback((payload) => {
     if (payload && payload.csrf_token) {
@@ -102,11 +130,13 @@ export function AuthProvider({ children }) {
       user,
       isAdmin: Boolean(user && user.role === 'admin'),
       authError,
+      databaseDown,
+      statusKnown,
       refreshStatus,
       completeLogin,
       logout,
     }),
-    [loading, setupRequired, authenticated, publicMode, rpId, user, authError, refreshStatus, completeLogin, logout]
+    [loading, setupRequired, authenticated, publicMode, rpId, user, authError, databaseDown, statusKnown, refreshStatus, completeLogin, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

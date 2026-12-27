@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import {
   installAuthFetchInterceptor,
   uninstallAuthFetchInterceptor,
@@ -10,6 +10,7 @@ import {
 } from '../utils/authClient';
 import { AuthProvider } from '../contexts/AuthContext';
 import AuthGate from './AuthGate';
+import SystemNotices from '../shell/SystemNotices';
 import Toolbar from '../shell/Toolbar';
 import TargetAccessModal from '../modals/TargetAccessModal';
 
@@ -299,5 +300,81 @@ describe('Phase 2B AuthGate & RBAC UI', () => {
     await waitFor(() => {
       expect(putPayload).toEqual({ visibility: 'restricted' });
     });
+  });
+});
+
+describe('while the database does not answer', () => {
+  const realFetch = window.fetch;
+  const text = 'The database is not answering. Try again in a moment.';
+  const down = () => jsonResponse({ error: 'database_unavailable', message: text }, 503);
+  const member = { id: 'u1', email: 'member@test.local', display_name: 'Member', role: 'member' };
+  const signedIn = () => jsonResponse({ setup_required: false, authenticated: true, user: member });
+  let answer;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    uninstallAuthFetchInterceptor();
+    window.fetch = vi.fn(async () => answer());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    uninstallAuthFetchInterceptor();
+    window.fetch = realFetch;
+    cleanup();
+  });
+
+  const renderApp = () =>
+    render(
+      <AuthProvider>
+        <AuthGate>
+          <SystemNotices />
+          <input aria-label="Draft" />
+        </AuthGate>
+      </AuthProvider>
+    );
+
+  it('keeps the session and the page, says so, and stops saying it when the database is back', async () => {
+    answer = signedIn;
+    renderApp();
+    fireEvent.change(await screen.findByLabelText('Draft'), { target: { value: 'typed' } });
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+
+    answer = down;
+    await act(async () => {
+      const res = await window.fetch('/api/scopetarget/read');
+      expect((await res.json()).error).toBe('database_unavailable');
+    });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(11000));
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByLabelText('Draft')).toHaveValue('typed');
+
+    answer = signedIn;
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Draft')).toHaveValue('typed');
+  });
+
+  it('shows no sign-in form when the page is opened during the outage', async () => {
+    answer = down;
+    renderApp();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+
+    answer = signedIn;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Draft')).toBeInTheDocument();
+  });
+
+  it('does not call the password wrong', async () => {
+    answer = () => jsonResponse({ setup_required: false, authenticated: false });
+    renderApp();
+    fireEvent.change(await screen.findByLabelText(/email/i), { target: { value: 'member@test.local' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'correct horse battery' } });
+    answer = down;
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^password/i)).toHaveValue('correct horse battery');
   });
 });

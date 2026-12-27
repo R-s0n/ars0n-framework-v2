@@ -26,7 +26,7 @@ Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open *
 
 1. Confirm you selected the right **URL** scope target in the extension popup.
 2. Check the target's [Scope rules](../guides/set-scope-rules.md). Any domain not matching the include rules (or matching an exclude rule) is dropped before leaving Chrome.
-3. Make sure you clicked **Start Crawl** before browsing.
+3. Make sure you clicked **Start Capture** before browsing.
 
 ### Response bodies are missing from captured requests
 

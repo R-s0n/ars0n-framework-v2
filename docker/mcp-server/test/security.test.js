@@ -16,6 +16,7 @@ const {
   runWithPrincipal,
 } = require('../src/security');
 const { isAllowedRedirectURI, verifyPKCES256 } = require('../src/oauth');
+const { sendAuthChallenge } = require('../src/index');
 
 test('authenticateHttpRequest forbids ?token= query params and fails closed without Bearer', async () => {
   const qRes = await authenticateHttpRequest(
@@ -112,6 +113,31 @@ test('authenticateHttpRequest verifies static token and API-backed scoped ars0n_
   );
   assert.strictEqual(badTok.ok, false);
   assert.strictEqual(badTok.error, 'invalid_token');
+});
+
+test('a token that cannot be checked is not called a bad token', async () => {
+  const result = await authenticateHttpRequest(
+    { headers: { authorization: 'Bearer ars0n_mcp_fine' }, query: {} },
+    async () => { throw new Error('API auth status returned HTTP 503'); },
+    {}
+  );
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.status, 503);
+  assert.match(result.message, /Try again in a moment/);
+
+  const answer = (authResult) => {
+    const sent = { headers: {} };
+    const res = {
+      setHeader: (name, value) => { sent.headers[name] = value; },
+      status(code) { sent.status = code; return this; },
+      json(body) { sent.body = body; },
+    };
+    sendAuthChallenge({ headers: { host: '127.0.0.1:3001' }, path: '/mcp' }, res, authResult);
+    return sent;
+  };
+  // With the challenge, a client would start a new sign-in.
+  assert.deepStrictEqual(answer(result), { headers: {}, status: 503, body: { error: result.error, message: result.message } });
+  assert.match(answer({ status: 401 }).headers['WWW-Authenticate'], /^Bearer realm/);
 });
 
 test('validateMcpDatabasePosture refuses postgres superuser and dev defaults in public mode', () => {

@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { showToast, dismissToast } from '../components/ui/ToastProvider';
+import { FAILURE_DURATION, showToast, dismissToast } from '../components/ui/ToastProvider';
 import { TOOL_NAMES, defaultSectionLabelFor } from '../data/toolNames';
 import { mapServerStop } from './activityMapper';
 import { partialTitle } from './unprovenRun';
+import { explainStartError } from './scanErrors';
+import { onScanStartError } from '../utils/apiClient';
 import { formatCount } from '../utils/formatters';
 
 const ScanStoreContext = createContext(null);
@@ -105,7 +107,6 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
         showToast({
           id: `finish:${scan.toolKey}:${record.runId}`,
           variant: 'danger',
-          duration: 0,
           silent: true,
           title: `${label} failed`,
           message: record.error?.summary || `${label} stopped with an error.`,
@@ -126,7 +127,7 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
         showToast({
           id: `finish:${scan.toolKey}:${record.runId}`,
           variant: 'warning',
-          duration: 0,
+          duration: FAILURE_DURATION,
           silent: true,
           title: `${label} was interrupted`,
           message: 'The framework restarted while it ran.',
@@ -278,6 +279,16 @@ export default function ScanStateProvider({
     store.setSectionLabelFor(sectionLabelFor);
     if (cancelCallbacks) store.setCancelCallbacks(cancelCallbacks);
   }
+
+  // The start helpers report a refusal with a message only. The card has to keep the reason.
+  useEffect(() => {
+    if (!store) return undefined;
+    return onScanStartError((toolKey, error, forTargetId) => {
+      if (!forTargetId || forTargetId === store.getTargetId()) {
+        store.setStartError(toolKey, explainStartError(toolKey, error));
+      }
+    });
+  }, [store]);
 
   useEffect(() => {
     if (store && autoScanMeta) {

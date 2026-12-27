@@ -380,7 +380,7 @@ func UpdateMetabigorCompanyScanStatus(scanID, status, result, stderr, command, e
 	log.Printf("[METABIGOR-COMPANY] [INFO] Updating Metabigor Company scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE metabigor_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[METABIGOR-COMPANY] [ERROR] Failed to update Metabigor Company scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[METABIGOR-COMPANY] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",

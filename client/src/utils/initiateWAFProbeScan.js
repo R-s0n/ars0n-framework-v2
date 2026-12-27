@@ -70,11 +70,6 @@ export const initiateWAFProbeScan = async (
     const result = await response.json();
 
     if (isMulti) {
-      console.log(`[WAF-PROBE] Run ${result.run_id} initiated across `
-        + `${result.endpoint_count} endpoints, one at a time, `
-        + `about ${result.estimated_seconds_total}s and `
-        + `${result.estimated_requests_total} requests in total`);
-
       monitorProbeRun(
         result.run_id,
         setIsWAFProbeScanning,
@@ -86,8 +81,6 @@ export const initiateWAFProbeScan = async (
       return;
     }
 
-    console.log('[WAF-PROBE] WAF probe scan initiated with ID:', result.scan_id);
-
     monitorActiveScan(
       result.scan_id,
       setIsWAFProbeScanning,
@@ -97,7 +90,7 @@ export const initiateWAFProbeScan = async (
       activeTarget
     );
   } catch (error) {
-    notifyScanError('WAFProbe scan', error);
+    notifyScanError('waf-probe', error, activeTarget?.id);
     console.error('[WAF-PROBE] Error initiating WAF probe scan:', error);
     setIsWAFProbeScanning(false);
     // The refusal text is the whole value of the guard: it names the knob and the number that
