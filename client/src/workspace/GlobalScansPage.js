@@ -119,8 +119,8 @@ function formatStepName(stepKey, config) {
 }
 
 const PRESET_COPY = {
-  wildfire: 'Runs Auto scan on each selected Wildcard target in turn. Targets over subdomain or live-server limits skip automatically.',
-  slowburn: 'Uses the HackerOne API to scan random wildcard targets continuously until you cancel it.',
+  wildfire: 'Runs Auto scan on each selected Wildcard target in turn. Targets over subdomain or live-server limits skip automatically. Keep this tab open until the queue finishes.',
+  slowburn: 'Uses the HackerOne API to scan random wildcard targets continuously until you cancel it. Keep this tab open while it runs.',
 };
 
 export default function GlobalScansPage() {
@@ -393,6 +393,8 @@ export default function GlobalScansPage() {
           status = 'queued';
         } else if (wildfireProgress.limitSkipped?.[target.id]) {
           status = 'skipped';
+        } else if (wildfireProgress.startFailed?.[target.id]) {
+          status = 'failed';
         } else {
           status = stats.autoStatus && stats.autoStatus !== 'running' ? stats.autoStatus : 'completed';
         }

@@ -168,6 +168,22 @@ describe('Area 1a: TargetBar Auto scan states and progress', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   });
 
+  it('shows the end of an Auto scan in the bar for ten minutes only', () => {
+    const minutes = (n) => Date.now() - n * 60 * 1000;
+    const bar = (endedAt) => (
+      <TargetBar
+        activeTarget={{ id: 't1', type: 'Wildcard', scope_target: '*.example.com' }}
+        hasTargets
+        autoScan={{ status: 'cancelled', endedAt, actions: {} }}
+      />
+    );
+    const { rerender } = render(bar(minutes(2)));
+    expect(screen.getByText('Cancelled')).toBeInTheDocument();
+    rerender(bar(minutes(30)));
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Auto scan' })).toBeEnabled();
+  });
+
   it('follows a custom workflow in computeAutoScanProgress', () => {
     const workflow = {
       customWorkflowId: 'wf-1',

@@ -1656,6 +1656,12 @@ var metadataWildcardOptions = map[string]WildcardOptionMeta{
 		Placeholder: "OFF by default, which surprises people. The runner's default is runKatana=false.",
 		Why:         "Katana is what populates katana_results for each live host. With it off that column stays empty and nothing says why.",
 	},
+	"runFfuf": {
+		Kind: "bool", Group: "Steps", Label: "Fuzz with ffuf",
+		Provenance:  "runner",
+		Placeholder: "OFF by default. Requests every path of the ffuf wordlist on every live host.",
+		Why:         "Finds endpoints no page links to. It is the slowest and loudest step of this scan.",
+	},
 	"runTech": {
 		Kind: "bool", Group: "Steps", Label: "Technology detection",
 		Provenance:  "runner",
@@ -1980,12 +1986,10 @@ func init() {
 			Container: "ars0n-framework-v2-nuclei-1 and ars0n-framework-v2-katana-1", Binary: "nuclei, katana",
 			Invocation: "server/utils/metaDataUtils.go ExecuteAndParseMetaDataScan",
 			Groups:     metadataWildcardGroups, Options: metadataWildcardOptions, OwnedFlags: metadataWildcardOwned,
-			Notes: "The four step switches already exist in the runner as config.Steps, but they arrive on the SCAN " +
-				"REQUEST and are not persisted anywhere, so they reset to their defaults on every run and the " +
-				"defaults are not what most operators expect: katana and ffuf are OFF, screenshots, technology and " +
-				"ssl are ON. Persisting them is the single most useful thing this store could do for the metadata " +
-				"step. The step switches carry no Flag because they decide whether the runner executes a command " +
-				"at all rather than what it passes.",
+			Notes: "The step switches decide whether the runner executes a command at all rather than what it passes, " +
+				"so they carry no Flag. Unset, katana and ffuf are OFF and screenshots, technology and ssl are ON. " +
+				"A run that names its own steps uses those; every other run, Auto scan included, uses the stored " +
+				"switches.",
 		},
 		WildcardTool{
 			Key: "nuclei", Name: "Nuclei (engine flags)", Step: 15, Phase: "Vulnerability scanning",
