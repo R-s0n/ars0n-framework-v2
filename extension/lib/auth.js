@@ -78,6 +78,44 @@ export function requiresTrustedSender(action) {
   return TRUSTED_CONTROL_ACTIONS.has(String(action || ''));
 }
 
+// The framework's own page may ask for one thing: join the recording it just opened. Any other page
+// that sends the same message is ignored without an answer, so it cannot find out what is installed.
+export function isFrameworkPageSender(sender, runtimeId, frameworkUrl) {
+  if (!sender || !sender.tab || sender.frameId !== 0 || sender.id !== runtimeId) return false;
+  try {
+    return new URL(sender.url).origin === new URL(frameworkUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+// uploadRefusal sorts out an upload that was refused because of who sent it or how often. The data is
+// fine, so the batch has to stay in the queue. Returns null for every other answer.
+export function uploadRefusal(status) {
+  if (status === 401) {
+    return {
+      pairAgain: true,
+      retryMs: 60000,
+      message: 'Pairing expired, pair again. New requests wait here and are sent after that.',
+    };
+  }
+  if (status === 403) {
+    return {
+      pairAgain: true,
+      retryMs: 60000,
+      message: 'The paired account may not write to this target. Pair with an account that can. New requests wait here.',
+    };
+  }
+  if (status === 429) {
+    return {
+      pairAgain: false,
+      retryMs: 30000,
+      message: 'The framework is busy. New requests wait here and are sent again shortly.',
+    };
+  }
+  return null;
+}
+
 export function buildBearerHeaders(token, extraHeaders = {}) {
   const headers = { ...(extraHeaders || {}) };
   const clean = String(token || '').trim();

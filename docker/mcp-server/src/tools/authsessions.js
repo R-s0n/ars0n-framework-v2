@@ -735,7 +735,14 @@ async function manageSessionTokens(params) {
       if (!params.token_id) return { error: `${params.action} needs token_id` };
       const active = params.action === 'activate';
       const out = await apiPost(`/session-tokens/${params.token_id}/activate`, { active });
-      return { token_id: params.token_id, is_active: active, updated: out.updated ?? true };
+      return {
+        token_id: params.token_id,
+        is_active: active,
+        updated: out.updated ?? true,
+        // Named when another account's token had to be switched off for scans.
+        switched_off: out.switched_off?.length ? out.switched_off : undefined,
+        detail: out.detail || undefined,
+      };
     }
 
     case 'parse': {
@@ -753,6 +760,7 @@ async function manageSessionTokens(params) {
       const tokens = Array.isArray(out.tokens) ? out.tokens : [];
       return {
         found: tokens.length,
+        detail: out.detail || undefined,
         tokens: tokens.map((t) => compactToken(t)),
       };
     }

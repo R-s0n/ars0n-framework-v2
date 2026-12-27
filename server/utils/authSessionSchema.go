@@ -74,6 +74,9 @@ var AuthSessionSchema = []string{
 	   ADD COLUMN IF NOT EXISTS source VARCHAR(16) NOT NULL DEFAULT 'manual',
 	   ADD COLUMN IF NOT EXISTS recording_id UUID;`,
 	`ALTER TABLE auth_flows ADD COLUMN IF NOT EXISTS flow_purpose VARCHAR(16) NOT NULL DEFAULT 'creation';`,
+	// Where a step was recorded (http://app.example.com:8080), since a raw request does not say http or
+	// https. '' for a step typed by hand.
+	`ALTER TABLE auth_flow_steps ADD COLUMN IF NOT EXISTS recorded_origin TEXT NOT NULL DEFAULT '';`,
 
 	// --- session_tokens ---
 	// token_role: what the value IS (credential | companion | refresh), as opposed to how it travels.
@@ -87,6 +90,11 @@ var AuthSessionSchema = []string{
 	// cross-account IDOR) never seed each other's Cognito cookies into the same headless profile.
 	// '' means unassigned; the keeper's "adopt" tags a target's untagged cookies to one account.
 	`ALTER TABLE session_tokens ADD COLUMN IF NOT EXISTS keeper_name VARCHAR(128) NOT NULL DEFAULT ''`,
+	// activated_at: when the token was last switched on, which decides between two that fill the same
+	// header. keeper_harvested: the stored value came from the session keeper itself.
+	`ALTER TABLE session_tokens
+	   ADD COLUMN IF NOT EXISTS activated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+	   ADD COLUMN IF NOT EXISTS keeper_harvested BOOLEAN NOT NULL DEFAULT FALSE;`,
 	// token_role gains 'refresh'. Guarded to avoid unconditional drop/add locks on converged DBs.
 	`DO $$
 	 BEGIN
