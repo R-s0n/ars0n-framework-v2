@@ -113,7 +113,7 @@ func seedRefreshTokenPlaceholder(body string) (string, bool) {
 }
 
 // oauthResponseExtractions is the declarative capture set attached to a step whose response is an OAuth
-// token response. The OAuth writeback (writebackRefreshResponse) is what actually mints/rotates via
+// token response. The refresh runner (lastTokenResponse, storeRotatedRefreshToken) is what actually mints/rotates via
 // ParseOAuthTokenResponse, so these are for display and the generic single-value fallback; they are
 // Optional so a step whose response is not JSON never refuses.
 func oauthResponseExtractions() []AuthFlowExtraction {
