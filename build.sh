@@ -27,6 +27,22 @@ set -eu
 
 compose() { docker compose "$@"; }
 
+# Without these checks the base images build for minutes before the first compose command fails.
+if ! docker compose version >/dev/null 2>&1; then
+  echo "!!! Docker Compose v2 is missing. Install Docker Desktop, or the docker-compose-plugin package on Linux." >&2
+  exit 1
+fi
+if ! docker buildx version >/dev/null 2>&1; then
+  echo "!!! Docker Buildx is missing. Install Docker Desktop, or the docker-buildx-plugin package on Linux." >&2
+  exit 1
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo "!!! Docker does not answer. Start it, and check that your user may use it (docker info)." >&2
+  exit 1
+fi
+# Every profile, so a low-memory install gets the images of its stopped scanners too.
+services="$(compose --profile '*' config --services)" || exit 1
+
 build_base() {
   tag="$1"
   ctx="$2"
@@ -58,7 +74,7 @@ build_base "ars0n-base-node-chromium:v2" "docker/_bases/node-chromium"
 build_base "ars0n-base-python311:v2" "docker/_bases/python311"
 
 echo ">>> Building service images sequentially (avoids parallel-build races; cached layers are instant)..."
-for svc in $(compose config --services); do
+for svc in $services; do
   attempt=1
   max=3
   while true; do
@@ -88,14 +104,16 @@ if ! docker pull "caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd
   echo "!!! Warning: could not pre-pull caffix/amass:v4.2.0 (will pull on first Amass scan)." >&2
 fi
 
-if [ -z "${DOCKER_SOCK_GID:-}" ] && [ -S /var/run/docker.sock ]; then
-  sock_gid="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock 2>/dev/null || true)"
-  if [ -n "$sock_gid" ]; then
-    export DOCKER_SOCK_GID="$sock_gid"
-    echo ">>> Detected /var/run/docker.sock GID=${DOCKER_SOCK_GID} for non-root docker-broker"
-  fi
-fi
-
 echo ">>> All images built. Starting the stack..."
-compose up -d
+# Compose skips the scanners of a profile that is not active. Create them stopped, so that the
+# docker-broker can start each one when a scan needs it.
+if compose config --profiles | grep -qx full; then
+  compose --profile full up --no-start
+fi
+if ! compose up -d; then
+  echo "!!! The images are built, but the stack did not start. See the error above." >&2
+  echo "!!! For 'port is already allocated', put a free port in .env, for example ARS0N_HTTP_PORT=8080," >&2
+  echo "!!! and run: docker compose up -d" >&2
+  exit 1
+fi
 echo ">>> Done. Check status with: docker compose ps"
