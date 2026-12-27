@@ -176,6 +176,12 @@
   font-size: var(--font-size-12);
 }
 
+/* Shown instead of the button's text on a phone. */
+.af-tb-phone-ico {
+  display: none;
+  font-size: var(--font-size-16);
+}
+
 .af-tb-spin {
   width: 14px;
   height: 14px;
@@ -2240,6 +2246,15 @@
   text-overflow: ellipsis;
 }
 
+/* Section titles wrap to a second line: rounds 2 and 3 of a step differ only in the last word. */
+.af-rail--expanded .af-rail-title--wrap {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  line-height: 1.3;
+}
+
 .af-rail-end {
   margin-left: 8px;
   align-self: center;
@@ -2599,7 +2614,10 @@
 }
 
 .af-pager-link {
+  min-width: 0;
+  padding-block: 6px;
   text-decoration: none;
+  white-space: normal;
 }
 
 .af-cards {
@@ -3347,8 +3365,28 @@ button.af-kpi:focus-visible {
 }
 
 @media (max-width: 599px) {
-  .af-tb-brand-text {
+  .af-tb-brand-text,
+  .af-tb-label,
+  .af-tb-acct-chev {
     display: none;
+  }
+
+  .af-tb-phone-ico {
+    display: inline;
+  }
+
+  .af-toolbar {
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+  }
+
+  .af-tb-right {
+    gap: 0;
+  }
+
+  .af-tb-btn {
+    min-width: 44px;
+    padding: 0 var(--space-2);
   }
 
   .af-empty-ws {

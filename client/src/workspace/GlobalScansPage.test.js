@@ -34,10 +34,10 @@ describe('Global scans', () => {
         return json({
           scans: scanned
             ? [
-              { status: 'running', result: '', created_at: '2026-12-02T10:00:00Z' },
-              { status: 'success', result: servers(3), created_at: '2026-12-01T10:00:00Z' },
+              { status: 'running', result_count: 0, created_at: '2026-12-02T10:00:00Z' },
+              { status: 'success', result_count: 3, created_at: '2026-12-01T10:00:00Z' },
             ]
-            : [{ status: 'success', result: servers(77), created_at: '2026-12-01T10:00:00Z' }],
+            : [{ status: 'success', result_count: 77, created_at: '2026-12-01T10:00:00Z' }],
         });
       }
       if (url.includes('/scans/nuclei')) return json([]);

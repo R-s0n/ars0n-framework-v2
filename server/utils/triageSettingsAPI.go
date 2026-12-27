@@ -261,7 +261,7 @@ func TriageClassVocabulary() []TriageClassInfo {
 		for _, k := range triage.AllSlotKinds() {
 			r := c.Reaches(k, "")
 			if r.Reach == triage.ReachNever {
-				info.Unreachable[string(k)] = r.Reason
+				info.Unreachable[string(k)] = triageUnreachableText(id, k, r.Reason)
 				continue
 			}
 			info.Points = append(info.Points, string(k))
@@ -269,6 +269,35 @@ func TriageClassVocabulary() []TriageClassInfo {
 		out = append(out, info)
 	}
 	return out
+}
+
+// triageUnreachableText says in one plain sentence why a class skips an insertion point. The
+// register's own reasons are written for whoever maintains a class and are stored with the results.
+func triageUnreachableText(id triage.ClassID, kind triage.SlotKind, reason string) string {
+	if kind == triage.KindFragment {
+		return "Browsers never send the part after # to the server."
+	}
+	switch id {
+	case triage.ClassCORS:
+		return "This check only works in the Origin header."
+	case triage.ClassHostHeader:
+		return "This check only works in headers that name the site, such as Host."
+	case triage.ClassCRLF:
+		return "Headers and cookies cannot carry a line break in a normal request."
+	case triage.ClassHPP:
+		return "A path has no parameter that could be sent twice."
+	case triage.ClassORMLeak:
+		if kind == triage.KindPath {
+			return "A part of the path has no name, and this check has to change the name."
+		}
+		return "This check has to change the name of a parameter, and only values are changed here."
+	case triage.ClassPPServer:
+		if kind == triage.KindQuery {
+			return "This check needs its own name and its own value, and only one of them can be set here."
+		}
+		return "This check needs a JSON object, and only text can be sent here."
+	}
+	return reason
 }
 
 // TriageSettingsVocabulary is everything the form needs to render itself without a second copy of
@@ -319,12 +348,12 @@ func triageSettableEncoders() []string {
 
 func triageDetectionModes() []map[string]string {
 	return []map[string]string{
-		{"mode": TriageDetectInherit, "label": "Use the class's own oracle", "requires": ""},
-		{"mode": TriageDetectReflect, "label": "The marker comes back in the response", "requires": ""},
-		{"mode": TriageDetectBodyRegex, "label": "A regular expression matches the body", "requires": "pattern"},
-		{"mode": TriageDetectBodyContains, "label": "A literal string appears in the body", "requires": "pattern"},
-		{"mode": TriageDetectStatusIn, "label": "The response status is one of", "requires": "statuses"},
-		{"mode": TriageDetectTimeDelay, "label": "The response is slower than the baseline by", "requires": "delay_ms"},
+		{"mode": TriageDetectInherit, "label": "Decided by the attack class", "requires": ""},
+		{"mode": TriageDetectReflect, "label": "The test word comes back in the response", "requires": ""},
+		{"mode": TriageDetectBodyRegex, "label": "The response matches a pattern", "requires": "pattern"},
+		{"mode": TriageDetectBodyContains, "label": "The response contains a text", "requires": "pattern"},
+		{"mode": TriageDetectStatusIn, "label": "The response has one of these status codes", "requires": "statuses"},
+		{"mode": TriageDetectTimeDelay, "label": "The response is slower than normal by", "requires": "delay_ms"},
 	}
 }
 
@@ -607,7 +636,7 @@ func ValidateTriageSettingsWithRenewal(s TriageInvestigateSettings, gate TriageR
 func triageValidateSessionRenewal(v *TriageSettingsValidation, r TriageSessionRenewal, gate TriageRenewalGate) {
 	if r.IntervalSeconds < 0 {
 		v.err("session_renewal.interval_seconds", "renewal_interval_negative",
-			"A renewal interval cannot be negative. Leave it at zero to derive it from the measured lifetime.")
+			"The time between renewals cannot be negative. Use 0 to let the framework choose it.")
 	}
 	if !r.Enabled {
 		return
@@ -615,23 +644,24 @@ func triageValidateSessionRenewal(v *TriageSettingsValidation, r TriageSessionRe
 
 	if !gate.Evaluated {
 		v.err("session_renewal.enabled", "renewal_"+TriageRenewalGateNotEvaluated,
-			"Automatic renewal is switched on but the refresh gate was not evaluated, so nothing here shows the session can actually be refreshed. An unevaluated gate has proven nothing, and this is refused rather than believed.")
+			"Automatic renewal is on, but it could not be checked if this session can be renewed. Try to "+
+				"save again.")
 		return
 	}
 	if strings.TrimSpace(r.TokenID) == "" {
 		v.err("session_renewal.token_id", "renewal_no_credential_named",
-			"Automatic renewal is switched on but names no credential. A target usually holds several, and renewing the wrong one leaves the scan authenticated as nobody while the screen says renewal is on.")
+			"Automatic renewal is on, but no credential is selected. Select the one to renew.")
 		return
 	}
 	option, found := gate.Option(r.TokenID)
 	if !found {
 		v.err("session_renewal.token_id", "renewal_credential_unknown",
-			fmt.Sprintf("Automatic renewal names a credential (%s) this target does not have. It was probably deleted; pick one of the %d that are there.", r.TokenID, len(gate.Options)))
+			fmt.Sprintf("The credential to renew (%s) no longer exists on this target. Select one of the %d that do.", r.TokenID, len(gate.Options)))
 		return
 	}
 	if !option.Usable {
 		v.err("session_renewal.enabled", "renewal_"+option.Code,
-			"Automatic renewal cannot be switched on for "+triageOrDefault(option.Name, "this credential")+". "+option.Reason)
+			"Automatic renewal cannot be turned on for "+triageOrDefault(option.Name, "this credential")+". "+option.Reason)
 		return
 	}
 
@@ -639,23 +669,23 @@ func triageValidateSessionRenewal(v *TriageSettingsValidation, r TriageSessionRe
 	switch {
 	case r.IntervalSeconds == 0 && !option.IntervalKnown:
 		v.err("session_renewal.interval_seconds", "renewal_interval_not_derivable",
-			"No renewal interval can be derived, because "+option.IntervalBasis+". Type one and it will be recorded as your figure rather than as a measurement.")
+			"No time between renewals can be suggested, because "+option.IntervalBasis+". Enter one yourself.")
 	case r.IntervalSeconds == 0:
 		// Derived. The basis is surfaced as a warning only when the measurement it rests on is
 		// itself qualified, so the common case is silent rather than noisy.
 		if option.TTLIsUpperBound {
 			v.warn("session_renewal.interval_seconds", "renewal_interval_from_upper_bound",
-				"The interval is derived from a lifetime that is an UPPER BOUND ("+option.TTLEvidence+"), so the real lifetime may be shorter and renewal may fire after the credential is already dead.")
+				"The credential can expire earlier than expected ("+option.TTLEvidence+"), so a renewal can come too late.")
 		}
 		if !option.TTLKnown {
 			v.warn("session_renewal.interval_seconds", "renewal_interval_from_floor",
-				"The interval is derived from a LOWER BOUND rather than a measured lifetime: "+option.IntervalBasis+". The basis names which kind of bound it was.")
+				"It is not known how long the credential lives, so the time between renewals is an estimate: "+option.IntervalBasis+".")
 		}
 		// THE DERIVED FIGURE IS HELD TO THE FLOOR, AND THE SAVE SAYS SO, because that is what the
 		// run does with it. See triageRenewalClampWhy.
 		if option.IntervalKnown && time.Duration(option.IntervalSeconds)*time.Second < triageRenewalMinInterval {
 			v.warn("session_renewal.interval_seconds", "renewal_interval_clamped_to_floor",
-				fmt.Sprintf("The interval derived from this credential's lifetime is %ds. %s%s Type an interval of your own if you want a different schedule.",
+				fmt.Sprintf("The suggested time between renewals is %ds. %s%s You can enter another time.",
 					option.IntervalSeconds,
 					triageRenewalClampWhy(time.Duration(option.IntervalSeconds)*time.Second, triageRenewalMinInterval),
 					triageRenewalClampGap(triageRenewalMinInterval, option, true)))
@@ -671,7 +701,8 @@ func triageValidateSessionRenewal(v *TriageSettingsValidation, r TriageSessionRe
 		// "clamped, this is fine" about a document the run refuses outright, which is the same
 		// contradiction as the one this round is closing, pointing the other way.
 		v.err("session_renewal.interval_seconds", "renewal_interval_exceeds_lifetime",
-			fmt.Sprintf("An interval of %ds is not shorter than the credential's measured lifetime of %ds, so the first renewal would fire after it had already expired. The derived interval is %ds.",
+			fmt.Sprintf("%ds is not shorter than the life of the credential (%ds), so the first renewal would come "+
+				"too late. The suggested time is %ds.",
 				r.IntervalSeconds, option.TTLSeconds, option.IntervalSeconds))
 	case time.Duration(r.IntervalSeconds)*time.Second < triageRenewalMinInterval:
 		// THE SAME FLOOR, AGAINST THE OPERATOR'S OWN FIGURE, AND THE SAME ANSWER.
@@ -684,20 +715,20 @@ func triageValidateSessionRenewal(v *TriageSettingsValidation, r TriageSessionRe
 		// it renews while running a schedule the operator did not choose, and that is paid for by
 		// saying which schedule will run, in the same words the run will use.
 		v.warn("session_renewal.interval_seconds", "renewal_interval_clamped_to_floor",
-			fmt.Sprintf("An interval of %ds was asked for. %s%s",
-				r.IntervalSeconds,
+			fmt.Sprintf("%s%s",
 				triageRenewalClampWhy(time.Duration(r.IntervalSeconds)*time.Second, triageRenewalMinInterval),
 				triageRenewalClampGap(triageRenewalMinInterval, option, true)))
 	case option.IntervalKnown && r.IntervalSeconds > option.IntervalSeconds:
 		v.warn("session_renewal.interval_seconds", "renewal_interval_leaves_no_retry",
-			fmt.Sprintf("An interval of %ds is longer than the derived %ds, which was half the lifetime so that a failed renewal still had a full window to retry in. Yours leaves less than that.",
+			fmt.Sprintf("%ds is longer than the suggested %ds. If one renewal fails, there may not be enough time "+
+				"for a second try.",
 				r.IntervalSeconds, option.IntervalSeconds))
 	}
 
 	// The measurement the whole feature exists for, said at the point of configuration.
 	if option.SurvivesKnown && option.SurvivesRun {
 		v.warn("session_renewal.enabled", "renewal_not_required_for_this_run",
-			"This credential would survive the estimated run without renewal ("+option.SurvivesWhy+"), so renewal here is insurance rather than a requirement.")
+			"This credential should last for the whole run ("+option.SurvivesWhy+"), so renewal is not needed.")
 	}
 	for _, w := range option.Warnings {
 		v.warn("session_renewal.enabled", "renewal_credential_note", w)
@@ -709,26 +740,26 @@ func triageValidateTier(v *TriageSettingsValidation, field, tier string) {
 	case triage.TierReduced, triage.TierFull, triage.TierOptIn:
 		return
 	}
-	v.err(field, "unknown_tier", fmt.Sprintf("%q is not a probe tier. Use reduced, full or opt_in.", tier))
+	v.err(field, "unknown_tier", fmt.Sprintf("%q is not a valid test depth. Use reduced, full or opt_in.", tier))
 }
 
 func triageValidatePacing(v *TriageSettingsValidation, p TriagePacing) {
 	if p.RequestsPerSecond <= 0 {
-		v.err("pacing.requests_per_second", "rate_not_positive", "A rate of zero or less sends nothing.")
+		v.err("pacing.requests_per_second", "rate_not_positive", "Enter a rate above 0. With 0 nothing is sent.")
 	}
 	if p.Concurrency <= 0 {
-		v.err("pacing.concurrency", "concurrency_not_positive", "Concurrency must be at least 1.")
+		v.err("pacing.concurrency", "concurrency_not_positive", "Enter at least 1.")
 	}
 	// Zero is the trap here, not a negative. TriageBudget.Exhausted() is true the moment a
 	// remaining count reaches zero, so a budget of zero is a run in which every slot reports
 	// probe_budget_exhausted and nothing is tested.
 	if p.PerSlotProbes <= 0 {
 		v.err("pacing.per_slot_probes", "budget_not_positive",
-			"A per-slot budget of zero makes every slot report exhausted rather than tested.")
+			"Enter a number above 0. With 0 nothing is tested.")
 	}
 	if p.PerRunProbes <= 0 {
 		v.err("pacing.per_run_probes", "budget_not_positive",
-			"A per-run budget of zero makes every slot report exhausted rather than tested.")
+			"Enter a number above 0. With 0 nothing is tested.")
 	}
 	if p.MutatingAllowance < 0 {
 		v.err("pacing.mutating_allowance", "allowance_negative", "This cannot be negative.")
@@ -738,11 +769,13 @@ func triageValidatePacing(v *TriageSettingsValidation, p TriagePacing) {
 	}
 	if p.PerSlotProbes > 0 && p.PerRunProbes > 0 && p.PerRunProbes < p.PerSlotProbes {
 		v.warn("pacing.per_run_probes", "run_budget_below_slot_budget",
-			"The run budget is smaller than one slot's, so the run stops inside the first slot.")
+			"The limit for the whole run is smaller than the limit for one input, so the run stops "+
+				"during the first input.")
 	}
 	if !p.RespectTargetBudget {
 		v.warn("pacing.respect_target_budget", "target_budget_ignored",
-			"The target's own rate-limit headers will not be read, and a 429 reflects nothing, so refused requests read as clean.")
+			"The run does not slow down when the target limits requests. Refused requests can then look "+
+				"like clean results.")
 	}
 }
 
@@ -750,25 +783,27 @@ func triageValidateOOB(v *TriageSettingsValidation, o TriageOOB) {
 	switch triage.OOBMode(o.Mode) {
 	case triage.OOBNone:
 		v.warn("oob.mode", "no_collaborator",
-			"Classes that need a callback will report no_collaborator, which is not a clean.")
+			"Classes that need a callback cannot be tested without a callback server. The results list "+
+				"them as not tested.")
 		return
 	case triage.OOBWildcardDNS, triage.OOBHTTPPath:
 	default:
 		v.err("oob.mode", "unknown_oob_mode",
-			fmt.Sprintf("%q is not an out-of-band mode. Use wildcard_dns or http_path, or leave it empty.", o.Mode))
+			fmt.Sprintf("%q is not a valid callback mode. Use wildcard_dns or http_path, or leave it empty.", o.Mode))
 		return
 	}
 	if strings.TrimSpace(o.Base) == "" {
 		v.err("oob.base", "collaborator_base_required",
-			"The framework ships no default collaborator, so this host has to be yours.")
+			"Enter the address of your own callback server. The framework does not include one.")
 	}
 	if o.GraceSeconds <= 0 {
 		v.err("oob.grace_seconds", "grace_not_positive",
-			"A grace window of zero discards every callback that arrives after the probe.")
+			"Enter a time above 0. With 0, callbacks that arrive after the request are ignored.")
 	}
 	if triage.OOBMode(o.Mode) == triage.OOBHTTPPath {
 		v.warn("oob.mode", "http_path_is_dns_blind",
-			"An HTTP-path collaborator cannot see a DNS-only callback, which is most SSRF.")
+			"This callback mode does not see DNS lookups. Many server-side request forgeries only cause "+
+				"a DNS lookup.")
 	}
 }
 
@@ -785,7 +820,7 @@ func triageValidateClasses(v *TriageSettingsValidation, classes map[string]Triag
 		info, known := vocab[key]
 		if !known {
 			v.err(field, "unknown_class",
-				fmt.Sprintf("%q is not a registered triage class, so nothing would run it.", key))
+				fmt.Sprintf("%q is not a known attack class.", key))
 			continue
 		}
 		if cs.Enabled {
@@ -794,7 +829,7 @@ func triageValidateClasses(v *TriageSettingsValidation, classes map[string]Triag
 		triageValidateTier(v, field+".tier", cs.Tier)
 		if len(info.Tiers) > 0 && !triageContainsString(info.Tiers, cs.Tier) {
 			v.warn(field+".tier", "tier_has_no_probes",
-				fmt.Sprintf("%s declares no probes at the %s tier, so this class would send nothing.", info.Name, cs.Tier))
+				fmt.Sprintf("%s has no tests at the depth %s, so it sends nothing.", info.Name, cs.Tier))
 		}
 		switch triage.RiskTier(cs.MaxRisk) {
 		case triage.RiskR0, triage.RiskR1, triage.RiskR2, triage.RiskR3:
@@ -803,7 +838,7 @@ func triageValidateClasses(v *TriageSettingsValidation, classes map[string]Triag
 			}
 		default:
 			v.err(field+".max_risk", "unknown_risk_tier",
-				fmt.Sprintf("%q is not a risk tier. Use R0, R1, R2 or R3.", cs.MaxRisk))
+				fmt.Sprintf("%q is not a valid risk level. Use R0, R1, R2 or R3.", cs.MaxRisk))
 		}
 	}
 	if v.EnabledClasses == nil {
@@ -811,7 +846,7 @@ func triageValidateClasses(v *TriageSettingsValidation, classes map[string]Triag
 	}
 	if len(v.EnabledClasses) == 0 {
 		v.warn("classes", "no_class_enabled",
-			"No class is enabled, so this run would produce no verdicts at all rather than clean ones.")
+			"No attack class is on, so the run would test nothing.")
 	}
 }
 
@@ -846,12 +881,14 @@ func triageValidateRiskCeiling(v *TriageSettingsValidation, field string, info T
 	}
 	if len(above) == len(info.Risks) {
 		v.warn(field, "risk_ceiling_refuses_every_probe",
-			fmt.Sprintf("%s is enabled but declares no probe at or below %s, so it would send nothing. Its probes are at %s.",
+			fmt.Sprintf("%s is on but has no test at or below risk level %s, so it would send nothing. Its tests "+
+				"have the levels %s.",
 				info.Name, ceiling, strings.Join(info.Risks, ", ")))
 		return
 	}
 	v.warn(field, "risk_ceiling_refuses_some_probes",
-		fmt.Sprintf("%s also declares probes at %s, above this %s ceiling. Those are refused on safety grounds and recorded as unknown, never as clean.",
+		fmt.Sprintf("%s also has tests at risk level %s, above the limit %s. They are not sent and count as "+
+			"unknown, never as clean.",
 			info.Name, strings.Join(above, ", "), ceiling))
 }
 
@@ -892,11 +929,11 @@ func triageDecodePayload(p TriageCustomPayload) ([]byte, error) {
 	case "base64":
 		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.Payload))
 		if err != nil {
-			return nil, fmt.Errorf("not valid base64: %v", err)
+			return nil, fmt.Errorf("This is not valid base64: %v", err)
 		}
 		return b, nil
 	default:
-		return nil, fmt.Errorf("%q is not an encoding; use utf8 or base64", p.Encoding)
+		return nil, fmt.Errorf("%q is not a valid encoding. Use utf8 or base64.", p.Encoding)
 	}
 }
 
@@ -919,7 +956,7 @@ func triageValidatePayloads(v *TriageSettingsValidation, payloads []TriageCustom
 			if _, dup := seen[key]; dup {
 				continue
 			}
-			seen[key] = payloadOwner{describe: fmt.Sprintf("the shipped probe %s of class %s", p.ID, id)}
+			seen[key] = payloadOwner{describe: fmt.Sprintf("the built-in test %s of class %s", p.ID, id)}
 		}
 	}
 
@@ -949,7 +986,7 @@ func triageValidatePayloads(v *TriageSettingsValidation, payloads []TriageCustom
 		}
 
 		if strings.TrimSpace(p.ID) == "" {
-			add(".id", "id_required", "Every payload needs an id so its results can be traced back to it.")
+			add(".id", "id_required", "Give every payload an id.")
 		} else if prev, dup := ids[p.ID]; dup {
 			add(".id", "duplicate_id", fmt.Sprintf("Payload %d already uses the id %q.", prev, p.ID))
 		} else {
@@ -959,7 +996,7 @@ func triageValidatePayloads(v *TriageSettingsValidation, payloads []TriageCustom
 		info, known := vocab[p.Class]
 		if !known {
 			add(".class", "unregistered_class", fmt.Sprintf(
-				"%q is not a registered triage class. A payload has to belong to exactly one class that can run, or its results cannot be attributed. Registered: %s.",
+				"%q is not a known attack class. Choose one of these: %s.",
 				p.Class, strings.Join(sortedVocabKeys(vocab), ", ")))
 			v.Payloads = append(v.Payloads, check)
 			continue
@@ -973,7 +1010,7 @@ func triageValidatePayloads(v *TriageSettingsValidation, payloads []TriageCustom
 		}
 		if err == nil && len(logical) == 0 {
 			add(".payload", "payload_empty",
-				"A payload with no bytes sends nothing and would be recorded as a clean test.")
+				"Enter the payload. An empty payload tests nothing.")
 		}
 		check.LogicalLen = len(logical)
 
@@ -983,14 +1020,14 @@ func triageValidatePayloads(v *TriageSettingsValidation, payloads []TriageCustom
 			switch triage.ProbeTier(p.Tier) {
 			case triage.TierReduced, triage.TierFull, triage.TierOptIn:
 			default:
-				add(".tier", "unknown_tier", fmt.Sprintf("%q is not a probe tier.", p.Tier))
+				add(".tier", "unknown_tier", fmt.Sprintf("%q is not a valid test depth.", p.Tier))
 			}
 		}
 		if p.Risk != "" {
 			switch triage.RiskTier(p.Risk) {
 			case triage.RiskR0, triage.RiskR1, triage.RiskR2, triage.RiskR3:
 			default:
-				add(".risk", "unknown_risk_tier", fmt.Sprintf("%q is not a risk tier.", p.Risk))
+				add(".risk", "unknown_risk_tier", fmt.Sprintf("%q is not a valid risk level.", p.Risk))
 			}
 		}
 
@@ -1005,10 +1042,10 @@ func triageValidatePayloads(v *TriageSettingsValidation, payloads []TriageCustom
 					where += " (" + owner.field + ")"
 				}
 				add(".payload", "payload_collision", fmt.Sprintf(
-					"These bytes are already %s. Two probes with the same payload cannot be told apart when one is blocked, so a block on either records the other as clean.", where))
+					"This is the same payload as %s. Change one of them, so their results can be told apart.", where))
 			} else {
 				seen[key] = payloadOwner{
-					describe: fmt.Sprintf("your custom payload %q on class %s", p.ID, p.Class),
+					describe: fmt.Sprintf("your payload %q of class %s", p.ID, p.Class),
 					field:    field,
 				}
 			}
@@ -1020,7 +1057,7 @@ func triageValidatePayloads(v *TriageSettingsValidation, payloads []TriageCustom
 		probeID := TriageCustomProbeID(p.Class, p.ID)
 		check.ProbeID = string(probeID)
 		if prev, dup := byProbeID[probeID]; dup {
-			add(".id", "duplicate_probe_id", fmt.Sprintf("Payload %d resolves to the same probe id.", prev))
+			add(".id", "duplicate_probe_id", fmt.Sprintf("Payload %d has the same id. Change one of them.", prev))
 		}
 		byProbeID[probeID] = i
 
@@ -1111,11 +1148,11 @@ func triageValidateDetection(add func(f, code, msg string), d TriageDetection) {
 		// A payload with no way to tell a hit from a miss is not a probe. Inheriting the class's
 		// oracle is a fine answer and it has to be chosen, not defaulted into.
 		add(".detection.mode", "detection_mode_required",
-			"Choose how a hit is told from a miss. Inherit the class's oracle if that is what you want.")
+			"Choose how a hit is recognized.")
 	case TriageDetectInherit, TriageDetectReflect:
 	case TriageDetectBodyRegex:
 		if strings.TrimSpace(d.Pattern) == "" {
-			add(".detection.pattern", "pattern_required", "This mode needs a regular expression.")
+			add(".detection.pattern", "pattern_required", "Enter a pattern.")
 			return
 		}
 		if _, err := regexp.Compile(d.Pattern); err != nil {
@@ -1123,23 +1160,23 @@ func triageValidateDetection(add func(f, code, msg string), d TriageDetection) {
 		}
 	case TriageDetectBodyContains:
 		if d.Pattern == "" {
-			add(".detection.pattern", "pattern_required", "This mode needs a string to look for.")
+			add(".detection.pattern", "pattern_required", "Enter the text to look for.")
 		}
 	case TriageDetectStatusIn:
 		if len(d.Statuses) == 0 {
-			add(".detection.statuses", "statuses_required", "This mode needs at least one status code.")
+			add(".detection.statuses", "statuses_required", "Enter at least one status code.")
 		}
 		for _, s := range d.Statuses {
 			if s < 100 || s > 599 {
-				add(".detection.statuses", "status_out_of_range", fmt.Sprintf("%d is not an HTTP status.", s))
+				add(".detection.statuses", "status_out_of_range", fmt.Sprintf("%d is not an HTTP status code.", s))
 			}
 		}
 	case TriageDetectTimeDelay:
 		if d.DelayMS <= 0 {
-			add(".detection.delay_ms", "delay_required", "This mode needs a delay in milliseconds.")
+			add(".detection.delay_ms", "delay_required", "Enter a delay in milliseconds.")
 		}
 	default:
-		add(".detection.mode", "unknown_detection_mode", fmt.Sprintf("%q is not a detection mode.", d.Mode))
+		add(".detection.mode", "unknown_detection_mode", fmt.Sprintf("%q is not a valid way to recognize a hit.", d.Mode))
 	}
 }
 
@@ -1175,15 +1212,15 @@ func triageValidateMarkerPos(add func(f, code, msg string), p TriageCustomPayloa
 		// rather than refusing the position.
 		if p.Detection.Mode == TriageDetectReflect {
 			add(".detection.mode", "reflect_needs_a_marker",
-				"This payload goes out bare, so there is no marker to come back. Reflection cannot "+
-					"judge it: choose another oracle, or give the payload a marker position.")
+				"This payload is sent without a test word, so it cannot come back in the response. Choose "+
+					"another way to recognize a hit, or add the test word.")
 		}
 		return
 	}
 	switch triage.MarkerPos(p.MarkerPos) {
 	case "", triage.MarkerPrefix, triage.MarkerSuffix, triage.MarkerInline:
 	default:
-		add(".marker_pos", "unknown_marker_position", fmt.Sprintf("%q is not a marker position.", p.MarkerPos))
+		add(".marker_pos", "unknown_marker_position", fmt.Sprintf("%q is not a valid position for the test word.", p.MarkerPos))
 	}
 }
 
@@ -1193,7 +1230,7 @@ func triageValidateMarkerPos(add func(f, code, msg string), p TriageCustomPayloa
 // probe.
 func triageValidatePoints(add func(f, code, msg string), points []string, info TriageClassInfo) []triage.SlotKind {
 	if len(points) == 0 {
-		add(".points", "points_required", "A payload that names no insertion point can never be planned.")
+		add(".points", "points_required", "Choose at least one insertion point.")
 		return nil
 	}
 	out := make([]triage.SlotKind, 0, len(points))
@@ -1201,16 +1238,16 @@ func triageValidatePoints(add func(f, code, msg string), points []string, info T
 		k := triage.SlotKind(raw)
 		if k == triage.KindFragment {
 			add(".points", "point_unreachable",
-				"The fragment is stripped by every conforming client, so no HTTP probe reaches it.")
+				"Browsers never send the fragment to the server, so it cannot be tested with requests.")
 			continue
 		}
 		if !triageContainsString(triageSettableSlotKinds(), raw) {
-			add(".points", "unknown_point", fmt.Sprintf("%q is not an insertion point.", raw))
+			add(".points", "unknown_point", fmt.Sprintf("%q is not a valid insertion point.", raw))
 			continue
 		}
 		if why, never := info.Unreachable[raw]; never {
 			add(".points", "class_does_not_reach_point",
-				fmt.Sprintf("%s does not reach %s: %s", info.Name, raw, why))
+				fmt.Sprintf("%s does not test %s: %s", info.Name, raw, why))
 			continue
 		}
 		out = append(out, k)
@@ -1252,8 +1289,7 @@ func triageCheckDelivery(add, warn func(f, code, msg string), p TriageCustomPayl
 		// Fail closed and say so. A check that cannot mint a marker cannot render the wire form,
 		// and reporting the logical form instead would be the substitution this pass removed.
 		add(".payload", "delivery_not_checked", fmt.Sprintf(
-			"The wire form could not be rendered (%v), so this payload deliverability was NOT "+
-				"checked. That is a gap, not a pass.", err))
+			"It could not be checked if this payload can be sent (%v).", err))
 		return 0, out
 	}
 
@@ -1289,8 +1325,7 @@ func triageCheckDelivery(add, warn func(f, code, msg string), p TriageCustomPayl
 				// The runner refuses this probe outright and records custom_payload_unrendered.
 				// Nothing about the target is measured, so the refusal belongs at save time.
 				add(".payload", "payload_token_unresolved", fmt.Sprintf(
-					"On class %s this payload is rendered through that class own token grammar, and %s "+
-						"An operator payload carries no per-probe values, so the run would send nothing.",
+					"This payload cannot be used with the class %s, because %s Nothing would be sent.",
 					p.Class, unresolved))
 				return wireLen, out
 			}
@@ -1320,10 +1355,8 @@ func triageCheckDelivery(add, warn func(f, code, msg string), p TriageCustomPayl
 				// modal. Say it out loud: a probe with no marker on the wire cannot be attributed,
 				// so nothing it provokes can be tied back to it.
 				warn(".marker_pos", "marker_dropped_on_the_wire", fmt.Sprintf(
-					"At %s the %d-byte marker is left off, because adding it would stop these bytes "+
-						"being a JSON value and the %s encoder would refuse the whole probe. The "+
-						"payload is sent as you wrote it and nothing it provokes can be attributed "+
-						"to it by marker.", triageDeliveryWhere(k, probe.media), triage.MarkerLen, mode))
+					"At %s the test word (%d bytes) is left out, because the payload would no longer be valid "+
+						"JSON for the encoder %s. The payload is sent as you wrote it.", triageDeliveryWhere(k, probe.media), triage.MarkerLen, mode))
 			}
 			if row.Encoder == "" {
 				// A refused encode has no chain, and a blank column reads as "no encoder was
@@ -1355,14 +1388,13 @@ func triageCheckDelivery(add, warn func(f, code, msg string), p TriageCustomPayl
 			// the same point carries the payload, and an error when none does.
 			if proven > 0 {
 				warn(".payload", "not_deliverable_at_one_medium", fmt.Sprintf(
-					"Will not be sent into %s: %s. The other medium at this insertion point carries it, "+
-						"and those slots record a named refusal rather than a clean.", where, detail))
+					"This payload is not sent into %s: %s. The other format of this insertion point is tested.", where, detail))
 				continue
 			}
-			code, msg := "not_deliverable", fmt.Sprintf("Cannot be delivered into %s: %s", where, detail)
+			code, msg := "not_deliverable", fmt.Sprintf("This payload cannot be sent into %s: %s", where, detail)
 			if row.Delivered {
 				code = "not_intact_on_the_wire"
-				msg = fmt.Sprintf("Reaches %s but the application does not read it back: %s", where, detail)
+				msg = fmt.Sprintf("The payload reaches %s, but the application reads a different value: %s", where, detail)
 			}
 			add(".payload", code, msg)
 		}
@@ -1388,10 +1420,9 @@ func triageCheckReflectHasAMarker(add func(f, code, msg string), p TriageCustomP
 			continue
 		}
 		add(".detection.mode", "reflect_marker_dropped_on_the_wire", fmt.Sprintf(
-			"At %s this payload is sent WITHOUT the marker, because adding it would stop these "+
-				"bytes being a JSON value and the %s encoder would refuse the probe. Reflection "+
-				"looks for a marker that will not be in the request, so it can only ever be silent, "+
-				"and a silent oracle is recorded as a clean. Choose another oracle for this payload.",
+			"At %s this payload is sent without the test word, because it would no longer be valid JSON "+
+				"for the encoder %s. The test word can then never come back. Choose another way to recognize "+
+				"a hit.",
 			triageDeliveryWhere(triage.SlotKind(row.Point), row.Media), row.Encoder))
 		return
 	}
@@ -1414,9 +1445,8 @@ func triageMarkerBlame(p TriageCustomPayload) string {
 		return ""
 	}
 	return fmt.Sprintf(
-		". This is the payload WITH the %d-byte run marker the runner places at the %s, which is what "+
-			"goes on the wire. Set the marker position to %q if this payload grammar cannot carry it; "+
-			"it can then no longer be judged by reflection.",
+		". The test word (%d bytes) is added at the %s. Set its position to %q if the payload does "+
+			"not work with it. It can then no longer be recognized by the test word.",
 		triage.MarkerLen, triageOrDefault(p.MarkerPos, string(triage.MarkerPrefix)), TriageMarkerPosNone)
 }
 
@@ -1733,11 +1763,11 @@ func (g TriageRenewalGate) Option(tokenID string) (TriageRenewalOption, bool) {
 // lifetime was ever measured.
 func TriageEstimatedRunDuration(p TriagePacing) (time.Duration, string) {
 	if p.RequestsPerSecond <= 0 || p.PerRunProbes <= 0 {
-		return 0, "the run length cannot be estimated: the pacing has no positive rate or no positive per-run budget"
+		return 0, "the length of the run is unknown, because the rate or the limit for the run is 0"
 	}
 	secs := float64(p.PerRunProbes) / p.RequestsPerSecond
 	d := time.Duration(secs * float64(time.Second))
-	return d, fmt.Sprintf("an estimated %s: %d probes at %.2f per second", humaniseTTL(d), p.PerRunProbes, p.RequestsPerSecond)
+	return d, fmt.Sprintf("about %s, for %d requests at %.2f per second", humaniseTTL(d), p.PerRunProbes, p.RequestsPerSecond)
 }
 
 // TriageRenewalIntervalFor derives the renewal interval FROM THE MEASURED LIFETIME.
@@ -1752,14 +1782,15 @@ func TriageEstimatedRunDuration(p TriagePacing) (time.Duration, string) {
 // under-runs or over-runs silently and the operator cannot tell which from the outside.
 func TriageRenewalIntervalFor(p SessionTokenProfile) (time.Duration, bool, string) {
 	if measured, how := triageNonExpiringIsMeasured(p); measured {
-		return 0, false, "the credential was measured as non-expiring (" + how + "), so there is nothing to renew"
+		return 0, false, "the credential does not expire (" + how + ")"
 	}
 	if p.TTLKnown && p.TTL > 0 {
 		half := p.TTL / 2
-		basis := fmt.Sprintf("half of the measured %s lifetime (%s: %s), which leaves one full retry window before it expires",
+		basis := fmt.Sprintf("half of the credential's life of %s (%s: %s), so a failed renewal can be tried again before "+
+			"it expires",
 			humaniseTTL(p.TTL), p.TTLProvenance, p.TTLEvidence)
 		if triageTTLIsUpperBound(p) {
-			basis += ". That lifetime is an UPPER BOUND, so the real one may be shorter and this schedule may fire late"
+			basis += ". The credential can expire earlier than that, so a renewal can come too late"
 		}
 		return half, true, basis
 	}
@@ -1768,17 +1799,18 @@ func TriageRenewalIntervalFor(p SessionTokenProfile) (time.Duration, bool, strin
 		// late. It is still not a TTL and it is not allowed to pretend to be one. AND IT IS ONLY
 		// EARLY WHILE IT IS ONE CREDENTIAL'S OWN SPAN: see triageFloorBelongsToOneCredential.
 		if ok, why := triageFloorBelongsToOneCredential(p); !ok {
-			return 0, false, "the lifetime was never measured, and the lower bound on record cannot be used to derive one: " + why
+			return 0, false, "it is not known how long the credential lives: " + why
 		}
 		half := p.TTLFloor / 2
 		// The LABEL comes from the provenance, because the two kinds of floor are different facts
 		// and one sentence may not use the same word for both. floorPhrase is the profile's own
 		// wording for each, so a reader is not told twice in two vocabularies.
 		return half, true, fmt.Sprintf(
-			"half of the %s: %s (%s). The lifetime itself was never measured, so this is a floor and not a TTL: it renews early rather than late",
-			triageFloorBoundLabel(p), floorPhrase(p.floorProvenance(), p.TTLFloor), p.FloorEvidence())
+			"half of %s, the longest time this credential was seen to work (%s: %s). Its real life is not known and "+
+				"can be longer",
+			humaniseTTL(p.TTLFloor), p.floorProvenance(), p.FloorEvidence())
 	}
-	return 0, false, "neither a lifetime nor a lower bound has ever been measured for this credential, so no interval can be derived from a measurement"
+	return 0, false, "it is not known how long this credential lives"
 }
 
 // triageFloorBelongsToOneCredential answers whether the lower bound on record is a span of ONE
@@ -1808,28 +1840,6 @@ func TriageRenewalIntervalFor(p SessionTokenProfile) (time.Duration, bool, strin
 // says which path produced it, so nothing can say whether it spans a rotation.
 func triageFloorBelongsToOneCredential(p SessionTokenProfile) (bool, string) {
 	return p.FloorBelongsToOneCredential()
-}
-
-// triageFloorBoundLabel names WHICH KIND of lower bound a sentence is about.
-//
-// Every sentence in this file used to say "OBSERVED LOWER BOUND" whatever the provenance was. That
-// was harmless only while probed floors were refused outright; the moment one is allowed through,
-// a span of the framework's own requests gets described to the operator as captured traffic, which
-// is the defect this whole round is about arriving in a new place.
-//
-// The word comes from floorProvenance(), which returns unknown for an empty column rather than
-// defaulting it to observed. The unlabelled case is the honest one for that: "LOWER BOUND" claims
-// nothing about where the number came from. It is currently unreachable from the two callers,
-// because both of them ask triageFloorBelongsToOneCredential first and an unknown provenance is
-// refused there, and it is kept because a caller that stops asking must not start lying.
-func triageFloorBoundLabel(p SessionTokenProfile) string {
-	switch p.floorProvenance() {
-	case ProvObserved:
-		return "OBSERVED LOWER BOUND"
-	case ProvProbed:
-		return "PROBED LOWER BOUND"
-	}
-	return "LOWER BOUND"
 }
 
 // triageNonExpiringIsMeasured answers whether a non_expiring style is a MEASUREMENT or a claim.
@@ -1885,7 +1895,7 @@ func triageTTLIsUpperBound(p SessionTokenProfile) bool {
 // the sentence saying which of the three clocks it got.
 func triageProofWindowFor(p SessionTokenProfile, runEstimate time.Duration) (time.Duration, string) {
 	if p.TTLKnown && p.TTL > 0 {
-		return p.TTL, fmt.Sprintf("the measured %s lifetime (%s): the credential that refresh minted is dead after that, so nothing about the mint has been observed in the present since",
+		return p.TTL, fmt.Sprintf("the %s that a credential lives (%s)",
 			humaniseTTL(p.TTL), p.TTLProvenance)
 	}
 	// THE SAME REFUSAL THE INTERVAL MAKES, AND FOR THE SAME REASON. A window taken from a floor
@@ -1895,16 +1905,16 @@ func triageProofWindowFor(p SessionTokenProfile, runEstimate time.Duration) (tim
 	if p.TTLFloorKnown && p.TTLFloor > 0 {
 		ok, why := triageFloorBelongsToOneCredential(p)
 		if ok {
-			return p.TTLFloor, fmt.Sprintf("the %s of %s. The lifetime was never measured, so the proof is held to the only span that was, which errs towards re-proving",
-				strings.ToLower(triageFloorBoundLabel(p)), humaniseTTL(p.TTLFloor))
+			return p.TTLFloor, fmt.Sprintf("the %s that this credential was seen to work (%s). Its real life is not known",
+				humaniseTTL(p.TTLFloor), p.floorProvenance())
 		}
-		floorRefusal = " The lower bound on record was not used: " + why
+		floorRefusal = " Another observed time was not used: " + why
 	}
 	if runEstimate > 0 {
-		return runEstimate, fmt.Sprintf("the estimated %s length of this run. Nothing this proof could be held to has been measured on the credential itself, so there is no clock of its own, and the proof is instead required to be no older than the run it is authorising.%s",
+		return runEstimate, fmt.Sprintf("the estimated %s of this run, because it is not known how long the credential lives.%s",
 			humaniseTTL(runEstimate), floorRefusal)
 	}
-	return 0, "no window could be established: neither the credential's lifetime nor the run's length can be estimated." + floorRefusal
+	return 0, "it is not known how long the credential lives or how long the run takes." + floorRefusal
 }
 
 // EvaluateTriageRenewalGate is the whole gate, and it is PURE: the same function backs the handler
@@ -1930,11 +1940,12 @@ func EvaluateTriageRenewalGate(creds []TriageRenewalCredential, pacing TriagePac
 	switch {
 	case len(g.Options) == 0:
 		g.Code = TriageRenewalNoCredential
-		g.Reason = "This target has no session credential recorded, so there is no session to renew. Add one in the Session Manager."
+		g.Reason = "This target has no session. Add one in the Session Manager."
 	case usable > 0:
 		g.Offerable = true
 		g.Code = TriageRenewalOfferable
-		g.Reason = fmt.Sprintf("%d of %d credential(s) have a refresh the framework has performed and watched return a different working credential.", usable, len(g.Options))
+		g.Reason = fmt.Sprintf("%d of %d credentials can be renewed. The framework tried it and got a new working "+
+			"credential.", usable, len(g.Options))
 	default:
 		g.Code = TriageRenewalNoneProven
 		g.Reason = triageRenewalRefusalReason(g.Options)
@@ -1973,13 +1984,13 @@ func triageRenewalRefusalReason(options []TriageRenewalOption) string {
 	switch {
 	case notNeeded == len(options) && len(options) > 0:
 		// Nothing is refused here and saying "cannot be turned on" would read as a fault.
-		return fmt.Sprintf("Automatic renewal is not offered: all %d credential(s) on this target were measured as non-expiring, so a run of any length outlives them and renewing would change nothing.", len(options))
+		return "The credentials of this target do not expire, so renewal is not needed."
 	case noValue == len(options) && len(options) > 0:
-		return fmt.Sprintf("Automatic renewal cannot be turned on: all %d credential(s) on this target have no value stored, so there is nothing to renew and nothing that could have been proven. %s", len(options), whatToDo)
+		return "Automatic renewal cannot be turned on, because no credential of this target has a value. " + whatToDo
 	case everProven:
-		return "Automatic renewal cannot be turned on. A refresh HAS been performed on this target and recorded, but that proof no longer describes what happens now, so it cannot support a promise that the scan will still be authenticated at the end of the run. " + whatToDo
+		return "Automatic renewal cannot be turned on, because the last renewal test no longer counts. " + whatToDo
 	}
-	return "Automatic renewal cannot be turned on: the framework has never performed a refresh of any credential on this target and watched a new working credential come back. Until it has, renewal would be a promise nothing measured supports. " + whatToDo
+	return "Automatic renewal cannot be turned on, because no renewal was tested on this target yet. " + whatToDo
 }
 
 // triageRenewalWhatToDo turns the per-credential codes into one next action, because a refusal
@@ -1999,19 +2010,24 @@ func triageRenewalWhatToDo(options []TriageRenewalOption) string {
 	// instruction: the operator does the thing, watches nothing change, and distrusts the screen.
 	switch {
 	case seen[TriageRenewalProofBroken]:
-		return "One credential WAS proven and a refresh has failed since, so the proof no longer describes what happens now: fix the flow, then take a new proof with the proof button on this screen."
+		return "A renewal worked before but failed since. Fix the sign-in flow, then test the renewal again " +
+			"with the button on this screen."
 	case seen[TriageRenewalProofStale]:
-		return "One credential was proven, but the proof is older than the credential it minted could live, so it says nothing about now: take a current proof with the proof button on this screen."
+		return "The last renewal test is too old. Test the renewal again with the button on this screen."
 	case seen[TriageRenewalMintOutOfScope]:
-		return "A refresh mechanism was found but it mints outside this engagement's scope, so the framework must not exercise it: re-authenticate by hand and paste a fresh value before a long run."
+		return "The renewal goes to a host outside the scope of this target, so the framework does not use " +
+			"it. Sign in by hand and paste the new value before a long run."
 	case seen[TriageRenewalNeverProven]:
-		return "A refresh mechanism was found but has never been exercised: take the proof with the proof button on this screen, which replays the recorded login once and records the proof only if a different working credential comes back."
+		return "A way to renew was found but not tested. Test it with the button on this screen. It signs " +
+			"in once and checks that a different working credential comes back."
 	case seen[TriageRenewalNotProfiled]:
-		return "No credential here has been characterised yet, so nothing has looked for a refresh mechanism: open the Session Manager for this target, which characterises every credential it lists."
+		return "No credential was analyzed yet. Open the Session Manager for this target, which looks for a " +
+			"way to renew them."
 	case seen[TriageRenewalNotNeeded]:
-		return "The credential here was measured as non-expiring, so a long run does not need renewal."
+		return "The credential does not expire, so renewal is not needed."
 	}
-	return "No refresh mechanism was found for any credential on this target: no auth flow with executable steps, no mint endpoint in the captured corpus and no refresh grant in any captured response."
+	return "No way to renew a credential of this target was found. Record the sign-in as an auth flow " +
+		"so the framework can repeat it."
 }
 
 // triageRenewalOptionFor decides ONE credential. Every branch writes a Reason the operator can
@@ -2047,19 +2063,21 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 		o.IntervalBasis = basis
 	}
 	if c.ProfileIsStale {
-		o.Warnings = append(o.Warnings, "The stored characterisation described a different value than the one held now, so the lifetime shown here was recomputed from the credential itself and the corpus was not re-read.")
+		o.Warnings = append(o.Warnings, "The credential has changed since it was analyzed, so its life was read again from the new "+
+			"value.")
 	}
 	if p.TTLKnown && p.TTLProvenance != ProvDeclared && p.TTLProvenance != ProvParsed {
-		o.Warnings = append(o.Warnings, fmt.Sprintf("This lifetime was %s rather than read from the credential or stated by the server, so the renewal schedule rests on an inference.", p.TTLProvenance))
+		o.Warnings = append(o.Warnings, fmt.Sprintf("The life of the credential was %s, so the time between renewals is an estimate.", p.TTLProvenance))
 	}
 	if o.TTLIsUpperBound {
-		o.Warnings = append(o.Warnings, "The measured lifetime is an UPPER BOUND, so the real one may be shorter and a schedule derived from it may fire after the credential is already dead.")
+		o.Warnings = append(o.Warnings, "The credential can expire earlier than expected, so a renewal can come too late.")
 	}
 	if !p.TTLKnown {
-		o.Warnings = append(o.Warnings, "The lifetime of this credential has never been measured, so no interval can be derived from one; any interval used is a figure you supplied.")
+		o.Warnings = append(o.Warnings, "It is not known how long this credential lives. Enter the time between renewals yourself.")
 	}
 	if triageNonExpiringClaimIsUnbacked(p) {
-		o.Warnings = append(o.Warnings, "This credential is recorded as non-expiring but nothing says how that was established, so it is an unmeasured claim and not a measurement. It is being judged on its measured lifetime instead, and the claim is not used.")
+		o.Warnings = append(o.Warnings, "This credential is marked as one that does not expire, but nothing confirms it. Its "+
+			"measured life is used instead.")
 	}
 
 	// The proof, in the order of the three tests. Each refusal names the test it failed.
@@ -2067,12 +2085,12 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 	o.ProofWindowSeconds, o.ProofWindowBasis = int64(proofWindow/time.Second), windowBasis
 
 	if p.Fingerprint == "" {
-		o.Code, o.Reason = TriageRenewalNoValue, "This credential has no value stored, so there is nothing to renew and nothing that could have been proven."
+		o.Code, o.Reason = TriageRenewalNoValue, "This credential has no value stored."
 		return o
 	}
 	if measured, how := triageNonExpiringIsMeasured(p); measured {
 		o.Code, o.Reason = TriageRenewalNotNeeded, fmt.Sprintf(
-			"This credential was measured as non-expiring (%s), so a run of any length outlives it and renewal would change nothing.", how)
+			"This credential does not expire (%s), so renewal is not needed.", how)
 		return o
 	}
 
@@ -2083,15 +2101,19 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 			// The column says proven and there is no event behind it. Trusting the column here
 			// would let a hand-edited row arm a renewal nothing ever performed.
 			o.Code = TriageRenewalNeverProven
-			o.Reason = "This credential is recorded as proven but there is no successful refresh event behind that record, so there is no proof to read. Take one with the proof button on this screen."
+			o.Reason = "This credential is marked as tested, but no successful renewal is recorded. Test it again " +
+				"with the button on this screen."
 		case p.Refresh.Status == RefreshMintOutOfScope:
 			o.Code = TriageRenewalMintOutOfScope
-			o.Reason = fmt.Sprintf("A refresh mechanism was found (%s at %s) but that host is outside this engagement's scope, so the framework must not mint from it. Re-authenticate by hand and paste a fresh value before a long run.",
-				triageOrDefault(string(p.Refresh.Mechanism), "an unnamed mechanism"), triageOrDefault(p.Refresh.MintHost, "an unnamed host"))
+			o.Reason = fmt.Sprintf("The way to renew (%s at %s) is outside the scope of this target, so the framework does not "+
+				"use it. Sign in by hand and paste the new value before a long run.",
+				triageOrDefault(string(p.Refresh.Mechanism), "a sign-in"), triageOrDefault(p.Refresh.MintHost, "an unknown host"))
 		case p.Refresh.Status == RefreshAvailable:
 			o.Code = TriageRenewalNeverProven
-			o.Reason = fmt.Sprintf("A refresh mechanism exists (%s%s) but it has NEVER been exercised, so nothing here shows it yields a working credential. Take the proof with the proof button on this screen, which replays the recorded login once and records the proof only if a DIFFERENT credential comes back and the target honours it. The Session Manager's Refresh button is not that control: it replaces the stored value and records no proof. Over the API it is POST /session-tokens/{id}/prove-refresh, or a prove_refresh sidecar on this screen's save.",
-				triageOrDefault(string(p.Refresh.Mechanism), "an unnamed mechanism"),
+			o.Reason = fmt.Sprintf("A way to renew was found (%s%s) but not tested. Test it with the button on this screen. It "+
+				"signs in once and checks that a different credential comes back that works. The Refresh "+
+				"button of the Session Manager does not count as a test.",
+				triageOrDefault(string(p.Refresh.Mechanism), "a sign-in"),
 				triageRenewalMintSuffix(p))
 		case p.Refresh.Status == "" || p.Refresh.Status == RefreshNotCharacterised:
 			// NOT no_mechanism_found. Nothing has characterised this credential, so nothing has
@@ -2106,10 +2128,12 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 			// patch to profileCredentialBytes lands and it names the state instead of clearing it,
 			// this branch keeps answering the same way rather than falling through again.
 			o.Code = TriageRenewalNotProfiled
-			o.Reason = "Nothing has characterised this credential yet, so no search for a refresh mechanism has been run for it. That is not the same as having looked and found none. Open the Session Manager for this target, which characterises every credential it lists and looks for the mechanism, then come back."
+			o.Reason = "This credential was not analyzed yet. Open the Session Manager for this target, which looks " +
+				"for a way to renew it, then come back."
 		default:
 			o.Code = TriageRenewalNoMechanism
-			o.Reason = "No refresh mechanism was found for this credential: no auth flow with executable steps, no mint endpoint in the captured corpus and no refresh grant in any captured response. Renewal cannot be offered for a session nothing knows how to renew."
+			o.Reason = "No way to renew this credential was found. Record the sign-in as an auth flow so the " +
+				"framework can repeat it."
 		}
 		return o
 	}
@@ -2124,8 +2148,9 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 	// TEST 2: has a refresh FAILED since the proof?
 	if !c.LastRefreshAt.IsZero() && c.LastRefreshAt.After(c.ProvenAt) && triageRefreshEventIsFailure(c.LastRefreshStatus) {
 		o.Code = TriageRenewalProofBroken
-		o.Reason = fmt.Sprintf("A refresh WAS proven %s ago, and a refresh has FAILED since (%s, %s ago%s). The proof describes what used to happen, so renewal is not offered until a refresh succeeds again.",
-			humaniseTTL(age), triageOrDefault(c.LastRefreshStatus, "an event with no status"),
+		o.Reason = fmt.Sprintf("A renewal worked %s ago but failed since (%s, %s ago%s). Fix the sign-in flow, then test the "+
+			"renewal again with the button on this screen.",
+			humaniseTTL(age), triageOrDefault(c.LastRefreshStatus, "unknown reason"),
 			humaniseTTL(now.Sub(c.LastRefreshAt)), triageRenewalDetailSuffix(c.LastRefreshDetail))
 		return o
 	}
@@ -2133,31 +2158,34 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 	// TEST 3: is the proof older than its own clock?
 	if proofWindow <= 0 {
 		o.Code = TriageRenewalProofStale
-		o.Reason = "A refresh was proven, but " + windowBasis + ", so there is no way to say whether that proof is still current."
+		o.Reason = "A renewal worked before, but " + windowBasis + ", so the test may be out of date."
 		return o
 	}
 	if age > proofWindow {
 		o.Code = TriageRenewalProofStale
-		o.Reason = fmt.Sprintf("The refresh was proven %s ago, which is older than %s. Nothing since then shows the mint still works, so the proof says nothing about now. Take a current one with the proof button on this screen.",
+		o.Reason = fmt.Sprintf("The renewal was tested %s ago, which is longer than %s. Test it again with the button on "+
+			"this screen.",
 			humaniseTTL(age), windowBasis)
 		return o
 	}
 
 	// The proof stands. Everything that is a warning rather than a refusal is added here.
 	if c.ProofAfterFingerprint == "" {
-		o.Warnings = append(o.Warnings, "That proof predates the recording of the credential it produced, so it could not be checked against the value held now.")
+		o.Warnings = append(o.Warnings, "It could not be checked if the credential in use is the one from the renewal test.")
 	} else if c.ProofAfterFingerprint != p.Fingerprint {
-		o.Warnings = append(o.Warnings, fmt.Sprintf("The credential held now (%s) is not the one that refresh produced (%s), so the proof covers the mechanism rather than this value.",
+		o.Warnings = append(o.Warnings, fmt.Sprintf("The credential in use (%s) is not the one from the renewal test (%s). The renewal itself "+
+			"still works.",
 			p.Fingerprint, c.ProofAfterFingerprint))
 	}
 	if !o.SurvivesKnown {
-		o.Warnings = append(o.Warnings, "Whether this credential would have survived the run unrenewed is unknown: "+o.SurvivesWhy+".")
+		o.Warnings = append(o.Warnings, "It is not known if this credential lasts for the whole run: "+o.SurvivesWhy+".")
 	} else if o.SurvivesRun {
-		o.Warnings = append(o.Warnings, "This credential would survive the estimated run without renewal ("+o.SurvivesWhy+"), so renewal is insurance rather than a requirement here.")
+		o.Warnings = append(o.Warnings, "This credential should last for the whole run ("+o.SurvivesWhy+"), so renewal is not needed.")
 	}
 	o.Usable = true
 	o.Code = TriageRenewalProven
-	o.Reason = fmt.Sprintf("A refresh was performed %s ago and a DIFFERENT working credential came back%s. The proof is held to %s.",
+	o.Reason = fmt.Sprintf("The renewal was tested %s ago and a different working credential came back%s. The test "+
+		"counts for %s.",
 		humaniseTTL(age), triageRenewalDetailSuffix(c.ProofDetail), windowBasis)
 	return o
 }
@@ -2194,20 +2222,20 @@ func triageRenewalDetailSuffix(detail string) string {
 func TriageRenewalEffective(s TriageInvestigateSettings, gate TriageRenewalGate, now time.Time) (bool, time.Duration, string) {
 	r := s.SessionRenewal
 	if !r.Enabled {
-		return false, 0, "automatic session renewal is switched off for this target"
+		return false, 0, "automatic renewal is off for this target"
 	}
 	if !gate.Evaluated {
-		return false, 0, "automatic session renewal is switched on, but the refresh gate was not evaluated for this run, and an unevaluated gate has proven nothing"
+		return false, 0, "automatic renewal is on, but it could not be checked if this session can be renewed"
 	}
 	if strings.TrimSpace(r.TokenID) == "" {
-		return false, 0, "automatic session renewal is switched on but names no credential, and renewing the wrong one leaves the scan authenticated as nobody"
+		return false, 0, "automatic renewal is on, but no credential is selected"
 	}
 	o, found := gate.Option(r.TokenID)
 	if !found {
-		return false, 0, fmt.Sprintf("automatic session renewal names credential %s, which this target no longer has", r.TokenID)
+		return false, 0, fmt.Sprintf("automatic renewal uses the credential %s, which this target no longer has", r.TokenID)
 	}
 	if !o.Usable {
-		return false, 0, "automatic session renewal is switched on but is no longer permitted: " + o.Reason
+		return false, 0, "automatic renewal is on but no longer possible: " + o.Reason
 	}
 	if r.IntervalSeconds > 0 {
 		interval := time.Duration(r.IntervalSeconds) * time.Second
@@ -2218,13 +2246,14 @@ func TriageRenewalEffective(s TriageInvestigateSettings, gate TriageRenewalGate,
 		// credential is already dead, which is a run that renews nothing while reporting that it
 		// renews.
 		if o.TTLKnown && interval >= time.Duration(o.TTLSeconds)*time.Second {
-			return false, 0, fmt.Sprintf("automatic session renewal is switched on with an interval of %s, which is not shorter than the credential's measured lifetime of %s, so the first renewal would fire after it had already expired",
+			return false, 0, fmt.Sprintf("automatic renewal is set to every %s, which is not shorter than the life of the credential "+
+				"(%s), so the first renewal would come too late",
 				humaniseTTL(interval), humaniseTTL(time.Duration(o.TTLSeconds)*time.Second))
 		}
-		return true, interval, fmt.Sprintf("renewing %s every %s, the interval you set", o.Name, humaniseTTL(interval))
+		return true, interval, fmt.Sprintf("renewing %s every %s, as you set it", o.Name, humaniseTTL(interval))
 	}
 	if !o.IntervalKnown {
-		return false, 0, "automatic session renewal is switched on with no interval, and none can be derived: " + o.IntervalBasis
+		return false, 0, "automatic renewal is on, but no time between renewals is set and none can be suggested: " + o.IntervalBasis
 	}
 	interval := time.Duration(o.IntervalSeconds) * time.Second
 	return true, interval, fmt.Sprintf("renewing %s every %s, %s", o.Name, humaniseTTL(interval), o.IntervalBasis)
@@ -2248,7 +2277,7 @@ func TriageRenewalEffective(s TriageInvestigateSettings, gate TriageRenewalGate,
 // what happened after it.
 func LoadTriageRenewalCredentials(ctx context.Context, scopeTargetID string) ([]TriageRenewalCredential, error) {
 	if dbPool == nil {
-		return nil, fmt.Errorf("no database connection, so no credential could be read and no refresh proof could be checked")
+		return nil, fmt.Errorf("the database is not available, so the credentials could not be read")
 	}
 	rows, err := dbPool.Query(ctx,
 		`SELECT `+sessionTokenCols+sessionTokenFrom+
@@ -2363,7 +2392,7 @@ func TriageRenewalGateFor(ctx context.Context, scopeTargetID string, pacing Tria
 			Evaluated:          true,
 			Offerable:          false,
 			Code:               TriageRenewalNoCredential,
-			Reason:             "The session credentials for this target could not be read, so no refresh proof could be checked and renewal cannot be offered: " + err.Error(),
+			Reason:             "The credentials of this target could not be read, so automatic renewal is not available: " + err.Error(),
 			Options:            []TriageRenewalOption{},
 			RunEstimateSeconds: int64(runEstimate / time.Second),
 			RunEstimateBasis:   runBasis,

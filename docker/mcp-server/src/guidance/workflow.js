@@ -195,7 +195,7 @@ module.exports = {
 
   get_tool_output: {
     step: S_ANY,
-    tool: 'What a discovery scan actually EXECUTED and actually PRINTED: the exact command, stdout, ' +
+    tool: 'What a discovery scan actually EXECUTED and actually PRINTED: the command, stdout, ' +
       'stderr and error. The only surface that answers "did this tool fail, reject its own ' +
       'arguments, or genuinely find nothing".',
     lies: 'Nothing here lies; this is the tool that catches the ones that do. The trap is reading a ' +
@@ -212,7 +212,7 @@ module.exports = {
         next: 'get_tool_output action:\"run\", then manage_tool_config',
       },
       run: {
-        tool: 'One run verbatim: the command, stdout, stderr and error. This is what you read when a ' +
+        tool: 'One run: the command with its credentials masked, and stdout, stderr and error verbatim. This is what you read when a ' +
           'scan reported something you do not believe.',
         lies: 'The default keeps the HEAD of each field, which is right for a usage banner and wrong ' +
           'for a crash; pass from "tail" when the run stopped part way.',

@@ -27,7 +27,7 @@ Sensitive database columns (`api_keys`, `ai_api_keys`, `oob_webhook_settings`, B
 - **Passkeys (WebAuthn):** Public-key credentials stored in `webauthn_credentials`, bound to `ARS0N_RP_ID`.
 - **TOTP MFA:** Shared secret encrypted under the Master KEK; one-time recovery codes stored as hashes.
 - **Browser sessions and CSRF:** Stored as `HttpOnly`, `SameSite` cookies (`__Host-ars0n_session` in public mode, `ars0n_session` locally) paired with a double-submit CSRF cookie (`ars0n_csrf`) and strict `Origin` checks (`ARS0N_ALLOWED_ORIGINS`).
-- **API, MCP, and Extension tokens:** Generated with high entropy (`ars0n_mcp_...`, `ars0n_ext_...`), displayed once on creation, stored hashed in `api_tokens`, verified in constant time, and revocable immediately from **Account & Security**.
+- **API, MCP, and Extension tokens:** Generated with high entropy (`ars0n_mcp_...`, `ars0n_ext_...`), displayed once on creation, stored hashed in `api_tokens`, verified in constant time, and revocable immediately from **Account security**.
 
 ### Least-Privilege Database Roles and Safe Exports
 

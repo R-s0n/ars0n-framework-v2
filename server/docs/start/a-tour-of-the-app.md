@@ -22,7 +22,7 @@ When you are juggling multiple wildcards, child URL targets, background scans, a
 - **Global scans:** Run **Wildfire** or **Slowburn** across multiple Wildcard targets at once and review aggregated Nuclei findings.
 - **Knowledge base:** Browse and search the vendored bug bounty methodology articles, checklists, and example report analyses.
 - **Docs:** Open the offline documentation and search with `Ctrl K` (or `Cmd K` on macOS).
-- **Right controls:** Open **AI mode** (see what an assistant is doing), **Activity** (live and recent scans), **Notes** (per-target Markdown notes), **Tools** (Burp URL populator and OpenAPI parser), **Help** (`?` button to toggle the right-hand Help panel), **Settings**, and your **Account** menu (**Account & Security**, **Team admin** for admins, and sign out).
+- **Right controls:** Open **AI mode** (see what an assistant is doing), **Activity** (live and recent scans), **Notes** (per-target Markdown notes), **Tools** (Burp URL populator and OpenAPI parser), **Help** (`?` button to toggle the right-hand Help panel), **Settings**, and your **Account** menu (**Account security**, **Team and audit log** for admins, and sign out).
 
 ### Left step tree (workflow rail)
 

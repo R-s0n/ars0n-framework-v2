@@ -20,96 +20,102 @@ var graphqlCopTests = []struct {
 	Key   string
 	Flag  string
 	Label string
+	Help  string
 	DoS   bool
 }{
-	{"introspection", "introspection", "Introspection enabled", false},
-	{"fieldSuggestions", "field_suggestions", "Field suggestions enabled", false},
-	{"detectGraphiql", "detect_graphiql", "GraphiQL console exposed", false},
-	{"getMethodSupport", "get_method_support", "Queries accepted over GET", false},
-	{"traceMode", "trace_mode", "Trace mode / debug enabled", false},
-	{"getBasedMutation", "get_based_mutation", "Mutations accepted over GET", false},
-	{"postBasedCsrf", "post_based_csrf", "POST based CSRF (form content type accepted)", false},
-	{"unhandledError", "unhandled_error_detection", "Unhandled error disclosure", false},
-	{"aliasOverloading", "alias_overloading", "Alias overloading (sends 101 aliases in one query)", true},
-	{"batchQuery", "batch_query", "Query batching (sends a batched array)", true},
-	{"directiveOverloading", "directive_overloading", "Directive overloading", true},
-	{"circularIntrospection", "circular_query_introspection", "Circular introspection query", true},
+	{"introspection", "introspection", "Introspection is on", "", false},
+	{"fieldSuggestions", "field_suggestions", "Errors suggest field names", "", false},
+	{"detectGraphiql", "detect_graphiql", "Open GraphiQL console", "", false},
+	{"getMethodSupport", "get_method_support", "Queries with GET", "", false},
+	{"traceMode", "trace_mode", "Trace or debug mode is on", "", false},
+	{"getBasedMutation", "get_based_mutation", "Mutations with GET", "", false},
+	{"postBasedCsrf", "post_based_csrf", "Form requests are accepted", "These can make CSRF possible.", false},
+	{"unhandledError", "unhandled_error_detection", "Detailed error messages", "", false},
+	{"aliasOverloading", "alias_overloading", "Many aliases in one query", "Puts load on the server: one query with 101 aliases.", true},
+	{"batchQuery", "batch_query", "Many queries in one request", "Puts load on the server.", true},
+	{"directiveOverloading", "directive_overloading", "Many directives in one query", "Puts load on the server.", true},
+	{"circularIntrospection", "circular_query_introspection", "Nested introspection query", "Puts load on the server.", true},
 }
 
 var graphqlCopOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Endpoints", Label: "GraphQL endpoints (one per line)",
-		Placeholder: "https://target/graphql"},
-	"headers": {Kind: "string", Group: "Request", Label: "Header JSON", Flag: "-H", Repeatable: true,
-		Placeholder: `{"Authorization": "Bearer ey..."}`},
-	"proxy":    {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-x", Placeholder: "http://127.0.0.1:8080"},
-	"force":    {Kind: "bool", Group: "Request", Label: "Scan even when GraphQL is not detected", Flag: "-f"},
-	"wordlist": {Kind: "path", Group: "Request", Label: "Custom GraphQL endpoint wordlist", Flag: "-w"},
+	"endpoints": {Kind: "csv", Group: "Endpoints", Label: "GraphQL URLs",
+		Placeholder: "https://example.com/graphql", Help: "One per line. Only these URLs are tested."},
+	"headers": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Repeatable: true,
+		Placeholder: "{\"Authorization\": \"Bearer token\"}", Help: "As JSON. Sent with every request."},
+	"proxy":    {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-x", Placeholder: "http://127.0.0.1:8080", Help: "Use an address the graphql-cop container can reach."},
+	"force":    {Kind: "bool", Group: "Request", Label: "Scan even if GraphQL is not found", Flag: "-f", Placeholder: "off"},
+	"wordlist": {Kind: "path", Group: "Request", Label: "List of GraphQL paths", Flag: "-w", Help: "A file inside the graphql-cop container. Used if a URL has no path."},
 }
 
 var graphqlCopOwned = map[string]string{
-	"-t":               "The target is one endpoint from this tool's own list.",
-	"--target":         "The target is one endpoint from this tool's own list.",
-	"-o":               "Findings are read from the JSON output, so the format is fixed.",
-	"--output":         "Findings are read from the JSON output, so the format is fixed.",
-	"-e":               "Built from the individual check switches, because an unrecognised name is IGNORED and the check then runs anyway.",
-	"--excluded-tests": "Built from the individual check switches, because an unrecognised name is IGNORED and the check then runs anyway.",
-	"-l":               "Lists the checks and scans nothing.",
-	"--list-tests":     "Lists the checks and scans nothing.",
-	"-T":               "Tor is not wired into this framework.",
-	"--tor":            "Tor is not wired into this framework.",
-	"-v":               "Version only.",
-	"--version":        "Version only.",
-	"-d":               "Debug headers would end up in the evidence.",
-	"--debug":          "Debug headers would end up in the evidence.",
+	"-t":               "Taken from the list of GraphQL URLs.",
+	"--target":         "Taken from the list of GraphQL URLs.",
+	"-o":               "The framework reads this format.",
+	"--output":         "The framework reads this format.",
+	"-e":               "Use the check switches instead.",
+	"--excluded-tests": "Use the check switches instead.",
+	"-l":               "Only lists the checks.",
+	"--list-tests":     "Only lists the checks.",
+	"-T":               "The framework does not use Tor.",
+	"--tor":            "The framework does not use Tor.",
+	"-v":               "Only prints the version.",
+	"--version":        "Only prints the version.",
+	"-d":               "Would mix extra headers into the stored output.",
+	"--debug":          "Would mix extra headers into the stored output.",
 }
 
 var clairvoyanceOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Endpoints", Label: "GraphQL endpoints (one per line)",
-		Placeholder: "https://target/graphql"},
-	"wordlist":    {Kind: "path", Group: "Scan", Label: "Wordlist", Flag: "-w", Placeholder: "the shipped list"},
-	"document":    {Kind: "string", Group: "Scan", Label: "Starting document", Flag: "-d", Placeholder: "query { FUZZ }"},
-	"concurrent":  {Kind: "int", Group: "Scan", Label: "Concurrent requests", Flag: "-c"},
-	"profile":     {Kind: "enum", Group: "Scan", Label: "Speed profile", Flag: "-p", Choices: []string{"slow", "fast"}},
-	"maxRetries":  {Kind: "int", Group: "Scan", Label: "Max retries", Flag: "-m"},
-	"backoff":     {Kind: "int", Group: "Scan", Label: "Backoff factor", Flag: "-b"},
-	"headers":     {Kind: "string", Group: "Request", Label: "Header", Flag: "-H", Repeatable: true},
-	"proxy":       {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-x"},
-	"noSSL":       {Kind: "bool", Group: "Request", Label: "Skip TLS verification", Flag: "-k"},
-	"inputSchema": {Kind: "path", Group: "Scan", Label: "Existing schema to extend", Flag: "-i"},
-	"verbose":     {Kind: "bool", Group: "Scan", Label: "Verbose", Flag: "-v"},
+	"endpoints": {Kind: "csv", Group: "Endpoints", Label: "GraphQL URLs",
+		Placeholder: "https://example.com/graphql", Help: "One per line. Only these URLs are tested."},
+	"wordlist":   {Kind: "path", Group: "Scan", Label: "Word list", Flag: "-w", Placeholder: "the built-in list", Help: "A file inside the clairvoyance container. Only fields with a name on this list can be found."},
+	"document":   {Kind: "string", Group: "Scan", Label: "First query", Flag: "-d", Placeholder: "query { FUZZ }", Help: "FUZZ marks the place for the words."},
+	"concurrent": {Kind: "int", Group: "Scan", Label: "Requests at the same time", Flag: "-c"},
+	"profile":    {Kind: "enum", Group: "Scan", Label: "Speed", Flag: "-p", Choices: []string{"slow", "fast"}, Help: "Slow is safer for a server that limits requests."},
+	"maxRetries": {Kind: "int", Group: "Scan", Label: "Retries", Flag: "-m"},
+	"backoff":    {Kind: "int", Group: "Scan", Label: "Longer pause after each error", Flag: "-b", Help: "The pause is multiplied by this number."},
+	"headers": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Repeatable: true, Placeholder: "Name: value",
+		Help: "Sent with every request."},
+	"proxy": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-x", Placeholder: "http://127.0.0.1:8080",
+		Help: "Use an address the clairvoyance container can reach."},
+	"noSSL":       {Kind: "bool", Group: "Request", Label: "Accept invalid certificates", Flag: "-k", Placeholder: "off"},
+	"inputSchema": {Kind: "path", Group: "Scan", Label: "Schema to add to", Flag: "-i", Help: "A file inside the clairvoyance container."},
+	"verbose":     {Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "-v"},
 }
 
 var clairvoyanceOwned = map[string]string{
-	"-o":         "The schema is written to a per-scan path, and is how the result is read back.",
-	"--output":   "The schema is written to a per-scan path, and is how the result is read back.",
-	"--progress": "A progress bar in a captured log is noise.",
-	"-wv":        "Wordlist validation is a one-off check, not a scan setting.",
-	"--validate": "Wordlist validation is a one-off check, not a scan setting.",
+	"-o":         "The framework reads the schema from here.",
+	"--output":   "The framework reads the schema from here.",
+	"--progress": "Always off, so the stored output stays readable.",
+	"-wv":        "Only checks a word list.",
+	"--validate": "Only checks a word list.",
 }
 
 var graphw00fOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Endpoints", Label: "GraphQL endpoints (one per line)",
-		Placeholder: "https://target/graphql"},
-	"headers":    {Kind: "string", Group: "Request", Label: "Header", Flag: "-H", Repeatable: true},
-	"userAgent":  {Kind: "string", Group: "Request", Label: "User-Agent", Flag: "-u"},
-	"proxy":      {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-p"},
-	"timeout":    {Kind: "int", Group: "Request", Label: "Timeout (s)", Flag: "-T"},
+	"endpoints": {Kind: "csv", Group: "Endpoints", Label: "GraphQL URLs",
+		Placeholder: "https://example.com/graphql", Help: "One per line. Only these URLs are tested."},
+	"headers": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Repeatable: true, Placeholder: "Name: value",
+		Help: "Sent with every request."},
+	"userAgent": {Kind: "string", Group: "Request", Label: "User agent", Flag: "-u"},
+	"proxy": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-p", Placeholder: "http://127.0.0.1:8080",
+		Help: "Use an address the graphw00f container can reach."},
+	"timeout":    {Kind: "int", Group: "Request", Label: "Request timeout", Flag: "-T", Help: "In seconds."},
 	"noRedirect": {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "-r"},
-	"wordlist":   {Kind: "path", Group: "Scan", Label: "Custom endpoint wordlist for detect mode", Flag: "-w"},
-	"alsoDetect": {Kind: "bool", Group: "Scan", Label: "Also run detect mode against the endpoint's host"},
+	"wordlist":   {Kind: "path", Group: "Scan", Label: "List of GraphQL paths", Flag: "-w", Help: "A file inside the graphw00f container. Used if \"Also look for other GraphQL URLs\" is on."},
+	"alsoDetect": {Kind: "bool", Group: "Scan", Label: "Also look for other GraphQL URLs", Placeholder: "off",
+		Help: "Tries well-known GraphQL paths on the same host."},
 }
 
 var graphw00fOwned = map[string]string{
-	"-t":            "The target is one endpoint from this tool's own list.",
-	"--target":      "The target is one endpoint from this tool's own list.",
-	"-f":            "Fingerprinting is the whole point of running it here.",
-	"--fingerprint": "Fingerprinting is the whole point of running it here.",
-	"-o":            "The CSV is written to a per-scan path.",
-	"--output-file": "The CSV is written to a per-scan path.",
-	"-l":            "Lists the engines it knows and scans nothing.",
-	"--list":        "Lists the engines it knows and scans nothing.",
-	"-v":            "Version only.",
-	"--version":     "Version only.",
+	"-t":            "Taken from the list of GraphQL URLs.",
+	"--target":      "Taken from the list of GraphQL URLs.",
+	"-f":            "Always on, because the scan is made for it.",
+	"--fingerprint": "Always on, because the scan is made for it.",
+	"-o":            "Each URL gets its own report file.",
+	"--output-file": "Each URL gets its own report file.",
+	"-l":            "Only lists the known engines.",
+	"--list":        "Only lists the known engines.",
+	"-v":            "Only prints the version.",
+	"--version":     "Only prints the version.",
 }
 
 func init() {
@@ -126,11 +132,7 @@ func init() {
 			Compose:         ComposeGraphqlCop,
 			Parse:           parseGraphqlCopOutput,
 			Timeout:         15 * time.Minute,
-			Limitation: "graphql-cop runs a battery of checks against one endpoint. Four of them are " +
-				"load generating rather than informational, and they are OFF unless you turn them on: " +
-				"alias overloading sends 101 aliases in a single query and the others batch, nest and " +
-				"overload directives. Its exclusion flag ignores a name it does not recognise and runs " +
-				"the check anyway, so the framework only ever emits names it has verified exist.",
+			Limitation:      "graphql-cop checks each GraphQL URL for unsafe settings. The four checks that put load on the server are off until you turn them on.",
 		},
 		VectorTool{
 			Key: "clairvoyance", Name: "clairvoyance", Category: "graphql",
@@ -145,13 +147,8 @@ func init() {
 			Compose:         ComposeClairvoyance,
 			Parse:           parseClairvoyanceSchema,
 			// A wordlist of several thousand entries is several thousand requests, in batches.
-			Timeout: 45 * time.Minute,
-			Limitation: "clairvoyance rebuilds a schema from the field suggestions in error messages, " +
-				"which is worth doing only when introspection is DISABLED: with introspection on you " +
-				"can simply download the schema, and this run would spend thousands of requests " +
-				"rediscovering it. It also depends entirely on the server returning suggestions at " +
-				"all. A server with suggestions turned off yields an empty schema rather than an " +
-				"error, so an empty result here means \"nothing was recoverable\", not \"nothing is there\".",
+			Timeout:    45 * time.Minute,
+			Limitation: "clairvoyance rebuilds the schema when introspection is turned off. It needs a server that suggests field names in its errors. An empty result means that nothing could be recovered.",
 		},
 		VectorTool{
 			Key: "graphw00f", Name: "graphw00f", Category: "graphql",
@@ -167,12 +164,7 @@ func init() {
 			Compose:         ComposeGraphw00f,
 			Parse:           parseGraphw00fOutput,
 			Timeout:         10 * time.Minute,
-			Limitation: "graphw00f identifies which GraphQL engine is behind an endpoint and links it " +
-				"to that engine's entry in the GraphQL Threat Matrix, where its known weaknesses are " +
-				"documented. It does NOT output CVEs: the repository contains no CVE data at all, so " +
-				"the reference is a starting point for research rather than a vulnerability list. " +
-				"Knowing the engine is what makes the rest of this section actionable, because the " +
-				"defaults that matter differ sharply between implementations.",
+			Limitation:      "graphw00f finds out which GraphQL engine is used and links to what is known about it. It does not report vulnerabilities.",
 		},
 	)
 	VectorCategories = append(VectorCategories, struct {
@@ -187,11 +179,7 @@ func graphqlCopOptionsWithChecks() map[string]VectorOptionMeta {
 		out[key] = meta
 	}
 	for _, test := range graphqlCopTests {
-		label := test.Label
-		if test.DoS {
-			label += " [load generating]"
-		}
-		out[test.Key] = VectorOptionMeta{Kind: "bool", Group: "Checks", Label: label}
+		out[test.Key] = VectorOptionMeta{Kind: "bool", Group: "Checks", Label: test.Label, Help: test.Help}
 	}
 	return out
 }

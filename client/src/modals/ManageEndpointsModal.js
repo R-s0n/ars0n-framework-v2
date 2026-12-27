@@ -10,7 +10,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
-import { formatCount, formatTimestamp } from '../utils/formatters';
+import { countOf, formatCount, formatTimestamp } from '../utils/formatters';
 
 // How many inputs an endpoint takes. Stored parameters are authoritative; a query string
 // on the URL is counted too when consolidation did not break it out into rows.
@@ -602,7 +602,7 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
     if (result) {
       setNotice(
         result.deleted > 0
-          ? `${formatCount(result.deleted)} endpoints moved to Deleted. Only measured rule-outs are swept; pinned, manually added, and overridden rows were left alone.`
+          ? `${countOf(result.deleted, 'endpoints')} moved to Deleted. Only measured rule-outs are swept; pinned, manually added, and overridden rows were left alone.`
           : 'Nothing swept. Only rule-outs measured with confidence are eligible, and none qualified.'
       );
     }
@@ -611,7 +611,7 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
   const handleRestoreAll = async () => {
     const result = await mutate('restore', { all: true }, 'restore');
     if (result) {
-      setNotice(`${formatCount(result.restored)} endpoints restored.`);
+      setNotice(`${countOf(result.restored, 'endpoints')} restored.`);
     }
   };
 
@@ -621,8 +621,8 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
     if (result) {
       setNotice(
         status
-          ? `${formatCount(result.updated)} endpoints marked ${status.replace('_', ' ')} by you. Downstream tools follow your call over the scan's.`
-          : `${formatCount(result.updated)} overrides cleared.`
+          ? `${countOf(result.updated, 'endpoints')} marked ${status.replace('_', ' ')} by you. Downstream tools follow your call over the scan's.`
+          : `${countOf(result.updated, 'overrides')} cleared.`
       );
     }
   };

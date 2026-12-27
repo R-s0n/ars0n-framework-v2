@@ -413,7 +413,7 @@ func activityArmForKind(k ScanKind, mode activityArmMode) string {
 		'%s'::text AS kind,
 		t.%s::text AS run_id,
 		t.%s AS scope_target_id,
-		COALESCE(t.%s::text, '') AS raw_status,
+		COALESCE(%s, '') AS raw_status,
 		(t.%s)::timestamptz AS started_at,
 		t.finished_at,
 		(%s)::boolean AS cancel_requested,
@@ -421,7 +421,7 @@ func activityArmForKind(k ScanKind, mode activityArmMode) string {
 		%s AS progress_total,
 		%s::text AS progress_label,
 		%s::text AS progress_item,
-		LEFT(COALESCE(t.%s, ''), 300)::text AS error,
+		LEFT(COALESCE(%s, ''), 300)::text AS error,
 		%s AS auto_scan_session_id,
 		%s AS result_count,
 		%s AS meta
@@ -430,14 +430,14 @@ func activityArmForKind(k ScanKind, mode activityArmMode) string {
 		k.Key,
 		k.idCol(),
 		k.targetCol(),
-		k.statusCol(),
+		k.rawStatusSQL(),
 		k.startedAtCol(),
 		k.cancelRequestedSQL(),
 		progDone,
 		progTotal,
 		progLabel,
 		progItem,
-		k.errorCol(),
+		k.errorSQL(),
 		autoScanCol,
 		resCount,
 		metaExpr,
@@ -524,8 +524,8 @@ func buildLatestRunsSQL() (string, int) {
 			continue
 		}
 		arms = append(arms, fmt.Sprintf(
-			`SELECT '%s'::text AS kind, t.%s AS scope_target_id, COALESCE(t.%s::text, '') AS raw_status, (t.%s)::timestamptz AS started_at, t.finished_at FROM %s t WHERE t.%s IS NOT NULL`,
-			k.Key, k.targetCol(), k.statusCol(), k.startedAtCol(), k.Table, k.targetCol(),
+			`SELECT '%s'::text AS kind, t.%s AS scope_target_id, COALESCE(%s, '') AS raw_status, (t.%s)::timestamptz AS started_at, t.finished_at FROM %s t WHERE t.%s IS NOT NULL`,
+			k.Key, k.targetCol(), k.rawStatusSQL(), k.startedAtCol(), k.Table, k.targetCol(),
 		))
 	}
 	q := `SELECT DISTINCT ON (scope_target_id)

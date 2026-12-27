@@ -3,8 +3,8 @@ import { ActionBar, Button, Callout, InlineConfirm, MetricGrid, StatusPill } fro
 import { useNow } from '../../scan/useNow';
 import { AUTO_SCAN_SECTIONS } from '../../utils/autoScanConstants';
 import {
-  formatCount,
-  formatElapsedClock,
+  countOf,
+    formatElapsedClock,
   formatExactTime,
   formatRelativeTime,
 } from '../../utils/formatters';
@@ -34,7 +34,7 @@ function sectionHeadlineString(sectionId, ws) {
   if (!sec) return null;
   const hl = headlineOf(sec, ws);
   if (hl.value === null || hl.value === undefined) return null;
-  return `${formatCount(hl.value)} ${hl.unit}`.trim();
+  return countOf(hl.value, hl.unit).trim();
 }
 
 /**

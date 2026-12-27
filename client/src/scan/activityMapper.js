@@ -1,5 +1,7 @@
 import { TOOL_NAMES, defaultSectionLabelFor, jobLabel } from '../data/toolNames';
 import {
+  countOf,
+  nounFor,
   formatCount,
   formatDuration,
   isLiveStatus,
@@ -144,7 +146,7 @@ export function formatActivityCancelledLine(job) {
   } else if (stop?.results === 'discarded') {
     survived = 'Results from this run were discarded';
   } else if (typeof stop?.keptCount === 'number' && job?.resultNoun) {
-    survived = `${formatCount(stop.keptCount)} ${job.resultNoun} kept`;
+    survived = `${countOf(stop.keptCount, job.resultNoun)} kept`;
   } else if (job?.resultSummary && stop?.results !== 'discarded') {
     survived = `${job.resultSummary} kept`;
   } else if (stop?.results === 'kept') {
@@ -199,7 +201,7 @@ export function mapServerActivityItem(
 
   const resultCount = typeof item.result?.count === 'number' ? item.result.count : null;
   // The server's nouns are plural: "1 subdomain", "2 subdomains".
-  const resultNoun = resultCount === 1 ? item.result?.noun?.replace(/s$/, '') || null : item.result?.noun || null;
+  const resultNoun = item.result?.noun ? nounFor(resultCount, item.result.noun) : null;
   const resultSummary =
     resultCount !== null && resultNoun
       ? `${formatCount(resultCount)} ${resultNoun}`

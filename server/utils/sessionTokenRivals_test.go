@@ -182,3 +182,36 @@ func TestPastingACurlCommand(t *testing.T) {
 		t.Errorf("a cookie file answered %d %v", code, out)
 	}
 }
+
+// "*.app.example.com" covers the domain and the hosts under it, as it does in the scan scope.
+func TestAWildcardScopeReachesTheHostsUnderIt(t *testing.T) {
+	ctx := triageTestDB(t)
+	target := refreshProofTarget(t, ctx, "https://app.fabrikam.example")
+	for _, token := range []map[string]interface{}{
+		{"name": "cookie", "token_type": "cookie", "cookie_name": "sid", "token_value": "alice"},
+		{"name": "header", "token_type": "header", "header_name": "X-Team", "token_value": "red"},
+		{"name": "query", "token_type": "query", "param_name": "key", "token_value": "k1"},
+	} {
+		token["scope_domains"], token["is_active"] = []string{"*.app.fabrikam.example"}, true
+		if code, got := callSession(t, CreateSessionToken, map[string]string{"scope_target_id": target}, token); code != 200 && code != 201 {
+			t.Fatalf("create %v: %d %v", token["name"], code, got)
+		}
+	}
+	scan := LoadScopedAuthContext(target)
+	for host, want := range map[string]bool{
+		"app.fabrikam.example": true, "api.app.fabrikam.example": true,
+		"other.fabrikam.example": false, "xapp.fabrikam.example": false, "fabrikam.example": false,
+	} {
+		m, _ := scan.For(host)
+		got := m != nil && m.Cookies == "sid=alice" && m.Headers["X-Team"] == "red" && m.QueryParams["key"] == "k1"
+		if got != want || (!want && m != nil) {
+			t.Errorf("%s: sent %+v, want a session: %v", host, m, want)
+		}
+		if triageTokenScopeCovers(normaliseTokenScopes([]string{"*.app.fabrikam.example"}, "", ""), host) != want {
+			t.Errorf("%s: the renewal check disagrees with the scan", host)
+		}
+	}
+	if !sameTokenScope("*.fabrikam.example", "fabrikam.example") || sameTokenScope("*.app.fabrikam.example", "app.fabrikam.example") {
+		t.Error("a wildcard is the same place as a registrable domain, and not the same as one host")
+	}
+}

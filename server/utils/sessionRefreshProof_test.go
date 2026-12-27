@@ -275,7 +275,7 @@ func TestAMintThatReturnsTheSameCredentialIsNotAProof(t *testing.T) {
 	if got.Code != RefreshProofSameCredential {
 		t.Fatalf("code = %s, want same_credential (detail: %s)", got.Code, got.Detail)
 	}
-	if !strings.Contains(got.Detail, "SAME credential") {
+	if !strings.Contains(got.Detail, "returned the same credential") {
 		t.Errorf("the refusal does not say what happened: %s", got.Detail)
 	}
 	if !got.Attempted {
@@ -431,7 +431,7 @@ func TestAnOutOfScopeMintIsRefusedAndNothingIsSent(t *testing.T) {
 	if got.MintInScope {
 		t.Fatal("an out-of-scope mint was reported as in scope")
 	}
-	if !strings.Contains(got.Detail, "NOTHING WAS SENT") {
+	if !strings.Contains(got.Detail, "nothing was sent") {
 		t.Errorf("the refusal does not say that nothing was sent: %s", got.Detail)
 	}
 	if !strings.Contains(got.Detail, "127.0.0.1") {
@@ -601,7 +601,7 @@ func TestTheSettingsEndpointTakesAProofAndTheGateThenOffersRenewal(t *testing.T)
 	if gate["offerable"] != true {
 		t.Fatalf("after a performed and observed refresh the gate still refuses: %v", gate["reason"])
 	}
-	if !strings.Contains(fmt.Sprint(gate["reason"]), "performed and watched") {
+	if !strings.Contains(fmt.Sprint(gate["reason"]), "got a new working credential") {
 		t.Errorf("the gate's sentence does not describe what made it offerable: %v", gate["reason"])
 	}
 
@@ -773,11 +773,11 @@ func TestTheGateDoesNotClaimNothingWasEverRefreshedWhenAProofIsOnRecord(t *testi
 		if o.ProvenAt.IsZero() {
 			t.Fatalf("%s: setup has no proof on record", tc.name)
 		}
-		if strings.Contains(g.Reason, "never performed a refresh of any credential") {
+		if strings.Contains(g.Reason, "no renewal was tested on this target yet") {
 			t.Errorf("%s: the gate states a fact it did not read. proven_at=%s code=%s, reason:\n  %s",
 				tc.name, o.ProvenAt.Format(time.RFC3339), o.Code, g.Reason)
 		}
-		if !strings.Contains(g.Reason, "HAS been performed") {
+		if !strings.Contains(g.Reason, "the last renewal test no longer counts") {
 			t.Errorf("%s: the gate does not say a proof exists: %s", tc.name, g.Reason)
 		}
 	}
@@ -793,7 +793,7 @@ func TestTheGateStillSaysNothingWasRefreshedWhenNothingWas(t *testing.T) {
 		}),
 	}
 	g := gateFor(c)
-	if !strings.Contains(g.Reason, "never performed a refresh of any credential") {
+	if !strings.Contains(g.Reason, "no renewal was tested on this target yet") {
 		t.Fatalf("a target where nothing was ever refreshed no longer says so: %s", g.Reason)
 	}
 }
@@ -803,10 +803,10 @@ func TestAllNonExpiringCredentialsAreNotReportedAsAFailureToProveAnything(t *tes
 	p := aProfiledCredential(RefreshCapability{Status: RefreshNotObserved})
 	p.ExpiryStyle = ExpiryStyleNonExpiring
 	g := gateFor(TriageRenewalCredential{TokenID: "tok-1", Name: "api key", IsActive: true, Profile: p})
-	if strings.Contains(g.Reason, "never performed a refresh") {
+	if strings.Contains(g.Reason, "no renewal was tested") {
 		t.Errorf("a non-expiring credential is reported as an unproven refresh: %s", g.Reason)
 	}
-	if !strings.Contains(g.Reason, "non-expiring") {
+	if !strings.Contains(g.Reason, "do not expire") {
 		t.Errorf("the gate does not say why renewal is not offered: %s", g.Reason)
 	}
 }
@@ -859,7 +859,7 @@ func TestANonExpiringClaimWithNoProvenanceIsNotTreatedAsAMeasurementByTheGate(t 
 	if o.Code == TriageRenewalNotNeeded {
 		t.Fatalf("the gate told the operator a run of any length outlives a credential nothing measured: %s", o.Reason)
 	}
-	if !strings.Contains(strings.Join(o.Warnings, " "), "nothing says how that was established") {
+	if !strings.Contains(strings.Join(o.Warnings, " "), "nothing confirms it") {
 		t.Errorf("the unmeasured non-expiring claim is not reported at all: %v", o.Warnings)
 	}
 
@@ -961,7 +961,7 @@ func TestTheDriverRenewsNothingWhenTheSettingIsOff(t *testing.T) {
 	if d.On || performed != 0 {
 		t.Fatalf("renewal is off and %d refresh(es) were performed", performed)
 	}
-	if !strings.Contains(d.Decision, "switched off") {
+	if !strings.Contains(d.Decision, "automatic renewal is off") {
 		t.Errorf("the driver does not say why it renewed nothing: %s", d.Decision)
 	}
 }
@@ -982,7 +982,7 @@ func TestTheDriverAsksTheGateRatherThanTrustingTheStoredSetting(t *testing.T) {
 	if d.On || performed != 0 {
 		t.Fatalf("a stored setting armed a renewal the gate refuses, and %d refresh(es) were performed", performed)
 	}
-	if !strings.Contains(d.Decision, "no longer permitted") {
+	if !strings.Contains(d.Decision, "no longer possible") {
 		t.Errorf("the refusal does not say the gate withdrew it: %s", d.Decision)
 	}
 }
@@ -1035,7 +1035,7 @@ func TestTheDriverStopsRenewingWhenTheGateWithdrawsMidRun(t *testing.T) {
 			if len(attempts) != 1 || !attempts[0].Withdrawn {
 				t.Fatalf("the withdrawal was not recorded as one: %+v", attempts)
 			}
-			if !strings.Contains(attempts[0].Detail, "no longer permitted") {
+			if !strings.Contains(attempts[0].Detail, "no longer possible") {
 				t.Errorf("the withdrawal does not carry the gate's own reason: %s", attempts[0].Detail)
 			}
 			return
@@ -1069,7 +1069,7 @@ func TestAnIntervalBelowTheFloorIsClampedToItAndTheClampIsSaid(t *testing.T) {
 	if d.Interval != triageRenewalMinInterval {
 		t.Fatalf("interval = %s, want it clamped to the %s floor", d.Interval, triageRenewalMinInterval)
 	}
-	for _, want := range []string{"30s", "1m", "CLAMPED"} {
+	for _, want := range []string{"30s", "1m", "instead"} {
 		if !strings.Contains(d.Decision, want) {
 			t.Errorf("the decision does not say %q, so the operator cannot tell the schedule is not the one they set: %s", want, d.Decision)
 		}
@@ -1421,7 +1421,7 @@ func TestTheRunStatusServesWhatRenewalDid(t *testing.T) {
 	if !ok {
 		t.Fatalf("the run status says nothing about session renewal, so nobody can answer whether the scan stayed authenticated: %v", keysOf(body))
 	}
-	if s, _ := renewal["summary"].(string); !strings.Contains(s, "switched off") {
+	if s, _ := renewal["summary"].(string); !strings.Contains(s, "automatic renewal is off") {
 		t.Errorf("the summary does not say why nothing was renewed: %q", s)
 	}
 }
@@ -1582,7 +1582,7 @@ func TestARenewalLoginIsChargedToTheRunsPacingBudget(t *testing.T) {
 	if cost.FlowSteps < 4 || cost.FlowStepsFailed < 1 {
 		t.Errorf("the flow the replay reported is not in the cost: %+v", cost)
 	}
-	if !strings.Contains(d.Summary(), "NOT counted in probes_sent") {
+	if !strings.Contains(d.Summary(), "not part of the number of tests sent") {
 		t.Errorf("the summary does not say these requests are outside probes_sent: %s", d.Summary())
 	}
 }
@@ -1602,7 +1602,7 @@ func TestALoginWithNoRunBudgetBehindItIsCountedAsUnpaced(t *testing.T) {
 	if cost := d.Cost(); cost.Unpaced < 1 || cost.BudgetSlots != 0 {
 		t.Errorf("a login with no budget behind it recorded %+v", cost)
 	}
-	if !strings.Contains(d.Summary(), "no run pacing budget") {
+	if !strings.Contains(d.Summary(), "without the rate limit of the run") {
 		t.Errorf("the summary does not say the logins were unpaced: %s", d.Summary())
 	}
 }
@@ -1736,7 +1736,7 @@ func TestARenewalRefusedBeforeSendingIsNotCountedAsARequest(t *testing.T) {
 	if !strings.Contains(s, "refused before anything was sent") {
 		t.Errorf("the summary does not distinguish a refusal from a failed login: %s", s)
 	}
-	if strings.Contains(s, "did not.") && strings.Contains(s, "login replay(s) went to the target") {
+	if strings.Contains(s, "did not.") && strings.Contains(s, "Sign-ins during the run: ") {
 		t.Errorf("the summary reports login replays when none were sent: %s", s)
 	}
 }
@@ -1816,11 +1816,11 @@ func TestTheRunRecordIsCurrentWhileTheRunIsStillRunning(t *testing.T) {
 			"read says a login happened until the run is over", len(attempts), len(d.Attempts()))
 	}
 	summary, _ := runtime["summary"].(string)
-	if strings.Contains(summary, "No login was replayed") {
+	if strings.Contains(summary, "No renewal was due") {
 		t.Errorf("THE SERVED SUMMARY IS FALSE: %d login(s) have gone to the target and the run record says none "+
 			"have: %q", len(d.Attempts()), summary)
 	}
-	if !strings.Contains(summary, "login replay(s) went to the target") {
+	if !strings.Contains(summary, "Sign-ins during the run: ") {
 		t.Errorf("the served summary does not say what the logins were: %q", summary)
 	}
 }
@@ -1878,7 +1878,7 @@ func TestTheRecordSaysTheScheduleEndedAndNotOnlyInASentence(t *testing.T) {
 		t.Errorf("stopped_why does not carry the gate's own reason: %q", why)
 	}
 	// The sentence and the fields have to agree, or the client and the reader disagree.
-	if s, _ := rt["summary"].(string); !strings.Contains(s, "THE SCHEDULE THEN STOPPED") {
+	if s, _ := rt["summary"].(string); !strings.Contains(s, "Renewal then stopped") {
 		t.Errorf("the summary does not say the schedule stopped while the field does: %q", s)
 	}
 }

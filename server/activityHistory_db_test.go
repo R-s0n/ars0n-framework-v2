@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,6 +149,76 @@ func TestActivityHistoryStatesPagingAndAccess(t *testing.T) {
 		r.ServeHTTP(rec, req.WithContext(utils.WithAuthUser(req.Context(), admin)))
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%s returned %d, want 400", bad, rec.Code)
+		}
+	}
+}
+
+// An attack run that tested nothing, or not everything, is stored as completed. History said so too.
+func TestActivityHistoryDoesNotCallAnUntestedAttackRunCompleted(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	adminID, targetID := uuid.New().String(), uuid.New().String()
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, targetID)
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, adminID)
+	})
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	mustExec(`INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Attack Admin', 'admin')`, adminID, "attack-"+adminID[:8]+"@test.local")
+	mustExec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility, created_by) VALUES ($1, 'URL', 'Passive', 'http://a.test', false, 'workspace', $2)`, targetID, adminID)
+
+	want := map[string]string{}
+	for _, run := range []struct {
+		tool, vectorStatus, reason, scanError string
+		cancelled                             bool
+		state, detail                         string
+	}{
+		{"dalfox", "clean", "", "", false, "completed", ""},
+		{"sqlmap", "clean", "", "UNTESTED: 1 of 2 vectors could not be tested.", false, "partial", "1 of 2 vectors could not be tested."},
+		{"domdig", "skipped", "Out of scope", "", false, "partial", "Out of scope"},
+		{"git-dumper", "", "", "", false, "partial", "This target had nothing for the tool to test."},
+		{"ghauri", "clean", "", "UNTESTED: the scan was cancelled after 1 of 2 vectors.", true, "cancelled", ""},
+	} {
+		id := uuid.New().String()
+		mustExec(`INSERT INTO vector_scans (id, scope_target_id, category, tool, status, error, cancel_requested, finished_at)
+			VALUES ($1, $2, 'xss', $3, 'completed', NULLIF($4, ''), $5, NOW())`, id, targetID, run.tool, run.scanError, run.cancelled)
+		if run.vectorStatus != "" {
+			mustExec(`INSERT INTO vector_scan_vectors (scan_id, status, reason, target_url) VALUES ($1, $2, $3, 'http://a.test/1')`, id, run.vectorStatus, run.reason)
+		}
+		want[id] = run.state + "|" + run.detail
+	}
+
+	for _, state := range []string{"", "completed", "partial", "cancelled"} {
+		req := httptest.NewRequest(http.MethodGet, "/activity/history?scope_target_id="+targetID+"&state="+state, nil)
+		req = req.WithContext(utils.WithAuthUser(req.Context(), &utils.AuthUser{ID: adminID, Role: "admin", AuthMethod: "session", CSRFToken: "tok"}))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		var out utils.ActivityHistoryResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("state=%s: %d %s", state, rec.Code, rec.Body.String())
+		}
+		expected := 0
+		for _, answer := range want {
+			if state == "" || strings.HasPrefix(answer, state+"|") {
+				expected++
+			}
+		}
+		if len(out.Items) != expected {
+			t.Errorf("state=%q returned %d runs, want %d", state, len(out.Items), expected)
+		}
+		for _, item := range out.Items {
+			wantState, detail, _ := strings.Cut(want[item.RunID], "|")
+			said := ""
+			if item.Error != nil {
+				said = *item.Error
+			}
+			if item.State != wantState || said != detail {
+				t.Errorf("%s: %s (%s), want %s (%s)", item.Tool, item.State, said, wantState, detail)
+			}
 		}
 	}
 }

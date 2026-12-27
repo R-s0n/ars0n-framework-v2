@@ -5,6 +5,7 @@ import { cancelAllScanPolls, fetchForTarget, leaveTarget, pollScan } from './uti
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from './utils/nucleiDefaults';
 import { countURLToolEndpoints, getHttpxResultsCount, calculateEstimatedScanTime } from './utils/scanMetrics.js';
 import { confirmDialog, RunHistorySheet, StatusPill, showToast as pushGlobalToast } from './components/ui';
+import { useAuth } from './contexts/AuthContext';
 import { TOOL_NAMES } from './data/toolNames.js';
 import { countLines, gauSubdomainCount } from './workspace/sections/metricHelpers.js';
 import AppShell from './shell/AppShell.js';
@@ -29,10 +30,11 @@ import { createScanStore } from './scan/scanStore.js';
 import ScanStateProvider from './scan/ScanStateProvider.js';
 import { buildScanSources } from './scan/scanSources.js';
 import { useScanBridge } from './scan/useScanBridge.js';
+import { resultRun } from './scan/resultRun';
 import { ToolPreferencesProvider, useToolPreferencesState } from './scan/useToolPreferences.js';
 import { workflowForTargetType } from './data/targetTypes.js';
 import { apiPost, notifyScanError } from './utils/apiClient.js';
-import { formatCount } from './utils/formatters';
+import { countOf, formatCount } from './utils/formatters';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
 import { cloudDomainList } from './utils/amassCloudDomains.js';
@@ -79,7 +81,7 @@ import consolidateSubdomains from './utils/consolidateSubdomains.js';
 import fetchConsolidatedSubdomains from './utils/fetchConsolidatedSubdomains.js';
 import consolidateCompanyDomains from './utils/consolidateCompanyDomains.js';
 import consolidateAttackSurface from './utils/consolidateAttackSurface.js';
-import investigateFQDNs from './utils/investigateFQDNs.js';
+import { followFQDNInvestigation, startFQDNInvestigation } from './utils/investigateFQDNs.js';
 import fetchConsolidatedCompanyDomains from './utils/fetchConsolidatedCompanyDomains.js';
 import fetchAttackSurfaceAssetCounts from './utils/fetchAttackSurfaceAssetCounts.js';
 import consolidateNetworkRanges from './utils/consolidateNetworkRanges.js';
@@ -100,7 +102,6 @@ import initiateMetaDataScan, { initiateCompanyMetaDataScan, cancelMetaDataScan }
 import monitorMetaDataScanStatus, { monitorCompanyMetaDataScanStatus } from './utils/monitorMetaDataScanStatus';
 import { AUTO_SCAN_STEPS, AUTO_SCAN_STEP_CONFIG_KEY } from './utils/autoScanConstants';
 import { cancelAutoScanOf, startAutoScanSession } from './utils/autoScanSessions';
-import { isUsableKey, keyInUse } from './utils/apiKeyChoice';
 import monitorAmassIntelScanStatus from './utils/monitorAmassIntelScanStatus';
 import initiateAmassIntelScan from './utils/initiateAmassIntelScan';
 import initiateCTLCompanyScan from './utils/initiateCTLCompanyScan';
@@ -569,6 +570,7 @@ const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'k
 const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools', activity: 'Activity', ai: 'AI mode' };
 
 function App() {
+  const { isAdmin } = useAuth();
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
   const [runHistoryModal, setRunHistoryModal] = useState(null);
   const [amassResultsTab, setAmassResultsTab] = useState(null);
@@ -935,7 +937,7 @@ function App() {
     enabled: showMetaDataModal,
   });
   const roiReportQuery = useTargetURLs(activeTarget?.id, {
-    projection: 'no-screenshot',
+    projection: 'roi',
     enabled: showROIReport,
   });
 
@@ -964,7 +966,7 @@ function App() {
   const setRoiTargetURLs = useCallback((value) => {
     setTargetURLs(value);
     if (activeTarget?.id) {
-      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'no-screenshot'), value);
+      queryClient.setQueryData(targetURLsKey(activeTarget.id, 'roi'), value);
     }
   }, [activeTarget, queryClient]);
 
@@ -1328,13 +1330,15 @@ function App() {
   
   const refreshApiKeys = async () => {
     try {
-      const response = await fetch('/api/api/api-keys');
+      // Only admins can read the key list itself.
+      const response = await fetch('/api/api/api-keys/status');
       if (!response.ok) return;
-      const keys = await response.json();
-      setHasSecurityTrailsApiKey(isUsableKey(keyInUse(keys, 'SecurityTrails')));
-      setHasGitHubApiKey(isUsableKey(keyInUse(keys, 'GitHub')));
-      setHasCensysApiKey(isUsableKey(keyInUse(keys, 'Censys')));
-      setHasShodanApiKey(isUsableKey(keyInUse(keys, 'Shodan')));
+      const tools = await response.json();
+      const hasKey = (toolName) => tools.some((t) => t.tool_name === toolName && t.has_key);
+      setHasSecurityTrailsApiKey(hasKey('SecurityTrails'));
+      setHasGitHubApiKey(hasKey('GitHub'));
+      setHasCensysApiKey(hasKey('Censys'));
+      setHasShodanApiKey(hasKey('Shodan'));
     } catch (error) {
       console.error('[API-KEYS] Error checking API keys:', error);
     }
@@ -1441,7 +1445,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {
@@ -1684,6 +1688,7 @@ function App() {
       fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
       fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
       fetchAttackSurfaceAssetCounts(activeTarget, setAttackSurfaceASNsCount, setAttackSurfaceNetworkRangesCount, setAttackSurfaceIPAddressesCount, setAttackSurfaceLiveWebServersCount, setAttackSurfaceCloudAssetsCount, setAttackSurfaceFQDNsCount);
+      if (activeTarget.type === 'Company') followInvestigateFQDNs(activeTarget);
       // G1.8: AmassEnum/Intel/DNSx config already load via their own dedicated
       // [activeTarget?.id] effects above; the duplicate calls here were removed (storm cut).
       fetchGoogleDorkingDomains();
@@ -2029,7 +2034,7 @@ function App() {
         return scanDate > new Date(latest.created_at) ? scan : latest;
       }, amassScans[0]);
 
-      const scanId = mostRecentScan?.scan_id;
+      const scanId = resultRun(mostRecentScan, amassScans)?.scan_id;
       if (scanId) {
         const [subRes, cloudRes, dnsRes] = await Promise.allSettled([
           targetFetch(`/api/amass/${scanId}/subdomain`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
@@ -2788,9 +2793,16 @@ function App() {
     // Discover total pages on first fetch
     let maxPage = 1;
     let discoveredMaxPage = false;
+    let firstTry = true;
 
     while (!slowburnCancelledRef.current) {
       try {
+        // A program that is skipped leads straight back here. HackerOne must not get those requests
+        // as fast as it answers them.
+        if (!firstTry) await new Promise(r => setTimeout(r, 1000));
+        firstTry = false;
+        if (slowburnCancelledRef.current) break;
+
         // Fetch a random program
         addSlowburnLog(setSlowburnProgress, 'Fetching random program from HackerOne...', 'info');
 
@@ -2819,7 +2831,7 @@ function App() {
             maxPage = programs.length >= 100 ? 5 : 1;
           }
           discoveredMaxPage = true;
-          addSlowburnLog(setSlowburnProgress, `Discovered ${maxPage} page(s) of programs`, 'info');
+          addSlowburnLog(setSlowburnProgress, `Found ${countOf(maxPage, 'pages')} of programs`, 'info');
         }
 
         if (programs.length === 0) {
@@ -2877,7 +2889,7 @@ function App() {
           continue;
         }
 
-        addSlowburnLog(setSlowburnProgress, `Found ${wildcardScopes.length} wildcard target(s) for ${handle}`, 'success');
+        addSlowburnLog(setSlowburnProgress, `Found ${countOf(wildcardScopes.length, 'wildcard targets')} for ${handle}`, 'success');
         programsScanned++;
         setSlowburnProgress(prev => prev ? { ...prev, programsScanned } : null);
 
@@ -2951,7 +2963,7 @@ function App() {
               const d = await statsRes[1].json();
               if (d.scans?.length > 0) {
                 const latest = d.scans.reduce((a, b) => new Date(b.created_at) > new Date(a.created_at) ? b : a);
-                webServers = latest.result ? latest.result.split('\n').filter(l => l.trim()).length : 0;
+                webServers = latest.result_count || 0;
               }
             }
             if (statsRes[2]?.ok) {
@@ -3838,84 +3850,38 @@ function App() {
 
   const handleConsolidateAttackSurface = async () => {
     if (!activeTarget) return;
-    
+
     setIsConsolidatingAttackSurface(true);
     try {
-      const result = await consolidateAttackSurface(activeTarget);
-      if (result) {
-        console.log('Attack surface consolidation result:', result);
-        setConsolidatedAttackSurfaceResult(result);
-        
-        // Fetch updated counts after consolidation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (countError) {
-          console.error('Error fetching attack surface asset counts:', countError);
-        }
-      }
+      setConsolidatedAttackSurfaceResult(await consolidateAttackSurface(activeTarget));
+      handleAttackSurfaceAssetChange();
     } catch (error) {
-      console.error('Error during attack surface consolidation:', error);
+      notify('Consolidate failed', `${error.message.replace(/\.?$/, '.')} The assets of the last Consolidate are still shown.`, 'warning');
     } finally {
       setIsConsolidatingAttackSurface(false);
     }
   };
 
+  const followInvestigateFQDNs = (target) => followFQDNInvestigation(target, {
+    setRunning: setIsInvestigatingFQDNs,
+    onEnd: (run) => {
+      if (run.status === 'error') {
+        notify('Investigate failed', run.error || 'The server gave no reason. Start it again.', 'warning');
+      }
+      handleAttackSurfaceAssetChange();
+    },
+  });
+
   const handleInvestigateFQDNs = async () => {
     if (!activeTarget) return;
-    
+
     setIsInvestigatingFQDNs(true);
     try {
-      const result = await investigateFQDNs(activeTarget);
-      if (result) {
-        console.log('FQDN investigation result:', result);
-        
-        // Fetch updated counts after investigation
-        try {
-          const response = await targetFetch(
-            `/api/attack-surface-asset-counts/${activeTarget.id}`,
-            {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-            }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setAttackSurfaceASNsCount(data.asns || 0);
-            setAttackSurfaceNetworkRangesCount(data.network_ranges || 0);
-            setAttackSurfaceIPAddressesCount(data.ip_addresses || 0);
-            setAttackSurfaceLiveWebServersCount(data.live_web_servers || 0);
-            setAttackSurfaceCloudAssetsCount(data.cloud_assets || 0);
-            setAttackSurfaceFQDNsCount(data.fqdns || 0);
-          }
-        } catch (error) {
-          console.error('Error fetching updated asset counts:', error);
-        }
-      }
+      await startFQDNInvestigation(activeTarget);
+      followInvestigateFQDNs(activeTarget);
     } catch (error) {
-      console.error('Error investigating FQDNs:', error);
-    } finally {
       setIsInvestigatingFQDNs(false);
+      notify('Investigate did not start', error.message, 'warning');
     }
   };
 
@@ -4117,8 +4083,8 @@ function App() {
   };
 
   const handleOpenROIReport = () => {
-    // G1.7: target-urls are loaded by roiReportQuery (projection 'no-screenshot' - keeps the
-    // HTTP body for client-side scoring, drops base64 screenshots), enabled on open.
+    // G1.7: target-urls are loaded by roiReportQuery (projection 'roi' - scored from the page
+    // bodies while they arrive, without keeping them), enabled on open.
     setShowROIReport(true);
   };
 
@@ -5164,7 +5130,7 @@ function App() {
     if (started.blocked && started.blocked.length > 0) {
       const covered = `${started.steps} of ${started.steps + started.blocked.length}`;
       notify(`Covering ${covered} steps`,
-        `${started.blocked.length} step(s) will not run:\n\n${started.blocked.join('\n\n')}`,
+        `${countOf(started.blocked.length, 'steps')} will not run:\n\n${started.blocked.join('\n\n')}`,
         'warning');
     }
 
@@ -5473,10 +5439,10 @@ function App() {
     if (!activeTarget) return;
     
     try {
-      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}`);
+      const response = await targetFetch(`/api/consolidated-endpoints/${activeTarget.id}/count`);
       if (response.ok) {
         const data = await response.json();
-        setConsolidatedEndpointCount(data.length || 0);
+        setConsolidatedEndpointCount(data.count || 0);
       }
     } catch (err) {
       console.error('Error loading consolidated endpoint count:', err);
@@ -6104,7 +6070,7 @@ function App() {
       }
       await loadAttackVectorCounts();
       notify('Attack vectors consolidated', data.summary
-        || `${data.total ?? 0} unique vectors across ${data.hosts ?? 0} host(s).`);
+        || `${countOf(data.total ?? 0, 'unique vectors')} on ${countOf(data.hosts ?? 0, 'hosts')}.`);
     } catch (err) {
       notify('Consolidation failed', err.message, 'warning');
     } finally {
@@ -6146,8 +6112,13 @@ function App() {
 
   useEffect(() => {
     if (!activeTarget || !anyVectorToolRunning) return undefined;
-    const timer = setInterval(() => {
-      VECTOR_TOOL_CATEGORY.forEach((_category, key) => loadVectorToolStatus(key));
+    // On a large target a round can take longer than the pause between two, so rounds never overlap.
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      await Promise.all([...VECTOR_TOOL_CATEGORY.keys()].map(loadVectorToolStatus));
+      asking = false;
     }, 3000);
     return () => clearInterval(timer);
   }, [activeTarget, anyVectorToolRunning, loadVectorToolStatus]);
@@ -6155,9 +6126,13 @@ function App() {
   const startVectorToolScan = async (tool) => {
     const category = VECTOR_TOOL_CATEGORY.get(tool.key);
     if (!activeTarget || !category) return null;
-    const data = await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
-    if (activeTargetRef.current?.id === activeTarget.id) await loadVectorToolStatus(tool.key);
-    return data;
+    // Also after a refusal: "already running" means another window or an assistant started it, and the
+    // card has to show that run.
+    try {
+      return await apiPost(`/api/${category}/${activeTarget.id}/${tool.key}/scan`, {});
+    } finally {
+      if (activeTargetRef.current?.id === activeTarget.id) await loadVectorToolStatus(tool.key);
+    }
   };
 
   const handleAttackToolAction = (action, tool) => {
@@ -7071,7 +7046,7 @@ function App() {
                 for (const wildcardTarget of wildcardTargets) {
                   try {
                     const liveWebServersResponse = await targetFetch(
-                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls`
+                      `/api/api/scope-targets/${wildcardTarget.id}/target-urls?lean=true`
                     );
                     
                     if (liveWebServersResponse.ok) {
@@ -8001,6 +7976,7 @@ function App() {
     hasSecurityTrailsApiKey,
     hasShodanApiKey,
     httpxScans,
+    isAdmin,
     isAmassEnumCompanyScanning,
     isAmassIntelScanning,
     isArjunScanning,
@@ -8399,7 +8375,7 @@ function App() {
         show={Boolean(amassResultsTab)}
         onHide={handleCloseAmassResults}
         scopeTarget={activeTarget?.scope_target || ''}
-        scan={mostRecentAmassScan}
+        scan={resultRun(mostRecentAmassScan, amassScans)}
         subdomains={subdomains}
         dnsRecords={dnsRecords}
         cloudDomains={cloudDomains}
@@ -8416,7 +8392,7 @@ function App() {
       {showAmassIntelResultsModal && (<Suspense fallback={null}><AmassIntelResultsModal
         showAmassIntelResultsModal={showAmassIntelResultsModal}
         handleCloseAmassIntelResultsModal={handleCloseAmassIntelResultsModal}
-        amassIntelResults={mostRecentAmassIntelScan}
+        amassIntelResults={resultRun(mostRecentAmassIntelScan, amassIntelScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -8429,38 +8405,38 @@ function App() {
       {showHttpxResultsModal && (<Suspense fallback={null}><HttpxResultsModal
         showHttpxResultsModal={showHttpxResultsModal}
         handleCloseHttpxResultsModal={handleCloseHttpxResultsModal}
-        httpxResults={mostRecentHttpxScan}
+        httpxResults={resultRun(mostRecentHttpxScan, httpxScans)}
         onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
 
       {showGauResultsModal && (<Suspense fallback={null}><GauResultsModal
         showGauResultsModal={showGauResultsModal}
         handleCloseGauResultsModal={handleCloseGauResultsModal}
-        gauResults={mostRecentGauScan}
+        gauResults={resultRun(mostRecentGauScan, gauScans)}
       /></Suspense>)}
 
       {showSublist3rResultsModal && (<Suspense fallback={null}><Sublist3rResultsModal
         showSublist3rResultsModal={showSublist3rResultsModal}
         handleCloseSublist3rResultsModal={handleCloseSublist3rResultsModal}
-        sublist3rResults={mostRecentSublist3rScan}
+        sublist3rResults={resultRun(mostRecentSublist3rScan, sublist3rScans)}
       /></Suspense>)}
 
       {showAssetfinderResultsModal && (<Suspense fallback={null}><AssetfinderResultsModal
         showAssetfinderResultsModal={showAssetfinderResultsModal}
         handleCloseAssetfinderResultsModal={handleCloseAssetfinderResultsModal}
-        assetfinderResults={mostRecentAssetfinderScan}
+        assetfinderResults={resultRun(mostRecentAssetfinderScan, assetfinderScans)}
       /></Suspense>)}
 
       {showCTLResultsModal && (<Suspense fallback={null}><CTLResultsModal
         showCTLResultsModal={showCTLResultsModal}
         handleCloseCTLResultsModal={handleCloseCTLResultsModal}
-        ctlResults={mostRecentCTLScan}
+        ctlResults={resultRun(mostRecentCTLScan, ctlScans)}
       /></Suspense>)}
 
       {showCTLCompanyResultsModal && (<Suspense fallback={null}><CTLCompanyResultsModal
         showCTLCompanyResultsModal={showCTLCompanyResultsModal}
         handleCloseCTLCompanyResultsModal={handleCloseCTLCompanyResultsModal}
-        ctlCompanyResults={mostRecentCTLCompanyScan}
+        ctlCompanyResults={resultRun(mostRecentCTLCompanyScan, ctlCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -8473,7 +8449,7 @@ function App() {
       {showCloudEnumResultsModal && (<Suspense fallback={null}><CloudEnumResultsModal
         showCloudEnumResultsModal={showCloudEnumResultsModal}
         handleCloseCloudEnumResultsModal={handleCloseCloudEnumResultsModal}
-        cloudEnumResults={mostRecentCloudEnumScan}
+        cloudEnumResults={resultRun(mostRecentCloudEnumScan, cloudEnumScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -8487,7 +8463,7 @@ function App() {
         show={showAmassEnumCompanyResultsModal}
         handleClose={handleCloseAmassEnumCompanyResultsModal}
         activeTarget={activeTarget}
-        mostRecentAmassEnumCompanyScan={mostRecentAmassEnumCompanyScan}
+        mostRecentAmassEnumCompanyScan={resultRun(mostRecentAmassEnumCompanyScan, amassEnumCompanyScans)}
       /></Suspense>)}
 
       {showAmassEnumCompanyHistoryModal && (<Suspense fallback={null}><AmassEnumCompanyHistoryModal
@@ -8500,7 +8476,7 @@ function App() {
         show={showDNSxCompanyResultsModal}
         handleClose={handleCloseDNSxCompanyResultsModal}
         activeTarget={activeTarget}
-        mostRecentDNSxCompanyScan={mostRecentDNSxCompanyScan}
+        mostRecentDNSxCompanyScan={resultRun(mostRecentDNSxCompanyScan, dnsxCompanyScans)}
       /></Suspense>)}
 
       {showDNSxCompanyHistoryModal && (<Suspense fallback={null}><DNSxCompanyHistoryModal
@@ -8512,28 +8488,28 @@ function App() {
       {showSubfinderResultsModal && (<Suspense fallback={null}><SubfinderResultsModal
         showSubfinderResultsModal={showSubfinderResultsModal}
         handleCloseSubfinderResultsModal={handleCloseSubfinderResultsModal}
-        subfinderResults={mostRecentSubfinderScan}
+        subfinderResults={resultRun(mostRecentSubfinderScan, subfinderScans)}
       /></Suspense>)}
 
       {showShuffleDNSResultsModal && (<Suspense fallback={null}><ShuffleDNSResultsModal
         showShuffleDNSResultsModal={showShuffleDNSResultsModal}
         handleCloseShuffleDNSResultsModal={handleCloseShuffleDNSResultsModal}
-        shuffleDNSResults={mostRecentShuffleDNSScan}
+        shuffleDNSResults={resultRun(mostRecentShuffleDNSScan, shuffleDNSScans)}
       /></Suspense>)}
 
       {showReconResultsModal && (<Suspense fallback={null}><ReconResultsModal
         showReconResultsModal={showReconResultsModal}
         handleCloseReconResultsModal={handleCloseReconResultsModal}
         amassResults={{ status: mostRecentAmassScan?.status, result: subdomains, execution_time: mostRecentAmassScan?.execution_time }}
-        sublist3rResults={mostRecentSublist3rScan}
-        assetfinderResults={mostRecentAssetfinderScan}
-        gauResults={mostRecentGauScan}
-        ctlResults={mostRecentCTLScan}
-        subfinderResults={mostRecentSubfinderScan}
-        shuffleDNSResults={mostRecentShuffleDNSScan}
-        gospiderResults={mostRecentGoSpiderScan}
-        subdomainizerResults={mostRecentSubdomainizerScan}
-        cewlResults={mostRecentShuffleDNSCustomScan}
+        sublist3rResults={resultRun(mostRecentSublist3rScan, sublist3rScans)}
+        assetfinderResults={resultRun(mostRecentAssetfinderScan, assetfinderScans)}
+        gauResults={resultRun(mostRecentGauScan, gauScans)}
+        ctlResults={resultRun(mostRecentCTLScan, ctlScans)}
+        subfinderResults={resultRun(mostRecentSubfinderScan, subfinderScans)}
+        shuffleDNSResults={resultRun(mostRecentShuffleDNSScan, shuffleDNSScans)}
+        gospiderResults={resultRun(mostRecentGoSpiderScan, gospiderScans)}
+        subdomainizerResults={resultRun(mostRecentSubdomainizerScan, subdomainizerScans)}
+        cewlResults={resultRun(mostRecentShuffleDNSCustomScan, shuffleDNSCustomScans)}
       /></Suspense>)}
 
       {showUniqueSubdomainsModal && (<Suspense fallback={null}><UniqueSubdomainsModal
@@ -8553,19 +8529,19 @@ function App() {
       {showCeWLResultsModal && (<Suspense fallback={null}><CeWLResultsModal
         showCeWLResultsModal={showCeWLResultsModal}
         handleCloseCeWLResultsModal={handleCloseCeWLResultsModal}
-        cewlResults={mostRecentShuffleDNSCustomScan}
+        cewlResults={resultRun(mostRecentShuffleDNSCustomScan, shuffleDNSCustomScans)}
       /></Suspense>)}
 
       {showGoSpiderResultsModal && (<Suspense fallback={null}><GoSpiderResultsModal
         showGoSpiderResultsModal={showGoSpiderResultsModal}
         handleCloseGoSpiderResultsModal={handleCloseGoSpiderResultsModal}
-        gospiderResults={mostRecentGoSpiderScan}
+        gospiderResults={resultRun(mostRecentGoSpiderScan, gospiderScans)}
       /></Suspense>)}
 
       {showSubdomainizerResultsModal && (<Suspense fallback={null}><SubdomainizerResultsModal
         showSubdomainizerResultsModal={showSubdomainizerResultsModal}
         handleCloseSubdomainizerResultsModal={handleCloseSubdomainizerResultsModal}
-        subdomainizerResults={mostRecentSubdomainizerScan}
+        subdomainizerResults={resultRun(mostRecentSubdomainizerScan, subdomainizerScans)}
       /></Suspense>)}
 
       <AppShell
@@ -8630,7 +8606,7 @@ function App() {
       {showMetabigorCompanyResultsModal && (<Suspense fallback={null}><MetabigorCompanyResultsModal
         showMetabigorCompanyResultsModal={showMetabigorCompanyResultsModal}
         handleCloseMetabigorCompanyResultsModal={handleCloseMetabigorCompanyResultsModal}
-        metabigorCompanyResults={mostRecentMetabigorCompanyScan}
+        metabigorCompanyResults={resultRun(mostRecentMetabigorCompanyScan, metabigorCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -8684,7 +8660,7 @@ function App() {
         <Suspense fallback={null}><SecurityTrailsCompanyResultsModal
           show={showSecurityTrailsCompanyResultsModal}
           handleClose={handleCloseSecurityTrailsCompanyResultsModal}
-          scan={mostRecentSecurityTrailsCompanyScan}
+          scan={resultRun(mostRecentSecurityTrailsCompanyScan, securityTrailsCompanyScans)}
         /></Suspense>
       )}
 
@@ -8697,7 +8673,7 @@ function App() {
       {showCensysCompanyResultsModal && (<Suspense fallback={null}><CensysCompanyResultsModal
         show={showCensysCompanyResultsModal}
         handleClose={handleCloseCensysCompanyResultsModal}
-        scan={mostRecentCensysCompanyScan}
+        scan={resultRun(mostRecentCensysCompanyScan, censysCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -8709,7 +8685,7 @@ function App() {
       {showGitHubReconResultsModal && (<Suspense fallback={null}><GitHubReconResultsModal
         show={showGitHubReconResultsModal}
         handleClose={handleCloseGitHubReconResultsModal}
-        scan={mostRecentGitHubReconScan}
+        scan={resultRun(mostRecentGitHubReconScan, gitHubReconScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
       {showGitHubReconHistoryModal && (<Suspense fallback={null}><GitHubReconHistoryModal
@@ -8720,7 +8696,7 @@ function App() {
       {showShodanCompanyResultsModal && (<Suspense fallback={null}><ShodanCompanyResultsModal
         show={showShodanCompanyResultsModal}
         handleClose={handleCloseShodanCompanyResultsModal}
-        scan={mostRecentShodanCompanyScan}
+        scan={resultRun(mostRecentShodanCompanyScan, shodanCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
       {showShodanCompanyHistoryModal && (<Suspense fallback={null}><ShodanCompanyHistoryModal
@@ -8969,6 +8945,7 @@ function App() {
       {showRefreshSessionModal && (<Suspense fallback={null}><RefreshSessionModal
         show={showRefreshSessionModal}
         handleClose={handleCloseRefreshSessionModal}
+        onManageSessions={() => { handleCloseRefreshSessionModal(); handleOpenManageSessionsModal(); }}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
       /></Suspense>)}

@@ -3,6 +3,7 @@ package utils
 import (
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -262,6 +263,26 @@ func TargetEgressDialContext(dialer *net.Dialer) func(ctx context.Context, netwo
 		}
 		return nil, lastErr
 	}
+}
+
+// dialTargetTLS opens a TLS connection to a target and accepts any certificate.
+func dialTargetTLS(ctx context.Context, addr string, timeout time.Duration) (*tls.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := TargetEgressDialContext(nil)(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	conn := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+	if err := conn.HandshakeContext(ctx); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // WrapTransportWithEgressGuard returns a cloned *http.Transport with TargetEgressDialContext wired

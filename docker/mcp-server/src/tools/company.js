@@ -219,8 +219,9 @@ async function queryCompanyEnumeration(params) {
 // === FQDN enrichment and wordlists =============================================================
 
 const enrichCompanyAssetsSchema = z.object({
-  action: z.enum(['investigate_fqdns', 'build_wordlist']).describe(
-    'investigate_fqdns: resolve DNS, SSL, whois and HTTP for the consolidated attack-surface FQDNs. ' +
+  action: z.enum(['investigate_fqdns', 'investigate_status', 'build_wordlist']).describe(
+    'investigate_fqdns: resolve DNS, SSL, whois and HTTP for the consolidated attack-surface FQDNs, in ' +
+    'the background. investigate_status: how far the last of these runs is. ' +
     'build_wordlist: merge the words in every domain already discovered for this target into the ' +
     'standard Cloud Enum wordlist and return it. It is not saved anywhere.'),
   target_id: z.string().uuid().describe('The Company scope target UUID'),
@@ -232,6 +233,9 @@ const enrichCompanyAssetsSchema = z.object({
 async function enrichCompanyAssets(params) {
   if (params.action === 'investigate_fqdns') {
     return apiPost(`/investigate-fqdns/${params.target_id}`, {});
+  }
+  if (params.action === 'investigate_status') {
+    return apiGet(`/investigate-fqdns/${params.target_id}`);
   }
   if (params.action === 'build_wordlist') {
     const type = params.wordlist_type || 'brute';

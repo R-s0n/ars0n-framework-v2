@@ -83,31 +83,18 @@ func GetCompanyTools(w http.ResponseWriter, r *http.Request) {
 		"workflow": "company",
 		"tools":    CompanyTools(),
 		"provenance_meaning": map[string]string{
-			"measured": "Probed against the installed container or the live API, flag by flag, with the behaviour " +
-				"observed. The danger notes on these options describe things that were actually seen to happen.",
-			"runner": "Taken from the command line or the request the runner issues today, so the value is " +
-				"certainly accepted. What a DIFFERENT value does was not measured.",
-			"unverified": "The flag or parameter exists and is accepted, but its semantics were not proven. Treat " +
-				"the danger note as the reason it is constrained.",
+			"measured":   "Tested with the version of the tool that comes with the framework.",
+			"runner":     "Part of every scan, so the tool is known to accept it.",
+			"unverified": "The tool accepts it. Check the result of a scan after you change it.",
 		},
-		"note": "This is the ONE option vocabulary for the Company workflow. The Settings screen and the MCP tool " +
-			"both render whatever this says; neither has its own list, which is why they cannot disagree. An " +
-			"option's placeholder describes what the tool does when the field is empty.",
-		"owned_flags_meaning": "Flags and values the runner sets itself. They are refused on save, with the " +
-			"reason, because a setting that is stored and then overwritten is how an operator comes to believe a " +
-			"scan did something it did not. Several are owned because they were MEASURED to do nothing, or to " +
-			"empty a scan while still exiting 0.",
-		"no_command_line_note": "Five of these tools have no command line at all: the on-prem IP/port scanner is " +
-			"Go inside the api container, and crt.sh, SecurityTrails, Shodan and Censys are single HTTP " +
-			"requests. Their options carry no flag and compose no arguments, which is stated on each one's " +
-			"limitation rather than left to be inferred.",
+		"note":                    "The settings window and the AI assistant change the same settings. An empty field keeps the default, which the placeholder describes.",
+		"owned_flags_meaning":     "The framework sets these values itself, so they cannot be changed. The reason is given next to each one.",
+		"no_command_line_note":    "Some steps do not run a command line tool. Their settings are used by the framework directly.",
 		"target_selection_stores": CompanyTargetSelectionStores(),
 		"settings_stores": map[string]any{
 			"default": "company_tool_settings",
 			"shared":  companySharedSettingsStore,
-			"note": "nuclei is the one tool whose settings do NOT live in company_tool_settings, because one " +
-				"nuclei runner serves both workflows and already reads wildcard_tool_settings by scope target id " +
-				"alone. Storing them anywhere else would leave the runner reading an empty row.",
+			"note":    "The Nuclei settings are shared by the Company and Wildcard workflows.",
 		},
 	})
 }
@@ -130,7 +117,7 @@ func GetAllCompanySettings(w http.ResponseWriter, r *http.Request) {
 			"phase":                 tool.Phase,
 			"settings":              settings,
 			"configured_count":      len(settings),
-			"option_count":          len(tool.Options),
+			"option_count":          tool.VisibleOptionCount(),
 			"runner_reads_settings": tool.RunnerReads,
 			"settings_store":        companySettingsTable(tool.Key),
 		}
@@ -186,9 +173,7 @@ func GetCompanySettings(w http.ResponseWriter, r *http.Request) {
 		"owned_flags":           tool.OwnedFlags,
 		"runner_reads_settings": tool.RunnerReads,
 		"settings_store":        companySettingsTable(tool.Key),
-		"note": "These are the same settings the MCP company tool reads and writes, in the same store, so a " +
-			"change here is visible there and the other way round. An empty field means the tool's own default, " +
-			"which the placeholder describes.",
+		"note":                  "The settings window and the AI assistant change the same settings. An empty field keeps the default, which the placeholder describes.",
 	}
 	if tool.Limitation != "" {
 		out["limitation"] = tool.Limitation
@@ -277,7 +262,7 @@ func SaveCompanySettings(w http.ResponseWriter, r *http.Request) {
 			reason = tool.Name + " has no configurable options."
 		}
 		if tool.DelegatesTo != "" {
-			reason += " Configure it through " + tool.DelegatesTo + " instead."
+			reason += " It is configured through " + tool.DelegatesTo + "."
 		}
 		writeJSONError(w, http.StatusBadRequest, "no_vocabulary", reason)
 		return
@@ -298,9 +283,8 @@ func SaveCompanySettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if unknown := UnknownCompanyOptions(tool, proposed); len(unknown) > 0 {
 		writeJSONError(w, http.StatusBadRequest, "unknown_option",
-			"Nothing reads "+strings.Join(unknown, ", ")+" for "+tool.Name+
-				". A stored setting nothing reads changes nothing, so it is refused rather than kept. "+
-				"Valid keys for this tool: "+strings.Join(companyOptionKeys(tool), ", ")+".")
+			tool.Name+" has no setting called "+strings.Join(unknown, ", ")+". Its settings are: "+
+				strings.Join(companyOptionKeys(tool), ", ")+".")
 		return
 	}
 	if problems := ValidateCompanySettings(tool, proposed); len(problems) > 0 {
@@ -400,9 +384,7 @@ func unknownCompanyToolMessage(toolKey string) string {
 // to tell. So every read and every save says so, and the sentence disappears the moment RunnerReads
 // is set - which for nuclei it already is.
 func companyPendingWiringNote(tool CompanyTool) string {
-	return "Stored, but " + tool.Invocation + " does not read this store yet, so the next scan will use the " +
-		"hardcoded behaviour. The composed arguments are shown as would_add_args so the intended effect is " +
-		"visible and reviewable before the runner is wired."
+	return "These settings are saved, but scans of " + tool.Name + " do not use them yet."
 }
 
 // companyScopeProblems holds the refusals that depend on the TARGET rather than on the vocabulary.
@@ -429,10 +411,8 @@ func companyScopeProblems(ctx context.Context, tool CompanyTool, settings map[st
 				for _, domain := range selected {
 					if domain == name || strings.HasSuffix(domain, "."+name) {
 						problems = append(problems,
-							"blacklistNames may not contain "+item+": it is "+domain+" or a parent of it, and "+
-								domain+" is one of the domains this scan is configured to enumerate. That would "+
-								"empty its entire enumeration while amass still exits 0, and the runner would skip "+
-								"the domain with `continue` and still store the scan as a success.")
+							"blacklistNames may not contain "+item+", because that would leave out "+domain+
+								", which you selected for this scan.")
 						break
 					}
 				}

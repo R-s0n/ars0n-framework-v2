@@ -39,9 +39,7 @@ async function fetchStatsForTarget(targetId) {
         const latest = finished.reduce((a, b) =>
           new Date(b.created_at) > new Date(a.created_at) ? b : a
         );
-        if (latest.result) {
-          s.webServers = latest.result.split('\n').filter((l) => l.trim()).length;
-        }
+        s.webServers = latest.result_count || 0;
       }
     }
 

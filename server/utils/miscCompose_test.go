@@ -188,7 +188,7 @@ func TestUploadBypassUploadsHarmlessFilesUnlessToldOtherwise(t *testing.T) {
 	if !argsContain(args, "-e") {
 		t.Errorf("web shell mode was asked for and must be used: %v", args)
 	}
-	if !warnsAbout(warnings, "EXECUTABLE") {
+	if !warnsAbout(warnings, "Web shells are uploaded") {
 		t.Errorf("leaving code on a target has to be said out loud: %v", warnings)
 	}
 }
@@ -270,7 +270,7 @@ func TestJWTScanModesRefuseWithoutSomewhereToSendTokens(t *testing.T) {
 		if args != nil {
 			t.Errorf("%s cannot run without a target URL and must be refused", mode)
 		}
-		if !warnsAbout(warnings, "target URL") {
+		if !warnsAbout(warnings, "needs a URL") {
 			t.Errorf("%s must say a target URL is what is missing: %v", mode, warnings)
 		}
 	}
@@ -328,7 +328,7 @@ func TestJWTOfflineForgeryIsNotReportedAsABypass(t *testing.T) {
 	// The warning has to say why the run cannot conclude anything.
 	_, warnings := ComposeJWTTool(VectorInput{RawRequestOverride: "a.b.c"},
 		map[string]any{"algNone": true}, "/tmp/rep")
-	if !warnsAbout(warnings, "never sent") {
+	if !warnsAbout(warnings, "not sent") {
 		t.Errorf("an offline exploit run must say the forgeries go nowhere: %v", warnings)
 	}
 }
@@ -362,7 +362,7 @@ func TestJWTAcceptedForgeryNeedsTheCanary(t *testing.T) {
 	if findings[0].Severity == "critical" {
 		t.Error("an unconfirmed result must not be reported at the same severity as a confirmed one")
 	}
-	if !strings.Contains(findings[0].Confidence, "canary") {
+	if !strings.Contains(findings[0].Confidence, "Text that shows the token was accepted") {
 		t.Error("it has to say what would turn this into a real answer")
 	}
 
@@ -528,12 +528,12 @@ func TestJWTToolIsToldWhereTheTokenGoes(t *testing.T) {
 
 func TestJWTPlaceIsReadFromTheRequestTheTokenCameFrom(t *testing.T) {
 	for blob, want := range map[string]string{
-		`{"Accept":"*/*","Cookie":"a=b; session=` + sampleJWT + `; c=d"}`:              "Cookie: session=",
-		`{"authorization":"Bearer ` + sampleJWT + `"}`:                                 "authorization: Bearer ",
-		"GET / HTTP/1.1\r\nHost: app.example.com\r\nX-Auth: " + sampleJWT + "\r\n\r\n": "X-Auth: ",
+		`{"Accept":"*/*","Cookie":"a=b; session=` + sampleJWT + `; c=d"}`:                   "Cookie: session=",
+		`{"authorization":"Bearer ` + sampleJWT + `"}`:                                      "authorization: Bearer ",
+		"GET / HTTP/1.1\r\nHost: app.example.com\r\nX-Auth: " + sampleJWT + "\r\n\r\n":      "X-Auth: ",
 		"GET / HTTP/1.1\nHost: app.example.com\nCookie: a=b; session=" + sampleJWT + "\n\n": "Cookie: session=",
-		`{"Cookie":["a=b","session=` + sampleJWT + `"]}`: "Cookie: session=",
-		"POST / HTTP/1.1\nHost: app.example.com\n\ntoken=" + sampleJWT:                 "",
+		`{"Cookie":["a=b","session=` + sampleJWT + `"]}`:                                    "Cookie: session=",
+		"POST / HTTP/1.1\nHost: app.example.com\n\ntoken=" + sampleJWT:                      "",
 	} {
 		if got := jwtPlaceIn(blob, sampleJWT); got != want {
 			t.Errorf("%q: got %q, want %q", blob, got, want)

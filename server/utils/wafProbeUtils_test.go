@@ -49,7 +49,7 @@ func TestTripBudgetProblem(t *testing.T) {
 			tripsRequired: 4,
 			testsEnabled:  35,
 			wantProblem:   true,
-			wantContains:  "4 of the 35 enabled tests exist to provoke a deliberate block",
+			wantContains:  "4 of the 35 selected tests need to be blocked",
 		},
 		{
 			name:          "a real budget floored to zero by the division is refused",
@@ -59,7 +59,7 @@ func TestTripBudgetProblem(t *testing.T) {
 			tripsRequired: 4,
 			testsEnabled:  35,
 			wantProblem:   true,
-			wantContains:  "trip_budget 3 split across 6 endpoints",
+			wantContains:  "3 blocked requests for 6 endpoints",
 		},
 		{
 			name:          "the division message quotes the operator's total, not the floored share",
@@ -69,7 +69,7 @@ func TestTripBudgetProblem(t *testing.T) {
 			tripsRequired: 0,
 			testsEnabled:  40,
 			wantProblem:   true,
-			wantContains:  "raise trip_budget to at least 10",
+			wantContains:  "Raise it to at least 10",
 		},
 		{
 			name:          "a budget that survives the division is fine",

@@ -146,6 +146,20 @@ export function formatCount(value, { empty = '-' } = {}) {
   return String(value);
 }
 
+/**
+ * The noun for a count. Nouns are written in the plural, and 1 takes the singular of the last plural
+ * word: "live web servers" becomes "live web server", "servers profiled" becomes "server profiled".
+ */
+export function nounFor(count, noun) {
+  if (Number(count) !== 1) return noun;
+  return String(noun).replace(/(\w*[^s\s])s(?!.*[^s\s]s\b)\b/, '$1').replace(/(?<!cook)ie\b/, 'y');
+}
+
+/** A count with its noun, such as "1 live web server" or "1,204 endpoints". */
+export function countOf(count, noun) {
+  return `${formatCount(count)} ${nounFor(count, noun)}`;
+}
+
 const compactFormatter = new Intl.NumberFormat('en-US', {
   notation: 'compact',
   maximumFractionDigits: 1,

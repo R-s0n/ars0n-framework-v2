@@ -114,7 +114,8 @@ async function getToolOutput(params) {
         next: 'Open any row with action "run" and its scan_id. diagnosis "usage_error" means the ' +
           'tool rejected its own arguments and tested nothing. "unreachable_or_usage" means the ' +
           'tool printed a banner that could be either bad arguments or an input it could not ' +
-          'fetch, so check whether other tools failed in the same window before changing anything.',
+          'fetch, so check whether other tools failed in the same window before changing anything. ' +
+          'On "failed" rows, reason says why.',
       };
       // Say so when the filter itself dropped rows, rather than letting `returned` quietly
       // contradict the server's own needs_attention count.

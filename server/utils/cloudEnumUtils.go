@@ -261,10 +261,11 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	// unchanged; only the stored copy is redacted. (They are still visible in the container's process
 	// table for the duration of the scan - passing them by environment variable is the runner change
 	// that fixes that, and it is not this one.)
-	storedCommand := cloudEnumRedactCredentials(strings.Join(command, " "), settings)
+	storedCommand := strings.Join(command, " ")
 	if preamble := companySettingsPreamble(tool, scopeTargetID, settings, notes); preamble != "" {
 		storedCommand += "\n" + preamble
 	}
+	storedCommand = cloudEnumRedactCredentials(storedCommand, settings)
 
 	if ScanStopped(ctx, "cloud_enum", scanID) {
 		return

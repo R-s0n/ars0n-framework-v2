@@ -25,6 +25,7 @@ export { default as Spin } from './Spin';
 export { default as Button } from './Button';
 export { default as InlineConfirm } from './InlineConfirm';
 export { default as Callout } from './Callout';
+export { default as OlderRunNote } from './OlderRunNote';
 export { default as SegmentedControl } from './SegmentedControl';
 export { default as Tabs } from './Tabs';
 export { default as OverflowMenu } from './OverflowMenu';

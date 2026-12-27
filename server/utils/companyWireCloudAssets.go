@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,16 +104,9 @@ func amassEnumCompanyCommandArgs(domain string, rateLimit int, tool CompanyTool,
 	args, notes := overlay.apply(base)
 
 	if companySettingIsSet(settings, "timeoutMinutes") {
-		notes = append(notes, "timeoutMinutes is PER DOMAIN. ExecuteAmassEnumCompanyScan loops over every "+
-			"selected domain sequentially with no aggregate deadline, so the worst case for "+
-			"the whole scan is this value times the number of selected domains.")
+		notes = append(notes, "The time limit applies to each selected domain.")
 	}
-	if companySettingIsSet(settings, "blacklistNames") {
-		notes = append(notes, "blacklistNames uses -bl, which is the ONLY filter flag that works on this build "+
-			"(-exclude and -include were verified to parse and do nothing). Blacklisting a name that is a "+
-			"selected domain or a parent of one empties that domain's entire enumeration while amass still "+
-			"exits 0; the save endpoint refuses that specific case.")
-	}
+
 	return args, notes
 }
 
@@ -160,10 +154,7 @@ func dnsxCompanyCommandArgs(tool CompanyTool, settings map[string]any) ([]string
 	// scan with no records, because dnsx falls back to its own default of -a when no type flag is
 	// given. That is a coverage decision with no symptom, so it is said out loud.
 	if dnsxAllRecordTypesOff(settings) {
-		notes = append(notes, "EVERY record type is switched off. dnsx falls back to its own default of -a "+
-			"when no type flag is given, so the scan will still run and still exit 0 - it will simply resolve "+
-			"A records and the parser will store whatever comes back. If the intent was to scan nothing, "+
-			"that is not what will happen.")
+		notes = append(notes, "Every record type is turned off. dnsx then looks up A records only.")
 	}
 	return args, notes
 }
@@ -237,18 +228,12 @@ func cloudEnumApplySettings(base []string, mutationsFileSet, bruteFileSet bool, 
 		path, known := cloudEnumWordlistPresets[preset]
 		switch {
 		case !known:
-			notes = append(notes, "mutationsPreset "+strconv.Quote(preset)+" is not one of the known in-container "+
-				"lists, so the tool's own default (/app/enum_tools/fuzz_small.txt, 141 entries) was used.")
+			notes = append(notes, "The word list "+strconv.Quote(preset)+" is not known, so the default list was used.")
 		case mutationsFileSet:
-			notes = append(notes, "mutationsPreset was NOT applied: CloudEnumConfigModal has an uploaded "+
-				"mutations file for this target and that file wins, because it is the more specific "+
-				"instruction and because emitting -m from two sources would put the same flag on the command "+
-				"line twice. Clear the uploaded file to use the preset.")
+			notes = append(notes, "The uploaded word list was used. Remove the uploaded file to use "+strconv.Quote(preset)+".")
 		default:
 			args = append(args, "-m", path)
-			notes = append(notes, "mutationsPreset selected "+path+". Note the runtime cost: this multiplies "+
-				"every keyword by every mutation across every enabled service and region, so it is not the "+
-				"same scan length at all.")
+			notes = append(notes, "Each keyword is combined with the words of "+strconv.Quote(preset)+".")
 		}
 	}
 
@@ -256,30 +241,19 @@ func cloudEnumApplySettings(base []string, mutationsFileSet, bruteFileSet bool, 
 		path, known := cloudEnumWordlistPresets[preset]
 		switch {
 		case !known:
-			notes = append(notes, "bruteListPreset "+strconv.Quote(preset)+" is not one of the known in-container "+
-				"lists, so the tool's own default (/app/enum_tools/fuzz_small.txt) was used.")
+			notes = append(notes, "The Azure container list "+strconv.Quote(preset)+" is not known, so the default list was used.")
 		case bruteFileSet:
-			notes = append(notes, "bruteListPreset was NOT applied: CloudEnumConfigModal has an uploaded brute "+
-				"file for this target and that file wins, for the same reason as the mutations preset.")
+			notes = append(notes, "The uploaded Azure container list was used. Remove the uploaded file to use "+strconv.Quote(preset)+".")
 		default:
 			args = append(args, "-b", path)
-			notes = append(notes, "bruteListPreset selected "+path+". It is the list of Azure blob CONTAINER "+
-				"names tried inside a storage account that has already been found, so it is inert unless Azure "+
-				"is enabled AND a storage account is discovered.")
+			notes = append(notes, "The Azure container names of "+strconv.Quote(preset)+" were tried in every storage account that was found.")
 		}
 	}
 
 	if companyBoolSetting(settings, "quickScan", false) {
-		notes = append(notes, "quickScan is on. MEASURED: the banner then reads 'Mutations: NONE! (Using "+
-			"quickscan)'. A quickscan that finds nothing is NOT the same claim as a full scan that finds "+
-			"nothing, and the scan row records neither, so the two results are indistinguishable afterwards.")
+		notes = append(notes, "This was a quick scan, so only the keywords themselves were checked.")
 	}
-	if companyBoolSetting(settings, "verbose", false) {
-		notes = append(notes, "verbose changes STDOUT, and the runner parses the LOG FILE. It cannot change "+
-			"results. It is also only half useful today, because the runner discards stdout apart from one "+
-			"DEBUG log line - which is how the measured 'AWS RATE LIMITING DETECTED / Skipping S3 HTTP "+
-			"enumeration' block gets thrown away on this host on every scan.")
-	}
+
 	return args, notes
 }
 
@@ -356,17 +330,31 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		baseArity: katanaCompanyBaseArity,
 	}
 	args, notes := overlay.apply(base)
+	args = katanaKnownFilesScope(args, extractDomain(targetURL))
 
 	// The advisories are computed by the SAME function the save endpoint uses, so the settings screen
 	// and the scan record can never disagree about them.
-	for key, advisory := range CompanyAdvisories(tool, settings) {
-		notes = append(notes, key+": "+advisory)
+	for _, advisory := range CompanyAdvisories(tool, settings) {
+		notes = append(notes, advisory)
 	}
 	if companyIntSetting(settings, "crawlDurationSeconds", katanaCompanyCrawlSeconds) >= int(katanaCompanyDomainLimit.Seconds()) {
-		notes = append(notes, "crawlDurationSeconds is 600 or more, but every domain is stopped after 10 minutes. "+
-			"What a stopped domain found is added to its earlier results and the domain is reported as incomplete.")
+		notes = append(notes, "The time limit for each domain is 600 seconds or more, but every domain is "+
+			"stopped after 10 minutes and then reported as incomplete.")
 	}
 	return args, notes
+}
+
+// katanaKnownFilesScope gives a crawl that reads robots.txt and sitemap.xml its field scope as a pattern,
+// because Katana drops every page of those files when it is one of its words. See katanaFieldScope.
+func katanaKnownFilesScope(args []string, host string) []string {
+	if !slices.Contains(args, "-kf") {
+		return args
+	}
+	if i := slices.Index(args, "-fs"); i >= 0 && i+1 < len(args) {
+		args[i+1] = katanaFieldScope(args[i+1], host)
+		return args
+	}
+	return append(args, "-fs", katanaFieldScope("rdn", host))
 }
 
 // companyWireCloudAssets.go wires these four, so it claims these four.

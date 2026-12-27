@@ -105,6 +105,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/auth/webauthn/credentials/{id}": {Kind: PolicyAuth, SessionOnly: true},
 	"/user/preferences":               {Kind: PolicyAuth},
 	"/users/collaborators":            {Kind: PolicyAuth},
+	"/api/api-keys/status":            {Kind: PolicyAuth},
 
 	// --- Admin-only instance administration, secrets, wordlists & full DB management ---
 	"/admin/users":                 {Kind: PolicyAdmin, SessionOnly: true},

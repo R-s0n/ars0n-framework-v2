@@ -6,6 +6,7 @@ import { TOOL_NAMES, cancelDiscards } from '../../data/toolNames';
 import { useOptionalHelpPanel } from '../../contexts/HelpPanelContext';
 import { useElapsed } from '../../scan/useScanState';
 import {
+  countOf,
   formatCount,
   formatDuration,
   formatElapsedClock,
@@ -35,7 +36,7 @@ function buildSurvivalText(scan, toolKey) {
   if (stop?.results === 'discarded') return 'Results from this run were discarded';
   if (typeof stop?.keptCount === 'number') {
     const noun = scan?.resultNoun || 'results';
-    return `${formatCount(stop.keptCount)} ${noun} kept`;
+    return `${countOf(stop.keptCount, noun)} kept`;
   }
   if (stop?.results === 'kept') return 'Results found so far are kept';
   if (cancelDiscards(toolKey)) return 'Results from this run were discarded';
@@ -458,14 +459,14 @@ export default function RunStrip({
 
   // 10. Partial
   if (status === 'partial') {
-    const reason = scan?.partialReason || 'some passes failed';
+    const reason = (scan?.partialReason || 'some passes failed').replace(/\.$/, '');
     const detail = scan?.error?.detail || null;
     const hasDetails = Boolean(detail || scan?.runId);
     return (
       <div className={`af-run af-run--${variant} ${className}`.trim()}>
         {deprecationRow}
         <Callout tone="warning" compact>
-          <span>Partial data: {reason}.</span>
+          <span>{scan?.statusLabel || 'Partial data'}: {reason}.</span>
           {hasDetails && (
             <>
               {' '}

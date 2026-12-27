@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Button from './Button';
 
 const SAFE_IMAGE_PREFIXES = ['/api/', 'data:image/'];
@@ -103,9 +103,29 @@ function renderSafeMarkdownText(source) {
   );
 }
 
+// Text that a list leaves out because it is large. A section names it with loadKey, and load() reads it
+// when the row is opened.
+function useLoadedText({ loadKey, load }) {
+  const [loaded, setLoaded] = useState({ key: null, text: '' });
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    if (!loadKey) return undefined;
+    let current = true;
+    const show = (text) => current && setLoaded({ key: loadKey, text });
+    loadRef.current().then(show, (error) => show(`This could not be loaded: ${error.message}`));
+    return () => {
+      current = false;
+    };
+  }, [loadKey]);
+  if (!loadKey) return '';
+  return loaded.key === loadKey ? loaded.text : 'Loading…';
+}
+
 function DrawerSection({ section }) {
   const { type = 'code', title, content } = section;
-  const rawString = typeof content === 'string' ? content : '';
+  const loadedText = useLoadedText(section);
+  const rawString = typeof content === 'string' ? content : loadedText;
 
   let body = null;
   let actions = null;

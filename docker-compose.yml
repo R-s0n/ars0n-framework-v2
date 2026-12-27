@@ -80,6 +80,7 @@ services:
     environment:
       ARS0N_CANARY_HOST: "oracle:8000"
       ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
+      ARS0N_ALLOW_PRIVATE_TARGETS: ${ARS0N_ALLOW_PRIVATE_TARGETS:-false}
       ARS0N_BROKER_URL: http://docker-broker:23750
       ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-}
       ARS0N_BROKER_TOKEN_FILE: /run/broker/token

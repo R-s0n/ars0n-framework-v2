@@ -470,10 +470,10 @@ func CreateAttackVector(w http.ResponseWriter, r *http.Request) {
 	}
 
 	total, hosts, manual, withNotes := attackVectorTotals(ctx, scopeTargetID)
-	summary := fmt.Sprintf("%d vector(s) added, %d already present.", added, existing)
+	summary := fmt.Sprintf("%s added, %d already present.", plural(added, "vector"), existing)
 	if updated > 0 {
-		summary = fmt.Sprintf("%d vector(s) added, %d updated with this request, %d already present.",
-			added, updated, existing)
+		summary = fmt.Sprintf("%s added, %d updated with this request, %d already present.",
+			plural(added, "vector"), updated, existing)
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"added": added, "updated": updated, "already_present": existing, "vectors": len(candidates),

@@ -34,6 +34,7 @@ const {
   pendingWiringNote,
   projectRows,
   parseRefusal,
+  visibleOptions,
   ROW_BUDGET,
 } = require('./wildcardtools');
 
@@ -66,12 +67,9 @@ function hasCommandLine(tool) {
 // censys_company carry 61 flagless options between them, and repeating a 250-character sentence on
 // each of them spends roughly fifteen kilobytes restating one fact the tool's own limitation
 // already states. So for those tools the per-row sentence is dropped and this is said once.
-const NO_COMMAND_LINE = 'THIS TOOL HAS NO COMMAND LINE, so none of these options is a flag and none '
-  + 'of them composes an argument: would_add_args is correctly empty for every setting. They are '
-  + 'values the RUNNER reads directly. Do not look for a binary or try to pass CLI syntax. The '
-  + 'tool\'s limitation says what it is instead (Go inside the api container, or a single HTTP '
-  + 'request), and several of these options are marked NOT IMPLEMENTED in their danger note, which '
-  + 'means the runner does not read them yet either.';
+const NO_COMMAND_LINE = 'This tool has no command line, so its options are not flags and '
+  + 'would_add_args is always empty. The scan reads the values directly. The limitation says what '
+  + 'the tool is instead.';
 
 // companyOption projects one option, then adds the two fields that exist ONLY for this registry.
 //
@@ -180,34 +178,18 @@ function compactSettingsRow(entry, full = false) {
 // these exists because a stored setting that changes nothing is indistinguishable, afterwards, from
 // a setting that worked - and in this workflow so is a scan that was silenced.
 const REFUSAL_HINTS = {
-  framework_owned: 'This flag or value is set by the runner itself. It is refused rather than '
-    + 'stored, because a stored setting that is then displaced at run time is how an operator comes '
-    + 'to believe a scan did something it did not. Several are owned because they were MEASURED to '
-    + 'do nothing or to empty a scan: amass -exclude and -include still queried every source, '
-    + 'metabigor -x and --proxy were both silently ignored, and metabigor -v is load bearing for '
-    + 'PARSING rather than cosmetic - without it not one output line matches the parser and the '
-    + 'scan stores zero rows as a success. Read them with action option_reference, owned_flags true.',
-  unknown_option: 'Nothing reads this key, so it is refused rather than kept. Keys are UI '
-    + 'identifiers, NOT flags: send "timeoutMinutes", not "-timeout". The reason above lists the '
-    + 'valid keys for this tool.',
-  invalid_value: 'The vocabulary type-checks and range-checks before storing, because a value the '
-    + 'tool rejects at run time reports an error long after the caller was told it was saved. Note '
-    + 'the floors: dnsx retries has a floor of 1 because `-retry 0` exits 1 and the runner treats a '
-    + 'non-zero exit as a per-domain failure it skips with `continue`, so a saved 0 would silently '
-    + 'drop EVERY domain and still finish the scan as success.',
-  unsafe_value: 'Refused because of what this VALUE is against this TARGET, not because of its '
-    + 'type. Each of these was measured to empty a scan while the tool still exits 0: a resolver '
-    + 'that is a file path (dnsx documents -r as "file or comma separated", the path does not exist '
-    + 'inside the container, and it exits 0 with zero bytes of stdout), a resolver or proxy on '
-    + 'loopback (127.0.0.1 means the TOOL\'S container, where nothing is listening), a port-list '
-    + 'entry that is not a port (the list is a Go slice inside the scanner, not a command line, so a '
-    + 'bad entry is not a parse error - it is a port silently never dialled), an AWS account id that '
-    + 'is not exactly 12 digits (the sqs service runs and produces nothing), a katana header with no '
-    + 'colon, and an amass blacklist entry equal to or a DNS parent of a domain the scan is '
-    + 'configured to enumerate (that empties the domain\'s entire enumeration, and the runner skips '
-    + 'the failed domain with `continue` and still stores the scan as success).',
-  no_vocabulary: 'This tool has nothing to configure and the reason above says why. No Company tool '
-    + 'is in that state today.',
+  framework_owned: 'The framework sets this flag or value itself, so it cannot be changed. Read the '
+    + 'reason for each one with action option_reference and owned_flags true.',
+  unknown_option: 'This tool has no such option. Keys are names, not flags: send "timeoutMinutes", '
+    + 'not "-timeout". The reason above lists the valid keys.',
+  invalid_value: 'The value has the wrong type or is out of range. The reason above says what is '
+    + 'accepted.',
+  unsafe_value: 'With this value the scan would finish normally and find nothing. Typical causes: a '
+    + 'resolver given as a file path, a resolver or proxy on loopback (127.0.0.1 is the container of '
+    + 'the tool, not your computer), a port that is not a number, an AWS account id that is not 12 '
+    + 'digits, a header without a colon, or an exclusion that covers a domain the scan has to look '
+    + 'at.',
+  no_vocabulary: 'This tool has nothing to configure. The reason above says why.',
   unknown_tool: 'Call action tools for the registry.',
   invalid_body: 'The request body did not decode. settings must be an object keyed by option key.',
   invalid_settings: 'The merged settings could not be encoded for storage.',
@@ -216,7 +198,8 @@ const REFUSAL_HINTS = {
 async function fetchRegistry() {
   const registry = await apiGet('/company-tools');
   return {
-    tools: Array.isArray(registry.tools) ? registry.tools : [],
+    tools: (Array.isArray(registry.tools) ? registry.tools : [])
+      .map((t) => ({ ...t, options: visibleOptions(t.options) })),
     provenance_meaning: registry.provenance_meaning,
     owned_flags_meaning: registry.owned_flags_meaning,
     no_command_line_note: registry.no_command_line_note,
@@ -275,23 +258,16 @@ const manageCompanyToolsSchema = z.object({
     + 'Coverage" or "Rate & Concurrency". The group names for a tool are in its registry entry. Use '
     + 'this rather than detail:"full" on katana_company (46 options) or nuclei (43).'),
   provenance: z.enum(['measured', 'runner', 'unverified']).optional().describe(
-    'option_reference only: filter by how the entry was established. measured = probed against the '
-    + 'installed container or the live API and the behaviour observed, so the danger note describes '
-    + 'something that was actually seen. runner = taken from the command line or request the runner '
-    + 'issues today, so the value is certainly accepted, but what a DIFFERENT value does was not '
-    + 'measured. unverified = accepted, or read out of the installed source, with its semantics '
-    + 'unproven. Four of these tools could not be measured past a 401 because no API key is '
-    + 'configured in this deployment, and crt.sh answered 502 to every probe, so their vocabularies '
-    + 'are largely unverified and say so.'),
+    'option_reference only: filter by how well the option is known. measured = it was tried on the '
+    + 'installed tool. runner = the framework already passes this flag, but other values were not '
+    + 'tried. unverified = the tool accepts it, but its effect was not tried.'),
   option: z.string().optional().describe(
     'option_reference only: one option key, returned in full whatever detail says. The way to read '
     + 'one option\'s reasoning without pulling the whole tool.'),
   owned_flags: z.boolean().optional().describe(
     'option_reference only: return the flags and values the RUNNER owns instead of the settable '
-    + 'options. These are NOT options and sending one is refused. The reason on each is the '
-    + 'diagnostic: it says whether the flag is runner-set, blacklisted for what it does, absent from '
-    + 'this subcommand, broken in the installed build, or blocked on a volume mount that does not '
-    + 'exist. Read this before concluding a flag is missing. Omit tool for the per-tool counts.'),
+    + 'options. These are NOT options and sending one is refused. Each has the reason, so read this '
+    + 'before concluding a flag is missing. Omit tool for the counts per tool.'),
   settings: z.record(z.any()).optional().describe(
     'save_settings only. Keyed by the option keys option_reference lists, NOT by flag. A null value '
     + 'removes that key. Lists accept either an array of strings or a comma separated string.'),
@@ -302,8 +278,7 @@ const manageCompanyToolsSchema = z.object({
   detail: z.enum(['compact', 'full']).optional().describe(detailDescription(
     'returns each option\'s flag, kind, unit, bounds, provenance and the HEADLINE of its danger and '
     + 'default behaviour, plus how many characters the full prose runs to.',
-    'returns the complete why, danger and default-behaviour text, which is where the measured '
-    + 'behaviour of that option is actually written.')),
+    'returns the complete why, danger and default-behaviour text.')),
 });
 
 async function manageCompanyTools(params) {
@@ -354,11 +329,9 @@ async function toolsAction(params) {
     out.tools_with_no_command_line = registry.no_command_line_note;
   }
   if (rows.some((t) => t.target_selection_store)) {
-    out.target_selection_is_a_different_store = 'target_selection_store names the EXISTING table '
-      + 'that answers "which domains, ranges or servers does this tool scan". It is a different '
-      + 'screen and a different vocabulary, and the flags it owns are declared framework-owned here '
-      + 'so the same setting can never be written in two places. If you are looking for the domain '
-      + 'picker, it is there, not in these settings.';
+    out.target_selection_is_a_different_store = 'target_selection_store names the table that holds '
+      + 'which domains, ranges or servers the tool scans. The domain picker is there, not in these '
+      + 'settings.';
   }
   // Which table each tool's values live in, and the one exception, from the server rather than from
   // a constant here.
@@ -526,10 +499,8 @@ function ownedFlagsView(registry, params, full) {
         flags: Object.keys(t.owned_flags || {}).sort(),
       })),
       owned_flags_meaning: registry.owned_flags_meaning,
-      note: 'Pass tool to read the reason on each. Note that several entries here are not flags at '
-        + 'all: a tool with no command line owns VALUES instead, such as crt.sh\'s output=json and '
-        + 'the on-prem scanner\'s hardcoded per-IP port concurrency, and the reason says why each is '
-        + 'unreachable rather than merely defaulted.',
+      note: 'Pass tool to read the reason on each. Some entries are not flags at all: a tool with no '
+        + 'command line lists the values it fixes instead, such as output=json for crt.sh.',
     };
   }
   const found = findTool(registry, params.tool);
@@ -551,11 +522,8 @@ function ownedFlagsView(registry, params, full) {
     downgraded_from_full: projected.downgraded_from_full,
     owned_flags: projected.rows,
     owned_flags_meaning: registry.owned_flags_meaning,
-    note: 'These are NOT options and sending one to save_settings is refused with the reason above. '
-      + 'A flag never appears in both lists: an option and an owned flag naming the same flag would '
-      + 'make every save 400 with nothing on screen to explain it. That is why cloud_enum\'s '
-      + 'mutationsPreset and bruteListPreset carry no flag at all - -m and -b already belong to '
-      + 'cloud_enum_configs.',
+    note: 'These are NOT options, and sending one to save_settings is refused with the reason above. '
+      + 'A flag never appears in both lists.',
   });
 }
 
@@ -584,8 +552,8 @@ async function settingsAction(params) {
     // anywhere else says so.
     const advised = tools.filter((t) => t.advisories && Object.keys(t.advisories).length);
     if (advised.length) {
-      out.advisories_note = 'An advisory is a setting that IS in effect and does less than it looks '
-        + 'like, which is different from inert. Some fire at the DEFAULTS with nothing configured: '
+      out.advisories_note = 'An advisory is a setting that is in effect and does less than it looks '
+        + 'like. Some apply to the defaults, with nothing configured: '
         + `${advised.map((t) => t.tool).join(', ')}.`;
     }
     out.pending_wiring = pendingWiringNote(tools);
@@ -593,7 +561,7 @@ async function settingsAction(params) {
   }
 
   const data = await apiGet(`/company-tools/${targetId}/${params.tool}/settings`);
-  const options = data.options || {};
+  const options = visibleOptions(data.options);
   const owned = data.owned_flags || {};
   const cli = hasCommandLine({ options });
 
@@ -651,9 +619,9 @@ async function settingsAction(params) {
       + 'with what each does and what the tool does when it is unset.';
   }
   if (!(out.would_add_args || []).length && Object.keys(data.settings || {}).length) {
-    out.composes_nothing = 'These settings add no command-line arguments. That is EXPECTED for a '
-      + 'tool with no command line, and for framework-level switches on a tool that has one. '
-      + 'Anything else means the values were dropped, and compose_warnings and inert say which.';
+    out.composes_nothing = 'These settings add no command-line arguments. That is expected for a tool '
+      + 'with no command line and for switches that change what the framework does. Otherwise '
+      + 'compose_warnings and inert say why.';
   }
   // A stored key the vocabulary no longer contains cannot be composed and nothing reads it, so it is
   // named rather than left sitting in the response looking configured.
@@ -661,8 +629,8 @@ async function settingsAction(params) {
   if (orphaned.length && Object.keys(options).length) {
     out.stored_but_unknown = orphaned;
     out.stored_but_unknown_warning = `${orphaned.join(', ')} ${orphaned.length === 1 ? 'is' : 'are'} `
-      + 'stored but not in this tool\'s vocabulary, so nothing reads them and they compose no '
-      + 'arguments. Send them as null to remove them.';
+      + 'stored, but this tool does not read '
+      + `${orphaned.length === 1 ? 'it' : 'them'}. Send them as null to remove them.`;
   }
   const trimmed = dropEmpty(out);
   // Re-attached after dropEmpty, because an EMPTY args list is an answer: it says these settings
@@ -725,9 +693,7 @@ async function saveSettingsAction(params) {
       http_status: refusal.http_status,
       reason: refusal.reason,
       what_this_means: REFUSAL_HINTS[refusal.refusal_code],
-      note: 'Nothing was stored. The refusal names what was wrong: the whole point of refusing '
-        + 'rather than storing is that a setting nothing reads, or one the runner overwrites, '
-        + 'changes nothing while reading as configured.',
+      note: 'Nothing was stored. The reason says what was wrong.',
     });
   }
 }

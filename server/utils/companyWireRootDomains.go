@@ -192,19 +192,15 @@ func ctlCompanyFilterDomains(plan ctlCompanyPlan, rows []ctlCompanyNames) ([]str
 	var notes []string
 	if droppedInc > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"dropNamesContainingInc removed %d name(s) containing the letters 'inc'. That is an UNANCHORED "+
-				"substring test: principal.com, lincoln.com, incident.io and province.co.uk are all deleted by "+
-				"it. Turn it off unless the results are visibly full of subject strings.", droppedInc))
+			"%d names that contain \"inc\" were left out.", droppedInc))
 	}
 	if droppedTLD > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"%d name(s) were dropped because the last label is not between 2 and %d characters. Measured: at "+
-				"the default of 6 this deletes .technology, .versicherung and every long gTLD, which large "+
-				"companies are exactly the population that owns.", droppedTLD, plan.MaxTLDLength))
+			"%d names were left out, because their ending is not between 2 and %d characters long.", droppedTLD, plan.MaxTLDLength))
 	}
 	if droppedRestrict > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"restrictToCompanyTlds removed %d name(s) whose TLD is not in the allowed list %s.",
+			"%d names were left out, because their ending is not one of %s.",
 			droppedRestrict, strings.Join(plan.RestrictToTLDs, ", ")))
 	}
 
@@ -212,16 +208,13 @@ func ctlCompanyFilterDomains(plan ctlCompanyPlan, rows []ctlCompanyNames) ([]str
 		// TRUNCATION IS RECORDED, ALWAYS. A truncated result that looks complete is the same defect class
 		// as a zero-result success, which is the thing this whole workflow keeps tripping over.
 		notes = append(notes, fmt.Sprintf(
-			"TRUNCATED: crt.sh yielded %d domains and maxResults is %d, so %d were DISCARDED. The stored "+
-				"result is not the whole answer.", len(domains), plan.MaxResults, len(domains)-plan.MaxResults))
+			"crt.sh returned %d domains. The first %d were stored and %d were left out, because of the result limit.", len(domains), plan.MaxResults, len(domains)-plan.MaxResults))
 		domains = domains[:plan.MaxResults]
 	}
 
 	if plan.MinResultsWarn > 0 && len(domains) < plan.MinResultsWarn {
 		notes = append(notes, fmt.Sprintf(
-			"Only %d domain(s) came back, below the minResultsWarnThreshold of %d. This is a WARNING and does "+
-				"not fail the scan. The usual causes are the O= query finding only OV/EV certificates, the "+
-				"common_name-only read, and the 'inc' filter.", len(domains), plan.MinResultsWarn))
+			"Only %d domains were found, fewer than the %d you asked to be warned about.", len(domains), plan.MinResultsWarn))
 	}
 
 	return domains, notes
@@ -383,17 +376,13 @@ func securityTrailsWhoisFilter(companyName string, records []securityTrailsRecor
 	}
 	if !corroborationAvailable {
 		return records, []string{
-			"requireWhoisMatch was NOT applied: not one record in this response carried a WHOIS string to " +
-				"corroborate against. Post-GDPR the registrant fields are redacted more often than not, and " +
-				"deleting every record because a field is absent would be a scan that finds nothing and " +
-				"reports success. The records were kept."}
+			"None of the records names an owner, so no domain was left out."}
 	}
 
 	token := companyMatchToken(companyName)
 	if token == "" {
 		return records, []string{
-			"requireWhoisMatch was NOT applied: the company name reduces to nothing matchable. The records " +
-				"were kept."}
+			"The company name has no letters or digits to compare, so no domain was left out."}
 	}
 
 	kept := make([]securityTrailsRecord, 0, len(records))
@@ -412,11 +401,9 @@ func securityTrailsWhoisFilter(companyName string, records []securityTrailsRecor
 
 	var notes []string
 	if dropped := len(records) - len(kept); dropped > 0 {
-		note := fmt.Sprintf("requireWhoisMatch dropped %d of %d record(s) whose WHOIS strings do not mention "+
-			"the company name.", dropped, len(records))
+		note := fmt.Sprintf("%d of %d domains were left out, because their WHOIS record does not name the company.", dropped, len(records))
 		if dropped*2 > len(records) {
-			note += " THAT IS MORE THAN HALF. WHOIS is redacted for most registrars, so a large drop here is " +
-				"far more likely to be redaction than to be a scope problem. Consider turning it off."
+			note += " Many WHOIS records hide the owner, so check the results without this setting too."
 		}
 		notes = append(notes, note)
 	}

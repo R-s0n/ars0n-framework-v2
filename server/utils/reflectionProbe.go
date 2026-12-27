@@ -428,23 +428,22 @@ func ClassifyReflectionResponse(token string, resp ScanResponse) ReflectionOutco
 	case resp.Status == 401:
 		out.Status = ReflectionError
 		out.Detail = "http_401: the endpoint refused the request as unauthenticated, so nothing was " +
-			"put in front of the application. Re-probe with a live session."
+			"tested. Capture a session and probe again."
 		return out
 	// The rejection statuses named in the contract, plus 451 and 418, which the endpoint workflow's
 	// blockStatuses has carried since it was written for the same reason. IsBlockStatus is NOT
 	// reused wholesale here: it includes 401, which the branch above has already claimed.
 	case resp.Status == 403, resp.Status == 406, resp.Status == 429, resp.Status == 451, resp.Status == 418:
 		out.Status = ReflectionBlocked
-		out.Detail = "http_" + strconv.Itoa(resp.Status) + ": the request was rejected rather than answered, " +
-			"so whether this input reflects is UNKNOWN. A payload containing < is exactly what a WAF " +
-			"drops."
+		out.Detail = "http_" + strconv.Itoa(resp.Status) + ": the request was blocked, so it is not known if this input is reflected. Many " +
+			"firewalls block a payload that contains <."
 		return out
 	// A bot manager's interstitial can arrive with a 200. The status code says nothing then, and the
 	// body is the only thing that does. Reused from the endpoint workflow rather than re-listed.
 	case IsChallengeBody(resp.Body):
 		out.Status = ReflectionBlocked
-		out.Detail = "waf_challenge_body: the response is a bot manager or WAF interstitial rather " +
-			"than the application, so whether this input reflects is UNKNOWN."
+		out.Detail = "waf_challenge_body: a firewall or bot check answered instead of the application, " +
+			"so it is not known if this input is reflected."
 		return out
 	// A 5xx is a response, but it is not an answer about reflection: the payload may have broken the
 	// handler before it reached the code that would have echoed it. Worth a look on its own merits,
@@ -480,9 +479,8 @@ func ClassifyReflectionResponse(token string, resp ScanResponse) ReflectionOutco
 	case resp.Status >= 300 && resp.Status < 400:
 		out.Status = ReflectionBlocked
 		out.Detail = "http_" + strconv.Itoa(resp.Status) + ": the endpoint redirected instead of answering" +
-			reflectionLocationSuffix(resp) + ", so there was no body to search and whether this input " +
-			"reflects is UNKNOWN. A hop to a login route usually means the probe measured the wall " +
-			"rather than the application."
+			reflectionLocationSuffix(resp) + ", so it is not known if this input is reflected. A redirect to a " +
+			"login page usually means the session has ended."
 		return out
 	// The edge rejected the request, so the application never saw the payload. Different from a WAF
 	// block only in who refused it, and identical in what it tells you about reflection: nothing.

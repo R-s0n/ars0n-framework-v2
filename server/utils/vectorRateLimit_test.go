@@ -287,9 +287,9 @@ func TestBudgetUntestedReason(t *testing.T) {
 				t.Fatalf("BudgetUntestedReason = %q, want untested = %v", got, c.wantUntested)
 			}
 			// The vocabulary matters: the rest of this runner records a vector it cannot vouch for as
-			// UNTESTED, and an operator scanning for that word has to find it here too.
-			if c.wantUntested && !strings.HasPrefix(got, "UNTESTED") {
-				t.Errorf("reason must open with UNTESTED, got %q", got)
+			// "Not tested", and an operator looking for those words has to find them here too.
+			if c.wantUntested && !strings.HasPrefix(got, "Not tested: ") {
+				t.Errorf("reason must open with Not tested, got %q", got)
 			}
 		})
 	}
@@ -348,7 +348,7 @@ func TestBudgetCleanEvidence(t *testing.T) {
 		Limit: 200, Remaining: 34, ResetSeconds: 20, RetryAfterSeconds: -1, WindowSeconds: -1}}
 
 	got := BudgetCleanEvidence(measured, after)
-	for _, want := range []string{"61", "200", "34", "answering"} {
+	for _, want := range []string{"61", "200", "34", "answered"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("evidence is missing %q: %s", want, got)
 		}
@@ -360,8 +360,8 @@ func TestBudgetCleanEvidence(t *testing.T) {
 	quiet := BudgetCleanEvidence(silent, silent)
 	// A target that publishes nothing must not be described as healthy. It must be described as
 	// unmeasurable, which is a different and much less comfortable claim.
-	if !strings.Contains(quiet, "UNKNOWN") {
-		t.Errorf("a target with no budget headers must be reported UNKNOWN, got: %s", quiet)
+	if !strings.Contains(quiet, "does not say how many requests") {
+		t.Errorf("a target with no budget headers must be reported as not saying, got: %s", quiet)
 	}
 }
 
@@ -429,7 +429,7 @@ func TestBudgetGuardsSurviveAnIncompleteControl(t *testing.T) {
 						claim, got)
 				}
 			}
-			if !strings.Contains(got, "did not complete") {
+			if !strings.Contains(got, "vector failed") {
 				t.Errorf("evidence does not say the control failed: %q", got)
 			}
 		})
@@ -439,7 +439,7 @@ func TestBudgetGuardsSurviveAnIncompleteControl(t *testing.T) {
 	// feature it was protecting.
 	good := BudgetCleanEvidence(okObs, BudgetObservation{Phase: "after", Verdict: BudgetOK,
 		Status: 200, Snapshot: RateLimitSnapshot{Observed: true, Limit: 200, Remaining: 40}})
-	if !strings.Contains(good, "was answering") {
+	if !strings.Contains(good, "The target answered before") {
 		t.Errorf("a healthy pair no longer produces evidence: %q", good)
 	}
 	// And the rendering defect that put "of of" in four of the fifteen clean sentences.

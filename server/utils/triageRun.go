@@ -949,7 +949,12 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 			plan.DeselectedVectors++
 		}
 
-		plan.Pairs = append(plan.Pairs, triagePairsForUnit(&unit, plan.EnabledClasses, reg)...)
+		unitPairs := triagePairsForUnit(&unit, plan.EnabledClasses, reg)
+		if plan.Pairs == nil {
+			// Growing this list step by step copied it many times over on a large target.
+			plan.Pairs = make([]triagePair, 0, len(unitPairs)*len(vectors))
+		}
+		plan.Pairs = append(plan.Pairs, unitPairs...)
 		plan.Units = append(plan.Units, unit)
 	}
 	return plan, nil
@@ -1185,7 +1190,7 @@ func triagePairExclusion(c triage.Classifier, slot triage.Slot, reach triage.Rea
 		return "is_credential: injecting into an Authorization header or a session cookie produces a 401 that is a perfect differential against the baseline and looks exactly like a finding, and it invalidates the session the rest of the run depends on. No class probes one unless the credential is its subject, which this class has not declared", false
 	}
 	if c != nil {
-		if why := triageSlotTakesNoProbeFrom(c.Probes(), slot); why != "" {
+		if why := triageSlotTakesNoProbeFrom(c.Probes, slot); why != "" {
 			return why, true
 		}
 	}
@@ -1201,11 +1206,14 @@ func triagePairExclusion(c triage.Classifier, slot triage.Slot, reach triage.Rea
 // only refused when the default misses too, which in practice means a fragment, or a named
 // container on a slot that carries no name. Being hard to satisfy is the safety: a pair written
 // off here is a question never asked, and that costs more than a wasted request.
-func triageSlotTakesNoProbeFrom(specs []triage.ProbeSpec, slot triage.Slot) string {
+//
+// The probes come as a function because building them is most of the cost of planning a large target,
+// and nearly every slot is accepted before they are needed.
+func triageSlotTakesNoProbeFrom(probes func() []triage.ProbeSpec, slot triage.Slot) string {
 	if reason, detail := SlotAcceptsEncoder(slot, triage.EncodeNone); reason == "" {
 		return ""
 	} else {
-		for _, spec := range specs {
+		for _, spec := range probes() {
 			for _, m := range spec.Encoders {
 				if r, _ := SlotAcceptsEncoder(slot, m); r == "" {
 					return ""
@@ -8038,6 +8046,7 @@ func triagePreludeClient() *http.Client {
 		triagePreludeHTTPClient = &http.Client{
 			Transport: LocationNeutralizingTransport{Base: &http.Transport{
 				Proxy:              http.ProxyFromEnvironment,
+				DialContext:        TargetEgressDialContext(nil),
 				DisableCompression: true,
 				TLSClientConfig:    &tls.Config{InsecureSkipVerify: true},
 			}},

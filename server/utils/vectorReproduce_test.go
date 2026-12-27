@@ -402,7 +402,7 @@ func TestTheBlindStepsWarnAboutTheApplicationShell(t *testing.T) {
 		Payload: "file=jwt.pub' AND 1=1-- ",
 	})
 	joined := strings.ToLower(strings.Join(r.Steps, " "))
-	if !strings.Contains(joined, "shell") {
+	if !strings.Contains(joined, "same start page") {
 		t.Errorf("the steps never mention the generic shell every missing path returns, which is what "+
 			"the last run mistook for a boolean oracle:\n%s", strings.Join(r.Steps, "\n"))
 	}
