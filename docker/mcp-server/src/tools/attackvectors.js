@@ -201,7 +201,8 @@ const manageAttackVectorsSchema = z.object({
     'The parameter NAME set, e.g. ["email","csrf"]. This is the identity of the vector together ' +
     'with the verb, host, path and insertion point, so ?b=1&a=2 and ?a=2&b=1 are one vector. ' +
     'Required unless the insertion point is path. On update, passing this replaces the whole set.'),
-  scheme: z.string().optional().describe('add / update: http or https.'),
+  scheme: z.string().optional().describe('add / update: http or https. Works with raw_request too. ' +
+    'When it is left out on add, the scheme comes from the target or from what was seen on that host.'),
   path: z.string().optional().describe('add / update: the path, e.g. /catalog/subscribe.'),
   port: z.number().int().optional().describe('add / update: non-default port, if any.'),
   fragment: z.string().optional().describe(
