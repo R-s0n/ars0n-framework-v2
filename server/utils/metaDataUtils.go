@@ -119,13 +119,18 @@ func extractTitle(htmlContent string) string {
 	matches := titleRegex.FindStringSubmatch(htmlContent)
 	if len(matches) > 1 {
 		title := strings.TrimSpace(matches[1])
-		// Truncate title if too long
-		if len(title) > 255 {
-			title = title[:255]
-		}
-		return title
+		return cutText(title, 255)
 	}
 	return ""
+}
+
+// cutText shortens text to at most max bytes without leaving half a letter at the end. PostgreSQL
+// refuses the whole row for text that is not valid UTF-8.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "")
 }
 
 func CancelMetaDataScan(w http.ResponseWriter, r *http.Request) {
@@ -859,6 +864,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
+			DialContext: TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},

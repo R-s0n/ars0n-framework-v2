@@ -279,17 +279,14 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 	// stored with a healthy-looking total beside a list of 100, and nothing said so.
 	if total > 0 && len(uniqueDomains) > 0 && pagesFetched*plan.PerPage < total {
 		notes = append(notes, fmt.Sprintf(
-			"TRUNCATED: Censys reports %d matching certificates and this scan read %d page(s) of %d. The "+
-				"stored domain list is not the whole answer. Each further page is a billable query.",
+			"Censys has %d matching certificates. This scan read %d pages with up to %d each. Raise the number of pages to see the rest.",
 			total, pagesFetched, plan.PerPage))
 	}
 	// THE SUSPECTED SILENT-ZERO, MADE VISIBLE. A large total beside an empty domain list is the exact
 	// tell that hits[].parsed.names is the wrong path and the live shape is a TOP-LEVEL names array.
 	if total > 0 && len(uniqueDomains) == 0 {
 		notes = append(notes, fmt.Sprintf(
-			"Censys reports %d matching certificates and ZERO names were extracted. That combination is the "+
-				"documented tell that namesFieldPath is wrong: the v2 certificates index may expose a hit's "+
-				"DNS names as a TOP-LEVEL names array rather than under parsed. Try namesFieldPath=both.", total))
+			"Censys has %d matching certificates, but none of the names in them could be used.", total))
 	}
 
 	result := map[string]interface{}{
@@ -312,8 +309,7 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 	// meta.total is non-zero is not a clean result, it is a parser mismatch, and it should not be
 	// possible to store it as a success.
 	if plan.FailOnZeroDomains && len(uniqueDomains) == 0 {
-		errorMsg := fmt.Sprintf("Censys returned %d matching certificates and zero usable names. "+
-			"failOnZeroDomains is on, so this is recorded as an error rather than as a clean result.", total)
+		errorMsg := fmt.Sprintf("Censys has %d matching certificates, but none of the names in them could be used.", total)
 		UpdateCensysCompanyScanStatus(scanID, "error", string(resultJSON), errorMsg, command(), time.Since(startTime).String())
 		return
 	}

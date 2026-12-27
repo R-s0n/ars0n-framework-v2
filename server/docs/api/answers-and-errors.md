@@ -22,7 +22,7 @@ Every route in the Go API passes through explicit fail-closed authentication, sc
 | `200` / `201` / `204` | - | Request succeeded (`201` on creation, `204` when no body is returned). | Parse the JSON body when present. |
 | `400` | `target_required` | The body does not say which target the call is for. | Send the target's `scope_target_id`. |
 | `400` | `invalid_body`, `unknown_tool`, validation error | Malformed JSON, missing required field, invalid target format, unsupported planned target type, or unrecognized scanner name. | Fix the request payload and retry. |
-| `401` | `unauthorized` | Missing, invalid, expired, or revoked session cookie or Bearer token. | Sign in again or mint a fresh token under **Account & Security**. |
+| `401` | `unauthorized` | Missing, invalid, expired, or revoked session cookie or Bearer token. | Sign in again or mint a fresh token under **Account security**. |
 | `403` | `csrf_failed` | Browser cookie mutation missing a matching `X-CSRF-Token` header or sent from a disallowed `Origin`. | Send `X-CSRF-Token` matching the `ars0n_csrf` cookie, or use a Bearer API token for scripts. |
 | `403` | `insufficient_scope` | Token lacks `api:read`, `api:write`, `mcp:read`, `mcp:hunt`, `mcp:secrets`, or extension scope for that route. | Mint a token with the required scope. |
 | `403` | `session_required` | A token called a route that manages an account, such as passwords, passkeys or tokens. | Do this in the browser, under **Account security**. |

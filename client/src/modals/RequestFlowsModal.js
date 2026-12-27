@@ -4,6 +4,7 @@ import { AppModal, Callout } from '../components/ui';
 import RequestFlowChart from '../components/RequestFlowChart';
 import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
 import QueryLanguageHelp from '../components/QueryLanguageHelp';
+import { countOf } from '../utils/formatters';
 
 // Request Flows: the flow view, standing on its own.
 //
@@ -162,8 +163,8 @@ const VERIFY_BADGES = {
     icon: 'bi-check-circle',
     word: 'verified',
     hint: 'The newest run of this flow is newer than its newest step edit, so the map below is what '
-      + 'the flow does now. It says NOTHING about whether the run succeeded - a run that failed at '
-      + 'its first step still verifies the map, because the map is a record of what happened.',
+      + 'the flow does now. It does not say whether the run succeeded. A run that failed at '
+      + 'its first step still verifies the map, because the map records what happened.',
   },
 };
 
@@ -2098,7 +2099,7 @@ export const RequestFlowsModal = ({
         return;
       }
       setPromoteNotice(
-        `Built "${built.name}" with ${Number(built.step_count || (data.steps || []).length) || 0} step(s). `
+        `Built "${built.name}" with ${countOf(Number(built.step_count || (data.steps || []).length) || 0, 'steps')}. `
         + 'Open Request Flow Builder to add conditions and branches to it. This view has no way to '
         + 'open the builder for you.'
       );
@@ -2245,7 +2246,7 @@ export const RequestFlowsModal = ({
           flow.host || '',
           built
             ? (stepsKnown ? `${steps} step${steps === 1 ? '' : 's'}` : 'step count not reported')
-            : `${flow.request_count} requests recorded`,
+            : countOf(flow.request_count, 'requests recorded'),
           verification ? `\n${VERIFY_BADGES[verification].word}: ${VERIFY_BADGES[verification].hint}` : '',
           flow.description ? `\n${flow.description}` : '',
         ].filter(Boolean).join('\n')}
@@ -2735,9 +2736,9 @@ export const RequestFlowsModal = ({
       disabled={builtReplaying || builtLoading || !selectedFlowId}
       onClick={replayBuiltFlow}
       title={builtPlan.known
-        ? `Sends ${builtPlan.willSend} live request(s)`
+        ? `Sends ${countOf(builtPlan.willSend, 'live requests')}`
           + `${builtPlan.hosts.length ? ` to ${builtPlan.hosts.join(', ')}` : ''}`
-          + `${builtPlan.skipped ? `, and skips ${builtPlan.skipped} step(s) the plan below lists` : ''}.`
+          + `${builtPlan.skipped ? `, and skips ${countOf(builtPlan.skipped, 'steps')}, see the plan below` : ''}.`
         : 'Runs this flow against the target. The plan could not be read, so the number of requests '
           + 'is not known before the click.'}
     >
@@ -3502,7 +3503,7 @@ export const RequestFlowsModal = ({
             onClick={startRun}
             title={canSend
               ? (planIsForThisConfig
-                ? `Send ${(plannedCount || 0).toLocaleString()} requests to this target now.`
+                ? `Send ${countOf(plannedCount || 0, 'requests')} to this target now.`
                 : 'Send this flow to the target now. Dry run first if you want the count.')
               : gateReason}
           >
@@ -3671,7 +3672,7 @@ export const RequestFlowsModal = ({
         >
           <i className="bi bi-eye me-1" />
           Dry run under review. The {planSkipped.length.toLocaleString()} request
-          {planSkipped.length === 1 ? '' : 's'} the run would NOT send are marked{' '}
+          {planSkipped.length === 1 ? '' : 's'} the run would not send are marked{' '}
           <span style={{ background: 'var(--warning-icon)', color: 'var(--flow-warn-deep)', fontWeight: 700, borderRadius: 3, padding: '0 4px' }}>skipped</span>{' '}
           below. Every other node still shows the status it was captured with. Nothing has been sent.
         </div>
@@ -3763,7 +3764,7 @@ export const RequestFlowsModal = ({
             {flowsBuiltCount > 0 && (
               <div className="af-a5-hint mt-1">
                 {flowsBuiltNote || (
-                  'Built flows are listed first and are NOT filtered by the query: the query matches '
+                  'Built flows are listed first and are not filtered by the query: the query matches '
                   + 'captured requests, and a built flow holds steps that may never have been sent.'
                 )}
               </div>
@@ -3835,9 +3836,9 @@ export const RequestFlowsModal = ({
                 disabled={builtReplaying || builtLoading}
                 onClick={replayBuiltFlow}
                 title={builtPlan.known
-                  ? `Sends ${builtPlan.willSend} live request(s)`
+                  ? `Sends ${countOf(builtPlan.willSend, 'live requests')}`
                     + `${builtPlan.hosts.length ? ` to ${builtPlan.hosts.join(', ')}` : ''}`
-                    + `${builtPlan.skipped ? `, skipping ${builtPlan.skipped} step(s)` : ''}.`
+                    + `${builtPlan.skipped ? `, skipping ${countOf(builtPlan.skipped, 'steps')}` : ''}.`
                     + ' The run records a trace, and that trace is this flow\'s map.'
                   : 'Runs this built flow through the builder\'s replay, following its steps\' conditions.'}
               >

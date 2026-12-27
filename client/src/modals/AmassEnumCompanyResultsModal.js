@@ -5,6 +5,7 @@ import {
   EmptyState,
   ErrorBanner,
   LoadingState,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -141,7 +142,7 @@ export const AmassEnumCompanyResultsModal = ({
   if (activeTarget?.scope_target) leadParts.push(activeTarget.scope_target);
   leadParts.push('Cloud assets (DNS and crawling)');
   if (mostRecentAmassEnumCompanyScan?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(mostRecentAmassEnumCompanyScan.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(mostRecentAmassEnumCompanyScan.created_at)}`);
   }
 
   const effectiveFooterMeta =
@@ -174,6 +175,7 @@ export const AmassEnumCompanyResultsModal = ({
         />
       }
     >
+      <OlderRunNote run={mostRecentAmassEnumCompanyScan} />
       {mostRecentAmassEnumCompanyScan && (
         <div className="af-metric-grid mb-3">
           <div className="af-metric-cell">

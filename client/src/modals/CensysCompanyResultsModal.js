@@ -5,6 +5,7 @@ import {
   EmptyState,
   ErrorBanner,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   standardRowActions,
 } from '../components/ui';
@@ -37,7 +38,7 @@ export const CensysCompanyResultsModal = ({ show, handleClose, scan }) => {
 
   const leadParts = [];
   if (scan?.company_name) leadParts.push(scan.company_name);
-  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
+  if (scan?.created_at) leadParts.push(`started ${formatTimestamp(scan.created_at)}`);
 
   return (
     <AppModal
@@ -51,6 +52,7 @@ export const CensysCompanyResultsModal = ({ show, handleClose, scan }) => {
       showDefaultClose
       footerMeta={scan ? footerMeta : null}
     >
+      <OlderRunNote run={scan} />
       {scan ? (
         <>
           <div className="af-metric-grid mb-3">

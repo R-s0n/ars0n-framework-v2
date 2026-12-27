@@ -488,6 +488,12 @@ wired('tools returns the registry and names the tools whose runner does not read
   assert.match(out.note, /same settings the Wildcard Settings screen writes/);
 });
 
+maybe('a hidden option is left out', () => {
+  const seen = wct.visibleOptions({ depth: { kind: 'int' }, unused: { kind: 'bool', hidden: true } });
+  assert.deepStrictEqual(Object.keys(seen), ['depth']);
+  assert.deepStrictEqual(wct.visibleOptions(undefined), {});
+});
+
 // The runners are being wired one at a time. A fixed sentence saying "nothing reads this store"
 // starts true and silently becomes a lie the moment one is wired, which is the exact failure this
 // whole registry exists to prevent, so the note is derived and names the tools it applies to.
@@ -496,7 +502,7 @@ maybe('the wiring note names tools rather than making a claim that can go stale'
     { tool: 'gau', runner_reads_settings: true },
     { tool: 'amass', runner_reads_settings: false },
   ]);
-  assert.match(some, /for: amass/);
+  assert.match(some, /yet: amass/);
   assert.ok(!/gau/.test(some), 'a wired tool must not be listed as unwired');
 
   assert.strictEqual(

@@ -4,12 +4,13 @@ import {
   Button,
   DataTable,
   MetricGrid,
+  OlderRunNote,
   StatusPill,
   showToast,
   standardRowActions,
 } from '../components/ui';
 import { addChildScopeTarget } from '../utils/addChildTarget';
-import { formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
+import { countOf, formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 function parseHttpxResults(results) {
@@ -329,8 +330,9 @@ export const HttpxResultsModal = ({
         />
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(parsedRows.length)} live web servers`}
+      footerMeta={footerMeta || countOf(parsedRows.length, 'live web servers')}
     >
+      <OlderRunNote run={httpxResults} />
       <DataTable
         tableId="httpx-results"
         noun={{ one: 'web server', many: 'web servers' }}

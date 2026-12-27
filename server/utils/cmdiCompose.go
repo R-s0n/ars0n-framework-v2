@@ -252,16 +252,14 @@ func headerNamesIn(item string) []string {
 func cmdiCredentialWarnings(tool string, creds cmdiCredentials) []string {
 	var warnings []string
 	if len(creds.Sources) == 0 {
-		return []string{"NO CREDENTIALS were attached, so " + tool + " tested this vector as an " +
-			"anonymous user. A clean result therefore says nothing about anything behind the login, " +
-			"which on most applications is where the interesting surface is. Add a session token in " +
-			"the Session Manager, or a Cookies or Headers value in this tool's settings."}
+		return []string{tool + " ran without a login, so pages that need one were not " +
+			"tested. Capture a session for this target, or set cookies or headers in the settings of " +
+			tool + "."}
 	}
-	warnings = append(warnings, "Authenticated from "+joinAnd(creds.Sources)+".")
+	warnings = append(warnings, "Logged in with "+joinAnd(creds.Sources)+".")
 	if len(creds.Marked) > 0 {
-		warnings = append(warnings, "The credential "+joinAnd(creds.Marked)+" carries an asterisk, "+
-			"which "+tool+" reads as an injection marker: it will inject into that value instead of "+
-			"into the input this vector names. Replace or re-capture it before trusting this result.")
+		warnings = append(warnings, tool+" cannot use this login correctly, because the value of "+
+			joinAnd(creds.Marked)+" contains an asterisk. Capture the session again.")
 	}
 	return warnings
 }
@@ -330,8 +328,7 @@ func ComposeCommix(v VectorInput, settings map[string]any, reportPath string) ([
 		// injectable". Only raised when the operator has not asked for more.
 		if levelBelow(settings["level"], 2) {
 			args = append(args, "--level", "2")
-			warnings = append(warnings, "Raised commix to --level 2 for this cookie vector: below it "+
-				"commix does not test cookies at all and the run would report nothing.")
+			warnings = append(warnings, "The level is raised to 2, because Commix does not test cookies below that.")
 		}
 	} else if len(creds.Cookies) > 0 {
 		args = append(args, "--cookie", strings.Join(creds.Cookies, "; "))
@@ -342,8 +339,7 @@ func ComposeCommix(v VectorInput, settings map[string]any, reportPath string) ([
 	if v.InsertionPoint == "header" {
 		if levelBelow(settings["level"], 3) {
 			args = append(args, "--level", "3")
-			warnings = append(warnings, "Raised commix to --level 3 for this header vector: headers "+
-				"are not tested below it.")
+			warnings = append(warnings, "The level is raised to 3, because Commix does not test headers below that.")
 		}
 		name := strings.ToLower(markableParam(v))
 		value := v.valueFor(name)
@@ -478,10 +474,8 @@ func tinjaCommaWarning(kind, value string) []string {
 	} else if cut, _, ok := strings.Cut(value, ":"); ok {
 		name = cut
 	}
-	return []string{"The " + kind + " " + strings.TrimSpace(name) + " contains a comma, and TInjA " +
-		"splits -c and -H values on commas: it will send everything up to the comma and drop the " +
-		"rest, so this run is very likely unauthenticated. Measured on the wire. Use a credential " +
-		"without a comma, or treat a clean TInjA result on this target as unproven."}
+	return []string{"The value of the " + kind + " " + strings.TrimSpace(name) + " contains a comma, " +
+		"and TInjA sends only the part before it. The scan probably ran without a login."}
 }
 
 // ComposeTInjA builds the TInjA argv.

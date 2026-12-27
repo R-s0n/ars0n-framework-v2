@@ -237,6 +237,8 @@ async function manageGoals(params) {
           goal: { title: active_goal.title, status: active_goal.status,
             vuln_class: active_goal.vuln_class },
           hunt_coverage: huntCoverage.summary(cov),
+          message: cov && cov.message,
+          open_findings: cov && cov.open_findings,
           completed: cov && cov.completed, total: cov && cov.total,
           exhaustible: huntCoverage.isExhaustible(cov),
           launch_these: (cov && cov.launch_these ? cov.launch_these : [])
@@ -290,16 +292,27 @@ async function manageGoals(params) {
       // EARNED, or the operator disabled the gate. An honest report that WRITES NOTHING: only the
       // operator abandons or signs off a goal, so the goal stays active and the human can always
       // exit the state. This is the sanctioned "ran everything, coverage N/N, no PoC" conclusion.
+      const open = cov && cov.open_findings;
       return {
         exhausted_earned: earned,
         gate: `GOAL_GATE=${mode}`,
         hunt_coverage: huntCoverage.summary(cov),
         completed: cov && cov.completed, total: cov && cov.total,
+        message: cov && cov.message,
+        open_findings: open,
+        axes_with_results: ((cov && cov.axes) || [])
+          .filter((a) => a.status === 'completed_hits').map((a) => a.key),
         note: earned
-          ? `Every required axis has a completed run and none produced a PoC. Legitimately EARNED: `
-            + `"ran everything, coverage ${cov.completed}/${cov.total}, no PoC". Surface it for the `
-            + `operator; it does not end the goal by itself, because only the operator abandons or `
-            + `signs one off.`
+          ? `Every required axis has a completed run: coverage ${cov.completed}/${cov.total}. `
+            + (open && open.total === 0
+              ? 'No attack tool finding of this goal is open, so "ran everything, no PoC" is EARNED '
+                + 'once you have read what the axes in axes_with_results returned. '
+              : open
+                ? `But ${open.total} attack tool findings of this goal are open, so do NOT report "no `
+                  + 'PoC". Prove or dismiss each one in open_findings first. '
+                : 'The findings could not be read, so check them before you report "no PoC". ')
+            + `Surface it for the operator; it does not end the goal by itself, because only the `
+            + `operator abandons or signs one off.`
           : 'GOAL_GATE is off: the operator has disabled the exhaustion gate, so this report is '
             + 'allowed without earned coverage. Nothing was written and the goal is unchanged.',
       };

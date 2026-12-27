@@ -410,11 +410,13 @@ console.log(r.status, await r.json());
 };
 
 const ENV_DESCRIPTIONS = {
+  ARS0N_ALLOW_PRIVATE_TARGETS: 'Set true to allow targets with a private address. Without it session-keeper refuses them, and on a server install the api too.',
   ARS0N_ALLOWED_ORIGINS: 'Extra addresses you open the app with, comma-separated, for example https://ars0n.example.com. Only needed behind your own proxy.',
   ARS0N_BOOTSTRAP_TOKEN: 'Setup token for the first account. Choose a long random one. Empty means the api makes one and writes it to its log.',
   ARS0N_BROKER_TOKEN: 'Secret the api sends to docker-broker. Empty means docker-broker makes a random one on its first start. A server install must set it.',
   ARS0N_DOMAIN: 'Public hostname for Caddy TLS certificates in docker-compose.prod.yml.',
   ARS0N_HTTP_PORT: 'Port of the web app on your computer. Set 8080 if port 80 is in use.',
+  ARS0N_IMAGE_TAG: 'Version of the ready-made images, for example v2.0.0-beta.1. Empty means latest, which is always the newest version, betas included.',
   ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key encrypting API keys, tokens, and session credentials.',
   ARS0N_MCP_PORT: 'Port of the MCP server on your computer. Set another one if port 3001 is in use.',
   ARS0N_PUBLIC_MODE: 'Set true for internet-facing deployments to block private/loopback target egress and enforce external master key.',

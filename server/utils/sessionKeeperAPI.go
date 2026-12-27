@@ -210,7 +210,7 @@ func SetSessionKeeperLoginConfigHandler(w http.ResponseWriter, r *http.Request) 
 }
 
 // SetSessionKeeperCredentialsHandler: PUT /session-keepers/{id}/credentials
-// Body: { "username": "...", "password": "..." }. Leave the password out to change only the username.
+// Body: { "username": "...", "password": "..." }. Leave one out to change only the other.
 // The SECRET half of auto-login. The password is write-only: it is stored encrypted at rest and never
 // returned by any read. The response confirms storage without echoing the password.
 func SetSessionKeeperCredentialsHandler(w http.ResponseWriter, r *http.Request) {
@@ -220,8 +220,8 @@ func SetSessionKeeperCredentialsHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username *string `json:"username"`
+		Password string  `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "invalid body"})
@@ -235,8 +235,11 @@ func SetSessionKeeperCredentialsHandler(w http.ResponseWriter, r *http.Request) 
 		writeSessionTokenJSON(w, status, map[string]interface{}{"error": err.Error()})
 		return
 	}
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
-		"success": true, "has_credentials": true, "username": strings.TrimSpace(body.Username)})
+	answer := map[string]interface{}{"success": true, "has_credentials": true}
+	if body.Username != nil {
+		answer["username"] = strings.TrimSpace(*body.Username)
+	}
+	writeSessionTokenJSON(w, http.StatusOK, answer)
 }
 
 // SetSessionKeeperEnabledHandler handles the start/stop convenience routes by toggling enabled.

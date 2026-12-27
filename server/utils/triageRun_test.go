@@ -1855,7 +1855,7 @@ func TestAPairThatNoEncoderCanReachIsNotApplicableAndSaysSo(t *testing.T) {
 		ServerReachable: false, Constraints: triage.NewSlotConstraints(),
 	}
 	spec := triage.ProbeSpec{ID: "X-1", Encoders: []triage.EncoderMode{triage.EncodeQuery}}
-	reason := triageSlotTakesNoProbeFrom([]triage.ProbeSpec{spec}, frag)
+	reason := triageSlotTakesNoProbeFrom(func() []triage.ProbeSpec { return []triage.ProbeSpec{spec} }, frag)
 	if reason == "" {
 		t.Fatal("a slot no declared encoder and no default can reach was reported as plannable")
 	}
@@ -1867,7 +1867,7 @@ func TestAPairThatNoEncoderCanReachIsNotApplicableAndSaysSo(t *testing.T) {
 	// one declared mode misses it, because the default encoder gets there.
 	body := runTestBodySlot()
 	iis := triage.ProbeSpec{ID: "X-2", Encoders: []triage.EncoderMode{triage.EncodeIISUnicode}}
-	if reason := triageSlotTakesNoProbeFrom([]triage.ProbeSpec{iis}, body); reason != "" {
+	if reason := triageSlotTakesNoProbeFrom(func() []triage.ProbeSpec { return []triage.ProbeSpec{iis} }, body); reason != "" {
 		t.Errorf("a reachable slot was written off as not_applicable: %q", reason)
 	}
 }

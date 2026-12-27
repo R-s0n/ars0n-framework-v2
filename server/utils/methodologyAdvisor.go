@@ -55,8 +55,16 @@ func GetTargetAdvice(w http.ResponseWriter, r *http.Request) {
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 	ctx := context.Background()
 
-	state := readTargetState(ctx, scopeTargetID)
-	findings := adviseOnState(state)
+	var state any
+	var findings []AdvisorFinding
+	targetType := readTargetType(ctx, scopeTargetID)
+	if steps := reconSteps(targetType); len(steps) > 0 {
+		outcomes := readReconSteps(ctx, scopeTargetID, steps)
+		state, findings = reconState(targetType, steps, outcomes), adviseOnRecon(steps, outcomes)
+	} else {
+		urlState := readTargetState(ctx, scopeTargetID)
+		state, findings = urlState, adviseOnState(urlState)
+	}
 
 	// Blockers first, then gaps, then notes. An operator reads the top of a list.
 	rank := map[string]int{"blocker": 0, "gap": 1, "note": 2}
@@ -171,10 +179,12 @@ func readTargetState(ctx context.Context, id string) TargetState {
 		)
 		SELECT count(DISTINCT url) FROM found`)
 	s.VectorScans = one("vector_scans", `SELECT count(*) FROM vector_scans WHERE scope_target_id = $1`)
-	s.UnverifiedScans = one("unverified_scans", `SELECT count(*) FROM vector_scans
-	                         WHERE scope_target_id = $1 AND COALESCE(error,'') <> ''`)
+	s.UnverifiedScans = one("unverified_scans", `SELECT count(*) FROM vector_scans s
+	                         WHERE scope_target_id = $1 AND `+vectorVerdictSQL("s")+
+		` IN ('`+verdictUnverified+`', '`+verdictNothingTested+`')`)
 	s.Findings = one("vector_findings", `SELECT count(*) FROM vector_findings f
-	                  JOIN vector_scans v ON v.id = f.scan_id WHERE v.scope_target_id = $1`)
+	                  JOIN vector_scans v ON v.id = f.scan_id
+	                  WHERE v.scope_target_id = $1 AND NOT (`+controlURLSQL("f.url")+`)`)
 	s.Threats = one("threat_model", `SELECT count(*) FROM threat_model WHERE scope_target_id = $1`)
 	// mechanisms_examples, plural. The singular spelling silently reported zero.
 	s.Mechanisms = one("mechanisms_examples", `SELECT count(DISTINCT mechanism) FROM mechanisms_examples WHERE scope_target_id = $1`)
@@ -323,8 +333,8 @@ func adviseOnState(s TargetState) []AdvisorFinding {
 
 	if s.UnverifiedScans > 0 {
 		add("blocker", "vector-scanning", "Some scans did not finish and their results do not count",
-			fmt.Sprintf("%d of %d scan(s) recorded an error, which means the run stopped or its "+
-				"positive control failed. Those results are UNVERIFIED, not clean.",
+			fmt.Sprintf("%d of %d scan(s) stopped early, failed their positive control or tested "+
+				"nothing. Those results are UNVERIFIED, not clean.",
 				s.UnverifiedScans, s.VectorScans),
 			"Read the scan verdict and the What Ran tab on each, fix the cause, and re-run before "+
 				"treating any of their output as coverage.",

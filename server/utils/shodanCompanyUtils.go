@@ -260,19 +260,14 @@ queries:
 				if attemptErr == nil || rateLimited || attempt >= plan.Retries {
 					break
 				}
-				notes = append(notes, fmt.Sprintf("Shodan query %q page %d attempt %d of %d failed and was "+
-					"retried.", query, page, attempt+1, plan.Retries+1))
+				notes = append(notes, fmt.Sprintf("Page %[2]d of the search %[1]q failed on attempt %[3]d of %[4]d and was repeated.", query, page, attempt+1, plan.Retries+1))
 			}
 
 			if rateLimited {
 				log.Printf("[SHODAN-COMPANY] [WARN] Rate limit exceeded, stopping search")
-				notes = append(notes, "Shodan returned 429. The remaining queries were ABANDONED. Query credits "+
-					"are a monthly allowance rather than a rate, so this is usually an exhausted allowance "+
-					"rather than a speed problem.")
+				notes = append(notes, "Shodan refused further requests, so the remaining searches were skipped. The monthly allowance may be used up.")
 				if plan.TreatRateLimitAsError {
-					return nil, notes, fmt.Errorf("Shodan returned 429 and treatRateLimitAsError is on: this "+
-						"scan is PARTIAL, having completed %d of %d queries. Storing it as a success would make "+
-						"the next scan look like the company grew", succeeded, len(plan.Queries))
+					return nil, notes, fmt.Errorf("Shodan refused further requests after %d of %d searches. The monthly allowance may be used up. Try again later", succeeded, len(plan.Queries))
 				}
 				break queries
 			}
@@ -328,8 +323,7 @@ queries:
 			// logged, so nothing anywhere said that a query matched 12,000 hosts and 100 were read.
 			if page >= plan.MaxPages && searchResp.Total > page*len(searchResp.Matches) && len(searchResp.Matches) > 0 {
 				notes = append(notes, fmt.Sprintf(
-					"TRUNCATED: Shodan reports %d total matches for %q and this scan read %d page(s) of up to "+
-						"100. Each further page is a separate billable query credit.",
+					"Shodan has %d results for %q and this scan read %d pages with up to 100 each. Raise the number of pages to see the rest.",
 					searchResp.Total, query, page))
 			}
 			// THE PAUSE HAPPENS AFTER EVERY REQUEST INCLUDING THE LAST ONE, which is what the hardcoded
@@ -360,18 +354,13 @@ queries:
 	}
 
 	if failed > 0 {
-		notes = append(notes, fmt.Sprintf("%d of %d Shodan queries FAILED and were swallowed. The most likely "+
-			"cause is the unencoded company name: a query containing a space produces a request line with a "+
-			"raw space in it, which was MEASURED returning HTTP 400 with an empty body.",
+		notes = append(notes, fmt.Sprintf("%d of %d Shodan searches failed.",
 			failed, len(plan.Queries)))
 	}
 
 	// THE SAFETY NET. Off by default, so nothing changes for anybody who has not asked for it.
 	if plan.FailWhenAllQueriesFail && succeeded == 0 && len(plan.Queries) > 0 {
-		return nil, notes, fmt.Errorf("every one of the %d Shodan queries failed, so this scan read NOTHING. "+
-			"failWhenAllQueriesFail is on, so it is an error rather than a 'success' with zero domains. "+
-			"MEASURED CAUSE: the company name is interpolated into the query string unencoded, so any "+
-			"company whose name contains a space gets HTTP 400 with an empty body on every query",
+		return nil, notes, fmt.Errorf("all %d Shodan searches failed. Check the API key in Settings and the internet connection, then run the scan again",
 			len(plan.Queries))
 	}
 

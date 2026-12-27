@@ -5,7 +5,8 @@
 #   COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml
 # and run: docker compose pull, then: docker compose up -d
 #
-# Pin a specific release tag with ARS0N_IMAGE_TAG=v2.0.0-rc.1 (default: latest).
+# Without ARS0N_IMAGE_TAG you get "latest", which is always the newest version, betas included.
+# To stay on one version, add a line like ARS0N_IMAGE_TAG=v2.0.0-rc.1 to .env.
 
 services:
   nginx:

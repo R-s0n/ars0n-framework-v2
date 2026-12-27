@@ -74,8 +74,9 @@ func TestSectionToolsRefuseWithoutAWebhook(t *testing.T) {
 		t.Error("with no webhook configured nothing in this section is eligible")
 	}
 	// The reason has to point at where the field now IS. There is no section-wide button any more.
-	if !strings.Contains(report.Vectors[0].Reason, "Webhook tab") {
-		t.Errorf("the reason must point at the tab that fixes it: %q", report.Vectors[0].Reason)
+	if !strings.Contains(report.Vectors[0].Reason, "the Webhook section on REcollapse's Options tab, or in "+
+		"Settings, OOB and webhooks") || strings.Contains(report.Vectors[0].Reason, "Webhook tab") {
+		t.Errorf("the reason must point at the two places that fix it: %q", report.Vectors[0].Reason)
 	}
 	if strings.Contains(report.Vectors[0].Reason, "Configure Webhook") {
 		t.Errorf("the reason still names a button that no longer exists: %q", report.Vectors[0].Reason)
@@ -133,7 +134,7 @@ func TestWebhookValidationRejectsWhatCannotWork(t *testing.T) {
 	if len(problems) == 0 {
 		t.Fatal("a localhost listening URL must be refused")
 	}
-	if !strings.Contains(strings.Join(problems, " "), "made by the TARGET") {
+	if !strings.Contains(strings.Join(problems, " "), "target cannot reach") {
 		t.Errorf("the refusal must explain why, got %v", problems)
 	}
 
@@ -362,7 +363,7 @@ func TestAnAuthRedirectOnTheResultsURLIsAnErrorNotAnEmptyInbox(t *testing.T) {
 		t.Fatal("an authentication redirect was reported as an inbox with no callbacks in it, which " +
 			"is how a real SSRF gets recorded as clean")
 	}
-	for _, want := range []string{"302", "auth", "Api-Key"} {
+	for _, want := range []string{"302", "private", "Api-Key"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error must tell the operator how to fix it; %q is missing from: %s", want, err)
 		}
@@ -425,7 +426,7 @@ func TestDeselectedVectorIsSkippedWithTheOperatorReason(t *testing.T) {
 			if v.Eligible {
 				t.Error("v1 was deselected but came back eligible")
 			}
-			if !strings.Contains(v.Reason, "Deselected") {
+			if !strings.Contains(v.Reason, "turned this vector off") {
 				t.Errorf("v1 should say it was deselected, got %q", v.Reason)
 			}
 		}

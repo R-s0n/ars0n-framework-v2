@@ -868,8 +868,8 @@ func importAuthRecordingToFlow(ctx context.Context, recordingID, nameOverride, c
 		return "", 0, fmt.Errorf("recording has no included requests to import")
 	}
 
-	description := fmt.Sprintf("Recorded in the browser on %s, %d step(s) from recording %q",
-		time.Now().Format("2006-01-02 15:04"), len(steps), recName)
+	description := fmt.Sprintf("Recorded in the browser on %s, %s from recording %q",
+		time.Now().Format("2006-01-02 15:04"), plural(len(steps), "step"), recName)
 
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {

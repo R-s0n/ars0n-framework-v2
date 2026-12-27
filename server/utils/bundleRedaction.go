@@ -8,7 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -37,6 +40,126 @@ var (
 // JWTs from a command string before persisting it to a scan status table or log.
 func RedactCommandSecrets(cmd string) string {
 	return scrubSecretString(cmd)
+}
+
+const credentialWords = `auth|cookie|token|secret|api-?key|session|csrf|xsrf|passw`
+
+var (
+	reCredentialName = regexp.MustCompile(`(?i)` + credentialWords)
+	// A header with such a name that starts a line, to the end of that line.
+	reCredentialLine = regexp.MustCompile(`(?im)^([ \t]*[a-z0-9_-]*(?:` + credentialWords +
+		`)[a-z0-9_-]*[ \t]*:[ \t]*)(.+)$`)
+	// The same inside quotes or a list, up to the closing quote or the end of the line.
+	reCredentialPair = regexp.MustCompile(`(?im)([\s,'"{([][a-z0-9_-]*(?:` + credentialWords +
+		`)[a-z0-9_-]*["']?[ \t]*:[ \t]*["']?)((?:\\.|[^'"\r\n\\])+)`)
+	// The Name=value form one tool takes after its header flag.
+	reCredentialEquals = regexp.MustCompile(`(?i)^([a-z0-9_-]*(?:` + credentialWords + `)[a-z0-9_-]*=)(.+)$`)
+	// Flags whose whole value is a credential, in every tool that has them.
+	reCredentialFlag = regexp.MustCompile(`(?i)^--?(?:cookies?|auth-cred|token|api-key)$`)
+)
+
+// maskedValueMin is the shortest saved value that is looked for inside other text. A shorter one, such as a
+// cookie worth "1", would blank unrelated parts of a command.
+const maskedValueMin = 8
+
+// MaskedCommand joins a command line for storage, with the credentials in it taken out. A stored command
+// is read by the page, the assistant and an export, and none of them needs the session to explain a run.
+//
+// It works on the separate arguments, because once they are joined nothing shows where a value ends. On a
+// loaded context it also takes out the target's saved session values, wherever they stand. cookieFlags are
+// the tool's own flags for a cookie, when they are short ones that mean something else in another tool.
+func (c *ScopedAuthContext) MaskedCommand(args []string, cookieFlags ...string) string {
+	var pairs []string
+	for _, s := range c.savedValues() {
+		if len(s[0]) >= maskedValueMin {
+			pairs = append(pairs, s[0], s[1])
+		}
+	}
+	saved := strings.NewReplacer(pairs...)
+
+	out := make([]string, len(args))
+	for i, arg := range args {
+		if i > 0 && (reCredentialFlag.MatchString(args[i-1]) || slices.Contains(cookieFlags, args[i-1])) &&
+			!strings.HasPrefix(arg, "-") {
+			out[i] = redactedPlaceholder
+			continue
+		}
+		arg = reCredentialLine.ReplaceAllString(saved.Replace(arg), "${1}"+redactedPlaceholder)
+		arg = reCredentialPair.ReplaceAllString(arg, "${1}"+redactedPlaceholder)
+		if i > 0 && args[i-1] == "-H" {
+			arg = reCredentialEquals.ReplaceAllString(arg, "${1}"+redactedPlaceholder)
+		}
+		out[i] = RedactCommandSecrets(arg)
+	}
+	return strings.Join(out, " ")
+}
+
+// MaskedCommand is the same for a tool that never carries the target's session.
+func MaskedCommand(args []string) string { return (*ScopedAuthContext)(nil).MaskedCommand(args) }
+
+// maskedSetting is a tool setting as a run's own output may show it.
+func maskedSetting(key string, value any) string {
+	text := fmt.Sprintf("%v", value)
+	if _, on := value.(bool); on || !reCredentialName.MatchString(key) {
+		return MaskedCommand([]string{text})
+	}
+	return redactedPlaceholder
+}
+
+// savedValues lists every saved credential of the target with the text that stands in for it, the longest
+// first, so a whole Cookie header is not cut up by one of its parts.
+func (c *ScopedAuthContext) savedValues() [][2]string {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var out [][2]string
+	add := func(material *ScopedAuthMaterial, everyHeader bool) {
+		out = append(out, cookieMasks(material.Cookies)...)
+		for name, value := range material.Headers {
+			if !everyHeader && !reCredentialName.MatchString(name) {
+				continue
+			}
+			out = append(out, [2]string{value, redactedPlaceholder})
+			if _, token, ok := strings.Cut(value, " "); ok {
+				out = append(out, [2]string{token, redactedPlaceholder})
+			}
+		}
+		for name, value := range material.QueryParams {
+			for _, v := range []string{value, url.QueryEscape(value)} {
+				out = append(out, [2]string{name + "=" + v, name + "=" + redactedPlaceholder})
+			}
+		}
+	}
+	for _, layer := range []map[string]*ScopedAuthMaterial{c.byHost, c.byDomain} {
+		for _, material := range layer {
+			add(material, false)
+		}
+	}
+	for _, layer := range []map[string]*ScopedAuthMaterial{c.tokensByHost, c.tokensByDomain} {
+		for _, material := range layer {
+			add(material, true)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return len(out[i][0]) > len(out[j][0]) })
+	return out
+}
+
+// cookieMasks is a Cookie header value as a whole and cookie by cookie. A single cookie is matched with
+// its name, because a value on its own can be a word such as the target's host.
+func cookieMasks(cookies string) [][2]string {
+	if cookies = strings.TrimSpace(cookies); cookies == "" {
+		return nil
+	}
+	out := [][2]string{{cookies, redactedPlaceholder}}
+	for _, part := range strings.Split(cookies, ";") {
+		part = strings.TrimSpace(part)
+		if name, value, ok := strings.Cut(part, "="); ok && value != "" {
+			out = append(out, [2]string{part, name + "=" + redactedPlaceholder})
+		}
+	}
+	return out
 }
 
 // sensitiveJSONKey returns true when a table column is one that only ever holds a secret, credential,

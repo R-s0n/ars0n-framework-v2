@@ -32,18 +32,16 @@ func ComposeGraphqlCop(v VectorInput, settings map[string]any, reportPath string
 		var enabledDoS []string
 		for _, test := range graphqlCopTests {
 			if test.DoS && truthySetting(settings[test.Key]) {
-				enabledDoS = append(enabledDoS, test.Flag)
+				enabledDoS = append(enabledDoS, test.Label)
 			}
 		}
 		if len(enabledDoS) > 0 {
-			return nil, []string{"This endpoint has no path, so graphql-cop will scan five paths of " +
-				"its own (/, /graphiql, /playground, /console, /graphql) and the load generating " +
-				"checks (" + strings.Join(enabledDoS, ", ") + ") would be sent against every one of " +
-				"them. Give the exact endpoint path, or turn those checks off."}
+			return nil, []string{"This URL has no path, so graphql-cop would send the checks " +
+				"that put load on the server (" + strings.Join(enabledDoS, ", ") + ") to several paths. " +
+				"Enter the full GraphQL URL, or turn these checks off."}
 		}
-		warnings = append(warnings, "This endpoint has no path, so graphql-cop ignores it and scans "+
-			"five paths of its own instead: /, /graphiql, /playground, /console and /graphql. Name "+
-			"the exact endpoint to scan only that.")
+		warnings = append(warnings, "This URL has no path, so graphql-cop tries /, /graphiql, "+
+			"/playground, /console and /graphql. Enter the full GraphQL URL to scan only that one.")
 	}
 
 	// The exclusion list is built from what is NOT selected, because that is the only direction
@@ -76,20 +74,18 @@ func ComposeGraphqlCop(v VectorInput, settings map[string]any, reportPath string
 	}
 
 	if !anySelected {
-		warnings = append(warnings, "No checks were selected, so this run used the eight informational "+
-			"ones and left out the four that generate load: alias overloading, batching, directive "+
-			"overloading and circular introspection. Turn those on deliberately.")
+		warnings = append(warnings, "No check is selected, so this scan used the eight checks "+
+			"that put no load on the server.")
 	} else {
 		var enabledDoS []string
 		for _, test := range graphqlCopTests {
 			if test.DoS && truthySetting(settings[test.Key]) {
-				enabledDoS = append(enabledDoS, test.Flag)
+				enabledDoS = append(enabledDoS, test.Label)
 			}
 		}
 		if len(enabledDoS) > 0 {
-			warnings = append(warnings, "Load generating checks are on ("+strings.Join(enabledDoS, ", ")+
-				"). Alias overloading sends 101 aliases in one query and the batching check sends a "+
-				"batched array; on a production endpoint that is real work for the server.")
+			warnings = append(warnings, "Checks that put load on the server are on: "+
+				strings.Join(enabledDoS, ", ")+".")
 		}
 	}
 
@@ -115,10 +111,8 @@ func ComposeClairvoyance(v VectorInput, settings map[string]any, reportPath stri
 	if strings.TrimSpace(stringifySetting(settings["wordlist"])) == "" {
 		args = append(args, "-w", clairvoyanceWordlist)
 		skip["wordlist"] = true
-		warnings = append(warnings, "No wordlist was set, so the one shipped with clairvoyance was "+
-			"used. Everything this tool recovers comes from that list: a field whose name is not in "+
-			"it is a field it cannot find, so a schema that looks thin is usually a wordlist problem "+
-			"rather than a small schema.")
+		warnings = append(warnings, "The built-in word list is used. If the schema looks "+
+			"incomplete, try a longer word list.")
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "", skip, &warnings)...)
@@ -143,8 +137,8 @@ func ComposeGraphw00f(v VectorInput, settings map[string]any, reportPath string)
 
 	if truthySetting(settings["alsoDetect"]) {
 		args = append(args, "-d")
-		warnings = append(warnings, "Detect mode is on, so graphw00f also walks its list of common "+
-			"GraphQL paths on this host rather than only fingerprinting the endpoint you gave it.")
+		warnings = append(warnings, "This scan also looks for other GraphQL URLs on the same "+
+			"host.")
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "",

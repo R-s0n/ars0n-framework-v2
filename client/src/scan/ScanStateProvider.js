@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { showToast, dismissToast } from '../components/ui/ToastProvider';
 import { TOOL_NAMES, defaultSectionLabelFor } from '../data/toolNames';
 import { mapServerStop } from './activityMapper';
+import { partialTitle } from './unprovenRun';
 import { formatCount } from '../utils/formatters';
 
 const ScanStoreContext = createContext(null);
@@ -23,6 +24,7 @@ function summarizeBatchLocations(records) {
   }
   return `${Math.max(1, targets.size)} targets`;
 }
+
 
 function formatNamesList(records) {
   const labels = records.map((r) => r.jobLabel || r.name);
@@ -80,7 +82,7 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
         setPoliteText(summary);
       } else if (to === 'partial') {
         const reason = record.partialReason || 'Partial data returned.';
-        setPoliteText(`${label} finished with partial data: ${reason}`);
+        setPoliteText(`${partialTitle(label, record.statusLabel)}: ${reason}`);
       } else if (to === 'failed') {
         const msg = record.error?.summary || `${label} stopped with an error.`;
         setAlertText(`${label} failed: ${msg}`);
@@ -235,7 +237,7 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
             variant: 'warning',
             duration: 4000,
             silent: true,
-            title: `${label} finished with partial data`,
+            title: partialTitle(label, record.statusLabel),
             message: record.partialReason || 'Part of the scan failed.',
             action,
           });

@@ -12,7 +12,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
-import { formatCount, formatTimestamp } from '../utils/formatters';
+import { countOf, formatCount, formatTimestamp } from '../utils/formatters';
 
 function summarizeHosts(hosts) {
   const more = hosts.length > 4 ? ` and ${formatCount(hosts.length - 4)} more` : '';
@@ -374,7 +374,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
       await loadHosts();
       const parts = [];
       if (data.created_count) parts.push(`${data.created_count} URL target${data.created_count === 1 ? '' : 's'} added`);
-      if ((data.skipped || []).length) parts.push(`${data.skipped.length} already existed`);
+      if ((data.skipped || []).length) parts.push(`${data.skipped.length} already in your target list`);
       const failedCount = Object.keys(data.failed || {}).length;
       if (failedCount) parts.push(`${failedCount} failed`);
       setHostNotice(parts.join(', ') || 'Nothing to add.');
@@ -720,7 +720,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
 
             {captures.length === 0 && allSessions.length > 0 && (
               <Callout tone="info" compact>
-                Found {allSessions.length} session(s) recorded for other scope targets.
+                Found {countOf(allSessions.length, 'sessions')} recorded for other targets.
               </Callout>
             )}
           </div>

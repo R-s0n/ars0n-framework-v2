@@ -11,7 +11,8 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { unprovenRun } from '../scan/unprovenRun';
+import { countOf, formatCount } from '../utils/formatters';
 
 const KIND_STYLE = {
   V: {
@@ -538,6 +539,7 @@ function VectorToolResultsModal({
   );
 
   const eligibility = status?.eligibility;
+  const unproven = unprovenRun(status?.scan);
 
   const tabs = [
     { key: 'findings', label: 'Findings', count: findings.length },
@@ -553,7 +555,9 @@ function VectorToolResultsModal({
       size="xl"
       title={`${tool?.name || 'Tool'} results`}
       lead="Findings, skipped vectors, and command traces for this attack tool"
-      status={status?.scan?.status ? <StatusPill status={status.scan.status} /> : null}
+      status={status?.scan?.status
+        ? <StatusPill status={unproven?.status || status.scan.status} label={unproven?.label} />
+        : null}
       headerActions={
         <Button
           tier="ghost"
@@ -571,7 +575,10 @@ function VectorToolResultsModal({
           <MetricGrid
             metrics={[
               { label: 'Findings', value: formatCount(findings.length) },
-              { label: 'vectors tested', value: `${formatCount(eligibility.eligible)} / ${formatCount(eligibility.total)}` },
+              {
+                label: 'vectors tested',
+                value: `${formatCount(scan?.verdict === 'nothing_tested' ? 0 : eligibility.eligible)} / ${formatCount(eligibility.total)}`,
+              },
               ...(skipped.length > 0 ? [{ label: 'never tested', value: formatCount(skipped.length), tone: 'warning' }] : []),
               ...(untested.length > 0 ? [{ label: 'unknown', value: formatCount(untested.length), tone: 'danger' }] : []),
             ]}
@@ -579,28 +586,34 @@ function VectorToolResultsModal({
         ) : null
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(findings.length)} findings`}
+      footerMeta={footerMeta || countOf(findings.length, 'findings')}
     >
       <div className="d-flex flex-column gap-3">
         {canary && (
           <Callout tone={canary.fired ? 'success' : 'warning'} compact>
-            <strong>{canary.fired ? 'Control fired' : 'No control hit'}:</strong> {canary.meaning}
+            <strong>{canary.fired ? 'Self test passed' : 'No self test result'}:</strong> {canary.meaning}
             {canary.hit_count > 0 && (
-              <> {canary.hit_count} control hit(s) against {canary.host} are excluded from the findings below.</>
+              <> The findings below do not include {countOf(canary.hit_count, 'hits')} on the test page {canary.host}.</>
             )}
           </Callout>
         )}
 
         {scan && scan.verdict === 'unverified' && (
-          <Callout tone="danger" title="This scan is UNVERIFIED, not clean">
+          <Callout tone="danger" title="The results of this scan are not confirmed">
             {scan.error ||
-              `${untested.length} vector(s) were never completed, so their results are unknown rather than clean.`}
+              `${countOf(untested.length, 'vectors')} not fully tested, so they can still have a problem.`}
+          </Callout>
+        )}
+
+        {scan && scan.verdict === 'nothing_tested' && (
+          <Callout tone="warning" title="Nothing tested">
+            {scan.verdict_reason} No findings here does not mean the target is safe.
           </Callout>
         )}
 
         {scan && scan.verdict === 'clean' && findings.length === 0 && (
           <Callout tone="success" compact>
-            This run finished every vector it was given and found nothing. Check the Not tested tab for vectors it could never reach.
+            This scan tested all its vectors and found nothing. The Not tested tab lists the vectors this tool cannot test.
           </Callout>
         )}
 

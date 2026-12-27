@@ -23,7 +23,7 @@ Every MCP token and OAuth 2.1 grant enforces three least-privilege scopes:
 
 ### 2. Create a scoped token or approve OAuth scopes
 
-1. Open **Account & Security** from the top-right account menu (or **Settings > MCP server**).
+1. Open **Account security** from the top-right account menu (or **Settings > MCP server**).
 2. Click **Create token** (or **New MCP token**), enter a descriptive name (such as `Claude Code - Read Only`), and check only the scopes you want.
 3. Click **Create** and store the `ars0n_mcp_...` value in your client config.
 
@@ -39,7 +39,7 @@ Even with `mcp:hunt`, an assistant runs as your user account and obeys every tar
 
 ### 4. Revoke access at any time
 
-Open **Account & Security** and click **Revoke** next to any `ars0n_mcp_...` token or connected OAuth client. Revocation takes effect immediately on the next request.
+Open **Account security** and click **Revoke** next to any `ars0n_mcp_...` token or connected OAuth client. Revocation takes effect immediately on the next request.
 
 ## Check that it worked
 

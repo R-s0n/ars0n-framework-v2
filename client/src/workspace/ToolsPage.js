@@ -9,7 +9,7 @@ import {
   PanelHead,
   SegmentedControl,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 
 function parseDomainsFromInput(input) {
   if (!input || input.trim() === '') return [];
@@ -300,7 +300,7 @@ export default function ToolsPage({ initialUrls = '', onInitialUrlsUsed }) {
       }
       setSuccessMessage(
         errorCount === 0
-          ? `Processed ${formatCount(endpoints.length)} endpoints.`
+          ? `Processed ${countOf(endpoints.length, 'endpoints')}.`
           : `Processed ${formatCount(successCount)} succeeded, ${formatCount(errorCount)} failed of ${formatCount(endpoints.length)}.`
       );
     } catch (err) {

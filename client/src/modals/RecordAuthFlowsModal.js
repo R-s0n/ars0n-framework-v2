@@ -13,6 +13,7 @@ import {
   StatusPill,
   Tabs,
 } from '../components/ui';
+import { countOf } from '../utils/formatters';
 
 // Records a real authentication against the target with the browser extension, and reviews what
 // was already captured.
@@ -312,10 +313,10 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
       // making them hunt for it in the list.
       if (result && result.auth_flow_id) {
         select('flow', result.auth_flow_id);
-        setNotice(`Recording stopped with ${result.request_count || 0} request(s) captured, and imported as a flow.`);
+        setNotice(`Recording stopped with ${countOf(result.request_count || 0, 'requests')} captured, and imported as a flow.`);
       } else {
         if (result && result.recording_id) select('recording', result.recording_id);
-        setNotice(`Recording stopped with ${result && result.request_count ? result.request_count : 0} request(s) captured.`);
+        setNotice(`Recording stopped with ${countOf(result && result.request_count ? result.request_count : 0, 'requests')} captured.`);
       }
     } catch (e) {
       setError('Could not stop the recording: ' + e.message);
@@ -413,7 +414,7 @@ const RecordAuthFlowsModal = ({ show, handleClose, scopeTargetId, scopeTargetUrl
       const result = await res.json();
       await fetchLists();
       if (result && result.auth_flow_id) select('flow', result.auth_flow_id);
-      setNotice(`Imported ${result && result.steps ? result.steps : 0} step(s) from the included requests.`);
+      setNotice(`Imported ${countOf(result && result.steps ? result.steps : 0, 'steps')} from the included requests.`);
     } catch (e) {
       setError('Import failed: ' + e.message);
     } finally {

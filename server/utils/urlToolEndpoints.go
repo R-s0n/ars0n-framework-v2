@@ -113,7 +113,16 @@ func GetToolEndpoints(w http.ResponseWriter, r *http.Request) {
 	// code wins over the first sighting. Ordering by url first is required by DISTINCT ON; the outer
 	// ordering is applied afterwards.
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT id, url, domain, path, normalized_path, status_code, is_direct, created_at
+		SELECT id, url, domain, path, normalized_path, status_code, is_direct, created_at,
+		       COALESCE((
+		           SELECT json_agg(json_build_object(
+		                      'name', p.param_name,
+		                      'type', p.param_type,
+		                      'example_value', COALESCE(p.example_value, ''))
+		                  ORDER BY p.param_type, p.position, p.param_name)
+		           FROM endpoint_parameters p
+		           WHERE p.endpoint_id = latest.id
+		       ), '[]'::json)
 		FROM (
 			SELECT DISTINCT ON (url) id, url, domain, path, normalized_path, status_code,
 			       COALESCE(is_direct, false) AS is_direct, created_at
@@ -137,13 +146,15 @@ func GetToolEndpoints(w http.ResponseWriter, r *http.Request) {
 		StatusCode     *int      `json:"status_code"`
 		IsDirect       bool      `json:"is_direct"`
 		CreatedAt      time.Time `json:"created_at"`
+		// The Parameters column and the expanded row read name, type and example_value.
+		Parameters json.RawMessage `json:"parameters"`
 	}
 
 	out := []endpoint{}
 	for rows.Next() {
 		var e endpoint
 		if rows.Scan(&e.ID, &e.URL, &e.Domain, &e.Path, &e.NormalizedPath,
-			&e.StatusCode, &e.IsDirect, &e.CreatedAt) != nil {
+			&e.StatusCode, &e.IsDirect, &e.CreatedAt, &e.Parameters) != nil {
 			continue
 		}
 		out = append(out, e)

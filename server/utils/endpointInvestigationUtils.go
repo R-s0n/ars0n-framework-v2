@@ -226,7 +226,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	log.Printf("[INFO] Investigation confined to %s", scope.Describe())
 
 	query := `
-		SELECT id, url, method
+		SELECT id, url, COALESCE(NULLIF(observed_url, ''), url), method
 		FROM consolidated_url_endpoints
 		WHERE ` + InvestigationEligibilityIn(scope) + `
 		ORDER BY interest_score DESC, is_direct DESC, id`
@@ -243,16 +243,22 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		URL    string
 		Method string
 	}
+	// The list holds the address that was seen, which is the one to request: the canonical URL drops a
+	// trailing slash and parameters, and a server can answer 404 to that form. It is kept aside, so each
+	// result still names the endpoint the consolidated list knows.
+	canonicalURL := map[string]string{}
 	for rows.Next() {
 		var ep struct {
 			ID     string
 			URL    string
 			Method string
 		}
-		if err := rows.Scan(&ep.ID, &ep.URL, &ep.Method); err != nil {
+		var canonical string
+		if err := rows.Scan(&ep.ID, &canonical, &ep.URL, &ep.Method); err != nil {
 			log.Printf("[ERROR] Failed to scan endpoint: %v", err)
 			continue
 		}
+		canonicalURL[ep.ID] = canonical
 		endpoints = append(endpoints, ep)
 	}
 
@@ -288,13 +294,10 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	// The work list is rewritten to the URL that will actually be requested, so BOTH the Tier 0
 	// catalogue and the Tier 1 differential ask a parameterised route with a parameter. The Tier 1
 	// authorization comparison is worth nothing when both arms fetch a bare route that answers 400
-	// either way. The canonical URL is kept aside so each result still names the endpoint the
-	// consolidated list knows.
+	// either way.
 	observedQuery := loadObservedQueryParams(scopeTargetID)
-	canonicalURL := make(map[string]string, len(endpoints))
 	parameterised := 0
 	for i := range endpoints {
-		canonicalURL[endpoints[i].ID] = endpoints[i].URL
 		probe := probeURLWithObservedParams(endpoints[i].URL, observedQuery[endpoints[i].ID])
 		if probe != endpoints[i].URL {
 			parameterised++
@@ -553,6 +556,7 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
+			DialContext: TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},

@@ -1,12 +1,15 @@
 package utils
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // NormalizeScopeTargetValue checks a scope target before it is saved and returns it as it will be
@@ -49,6 +52,21 @@ func normalizeWildcardTarget(value string) (string, error) {
 		return "", errors.New("A Wildcard is *. followed by a domain, for example *.example.com. It takes no scheme, port or path.")
 	}
 	return "*." + domain, nil
+}
+
+// lowercaseWildcardTargets does to imported rows what normalizeWildcardTarget does to typed ones. A
+// target that would get the name of another one keeps its own.
+func lowercaseWildcardTargets(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE scope_targets st
+		   SET scope_target = LOWER(st.scope_target)
+		 WHERE st.type = 'Wildcard'
+		   AND st.scope_target <> LOWER(st.scope_target)
+		   AND NOT EXISTS (
+		       SELECT 1 FROM scope_targets other
+		        WHERE other.id <> st.id AND other.type = 'Wildcard'
+		          AND LOWER(other.scope_target) = LOWER(st.scope_target))`)
+	return err
 }
 
 func normalizeURLTarget(value string) (string, error) {

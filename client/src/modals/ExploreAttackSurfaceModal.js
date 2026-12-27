@@ -8,7 +8,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import fetchAttackSurfaceAssets from '../utils/fetchAttackSurfaceAssets';
-import { formatCount, formatDate } from '../utils/formatters';
+import { countOf, formatCount, formatDate } from '../utils/formatters';
 
 const ASSET_TYPES = [
   { key: 'asn', label: 'ASNs' },
@@ -217,7 +217,7 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
       lead={activeTarget?.scope_target ? `${activeTarget.scope_target} \u00b7 consolidated company attack surface` : 'Consolidated attack surface'}
       tabs={<Tabs tabs={tabs} active={activeTab} onChange={setActiveTab} />}
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(assets.length)} total assets`}
+      footerMeta={footerMeta || countOf(assets.length, 'total assets')}
     >
       <DataTable
         tableId={`explore-attack-surface-${activeTab}`}

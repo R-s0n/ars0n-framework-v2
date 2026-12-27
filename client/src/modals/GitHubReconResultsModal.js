@@ -7,6 +7,7 @@ import {
   ErrorBanner,
   FilterBar,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -69,7 +70,7 @@ export const GitHubReconResultsModal = ({ show, handleClose, scan }) => {
 
   const leadParts = [];
   if (scan?.company_name) leadParts.push(scan.company_name);
-  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
+  if (scan?.created_at) leadParts.push(`started ${formatTimestamp(scan.created_at)}`);
 
   const effectiveFooterMeta =
     activeTab === 'raw'
@@ -99,6 +100,7 @@ export const GitHubReconResultsModal = ({ show, handleClose, scan }) => {
         ) : null
       }
     >
+      <OlderRunNote run={scan} />
       {scan ? (
         <>
           <div className="af-metric-grid mb-3">

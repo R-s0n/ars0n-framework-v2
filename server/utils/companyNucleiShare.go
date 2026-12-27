@@ -49,16 +49,10 @@ func companySettingsTable(toolKey string) string {
 // companySharedStoreNote is the sentence a caller gets when a tool's settings do not live in the
 // company store. It names the store, says why, and says what the consequence would have been.
 func companySharedStoreNote(toolKey string) string {
-	shared, ok := companySharedSettingsStore[toolKey]
-	if !ok {
+	if _, ok := companySharedSettingsStore[toolKey]; !ok {
 		return ""
 	}
-	return "These settings are stored in " + shared + ", not company_tool_settings, because ONE nuclei " +
-		"runner serves both workflows and it loads settings by scope target id alone without ever reading " +
-		"the target's type. Writing them anywhere else would leave the runner reading an empty row, so the " +
-		"scan would behave exactly as if nothing had been configured. The Wildcard Settings screen and the " +
-		"MCP tool edit the same row for the same target: it is one configuration, reachable from either " +
-		"workflow."
+	return "The Company and Wildcard workflows share the Nuclei settings of a target."
 }
 
 // The wiring claim, made HERE because this file is what makes it true.

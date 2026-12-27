@@ -164,17 +164,14 @@ func buildGoSpiderWildcardCommand(targetURL, customUserAgent, customHeader strin
 	// one flag and there is nothing to reverse-engineer later.
 	if customUserAgent != "" {
 		if wildcardSettingIsSet(settings, "userAgent") {
-			notes = append(notes, "The framework's global custom User-Agent was NOT sent: this target's "+
-				"userAgent setting takes precedence over it, because a per-target field that loses to a "+
-				"global one is a field that never applies.")
+			notes = append(notes, "The user agent from Settings was not sent, because this target has its own.")
 		} else {
 			base = append(base, "--user-agent", customUserAgent)
 		}
 	}
 	if customHeader != "" {
 		if wildcardSettingIsSet(settings, "headers") {
-			notes = append(notes, "The framework's global custom header was NOT sent: this target's headers "+
-				"setting takes precedence over it, for the same reason as the User-Agent.")
+			notes = append(notes, "The custom header from Settings was not sent, because this target has its own.")
 		} else {
 			base = append(base, "--header", customHeader)
 		}
@@ -195,9 +192,7 @@ func buildGoSpiderWildcardCommand(targetURL, customUserAgent, customHeader strin
 	// worker. The flag is accepted, it lands on the command line, and it cannot do anything until the
 	// runner is changed to feed every live host through -S in one process.
 	if wildcardSettingIsSet(settings, "threads") {
-		notes = append(notes, "threads reaches the command line but cannot take effect in this runner: "+
-			"GoSpider sizes that pool from the number of SITES, and this runner starts one process per URL "+
-			"with a single -s. It becomes real only if the runner is changed to pass -S with every live host.")
+		notes = append(notes, "The number of threads has no effect, because each host is crawled by its own process.")
 	}
 
 	argv := append([]string{
@@ -243,9 +238,7 @@ func sanitizeGoSpiderWildcardSettings(tool WildcardTool, settings map[string]any
 			delete(out, key)
 			meta := tool.Options[key]
 			notes = append(notes, fmt.Sprintf(
-				"%s was DROPPED because %q is not a valid regular expression (%v). GoSpider compiles it with "+
-					"regexp.MustCompile and no error handling, so sending it would panic the process for every "+
-					"live host and store the scan as 'No results found'. The crawl ran without it. Flag: %s.",
+				"%s was left out, because %q is not a valid regular expression (%v). Flag: %s.",
 				key, pattern, err, meta.Flag))
 		}
 	}
@@ -435,8 +428,8 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		urlCtx, urlCancel := context.WithTimeout(ctx, 10*time.Minute)
 		cmd, stopWatch := NewTaggedDockerCommand(urlCtx, scanID, argv)
 
-		commands = append(commands, cmd.String())
-		log.Printf("[DEBUG] Executing command: %s", cmd.String())
+		commands = append(commands, MaskedCommand(cmd.Args))
+		log.Printf("[DEBUG] Executing command: %s", MaskedCommand(cmd.Args))
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -815,10 +808,7 @@ func buildSubdomainizerWildcardCommand(mount, targetURL string, tool WildcardToo
 	// -g without -gt is a verified exit 1 on every host. Refuse to send it.
 	if truthySetting(settings["gitScan"]) && !wildcardSettingIsSet(settings, "gitToken") {
 		skip["gitScan"] = true
-		notes = append(notes, "gitScan was DROPPED because no gitToken is stored. SubDomainizer exits 1 when -g "+
-			"is given without -gt, and this runner treats that as a per-URL failure and continues, so sending it "+
-			"would have skipped EVERY live host and stored the scan as 'No results found' with no visible cause. "+
-			"Store a GitHub token and the switch will work.")
+		notes = append(notes, "The GitHub search was left out, because it needs a GitHub token. Add one in the settings of this tool.")
 	}
 
 	base := []string{
@@ -829,10 +819,7 @@ func buildSubdomainizerWildcardCommand(mount, targetURL string, tool WildcardToo
 	// scan has always done; only an explicit true removes it.
 	verifyTLS, explicit := settings["verifyTls"].(bool)
 	if explicit && verifyTLS {
-		notes = append(notes, "TLS verification was turned ON, so -k (--nossl) was NOT sent. Wildcard targets "+
-			"routinely serve certificates that do not match the brute-forced hostname, and SubDomainizer treats a "+
-			"certificate error as a fatal ConnectionError and exits 1, which this runner records as a skipped "+
-			"host. If the scan comes back much emptier than usual, this is the first thing to turn back off.")
+		notes = append(notes, "Certificates are checked, so hosts with an invalid certificate are skipped.")
 	} else {
 		base = append(base, "-k")
 	}
@@ -843,17 +830,13 @@ func buildSubdomainizerWildcardCommand(mount, targetURL string, tool WildcardToo
 	if keepSecrets, set := settings["collectSecrets"].(bool); !set || keepSecrets {
 		base = append(base, "-sop", mount+subdomainizerWildcardSecretsFile)
 	} else {
-		notes = append(notes, "collectSecrets is off, so -sop was not sent. Nothing currently reads that file on a "+
-			"default run anyway, so this saves the extraction work rather than losing a result.")
+		notes = append(notes, "Secrets were not collected, because that setting is off.")
 	}
 	if truthySetting(settings["collectCloudAssets"]) {
 		base = append(base, "-cop", mount+subdomainizerWildcardCloudFile)
-		notes = append(notes, "collectCloudAssets is on, so -cop was added with a runner-owned path and the file is "+
-			"read back into this scan's stored output before the mount directory is deleted.")
 	}
 	if truthySetting(settings["collectGithubSecrets"]) && !skip["gitScan"] && truthySetting(settings["gitScan"]) {
 		base = append(base, "-gop", mount+subdomainizerWildcardGithubSecret)
-		notes = append(notes, "collectGithubSecrets is on, so -gop was added with a runner-owned path.")
 	}
 
 	overlay := wildcardOverlay{
@@ -864,13 +847,6 @@ func buildSubdomainizerWildcardCommand(mount, targetURL string, tool WildcardToo
 	}
 	args, overlayNotes := overlay.apply(base)
 	notes = append(notes, overlayNotes...)
-
-	if wildcardSettingIsSet(settings, "sanMode") {
-		notes = append(notes, "sanMode is on. SubDomainizer's SAN phase only PRINTS what it finds; savedata() has "+
-			"already written the -o file by then, so the names never reach the file this runner reads. They are "+
-			"recovered from stdout below instead, filtered to the scope target's own domain, which also contains "+
-			"the 'all' mode's hop onto unrelated registrable domains.")
-	}
 
 	argv := append([]string{
 		"docker", "exec",
@@ -1049,8 +1025,8 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		subCtx, subCancel := context.WithTimeout(ctx, 10*time.Minute)
 		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, argv)
 
-		commands = append(commands, cmd.String())
-		log.Printf("[INFO] Executing command: %s", cmd.String())
+		commands = append(commands, MaskedCommand(cmd.Args))
+		log.Printf("[INFO] Executing command: %s", MaskedCommand(cmd.Args))
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

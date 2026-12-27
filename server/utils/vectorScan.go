@@ -11,8 +11,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // Running one tool over the eligible attack vectors, one vector at a time.
@@ -65,13 +63,8 @@ func StartVectorScan(ctx context.Context, scopeTargetID, toolKey string) (string
 		sectionSettings,
 		LoadVectorDeselections(ctx, scopeTargetID, toolKey))
 
-	scanID := uuid.New().String()
-	if _, err := dbPool.Exec(ctx, `
-		INSERT INTO vector_scans (id, scope_target_id, category, tool, status, total_vectors,
-		                          eligible_vectors, skipped_reasons, settings_snapshot, created_at)
-		VALUES ($1, $2, $3, $4, 'running', $5, $6, $7, $8, NOW())`,
-		scanID, scopeTargetID, tool.Category, toolKey, len(vectors), report.Eligible,
-		mustJSON(report.SkippedByPoint), mustJSON(settings)); err != nil {
+	scanID, err := createVectorScan(ctx, scopeTargetID, tool, report, settings)
+	if err != nil {
 		return "", err
 	}
 
@@ -128,8 +121,8 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 				UPDATE vector_scans SET status = 'error', completed_at = NOW(),
 				    error = $2
 				WHERE id = $1 AND status NOT IN ('completed','error')`,
-				scanID, fmt.Sprintf("UNTESTED: this scan crashed (%v). Every vector it had not "+
-					"reached was never sent, so their results are unknown, not clean. Re-run it.", rec))
+				scanID, fmt.Sprintf("The scan stopped because of an internal error (%v). Vectors "+
+					"without a result were not tested. Run it again.", rec))
 		}
 	}()
 
@@ -194,6 +187,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 	budgetClient := NewScanClient(budgetPace, vectorBudgetTimeout, "", nil).
 		WithScope(LoadScanScope(scopeTargetID))
 	budgetAuth := LoadScopedAuthContext(scopeTargetID)
+	targetHost := scopeTargetHost(scopeTargetID)
 	budgetPaced := map[string]bool{}
 	budgetUntested := 0
 	// Vectors whose host did not answer at all. Counted apart from the rate limited ones because the
@@ -238,12 +232,12 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		// An operator who stops a scan and later reads "0 findings" would otherwise be looking at a
 		// result that was never produced.
 		if vectorScanCancelled(ctx, scanID) {
-			reason := fmt.Sprintf("UNTESTED: the scan was cancelled after %d of %d vectors. "+
-				"Everything from here on is unknown, not clean.", completed, len(order))
+			reason := fmt.Sprintf("Not tested: the scan was canceled after %d of %d vectors.",
+				completed, len(order))
 			for _, remaining := range order[completed:] {
 				if dbErr := recordScanTargetIdentity(ctx, scanID,
 					identityFor(remaining.ID, remaining.IsBypassTarget, remaining.IsGraphQLTarget,
-						remaining.IsLeakTarget, remaining.EvidenceURL),
+						remaining.IsLeakTarget, remaining.scanRowURL()),
 					"error", reason, 0); dbErr != nil {
 					log.Printf("[VECTOR] recording cancelled vector %s: %v", remaining.ID, dbErr)
 				}
@@ -268,13 +262,12 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		if completed > 0 && completed%vectorSessionCheckEvery == 0 {
 			if alive, why := SessionStillHonoured(ctx, scopeTargetID); !alive {
 				log.Printf("[VECTOR] %s: session lost after %d vectors: %s", tool.Key, completed, why)
-				reason := fmt.Sprintf("UNTESTED: the scan stopped after %d of %d vectors because the "+
-					"session stopped being honoured (%s). Everything from here on is unknown, not "+
-					"clean. Refresh the session and re-run.", completed, len(order), why)
+				reason := fmt.Sprintf("Not tested: the session ended after %d of %d vectors (%s). Capture "+
+					"the session again and run the scan again.", completed, len(order), why)
 				for _, remaining := range order[completed:] {
 					if dbErr := recordScanTargetIdentity(ctx, scanID,
 						identityFor(remaining.ID, remaining.IsBypassTarget, remaining.IsGraphQLTarget,
-							remaining.IsLeakTarget, remaining.EvidenceURL), "error", reason, 0); dbErr != nil {
+							remaining.IsLeakTarget, remaining.scanRowURL()), "error", reason, 0); dbErr != nil {
 						log.Printf("[VECTOR] recording untested vector %s: %v", remaining.ID, dbErr)
 					}
 				}
@@ -300,7 +293,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 			for _, id := range siblings {
 				if dbErr := recordScanTargetIdentity(ctx, scanID,
 					identityFor(id, vector.IsBypassTarget, vector.IsGraphQLTarget, vector.IsLeakTarget,
-						vector.EvidenceURL), "skipped", why, 0); dbErr != nil {
+						vector.scanRowURL()), "skipped", why, 0); dbErr != nil {
 					log.Printf("[VECTOR] recording out of scope vector %s: %v", id, dbErr)
 				}
 			}
@@ -347,7 +340,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 			for _, id := range siblings {
 				if dbErr := recordScanTargetIdentity(ctx, scanID,
 					identityFor(id, vector.IsBypassTarget, vector.IsGraphQLTarget, vector.IsLeakTarget,
-						vector.EvidenceURL), "error", skipReason, 0); dbErr != nil {
+						vector.scanRowURL()), "error", skipReason, 0); dbErr != nil {
 					log.Printf("[VECTOR] recording skipped vector %s: %v", id, dbErr)
 				}
 			}
@@ -362,7 +355,8 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 			continue
 		}
 
-		findings, warnings, err := runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, settings,
+		hostSettings, typedNote := vectorSettingsFor(tool, settings, targetHost, vector.Domain)
+		findings, warnings, err := runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, hostSettings,
 			sectionSettings, targetHeaderWords, targetParamWords, 1)
 
 		// A FLAKY detector gets more than one go before its silence is believed. Findings end the
@@ -370,11 +364,11 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		// times in 6 identical runs against a URL it demonstrably detects, so at one run per vector
 		// half of everything it could find was being recorded clean.
 		for attempt := 2; attempt <= tool.AttemptsWhenEmpty && err == nil && len(findings) == 0; attempt++ {
-			findings, warnings, err = runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, settings,
+			findings, warnings, err = runVectorOnce(ctx, scanID, scopeTargetID, tool, vector, hostSettings,
 				sectionSettings, targetHeaderWords, targetParamWords, attempt)
 			if len(findings) > 0 {
-				warnings = append(warnings, fmt.Sprintf("Found on attempt %d of %d; this detector is "+
-					"not deterministic, so a single clean run of it means little.",
+				warnings = append(warnings, fmt.Sprintf("Found on attempt %d of %d. This tool does not "+
+					"find the same problem every time.",
 					attempt, tool.AttemptsWhenEmpty))
 			}
 		}
@@ -391,6 +385,9 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		// depends on it.
 		after := budgetControl("after", vector)
 
+		if typedNote != "" {
+			warnings = append(warnings, typedNote)
+		}
 		status, reason := "clean", strings.Join(warnings, " ")
 		if err != nil {
 			status = "error"
@@ -460,7 +457,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		for _, id := range siblings {
 			if dbErr := recordScanTargetIdentity(ctx, scanID,
 				identityFor(id, vector.IsBypassTarget, vector.IsGraphQLTarget, vector.IsLeakTarget,
-					vector.EvidenceURL), status, reason, len(findings)); dbErr != nil {
+					vector.scanRowURL()), status, reason, len(findings)); dbErr != nil {
 				log.Printf("[VECTOR] recording vector %s: %v", id, dbErr)
 			}
 		}
@@ -488,9 +485,8 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 	// as a clean result. Said out loud rather than skipped quietly.
 	if tool.Key == "recollapse" && !sectionWebhookConfigured(sectionSettings) &&
 		strings.TrimSpace(stringifySetting(sectionSettings["listeningWebhookURL"])) != "" {
-		detail := "UNTESTED (out of band): payloads were sent carrying a canary, but no Webhook " +
-			"Results URL is configured, so nothing read the inbox and no callback could be seen. Only " +
-			"the in-band findings above mean anything. Set both URLs on REcollapse's Webhook tab."
+		detail := "Callbacks were not checked, because \"URL with the received requests\" is empty. " +
+			"Set it in " + webhookSettingPlaces + "."
 		if _, dbErr := dbPool.Exec(ctx, `
 			UPDATE vector_scans SET error = COALESCE(NULLIF(error, ''), $2) WHERE id = $1`,
 			scanID, detail); dbErr != nil {
@@ -544,7 +540,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		}
 	}
 	if unreachable > 0 {
-		summary := fmt.Sprintf("UNTESTED: %d of %d vectors could not be tested. %s",
+		summary := fmt.Sprintf("Not tested: %d of %d vectors. %s",
 			unreachable, len(order), unreachableWhy)
 		if _, dbErr := dbPool.Exec(ctx, `
 			UPDATE vector_scans SET error = COALESCE(NULLIF(error, ''), $2) WHERE id = $1`,
@@ -553,10 +549,8 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		}
 	}
 	if budgetUntested > 0 {
-		summary := fmt.Sprintf("UNTESTED: %d of %d vectors were sent while the target was refusing "+
-			"or had exhausted its request budget, so their results are unknown rather than clean. A "+
-			"429 body reflects no payload, which is why the scanner itself could not tell. Lower the "+
-			"tool's rate and re-run those vectors.", budgetUntested, len(order))
+		summary := fmt.Sprintf("Not tested: %d of %d vectors, because the target limited the number "+
+			"of requests. Lower the speed of the tool and run the scan again.", budgetUntested, len(order))
 		if _, dbErr := dbPool.Exec(ctx, `
 			UPDATE vector_scans SET error = COALESCE(NULLIF(error, ''), $2) WHERE id = $1`,
 			scanID, summary); dbErr != nil {
@@ -564,12 +558,8 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		}
 	}
 	if wafUntested > 0 {
-		summary := fmt.Sprintf("UNTESTED (WAF): %d of %d vectors came back clean from a host that "+
-			"cleanly refused this tool's payload class at the edge (a benign control passed, the same "+
-			"request carrying the payload drew a 403/406). Those payloads were walled before reaching "+
-			"the application, so their zero is unknown rather than clean. A block page reflects no "+
-			"payload, which is why the scanner itself could not tell. Retest through a channel the edge "+
-			"does not wall.", wafUntested, len(order))
+		summary := fmt.Sprintf("Not tested: %d of %d vectors, because a web application firewall "+
+			"blocked the payloads before they reached the application.", wafUntested, len(order))
 		if _, dbErr := dbPool.Exec(ctx, `
 			UPDATE vector_scans SET error = COALESCE(NULLIF(error, ''), $2) WHERE id = $1`,
 			scanID, summary); dbErr != nil {
@@ -675,9 +665,9 @@ func runCanaryControl(ctx context.Context, scanID, scopeTargetID string, tool Ve
 	// messages. Claiming a tool is broken when the control target is simply not running is how a
 	// safety mechanism loses the operator's trust, after which it may as well not exist.
 	if !canaryReachable(ctx) {
-		detail := "The positive control could not run because the canary oracle at " + canaryHost() +
-			" did not answer, so this scan is UNVERIFIED: nothing here confirms " + tool.Key +
-			" was working. Bring the oracle service up and re-run."
+		detail := "The self test of " + tool.Name + " did not run, because the test service at " +
+			canaryHost() + " did not answer. This scan is unverified. Start the " +
+			"service and run the scan again."
 		if err := recordScanTargetIdentity(ctx, scanID,
 			identityFor("", false, true, false, "http://"+canaryHost()+spec.Path),
 			"error", detail, 0); err != nil {
@@ -777,12 +767,13 @@ func vectorScanCancelled(ctx context.Context, scanID string) bool {
 // and stdout_truncated says it happened, so the row never pretends to be complete.
 const vectorTraceStdoutLimit = 4 * 1024 * 1024
 
-// recordVectorTrace stores one docker exec verbatim: what was run, what came back, how long it took.
+// recordVectorTrace stores one docker exec: what was run, what came back, how long it took. The output is
+// verbatim, the command has its credentials masked.
 //
 // Failures here are logged and swallowed. A scan must not die because its audit trail could not be
 // written, and this table is diagnostic rather than load-bearing.
 func recordVectorTrace(ctx context.Context, scanID string, vector vectorRow, tool VectorTool,
-	run string, attempt int, execArgs []string, output []byte, err error, timedOut bool,
+	run string, attempt int, command string, output []byte, err error, timedOut bool,
 	elapsed time.Duration) {
 
 	full := len(output)
@@ -803,11 +794,8 @@ func recordVectorTrace(ctx context.Context, scanID string, vector vectorRow, too
 	// that fail to store.
 	body = sanitizeForPostgres(body)
 
-	// The command is stored as it was actually executed, so it can be pasted into a shell and re-run.
-	// This is the field that would have made the ghauri and Forbidden defects a thirty second read
-	// rather than an afternoon of reconstruction.
-	command := "docker " + strings.Join(execArgs, " ")
-
+	// Apart from the credentials the command is stored as it was executed. This is the field that would have
+	// made the ghauri and Forbidden defects a thirty second read rather than an afternoon of reconstruction.
 	if _, dbErr := dbPool.Exec(ctx, `
 		INSERT INTO vector_scan_traces (scan_id, vector_id, target_url, run_label, attempt,
 		    command, stdout, stdout_bytes, stdout_truncated, exit_detail, timed_out, duration_ms)
@@ -888,17 +876,14 @@ func collectWebhookFindings(ctx context.Context, scanID string, tool VectorTool,
 		// tokens. Swallowing that turns "we could not look" into "nothing called out", which is the
 		// whole out-of-band half of this section reporting clean without having checked.
 		log.Printf("[VECTOR] reading the webhook results (%s): %v", phase, err)
-		detail := "UNTESTED (out of band): the webhook results URL could not be read, so it is NOT " +
-			"known whether any payload called back. The in-band findings above stand; the blind half " +
-			"of this scan produced no answer either way. " + err.Error()
+		detail := "The page with the received requests could not be read, so callbacks were not " +
+			"checked. Findings from the pages themselves are not affected. " + err.Error()
 		if phase == webhookPhaseSecondOrder {
 			// The first read already happened, so only the delayed stored-SSRF window is lost here. The
 			// in-band and first-read out-of-band findings above are NOT in doubt; say so, rather than
 			// letting a failed re-poll read as the whole out-of-band half having gone unchecked.
-			detail = "UNTESTED (second-order out of band): the webhook results URL could not be re-read " +
-				"for the delayed stored-SSRF window, so it is NOT known whether a payload called back " +
-				"minutes after it was sent. Any findings above, in band and from the first webhook read, " +
-				"stand. " + err.Error()
+			detail = "The page with the received requests could not be read a second time, so late " +
+				"callbacks were not checked. The other findings are not affected. " + err.Error()
 		}
 		if _, dbErr := dbPool.Exec(ctx, `
 			UPDATE vector_scans SET error = COALESCE(NULLIF(error, ''), $2) WHERE id = $1`,
@@ -938,22 +923,21 @@ func collectWebhookFindings(ctx context.Context, scanID string, tool VectorTool,
 			Tool:     tool.Key,
 			Kind:     "blind-ssrf",
 			Severity: "high",
-			Confidence: "confirmed out of band: the target made a request to the configured webhook " +
-				"carrying a canary that was sent in exactly one place, so the callback belongs to " +
-				where + " rather than to the host in general",
+			Confidence: "confirmed: the target called your webhook with a value that was sent only in " +
+				where,
 			InsertionPoint: vector.InsertionPoint,
 			Param:          named,
 			Payload:        hit.Token,
 			Method:         vector.Method,
 			URL:            vector.EvidenceURL,
-			Evidence: "The webhook results URL reported an interaction containing " + hit.Token +
+			Evidence: "The webhook received a request with " + hit.Token +
 				func() string {
 					if hit.Detail != "" {
 						return " (" + hit.Detail + ")"
 					}
 					return ""
 				}() +
-				", and that canary was sent only in the payloads aimed at " + where + " of " +
+				". This value was sent only in " + where + " of " +
 				vector.EvidenceURL + ".",
 			DetectionMethod: "out-of-band callback",
 		}})
@@ -980,7 +964,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	}()
 
 	if tool.Compose == nil || tool.Parse == nil {
-		return nil, nil, fmt.Errorf("%s has no runner wired up", tool.Key)
+		return nil, nil, fmt.Errorf("%s cannot be started", tool.Key)
 	}
 
 	input := vector.toInput()
@@ -1032,13 +1016,13 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	if tool.Key == "wcvs" {
 		if err := writeContainerFile(ctx, tool.Container, wcvsHeaderWordlistPath,
 			strings.Join(targetHeaderWords, "\n")+"\n"); err != nil {
-			warnings = append(warnings, "Could not write the discovered header wordlist, so this scan "+
-				"used only WCVS's generic list: "+err.Error())
+			warnings = append(warnings, "The headers found on this target could not be added to the "+
+				"word list: "+err.Error())
 		}
 		if err := writeContainerFile(ctx, tool.Container, wcvsParamWordlistPath,
 			strings.Join(targetParamWords, "\n")+"\n"); err != nil {
-			warnings = append(warnings, "Could not write the discovered parameter wordlist, so this "+
-				"scan used only WCVS's generic list: "+err.Error())
+			warnings = append(warnings, "The parameters found on this target could not be added "+
+				"to the word list: "+err.Error())
 		}
 		// Concatenated inside the container and de-duplicated, keeping first occurrence so WCVS's own
 		// ordering survives. Done here rather than in the Dockerfile because the discovered names
@@ -1049,13 +1033,12 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			{wcvsShippedParamPath, wcvsParamWordlistPath, wcvsCombinedParamPath},
 		} {
 			if !IsSafeContainerPath(pair[0]) || !IsSafeContainerPath(pair[1]) || !IsSafeContainerPath(pair[2]) {
-				warnings = append(warnings, "Skipped combining wordlists due to unsafe container path")
+				warnings = append(warnings, "The word lists could not be joined.")
 				continue
 			}
 			if err := exec.CommandContext(ctx, "docker", "exec", tool.Container,
 				"sh", "-c", joinScript, "_", pair[0], pair[1], pair[2]).Run(); err != nil {
-				warnings = append(warnings, "Could not combine the wordlists, so this scan used "+
-					"whatever was already at "+pair[2]+": "+err.Error())
+				warnings = append(warnings, "The word lists could not be joined: "+err.Error())
 			}
 		}
 	}
@@ -1066,8 +1049,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	if tool.Key == "tinja" || tool.Key == "wcvs" {
 		if err := exec.CommandContext(ctx, "docker", "exec", tool.Container,
 			"mkdir", "-p", reportPath).Run(); err != nil {
-			warnings = append(warnings, "Could not create the report directory, so this scan may "+
-				"produce no readable output: "+err.Error())
+			warnings = append(warnings, "The folder for the report could not be created, so results "+
+				"can be missing: "+err.Error())
 		}
 	}
 
@@ -1141,6 +1124,13 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		limit = 30 * time.Minute
 	}
 
+	credentials := LoadScopedAuthContext(scopeTargetID)
+	var cookieFlags []string
+	for _, key := range []string{"cookie", "cookies", "authCred"} {
+		if meta, ok := typedCredentialOption(tool, key); ok && meta.Flag != "" {
+			cookieFlags = append(cookieFlags, meta.Flag)
+		}
+	}
 	var all []VectorFinding
 	refused := 0
 	for _, run := range runs {
@@ -1156,7 +1146,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// The composer refused this run and said why in warnings. When it refuses all of them
 			// nothing was sent, and that is not a clean result.
 			if refused++; refused == len(runs) {
-				return all, nil, fmt.Errorf("UNTESTED: %s", strings.Join(warnings, " "))
+				return all, nil, fmt.Errorf("Not tested: %s", strings.Join(warnings, " "))
 			}
 			continue
 		}
@@ -1168,7 +1158,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// Read again here, because a retry or a second run can be many minutes after the last check.
 			if !vector.IsCanary {
 				if why := vectorScopeRefusal(LoadScanScope(scopeTargetID), vector); why != "" {
-					return all, warnings, fmt.Errorf("UNTESTED: %s", why)
+					return all, warnings, fmt.Errorf("Not tested: %s", why)
 				}
 			}
 			runCtx, cancel := context.WithTimeout(ctx, limit)
@@ -1184,11 +1174,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// Written BEFORE any of the branches below, all of which can return. A run that refused its
 			// arguments, timed out, or produced nothing is the run whose output is worth reading, so the
 			// trace has to survive the early exits rather than being recorded at the happy-path end.
-			shownArgs := make([]string, len(execArgs))
-			for i, arg := range execArgs {
-				shownArgs[i] = input.withoutQueryCredentials(arg)
-			}
-			recordVectorTrace(ctx, scanID, vector, tool, run, attempt, shownArgs,
+			recordVectorTrace(ctx, scanID, vector, tool, run, attempt,
+				"docker "+input.withoutQueryCredentials(credentials.MaskedCommand(execArgs, cookieFlags...)),
 				[]byte(input.withoutQueryCredentials(string(output))), err, timedOut, elapsed)
 
 			// A busy machine refuses a new process now and then. That is over in seconds, and one
@@ -1199,10 +1186,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			time.Sleep(vectorStartRetryDelay)
 		}
 
-		// A timeout is the NORMAL end of a CacheBoom deception run: it prints its finding and then
-		// blocks on a queue join that nothing will ever satisfy. Treating that as an error would
-		// discard the finding it had already printed.
-		if timedOut && !tool.TimeoutIsNormal {
+		if timedOut {
 			// The vector is unfinished, but what the tool proved before the limit is still proved.
 			report := ""
 			if tool.UsesReportFile {
@@ -1210,10 +1194,6 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			}
 			all = append(all, tool.Parse(string(output), report, vector)...)
 			return all, warnings, fmt.Errorf("timed out after %s", limit)
-		}
-		if timedOut {
-			warnings = append(warnings, "The "+run+" run was stopped at its time limit, which is how "+
-				"CacheBoom ends: it does not exit on its own. Anything it printed before then was kept.")
 		}
 
 		// REcollapse generates the payloads and the FRAMEWORK sends them. The docker exec above only
@@ -1244,8 +1224,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// The exec itself failing means recollapse never printed a usable list, which the probe
 			// already reports; this catches the case where it printed something parseable AND failed.
 			if err != nil && len(probed) == 0 {
-				return all, warnings, fmt.Errorf("UNTESTED: recollapse exited badly (%v) and nothing "+
-					"was proved, so this vector was not tested: %s", err, tailOf(string(output)))
+				return all, warnings, fmt.Errorf("REcollapse stopped with an error (%v), so this "+
+					"vector was not tested: %s", err, tailOf(string(output)))
 			}
 			continue
 		}
@@ -1284,19 +1264,14 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// learns to ignore errors is back where they started.
 		producedNothing := err != nil || (tool.UsesReportFile && strings.TrimSpace(report) == "")
 		if !timedOut && producedNothing && refusedItsCommandLine(string(output)) {
-			exit := exitDescription(err)
-			if err == nil {
-				// "exit status 0" reads as a contradiction next to a refusal unless it is explained.
-				exit = "0 (it reports success even though it did nothing)"
-			}
-			return all, warnings, fmt.Errorf("%s rejected the command line it was given and exited "+
-				"%s, so nothing was tested: %s", tool.Key, exit, tailOf(string(output)))
+			return all, warnings, fmt.Errorf("%s did not accept its settings (%s), so nothing "+
+				"was tested: %s", tool.Name, exitInWords(err), tailOf(string(output)))
 		}
 
 		// The process that should have run the tool never did, twice.
 		if !timedOut && neverStarted(string(output), err) {
-			return all, warnings, fmt.Errorf("%s could not be started (%s), so this vector is UNTESTED "+
-				"rather than clean. Run it again: %s", tool.Key, exitDescription(err), tailOf(string(output)))
+			return all, warnings, fmt.Errorf("%s could not be started (%s), so this vector was not "+
+				"tested. Run it again: %s", tool.Name, exitInWords(err), tailOf(string(output)))
 		}
 
 		// A tool that DIED is not a clean result either, and it is the same defect one layer down: the
@@ -1316,12 +1291,12 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// was cancelled while the tool was working.
 		if !timedOut && err != nil && (crashed(string(output)) || killed(err)) {
 			all = append(all, tool.Parse(string(output), report, vector)...)
-			how := "CRASHED rather than finishing"
+			how := "crashed"
 			if !crashed(string(output)) {
-				how = "was stopped from outside before it finished"
+				how = "was stopped before it finished"
 			}
-			return all, warnings, fmt.Errorf("%s %s (exit %s), so this vector is UNTESTED rather "+
-				"than clean: %s", tool.Key, how, exitDescription(err), tailOf(string(output)))
+			return all, warnings, fmt.Errorf("%s %s (%s), so this vector was not fully tested: %s",
+				tool.Name, how, exitInWords(err), tailOf(string(output)))
 		}
 
 		// A tool that says its own run was INCOMPLETE is not a clean result. Checked before parsing so
@@ -1333,18 +1308,18 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 				// which is the better message, but "lower the rate and re-run" is a different
 				// instruction from "this tool aborted" and the operator needs it when both are true.
 				if rl := throttledByTarget(stripANSI(string(output))); rl != "" {
-					why += " It was also being throttled while it ran: " + rl
+					why += " The target also limited the number of requests: " + rl
 				}
 				all = append(all, tool.Parse(string(output), report, vector)...)
-				return all, warnings, fmt.Errorf("%s stopped before it finished, so this vector is "+
-					"UNTESTED rather than clean: %s", tool.Key, why)
+				return all, warnings, fmt.Errorf("%s stopped early, so this vector was not fully "+
+					"tested: %s", tool.Name, why)
 			}
 		}
 
 		if tool.Inconclusive != nil {
 			if why := tool.Inconclusive(string(output), vector); why != "" {
 				all = append(all, tool.Parse(string(output), report, vector)...)
-				return all, warnings, fmt.Errorf("UNTESTED: %s", why)
+				return all, warnings, fmt.Errorf("Not tested: %s", why)
 			}
 		}
 
@@ -1361,8 +1336,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// runner already pays for one strip per run when it stores the trace.
 		if why := throttledByTarget(stripANSI(string(output))); why != "" {
 			all = append(all, tool.Parse(string(output), report, vector)...)
-			return all, warnings, fmt.Errorf("%s was RATE LIMITED by the target, so this vector is "+
-				"UNTESTED rather than clean: %s", tool.Key, why)
+			return all, warnings, fmt.Errorf("The target limited the requests of %s, so this vector was "+
+				"not fully tested: %s", tool.Name, why)
 		}
 
 		parsed := tool.Parse(string(output), report, vector)
@@ -1373,9 +1348,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// timedOut is excluded for the same reason the guards above exclude it: a run stopped at
 		// its limit already says so in a warning, and for CacheBoom that is its normal ending.
 		if !timedOut && saidNothingAtAll(tool, string(output), len(parsed)) {
-			return all, warnings, fmt.Errorf("%s printed nothing at all and exited %s, and it "+
-				"reports only on stdout, so this vector is UNTESTED rather than clean", tool.Key,
-				exitDescription(err))
+			return all, warnings, fmt.Errorf("%s returned nothing (%s), so this vector was not "+
+				"tested", tool.Name, exitInWords(err))
 		}
 
 		all = append(all, parsed...)
@@ -1552,6 +1526,14 @@ func betweenWords(line, prefix, suffix string) string {
 func exitDescription(err error) string {
 	if err == nil {
 		return "0 (success)"
+	}
+	return err.Error()
+}
+
+// exitInWords is the exit for a message, where exitDescription is the value stored with a trace.
+func exitInWords(err error) string {
+	if err == nil {
+		return "exit status 0"
 	}
 	return err.Error()
 }
