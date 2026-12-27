@@ -14,8 +14,6 @@ const initiateSecurityTrailsCompanyScan = async (
   const companyName = activeTarget.scope_target;
 
   try {
-    console.log('[SECURITYTRAILS-COMPANY] Initiating SecurityTrails Company scan for:', companyName);
-    
     const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
@@ -33,7 +31,6 @@ const initiateSecurityTrailsCompanyScan = async (
     await throwIfRefused(response);
 
     const data = await response.json();
-    console.log('[SECURITYTRAILS-COMPANY] Scan initiated with ID:', data.scan_id);
     setIsSecurityTrailsCompanyScanning(true);
 
     if (monitorSecurityTrailsCompanyScanStatus) {

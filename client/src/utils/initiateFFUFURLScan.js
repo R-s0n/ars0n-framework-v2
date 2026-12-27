@@ -34,8 +34,6 @@ export const initiateFFUFURLScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[ffuf-url] ffuf URL scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsFFUFURLScanning,

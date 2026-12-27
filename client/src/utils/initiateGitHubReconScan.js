@@ -14,8 +14,6 @@ const initiateGitHubReconScan = async (
   const companyName = activeTarget.scope_target;
 
   try {
-    console.log('[GITHUB-RECON] Initiating GitHub Recon scan for:', companyName);
-    
     const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
@@ -33,7 +31,6 @@ const initiateGitHubReconScan = async (
     await throwIfRefused(response);
 
     const data = await response.json();
-    console.log('[GITHUB-RECON] Scan initiated with ID:', data.scan_id);
     setIsGitHubReconScanning(true);
 
     if (monitorGitHubReconScanStatus) {
