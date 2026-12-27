@@ -1075,8 +1075,7 @@ func urlScanTarget(w http.ResponseWriter, r *http.Request) (scopeTargetID, targe
 		http.Error(w, "Invalid request body. Send `scope_target_id` or `url`.", http.StatusBadRequest)
 		return "", "", false
 	}
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT id FROM scope_targets WHERE type = 'URL' AND scope_target = $1`, targetURL).Scan(&scopeTargetID)
+	scopeTargetID, _, err := targetByName(r.Context(), AuthUserFromContext(r.Context()), "URL", targetURL)
 	if err != nil {
 		log.Printf("[ERROR] No matching URL scope target found for %s", targetURL)
 		http.Error(w, "No matching URL scope target found.", http.StatusBadRequest)
