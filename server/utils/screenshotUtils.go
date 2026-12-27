@@ -54,18 +54,22 @@ type NucleiScreenshotStatus struct {
 
 // RunNucleiScreenshotScan handles the HTTP request to start a new Nuclei screenshot scan
 func RunNucleiScreenshotScan(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	scopeTargetID := vars["id"]
+	var payload struct {
+		ScopeTargetID     string  `json:"scope_target_id"`
+		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&payload)
 
+	// The browser sends the target in the path. The assistant tools use the plain route and send it in
+	// the body, which this refused every time.
+	scopeTargetID := mux.Vars(r)["id"]
+	if scopeTargetID == "" {
+		scopeTargetID = payload.ScopeTargetID
+	}
 	if scopeTargetID == "" {
 		http.Error(w, "Scope target ID is required", http.StatusBadRequest)
 		return
 	}
-
-	var payload struct {
-		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&payload)
 
 	log.Printf("[INFO] Starting Nuclei screenshot scan for scope target ID: %s", scopeTargetID)
 
