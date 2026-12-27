@@ -3,6 +3,8 @@ const { query } = require('../db');
 const { apiGet } = require('../api');
 const { limitResults, limitFetched, truncateText, clampLimit } = require('../utils/truncate');
 const { countStore, notApplicable, storeApplies } = require('../utils/scopeStores');
+const { getCurrentPrincipal, accessibleTargetSql } = require('../security');
+const { readNucleiRuns, describeRuns, explainNoRuns } = require('../utils/nucleiRuns');
 
 // === Get Attack Surface Overview ===
 const getAttackSurfaceSchema = z.object({
@@ -74,25 +76,23 @@ async function getAttackSurface(params) {
 
   // Nuclei findings summary
   try {
-    const res = await query(`SELECT status, result FROM nuclei_scans WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL ORDER BY created_at DESC LIMIT 5`, [params.target_id]);
+    const runs = await readNucleiRuns(params.target_id, 5);
     let critical = 0, high = 0, medium = 0, low = 0, info = 0;
-    for (const row of res.rows) {
-      try {
-        const findings = JSON.parse(row.result);
-        if (Array.isArray(findings)) {
-          for (const f of findings) {
-            const sev = f.info?.severity;
-            if (sev === 'critical') critical++;
-            else if (sev === 'high') high++;
-            else if (sev === 'medium') medium++;
-            else if (sev === 'low') low++;
-            else info++;
-          }
-        }
-      } catch {}
+    for (const run of runs) {
+      for (const f of run.findings) {
+        const sev = f.info?.severity;
+        if (sev === 'critical') critical++;
+        else if (sev === 'high') high++;
+        else if (sev === 'medium') medium++;
+        else if (sev === 'low') low++;
+        else info++;
+      }
     }
-    surface.nuclei_findings = { critical, high, medium, low, info, total: critical + high + medium + low + info };
-  } catch { surface.nuclei_findings = { total: 0 }; }
+    surface.nuclei_findings = {
+      critical, high, medium, low, info, total: critical + high + medium + low + info, ...describeRuns(runs),
+    };
+    if (runs.length === 0) surface.nuclei_findings.note = await explainNoRuns(params.target_id);
+  } catch (err) { surface.nuclei_findings = { error: String(err.message || err) }; }
 
   // Technology breakdown. Only the metadata step writes target_urls.technologies, so a URL target
   // has no technology column to group by and is told that rather than shown an empty list.
@@ -312,7 +312,7 @@ const queryParametersSchema = z.object({
 // found it failed" are different answers and an agent cannot tell them apart from a count.
 async function queryParameters(params) {
   const tools = params.tool === 'all' || !params.tool ? ['arjun', 'x8'] : [params.tool];
-  const limit = Math.min(Math.max(params.max_results || 50, 1), 500);
+  const limit = Math.min(clampLimit(params.max_results), 500);
   const results = {};
 
   for (const tool of tools) {
@@ -370,12 +370,23 @@ async function queryParameters(params) {
 // === Get Scope Overview (Dashboard) ===
 const getScopeOverviewSchema = z.object({});
 
+const RUNNING_SCAN_TABLES = ['amass_scans', 'subfinder_scans', 'httpx_scans', 'nuclei_scans', 'metadata_scans'];
+
 async function getScopeOverview() {
   const overview = {};
 
+  // Every number below covers only the targets this caller may see. The target list and the totals
+  // used to cover all of them, which showed restricted targets to members without access.
+  const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 1);
+  const visible = vis.clause ? `WHERE ${vis.clause}` : '';
+  const count = (table, extra = '') => `SELECT COUNT(*)::bigint AS count FROM ${table} t
+    JOIN scope_targets st ON st.id = t.scope_target_id WHERE ${vis.clause || 'TRUE'}${extra}`;
+
   // All targets
   try {
-    const res = await query('SELECT id, type, scope_target, active, created_at FROM scope_targets ORDER BY created_at DESC');
+    const res = await query(
+      `SELECT st.id, st.type, st.scope_target, st.active, st.created_at
+         FROM scope_targets st ${visible} ORDER BY st.created_at DESC`, vis.params);
     overview.targets = res.rows;
     overview.target_counts = {
       total: res.rows.length,
@@ -386,62 +397,23 @@ async function getScopeOverview() {
     };
   } catch (err) { return { error: err.message }; }
 
-  // Global stats and running scan counts in a single UNION ALL round-trip
-  overview.total_subdomains = 0;
-  overview.total_target_urls = 0;
-  overview.total_company_domains = 0;
-  overview.total_network_ranges = 0;
-  overview.running_scans = 0;
-
-  const runningScanTables = ['amass_scans', 'subfinder_scans', 'httpx_scans', 'nuclei_scans', 'metadata_scans'];
-  try {
-    const res = await query(`
-      SELECT 'subdomains'::text AS metric, COUNT(*)::bigint AS count FROM consolidated_subdomains
-      UNION ALL SELECT 'target_urls', COUNT(*)::bigint FROM target_urls
-      UNION ALL SELECT 'company_domains', COUNT(*)::bigint FROM consolidated_company_domains
-      UNION ALL SELECT 'network_ranges', COUNT(*)::bigint FROM consolidated_network_ranges
-      UNION ALL SELECT 'running_scans',
-        (SELECT COUNT(*) FROM amass_scans WHERE status = 'running') +
-        (SELECT COUNT(*) FROM subfinder_scans WHERE status = 'running') +
-        (SELECT COUNT(*) FROM httpx_scans WHERE status = 'running') +
-        (SELECT COUNT(*) FROM nuclei_scans WHERE status = 'running') +
-        (SELECT COUNT(*) FROM metadata_scans WHERE status = 'running')
-    `);
-    for (const row of res.rows) {
-      const n = parseInt(row.count || '0', 10);
-      if (row.metric === 'subdomains') overview.total_subdomains = n;
-      else if (row.metric === 'target_urls') overview.total_target_urls = n;
-      else if (row.metric === 'company_domains') overview.total_company_domains = n;
-      else if (row.metric === 'network_ranges') overview.total_network_ranges = n;
-      else if (row.metric === 'running_scans') overview.running_scans = n;
+  const totals = {
+    total_subdomains: count('consolidated_subdomains'),
+    total_target_urls: count('target_urls'),
+    total_url_endpoints: count('consolidated_url_endpoints', ' AND t.deleted_at IS NULL'),
+    total_company_domains: count('consolidated_company_domains'),
+    total_network_ranges: count('consolidated_network_ranges'),
+    running_scans: `SELECT SUM(count)::bigint AS count FROM (${
+      RUNNING_SCAN_TABLES.map((table) => count(table, " AND t.status = 'running'")).join(' UNION ALL ')}) running`,
+  };
+  await Promise.all(Object.entries(totals).map(async ([name, sql]) => {
+    try {
+      const res = await query(sql, vis.params);
+      overview[name] = parseInt(res.rows[0]?.count || '0', 10);
+    } catch (err) {
+      overview[name] = { error: err.message };
     }
-  } catch {
-    // Fallback per-table if any single table is absent in an older schema.
-    try {
-      const subs = await query('SELECT COUNT(*) as count FROM consolidated_subdomains');
-      overview.total_subdomains = parseInt(subs.rows[0]?.count || '0', 10);
-    } catch {}
-    try {
-      const urls = await query('SELECT COUNT(*) as count FROM target_urls');
-      overview.total_target_urls = parseInt(urls.rows[0]?.count || '0', 10);
-    } catch {}
-    try {
-      const domains = await query('SELECT COUNT(*) as count FROM consolidated_company_domains');
-      overview.total_company_domains = parseInt(domains.rows[0]?.count || '0', 10);
-    } catch {}
-    try {
-      const ranges = await query('SELECT COUNT(*) as count FROM consolidated_network_ranges');
-      overview.total_network_ranges = parseInt(ranges.rows[0]?.count || '0', 10);
-    } catch {}
-    let runningCount = 0;
-    for (const table of runningScanTables) {
-      try {
-        const res = await query(`SELECT COUNT(*) as count FROM ${table} WHERE status = 'running'`);
-        runningCount += parseInt(res.rows[0]?.count || '0', 10);
-      } catch {}
-    }
-    overview.running_scans = runningCount;
-  }
+  }));
 
   return overview;
 }
@@ -455,7 +427,13 @@ const queryAttackSurfaceAssetsSchema = z.object({
 async function queryAttackSurfaceAssets(params) {
   try {
     const res = await apiGet(`/attack-surface-assets/${params.target_id}`);
-    return res;
+    const out = limitResults(res.assets || [], clampLimit(params.max_results));
+    if (out.truncated) {
+      out.note = 'Raise max_results for more, or use manage_attack_surface_assets to filter by type.';
+    } else if (out.total === 0) {
+      out.note = 'No attack surface is stored for this target. consolidate_data with type "attack_surface" builds it.';
+    }
+    return out;
   } catch (err) {
     // Fallback to direct DB query. The table is consolidated_attack_surface_assets and the
     // identifier column is asset_identifier (there is no asset_value/source/metadata column).

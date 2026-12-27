@@ -12,6 +12,7 @@ function rawFetchSignal(ms = 120000) {
 }
 const { query } = require('../db');
 const { limitResults, clampLimit } = require('../utils/truncate');
+const { refreshSettings } = require('../mcpSettings');
 
 const API_BASE = () => process.env.API_URL || 'http://api:8443';
 
@@ -155,23 +156,22 @@ async function listNucleiTemplates(params) {
     templates = (templates && (templates.templates || templates.data)) || [];
   }
 
-  const idOf = (t) => (typeof t === 'string' ? t : (t.id || t.path || t.name || ''));
+  const lower = (value) => String(value || '').toLowerCase();
 
   let rows = templates;
   if (params.directory) {
-    const d = params.directory.toLowerCase().replace(/^\/+|\/+$/g, '');
-    rows = rows.filter((t) => idOf(t).toLowerCase().includes(d + '/'));
+    const d = lower(params.directory).replace(/^\/+|\/+$/g, '');
+    rows = rows.filter((t) => lower(t.directory) === d || lower(t.directory).startsWith(`${d}/`));
   }
   if (params.pattern) {
-    const p = params.pattern.toLowerCase();
-    rows = rows.filter((t) => idOf(t).toLowerCase().includes(p));
+    const p = lower(params.pattern);
+    rows = rows.filter((t) => lower(t.id).includes(p) || lower(t.path).includes(p));
   }
 
   // Directory counts, so a caller can narrow without pulling the whole catalogue twice.
   const dirs = {};
   for (const t of templates) {
-    const id = idOf(t);
-    const dir = id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : '(root)';
+    const dir = t.directory || '(root)';
     dirs[dir] = (dirs[dir] || 0) + 1;
   }
 
@@ -505,16 +505,15 @@ async function hackeroneScope(params) {
 
 const manageMcpConfigSchema = z.object({
   action: z.enum(['get', 'update']).describe('get: the current MCP server settings. update: change them.'),
-  max_results: z.number().optional().describe('Default row cap applied to list-returning tools.'),
-  result_truncation_length: z.number().optional().describe('Per-value character cap.'),
+  max_results: z.number().int().min(1).max(500).optional().describe(
+    'Rows a list tool returns when the call does not pass its own max_results (1 to 500).'),
+  result_truncation_length: z.number().int().min(500).max(100000).optional().describe(
+    'Characters of scan output returned when the call does not ask for a number (500 to 100000).'),
   enabled: z.boolean().optional().describe(
-    'Whether the MCP server runs at all. Setting false from an MCP client disconnects that client, ' +
-    'so it requires confirm_disruptive.'),
-  port: z.number().optional().describe(
-    'The port the MCP server listens on. Changing it drops every current connection, so it ' +
-    'requires confirm_disruptive.'),
+    'Whether the MCP server answers assistants at all. false refuses every call after this one, and ' +
+    'only the web UI can turn it on again, so it requires confirm_disruptive.'),
   confirm_disruptive: z.boolean().optional().describe(
-    'Required to change enabled or port, because both cut the connection this call arrived on.'),
+    'Required to change enabled, because it cuts off the client this call came from.'),
 });
 
 async function manageMcpConfig(params) {
@@ -526,22 +525,22 @@ async function manageMcpConfig(params) {
     patch.result_truncation_length = params.result_truncation_length;
   }
 
-  const disruptive = params.enabled !== undefined || params.port !== undefined;
-  if (disruptive && !params.confirm_disruptive) {
+  if (params.enabled !== undefined && !params.confirm_disruptive) {
     return {
-      error: 'Changing enabled or port disconnects this client mid-call. Re-send with ' +
-             'confirm_disruptive:true if that is genuinely what you want.',
+      error: 'Changing enabled cuts off this client. Send it again with confirm_disruptive:true if ' +
+             'that is what you want.',
     };
   }
   if (params.enabled !== undefined) patch.enabled = params.enabled;
-  if (params.port !== undefined) patch.port = params.port;
 
   if (!Object.keys(patch).length) return { error: 'Nothing to update' };
 
   // Merged over the current config: this handler replaces the row, so a partial post would reset
-  // whatever was not named.
-  const current = await apiGet('/api/mcp-config').catch(() => ({}));
-  return apiPost('/api/mcp-config', { ...current, ...patch });
+  // whatever was not named. A failed read therefore ends the call.
+  const current = await apiGet('/api/mcp-config');
+  const saved = await apiPost('/api/mcp-config', { ...current, ...patch });
+  await refreshSettings({ force: true });
+  return saved;
 }
 
 // === helpers ===================================================================================

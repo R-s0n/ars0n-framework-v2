@@ -133,9 +133,11 @@ const readKnowledgeFileSchema = z.object({
 
 const searchKnowledgeBaseSchema = z.object({
   query: z.string().optional().describe(
-    'Case-insensitive substring or keywords. Required unless at least one structured filter ' +
+    'One or more words, matched as case-insensitive substrings, so rce also finds source. Every word ' +
+    'must be on the line or in the heading above it, and lines with the exact phrase come first. ' +
+    'Required unless at least one structured filter ' +
     '(attack_id, tech, surface, auth_state, min_bounty, severity, program) is supplied. ' +
-    'For line-level literal search across all 27 files pass query; for faceted semantic lookup ' +
+    'For line-level search across all 27 files pass query; for faceted semantic lookup ' +
     'across the 732 enriched accepted reports, 119 rejection rules, and 4,454 deduplicated HackerOne ' +
     'reports pass structured filters (or combine both).'),
 
@@ -215,14 +217,22 @@ function clampInt(value, def, min, max) {
   return Math.min(Math.max(n, min), max);
 }
 
-// A 404 on these routes means one specific thing and it is worth saying: the api container was built
-// before the knowledge base existed. Left as a bare "API GET failed (404)" it reads like the corpus
-// is missing or the path was wrong, and someone goes looking for the files.
+// Two different 404s. The API's own answer has a code in it and means there is no such file or
+// category. The router's plain 404 means the api container was built before the knowledge base
+// existed, and left as a bare "API GET failed (404)" it reads like the corpus is missing.
 async function kbGet(path) {
   try {
     return { data: await apiGet(path) };
   } catch (err) {
     const message = String((err && err.message) || err);
+    if (/"unknown_file"/.test(message)) {
+      return {
+        error: 'There is no knowledge base file at that path. browse_knowledge_base lists the exact paths.',
+      };
+    }
+    if (/"unknown_category"/.test(message)) {
+      return { error: 'There is no knowledge base category with that name. browse_knowledge_base lists them.' };
+    }
     if (/\(404\)/.test(message)) {
       return {
         error: 'The knowledge base routes are not served by this api container. The 27 files are '
@@ -444,6 +454,18 @@ async function readKnowledgeFile(params = {}) {
   return out;
 }
 
+// The text to show a hit by, or null when the line is not a hit. The same rule as the API: the whole
+// phrase, or every word on the line or in its heading with at least one of them on the line.
+function matchedText(line, heading, query) {
+  const lower = String(line || '').toLowerCase();
+  const phrase = query.trim().toLowerCase();
+  if (lower.includes(phrase)) return phrase;
+  const words = phrase.split(/\s+/);
+  const above = String(heading || '').toLowerCase();
+  if (!words.every((w) => lower.includes(w) || above.includes(w))) return null;
+  return words.find((w) => lower.includes(w)) || null;
+}
+
 // Search one small category exhaustively, in this container, when the API's cap has hidden it.
 //
 // The heading carried on each hit is the nearest PRECEDING markdown heading, which is the same rule
@@ -461,7 +483,6 @@ async function scanCategoryLocally(category, query, max) {
     .filter((p) => p && inCategory(p, category))
     .slice(0, LOCAL_SCAN_MAX_FILES);
 
-  const needle = query.toLowerCase();
   const hits = [];
   const skipped = [];
   for (const p of paths) {
@@ -475,13 +496,18 @@ async function scanCategoryLocally(category, query, max) {
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {
       if (/^#{1,6}\s/.test(lines[i])) heading = lines[i].trim();
-      if (lines[i].toLowerCase().includes(needle)) {
-        hits.push({ path: p, line_number: i + 1, line: lines[i], heading });
-        if (hits.length >= max) return { hits, files_scanned: paths.length, skipped, complete: false };
-      }
+      const matched = matchedText(lines[i], heading, query);
+      if (matched) hits.push({ path: p, line_number: i + 1, line: lines[i], heading, matched });
     }
   }
-  return { hits, files_scanned: paths.length, skipped, complete: skipped.length === 0 };
+  const phrase = query.trim().toLowerCase();
+  const ordered = [...hits.filter((h) => h.matched === phrase), ...hits.filter((h) => h.matched !== phrase)];
+  return {
+    hits: ordered.slice(0, max),
+    files_scanned: paths.length,
+    skipped,
+    complete: skipped.length === 0 && hits.length <= max,
+  };
 }
 
 function searchStructuredIndex(params = {}) {
@@ -724,8 +750,8 @@ async function searchKnowledgeBase(params = {}) {
     matches: matches.map((h) => ({
       path: h.path,
       line_number: h.line_number,
-      heading: clipLine(h.heading, query, HEADING_MAX),
-      line: clipLine(h.line, query, perLine),
+      heading: clipLine(h.heading, matchedText(h.heading, '', query), HEADING_MAX),
+      line: clipLine(h.line, matchedText(h.line, h.heading, query), perLine),
     })),
   };
 
@@ -733,11 +759,11 @@ async function searchKnowledgeBase(params = {}) {
     // The API's cap hid this category, so the category was searched end to end instead. Say so:
     // "0 hits" means two completely different things under the two methods.
     out.files_scanned = localScan.files_scanned;
-    out.complete_for_category = localScan.complete && matches.length < max;
+    out.complete_for_category = localScan.complete;
     if (localScan.skipped.length) out.files_unreadable = localScan.skipped;
     out.method_note = `the api capped at ${ask} hits, did not honour the category, and none of the `
       + `ones it returned were in ${category}, so all ${localScan.files_scanned} files in that `
-      + 'category were searched directly. These hits are in corpus order with no ranking. '
+      + 'category were searched directly. These hits are in corpus order, exact phrases first. '
       + (out.complete_for_category
         ? `They are every line in ${category} that matches.`
         : `Stopped at max, so more matches exist in ${category}.`);
@@ -763,6 +789,11 @@ async function searchKnowledgeBase(params = {}) {
       + (category === 'accepted'
         ? ' reports/accepted is 1.26 MB, so a great deal sits in that tail.'
         : '');
+  }
+
+  if (matches.length === 0) {
+    out.hint = 'No line has all of these words, on the line or in its heading. Try one word, another '
+      + 'name for the same thing, or an attack_id filter before you conclude the corpus has nothing.';
   }
 
   out.note = 'Each hit is ONE LINE. In reports/accepted/hackerone-top-reports.md a line is an index '

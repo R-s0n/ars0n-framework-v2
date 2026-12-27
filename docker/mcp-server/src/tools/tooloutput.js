@@ -2,6 +2,7 @@ const { z } = require('zod');
 const { apiGet } = require('../api');
 const { resolveLimit } = require('../utils/clip');
 const { clampLimit } = require('../utils/truncate');
+const { defaultChars } = require('../mcpSettings');
 const { DISCOVERY_TOOL_KEYS } = require('../utils/discoveryTools');
 
 // What a discovery tool actually printed.
@@ -90,7 +91,7 @@ async function getToolOutput(params) {
 
     case 'runs': {
       if (!params.target_id) return { error: 'runs needs target_id' };
-      const want = Math.min(clampLimit(params.max_results, 50), SERVER_RUN_LIMIT);
+      const want = Math.min(clampLimit(params.max_results), SERVER_RUN_LIMIT);
 
       // only_problems filters AFTER the server's ORDER BY created_at DESC LIMIT, so asking for the
       // newest fifty and keeping the failures among them would answer "nothing failed" for a target
@@ -131,7 +132,7 @@ async function getToolOutput(params) {
       // The budget is resolved here rather than server side on purpose: the Go handler serves a run
       // whole by default, the way GetVectorTrace serves a trace whole, and a context window sized
       // default belongs to the client that has the context window.
-      const budget = resolveLimit(params.max_chars, OUTPUT_DEFAULT, OUTPUT_FIELDS.length);
+      const budget = resolveLimit(params.max_chars, defaultChars(OUTPUT_DEFAULT), OUTPUT_FIELDS.length);
       q.set('max_chars', String(budget));
       if (params.from === 'tail') q.set('from', 'tail');
 

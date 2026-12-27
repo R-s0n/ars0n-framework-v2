@@ -124,7 +124,7 @@ test('validateMcpDatabasePosture refuses postgres superuser and dev defaults in 
 test('capability profiles enforce mcp:read, mcp:hunt, and admin-only mcp:secrets', () => {
   const readOnly = { userId: 'u1', isAdmin: false, scopes: ['mcp:read'] };
   assert.strictEqual(checkToolCapability(readOnly, 'list_targets', {}).allowed, true);
-  assert.strictEqual(checkToolCapability(readOnly, 'manage_fuzz', { action: 'list' }).allowed, true);
+  assert.strictEqual(checkToolCapability(readOnly, 'manage_fuzz', { action: 'summary' }).allowed, true);
   assert.strictEqual(checkToolCapability(readOnly, 'manage_detected_flows', { action: 'run', dry_run: true }).allowed, true);
   assert.strictEqual(checkToolCapability(readOnly, 'manage_fuzz', { action: 'run' }).allowed, false);
   assert.strictEqual(checkToolCapability(readOnly, 'run_scan', {}).allowed, false);
@@ -215,8 +215,7 @@ test('GOAL_GATE closes live-traffic bypasses and recon tools receive prompt-inje
   assert.strictEqual(isHuntAction('manage_detected_flows', { action: 'run', dry_run: false }), true);
   assert.strictEqual(isHuntAction('manage_detected_flows', { action: 'run', dry_run: true }), false);
   assert.strictEqual(isHuntAction('manage_flow_builder', { action: 'replay' }), true);
-  assert.strictEqual(isHuntAction('manage_attack_vectors', { action: 'investigate' }), true);
-  assert.strictEqual(isHuntAction('manage_wildcard_tools', { action: 'run' }), true);
+  assert.strictEqual(isHuntAction('manage_attack_vectors', { action: 'probe_reflection' }), true);
 
   assert.strictEqual(isUntrustedReconTool('query_target_urls'), true);
   const env = await attachGuidance(

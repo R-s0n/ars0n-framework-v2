@@ -3,6 +3,8 @@ const { query } = require('../db');
 const { getCurrentPrincipal, accessibleTargetSql } = require('../security');
 const { limitResults, limitFetched, truncateText, clampLimit } = require('../utils/truncate');
 const { parseAmassRecord } = require('../utils/dns');
+const { openPages, NO_TARGET } = require('../utils/targetPages');
+const { readNucleiRuns, describeRuns } = require('../utils/nucleiRuns');
 
 // === Find Subdomain Takeover Candidates ===
 // How many changed items compare_scans lists per direction by default. A default, not a wall:
@@ -16,6 +18,7 @@ const findSubdomainTakeoverSchema = z.object({
 
 async function findSubdomainTakeover(params) {
   const candidates = [];
+  const unreadable = [];
 
   // Check for CNAME records pointing to known takeover-vulnerable services
   const takeoverServices = [
@@ -58,36 +61,29 @@ async function findSubdomainTakeover(params) {
         }
       }
     }
-  } catch {}
+  } catch (err) { unreadable.push(`dns_records: ${err.message}`); }
 
   // Check Nuclei findings for takeover templates
+  let nucleiRuns = [];
   try {
-    const nucleiRes = await query(
-      `SELECT result FROM nuclei_scans WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL ORDER BY created_at DESC LIMIT 10`,
-      [params.target_id]
-    );
-    for (const row of nucleiRes.rows) {
-      try {
-        const findings = JSON.parse(row.result);
-        if (Array.isArray(findings)) {
-          for (const f of findings) {
-            const tags = (f.info?.tags || []);
-            const templateId = f['template-id'] || f.templateID || '';
-            if (tags.includes('takeover') || templateId.includes('takeover')) {
-              candidates.push({
-                subdomain: f.host || f.url,
-                template: templateId,
-                name: f.info?.name,
-                severity: f.info?.severity,
-                matched_at: f['matched-at'] || f.matchedAt,
-                risk: 'confirmed_by_nuclei',
-              });
-            }
-          }
+    nucleiRuns = await readNucleiRuns(params.target_id, 10);
+    for (const run of nucleiRuns) {
+      for (const f of run.findings) {
+        const tags = (f.info?.tags || []);
+        const templateId = f['template-id'] || f.templateID || '';
+        if (tags.includes('takeover') || templateId.includes('takeover')) {
+          candidates.push({
+            subdomain: f.host || f.url,
+            template: templateId,
+            name: f.info?.name,
+            severity: f.info?.severity,
+            matched_at: f['matched-at'] || f.matchedAt,
+            risk: 'confirmed_by_nuclei',
+          });
         }
-      } catch {}
+      }
     }
-  } catch {}
+  } catch (err) { unreadable.push(`nuclei_scans: ${err.message}`); }
 
   // Check subdomains with no HTTP response (dead subdomains = potential takeovers)
   try {
@@ -101,7 +97,7 @@ async function findSubdomainTakeover(params) {
             AND tu.url LIKE '%' || cs.subdomain || '%'
         )
       LIMIT $2`,
-      [params.target_id, params.max_results || 50]
+      [params.target_id, clampLimit(params.max_results)]
     );
     if (deadSubs.rows.length > 0) {
       candidates.push({
@@ -113,9 +109,14 @@ async function findSubdomainTakeover(params) {
         subdomains: deadSubs.rows.map(r => r.subdomain),
       });
     }
-  } catch {}
+  } catch (err) { unreadable.push(`consolidated_subdomains: ${err.message}`); }
 
-  return { candidates, total: candidates.length };
+  return {
+    candidates,
+    total: candidates.length,
+    ...describeRuns(nucleiRuns),
+    unreadable: unreadable.length > 0 ? unreadable : undefined,
+  };
 }
 
 // === Find Exposed Panels ===
@@ -133,17 +134,10 @@ async function findExposedPanels(params) {
     'webmail', 'cpanel', 'plesk', 'directadmin',
   ];
 
-  const conditions = panelKeywords.map((_, i) => `url ILIKE $${i + 2} OR title ILIKE $${i + 2}`).join(' OR ');
-  const values = [params.target_id, ...panelKeywords.map(k => `%${k}%`)];
-
   try {
-    const res = await query(
-      `SELECT url, status_code, title, technologies, roi_score,
-        has_deprecated_tls, has_expired_ssl, has_self_signed_ssl
-       FROM target_urls WHERE scope_target_id = $1 AND (${conditions})
-       ORDER BY roi_score DESC NULLS LAST LIMIT $${values.length + 1}`,
-      [...values, params.max_results || 50]
-    );
+    const pages = await openPages(params.target_id);
+    if (!pages) return NO_TARGET;
+    const res = await pages.find({ words: panelKeywords }, clampLimit(params.max_results));
 
     // Categorize
     const categorized = {
@@ -173,8 +167,12 @@ async function findExposedPanels(params) {
     }
 
     return {
-      total: res.rows.length,
+      searched: pages.table,
+      returned: res.rows.length,
+      truncated: res.truncated,
+      total: res.total,
       categories: categorized,
+      note: res.total === 0 ? await pages.explainEmpty('a panel or login keyword') : undefined,
     };
   } catch (err) {
     return { error: err.message };
@@ -187,11 +185,6 @@ const findApiEndpointsSchema = z.object({
   max_results: z.number().optional().describe('Maximum results (default 50)'),
 });
 
-// The API surface of a URL target is in consolidated_url_endpoints. This tool only ever searched
-// target_urls, which is written by the Wildcard and Company httpx and metadata steps and holds no
-// row at all for a URL target. Against http://10.0.0.18:3000, whose 196 consolidated endpoints
-// include 25 under /rest/, 27 under /api/ and /api-docs/swagger.json itself, it returned total 0
-// with every category empty: the answer an operator would read as "this application exposes no API".
 async function findApiEndpoints(params) {
   const apiKeywords = [
     'api', 'swagger', 'graphql', 'graphiql', 'rest', 'v1', 'v2', 'v3',
@@ -201,31 +194,9 @@ async function findApiEndpoints(params) {
   ];
 
   try {
-    const targetRow = await query('SELECT type FROM scope_targets WHERE id = $1', [params.target_id]);
-    if (targetRow.rows.length === 0) return { error: 'Target not found' };
-    const targetType = targetRow.rows[0].type;
-
-    const lim = clampLimit(params.max_results);
-    const conditions = apiKeywords.map((_, i) => `url ILIKE $${i + 2}`).join(' OR ');
-    const values = [params.target_id, ...apiKeywords.map(k => `%${k}%`)];
-
-    // The corpus is named in the response because which table was searched is the difference
-    // between "no API here" and "the API surface of this target type lives somewhere else".
-    const corpus = targetType === 'URL' ? 'consolidated_url_endpoints' : 'target_urls';
-    const res = targetType === 'URL'
-      ? await query(
-        `SELECT url, method, status_codes, validation_status, content_class
-         FROM consolidated_url_endpoints
-         WHERE scope_target_id = $1 AND deleted_at IS NULL AND (${conditions})
-         ORDER BY url LIMIT ${lim + 1}`,
-        values
-      )
-      : await query(
-        `SELECT url, status_code, title, technologies, roi_score
-         FROM target_urls WHERE scope_target_id = $1 AND (${conditions})
-         ORDER BY roi_score DESC NULLS LAST LIMIT ${lim + 1}`,
-        values
-      );
+    const pages = await openPages(params.target_id);
+    if (!pages) return NO_TARGET;
+    const res = await pages.find({ words: apiKeywords }, clampLimit(params.max_results));
 
     // Categorize
     const categorized = {
@@ -237,10 +208,7 @@ async function findApiEndpoints(params) {
       other: [],
     };
 
-    // Slice BEFORE categorising. The query asks for lim+1 purely to detect truncation, and the extra
-    // row was previously categorised too, so a call with max_results=50 could return 51 endpoints.
-    const page = res.rows.slice(0, lim);
-    for (const row of page) {
+    for (const row of res.rows) {
       const urlLower = row.url.toLowerCase();
       if (urlLower.includes('swagger') || urlLower.includes('openapi') || urlLower.includes('api-docs')) {
         categorized.swagger_openapi.push(row);
@@ -257,43 +225,14 @@ async function findApiEndpoints(params) {
       }
     }
 
-    // `returned` is this page. `total` is the real match count and is only reported when it was
-    // actually counted: res.rows.length is capped at lim+1 by the LIMIT above, so publishing it as a
-    // total told a caller who asked for 50 that exactly 51 endpoints matched, whatever the truth was.
-    const truncated = res.rows.length > lim;
-    const result = {
-      returned: page.length,
-      truncated,
-      searched: corpus,
+    return {
+      searched: pages.table,
+      returned: res.rows.length,
+      truncated: res.truncated,
+      total: res.total,
       categories: categorized,
+      note: res.total === 0 ? await pages.explainEmpty('an API keyword') : undefined,
     };
-    if (truncated) {
-      const matched = await query(
-        targetType === 'URL'
-          ? `SELECT COUNT(*) AS count FROM consolidated_url_endpoints
-               WHERE scope_target_id = $1 AND deleted_at IS NULL AND (${conditions})`
-          : `SELECT COUNT(*) AS count FROM target_urls WHERE scope_target_id = $1 AND (${conditions})`,
-        values
-      );
-      result.total = parseInt(matched.rows[0]?.count || '0', 10);
-    } else {
-      result.total = page.length;
-    }
-    if (res.rows.length === 0) {
-      // A zero here has to say which corpus was empty, otherwise it is indistinguishable from a
-      // target with no API, which is what this tool used to report for every URL target.
-      const size = await query(
-        corpus === 'consolidated_url_endpoints'
-          ? 'SELECT COUNT(*) AS count FROM consolidated_url_endpoints WHERE scope_target_id = $1 AND deleted_at IS NULL'
-          : 'SELECT COUNT(*) AS count FROM target_urls WHERE scope_target_id = $1',
-        [params.target_id]
-      );
-      const rows = parseInt(size.rows[0]?.count || '0', 10);
-      result.note = rows === 0
-        ? `${corpus} holds no rows for this ${targetType} target, so nothing was searched. Run the discovery phase first.`
-        : `None of the ${rows} rows in ${corpus} matched an API keyword.`;
-    }
-    return result;
   } catch (err) {
     return { error: err.message };
   }
@@ -302,72 +241,67 @@ async function findApiEndpoints(params) {
 // === Find Interesting Responses ===
 const findInterestingResponsesSchema = z.object({
   target_id: z.string().uuid().describe('The scope target UUID'),
-  max_results: z.number().optional().describe('Maximum results (default 50)'),
+  max_results: z.number().optional().describe('Maximum pages per group (default 25)'),
 });
 
+const RESPONSE_GROUPS = {
+  forbidden_403: { statuses: [[403, 403]], note: 'Potential 403 bypass candidates' },
+  unauthorized_401: { statuses: [[401, 401]], note: 'Authentication required - test for weak/default creds' },
+  server_errors_5xx: { statuses: [[500, 599]], note: 'Server errors - potential info disclosure or injection points' },
+  redirects: { statuses: [[301, 302], [307, 308]], note: 'Redirects - test for open redirect vulnerabilities' },
+  uncommon_status_codes: {
+    statuses: [[100, 199], [201, 300], [303, 306], [309, 400], [402, 402], [405, 499]],
+    note: 'Uncommon HTTP status codes worth investigating',
+  },
+};
+
 async function findInterestingResponses(params) {
-  const results = {};
-
-  // 403 Forbidden (potential bypass candidates)
   try {
-    const res = await query(
-      `SELECT url, title, technologies FROM target_urls WHERE scope_target_id = $1 AND status_code = 403 LIMIT 25`,
-      [params.target_id]
-    );
-    if (res.rows.length > 0) results.forbidden_403 = { count: res.rows.length, urls: res.rows, note: 'Potential 403 bypass candidates' };
-  } catch {}
+    const pages = await openPages(params.target_id);
+    if (!pages) return NO_TARGET;
+    const limit = clampLimit(params.max_results, 25);
+    const results = { searched: pages.table };
+    let matched = 0;
 
-  // 401 Unauthorized
-  try {
-    const res = await query(
-      `SELECT url, title, technologies FROM target_urls WHERE scope_target_id = $1 AND status_code = 401 LIMIT 25`,
-      [params.target_id]
-    );
-    if (res.rows.length > 0) results.unauthorized_401 = { count: res.rows.length, urls: res.rows, note: 'Authentication required - test for weak/default creds' };
-  } catch {}
+    for (const [group, { statuses, note }] of Object.entries(RESPONSE_GROUPS)) {
+      const res = await pages.find({ statuses }, limit);
+      matched += res.total;
+      if (res.total > 0) results[group] = { count: res.total, truncated: res.truncated, urls: res.rows, note };
+    }
 
-  // 500 Server Errors (potential info disclosure)
-  try {
-    const res = await query(
-      `SELECT url, title, technologies FROM target_urls WHERE scope_target_id = $1 AND status_code >= 500 LIMIT 25`,
-      [params.target_id]
-    );
-    if (res.rows.length > 0) results.server_errors_5xx = { count: res.rows.length, urls: res.rows, note: 'Server errors - potential info disclosure or injection points' };
-  } catch {}
+    // Response sizes are only stored for target_urls.
+    if (pages.isUrl) {
+      results.large_responses = pages.notRecorded('Response sizes');
+    } else {
+      const res = await pages.find({ extra: () => 'content_length > 100000' }, limit, {
+        columns: 'url, title, content_length, technologies', order: 'content_length DESC',
+      });
+      matched += res.total;
+      if (res.total > 0) {
+        results.large_responses = {
+          count: res.total,
+          truncated: res.truncated,
+          urls: res.rows,
+          note: 'Large responses - potential data exposure or verbose error messages',
+        };
+      }
+    }
 
-  // Redirects (potential open redirect)
-  try {
-    const res = await query(
-      `SELECT url, title FROM target_urls WHERE scope_target_id = $1 AND status_code IN (301, 302, 307, 308) LIMIT 25`,
-      [params.target_id]
-    );
-    if (res.rows.length > 0) results.redirects = { count: res.rows.length, urls: res.rows, note: 'Redirects - test for open redirect vulnerabilities' };
-  } catch {}
-
-  // Large responses (potential data exposure)
-  try {
-    const res = await query(
-      `SELECT url, title, content_length, technologies FROM target_urls
-       WHERE scope_target_id = $1 AND content_length > 100000
-       ORDER BY content_length DESC LIMIT 15`,
-      [params.target_id]
-    );
-    if (res.rows.length > 0) results.large_responses = { count: res.rows.length, urls: res.rows, note: 'Large responses - potential data exposure or verbose error messages' };
-  } catch {}
-
-  // Unique/uncommon status codes
-  try {
-    const res = await query(
-      `SELECT url, status_code, title FROM target_urls
-       WHERE scope_target_id = $1 AND status_code NOT IN (200, 301, 302, 403, 404)
-       AND status_code IS NOT NULL
-       ORDER BY status_code LIMIT 25`,
-      [params.target_id]
-    );
-    if (res.rows.length > 0) results.uncommon_status_codes = { count: res.rows.length, urls: res.rows, note: 'Uncommon HTTP status codes worth investigating' };
-  } catch {}
-
-  return results;
+    // A page nobody requested has no status to judge, so it can be in none of the groups above.
+    const unknown = await pages.countWithoutStatus();
+    if (unknown > 0) {
+      results.pages_without_status = {
+        count: unknown,
+        note: pages.isUrl
+          ? 'These pages have no recorded status, so they are in none of the groups. run_endpoint_scan requests them.'
+          : 'These pages have no recorded status, so they are in none of the groups. The httpx scan records it.',
+      };
+    }
+    if (matched === 0) results.note = await pages.explainEmpty('one of these response types');
+    return results;
+  } catch (err) {
+    return { error: err.message };
+  }
 }
 
 // === Find Sensitive Files / Info Disclosure ===
@@ -392,15 +326,10 @@ async function findSensitiveFiles(params) {
   ];
 
   try {
-    const conditions = sensitivePatterns.map((_, i) => `url ILIKE $${i + 2}`).join(' OR ');
-    const values = [params.target_id, ...sensitivePatterns.map(p => `%${p}%`)];
-
-    const res = await query(
-      `SELECT url, status_code, title, content_length
-       FROM target_urls WHERE scope_target_id = $1 AND (${conditions})
-       ORDER BY status_code ASC LIMIT $${values.length + 1}`,
-      [...values, params.max_results || 50]
-    );
+    const pages = await openPages(params.target_id);
+    if (!pages) return NO_TARGET;
+    const res = await pages.find({ words: sensitivePatterns }, clampLimit(params.max_results),
+      pages.isUrl ? undefined : { columns: 'url, status_code, title, content_length', order: 'status_code ASC, url' });
 
     // Group by category
     const grouped = {
@@ -420,11 +349,18 @@ async function findSensitiveFiles(params) {
       else if (urlLower.includes('config') || urlLower.includes('.env') || urlLower.includes('settings') || urlLower.includes('application.properties') || urlLower.includes('.htaccess') || urlLower.includes('web.config')) grouped.config_files.push(row);
       else if (urlLower.includes('phpinfo') || urlLower.includes('debug') || urlLower.includes('server-status') || urlLower.includes('server-info') || urlLower.includes('elmah') || urlLower.includes('trace.axd') || urlLower.includes('info.php') || urlLower.includes('test.php')) grouped.debug_info.push(row);
       else if (urlLower.includes('robots.txt') || urlLower.includes('security.txt') || urlLower.includes('.well-known') || urlLower.includes('crossdomain') || urlLower.includes('clientaccess')) grouped.security_files.push(row);
-      else if (urlLower.includes('package.json') || urlLower.includes('composer.json') || urlLower.includes('Gemfile') || urlLower.includes('requirements.txt') || urlLower.includes('Dockerfile')) grouped.dependency_files.push(row);
+      else if (urlLower.includes('package.json') || urlLower.includes('composer.json') || urlLower.includes('gemfile') || urlLower.includes('requirements.txt') || urlLower.includes('dockerfile')) grouped.dependency_files.push(row);
       else grouped.other.push(row);
     }
 
-    return { total: res.rows.length, categories: grouped };
+    return {
+      searched: pages.table,
+      returned: res.rows.length,
+      truncated: res.truncated,
+      total: res.total,
+      categories: grouped,
+      note: res.total === 0 ? await pages.explainEmpty('a sensitive file name') : undefined,
+    };
   } catch (err) {
     return { error: err.message };
   }
@@ -515,62 +451,48 @@ async function getScopeStats(params) {
     'amass_intel_scans', 'metabigor_company_scans',
   ];
 
-  stats.tools = {};
-  const unionSql = scanTables
-    .map(
-      (table) => `
+  // Scanners end a failed run as either failed or error. "other" holds whatever is left, such as
+  // pending, so the numbers always add up to total_scans.
+  const statsSql = (table) => `
         SELECT
           '${table}'::text AS tbl,
           COUNT(*)::bigint AS total,
-          COUNT(CASE WHEN status = 'success' THEN 1 END)::bigint AS success,
-          COUNT(CASE WHEN status = 'running' THEN 1 END)::bigint AS running,
-          COUNT(CASE WHEN status = 'failed' THEN 1 END)::bigint AS failed,
+          COUNT(*) FILTER (WHERE status = 'success')::bigint AS success,
+          COUNT(*) FILTER (WHERE status = 'running')::bigint AS running,
+          COUNT(*) FILTER (WHERE status IN ('failed', 'error'))::bigint AS failed,
+          COUNT(*) FILTER (WHERE status = 'cancelled')::bigint AS cancelled,
           MAX(created_at) AS last_run
-        FROM ${table} WHERE scope_target_id = $1`
-    )
-    .join('\nUNION ALL\n');
+        FROM ${table} WHERE scope_target_id = $1`;
 
+  stats.tools = {};
+  const rows = [];
+  const unreadable = [];
   try {
-    const res = await query(unionSql, [params.target_id]);
-    for (const row of res.rows) {
-      if (parseInt(row.total, 10) > 0) {
-        const toolName = row.tbl.replace('_scans', '');
-        stats.tools[toolName] = {
-          total_scans: parseInt(row.total, 10),
-          successful: parseInt(row.success, 10),
-          running: parseInt(row.running, 10),
-          failed: parseInt(row.failed, 10),
-          last_run: row.last_run,
-        };
-      }
-    }
+    rows.push(...(await query(scanTables.map(statsSql).join('\nUNION ALL\n'), [params.target_id])).rows);
   } catch {
     for (const table of scanTables) {
       try {
-        const res = await query(`
-          SELECT
-            COUNT(*) as total,
-            COUNT(CASE WHEN status = 'success' THEN 1 END) as success,
-            COUNT(CASE WHEN status = 'running' THEN 1 END) as running,
-            COUNT(CASE WHEN status = 'failed' THEN 1 END) as failed,
-            MAX(created_at) as last_run
-          FROM ${table} WHERE scope_target_id = $1`,
-          [params.target_id]
-        );
-        const row = res.rows[0];
-        if (parseInt(row.total) > 0) {
-          const toolName = table.replace('_scans', '');
-          stats.tools[toolName] = {
-            total_scans: parseInt(row.total),
-            successful: parseInt(row.success),
-            running: parseInt(row.running),
-            failed: parseInt(row.failed),
-            last_run: row.last_run,
-          };
-        }
-      } catch {}
+        rows.push(...(await query(statsSql(table), [params.target_id])).rows);
+      } catch (err) { unreadable.push(`${table}: ${err.message}`); }
     }
   }
+  for (const row of rows) {
+    const total = parseInt(row.total, 10);
+    if (total === 0) continue;
+    const counts = {
+      successful: parseInt(row.success, 10),
+      running: parseInt(row.running, 10),
+      failed: parseInt(row.failed, 10),
+      cancelled: parseInt(row.cancelled, 10),
+    };
+    stats.tools[row.tbl.replace('_scans', '')] = {
+      total_scans: total,
+      ...counts,
+      other: total - Object.values(counts).reduce((sum, n) => sum + n, 0),
+      last_run: row.last_run,
+    };
+  }
+  if (unreadable.length > 0) stats.unreadable = unreadable;
 
   // Unique technology count
   try {
@@ -579,7 +501,7 @@ async function getScopeStats(params) {
       [params.target_id]
     );
     stats.unique_technologies = parseInt(res.rows[0]?.count || '0');
-  } catch { stats.unique_technologies = 0; }
+  } catch (err) { stats.unique_technologies = { error: err.message }; }
 
   // URLs by status code distribution
   try {
@@ -590,7 +512,7 @@ async function getScopeStats(params) {
       [params.target_id]
     );
     stats.status_code_distribution = res.rows;
-  } catch { stats.status_code_distribution = []; }
+  } catch (err) { stats.status_code_distribution = { error: err.message }; }
 
   return stats;
 }
@@ -603,32 +525,33 @@ const findUniqueHostsSchema = z.object({
 
 async function findUniqueHosts(params) {
   const hosts = new Set();
-
-  // From subdomains
-  try {
-    const res = await query('SELECT subdomain FROM consolidated_subdomains WHERE scope_target_id = $1', [params.target_id]);
-    res.rows.forEach(r => hosts.add(r.subdomain));
-  } catch {}
-
-  // From target URLs (extract hostname)
-  try {
-    const res = await query('SELECT url FROM target_urls WHERE scope_target_id = $1', [params.target_id]);
-    res.rows.forEach(r => {
-      try {
-        const url = new URL(r.url);
-        hosts.add(url.hostname);
-      } catch {}
-    });
-  } catch {}
-
-  // From company domains
-  try {
-    const res = await query('SELECT domain FROM consolidated_company_domains WHERE scope_target_id = $1', [params.target_id]);
-    res.rows.forEach(r => hosts.add(r.domain));
-  } catch {}
+  const unreadable = [];
+  const sources = {
+    consolidated_subdomains: 'SELECT subdomain AS host FROM consolidated_subdomains WHERE scope_target_id = $1',
+    target_urls: "SELECT DISTINCT substring(url from '^[a-zA-Z]+://([^/:?#]+)') AS host FROM target_urls WHERE scope_target_id = $1",
+    consolidated_company_domains: 'SELECT domain AS host FROM consolidated_company_domains WHERE scope_target_id = $1',
+    consolidated_url_endpoints: `SELECT DISTINCT domain AS host FROM consolidated_url_endpoints
+      WHERE scope_target_id = $1 AND deleted_at IS NULL`,
+    // A URL target names a host itself, even before anything was scanned.
+    scope_targets: `SELECT substring(scope_target from '^[a-zA-Z]+://([^/:?#]+)') AS host FROM scope_targets
+      WHERE id = $1 AND type = 'URL'`,
+  };
+  for (const [table, sql] of Object.entries(sources)) {
+    try {
+      const res = await query(sql, [params.target_id]);
+      res.rows.forEach((r) => { if (r.host) hosts.add(r.host.toLowerCase()); });
+    } catch (err) {
+      unreadable.push(`${table}: ${err.message}`);
+    }
+  }
 
   const sorted = [...hosts].sort();
-  return limitResults(sorted, params.max_results || 100);
+  return {
+    ...limitResults(sorted, clampLimit(params.max_results, 100)),
+    unreadable: unreadable.length > 0 ? unreadable : undefined,
+    note: sorted.length === 0 && unreadable.length === 0
+      ? 'No subdomain, page or domain is stored for this target yet. Run its discovery phase first.' : undefined,
+  };
 }
 
 // === Query by CIDR/ASN ===
@@ -672,38 +595,31 @@ async function queryByCidr(params) {
 // === Query URLs by Technology Stack ===
 const queryByTechStackSchema = z.object({
   target_id: z.string().uuid().describe('The scope target UUID'),
-  technologies: z.array(z.string()).describe('Technologies to search for (e.g. ["React", "nginx", "PHP"])'),
+  technologies: z.array(z.string()).min(1).describe('Technologies to search for (e.g. ["React", "nginx", "PHP"])'),
   match_all: z.boolean().optional().describe('If true, URLs must match ALL technologies. If false (default), match ANY.'),
   max_results: z.number().optional().describe('Maximum results (default 50)'),
 });
 
 async function queryByTechStack(params) {
-  const techs = params.technologies;
-  let sql;
-  const values = [params.target_id];
-
-  if (params.match_all) {
-    // All technologies must be present
-    const techConditions = techs.map((_, i) => `array_to_string(technologies, ',') ILIKE $${i + 2}`);
-    sql = `SELECT url, status_code, title, technologies, roi_score
-           FROM target_urls WHERE scope_target_id = $1 AND ${techConditions.join(' AND ')}
-           ORDER BY roi_score DESC NULLS LAST`;
-    values.push(...techs.map(t => `%${t}%`));
-  } else {
-    // Any technology matches
-    const techConditions = techs.map((_, i) => `array_to_string(technologies, ',') ILIKE $${i + 2}`);
-    sql = `SELECT url, status_code, title, technologies, roi_score
-           FROM target_urls WHERE scope_target_id = $1 AND (${techConditions.join(' OR ')})
-           ORDER BY roi_score DESC NULLS LAST`;
-    values.push(...techs.map(t => `%${t}%`));
-  }
-
-  const lim = clampLimit(params.max_results);
-  sql += ` LIMIT ${lim + 1}`;
-
   try {
-    const result = await query(sql, values);
-    return limitFetched(result.rows, lim);
+    const pages = await openPages(params.target_id);
+    if (!pages) return NO_TARGET;
+    if (pages.isUrl) return pages.notRecorded('Technologies');
+
+    const filter = {
+      extra: (first) => `(${params.technologies.map((_, i) => `array_to_string(technologies, ',') ILIKE $${first + i}`)
+        .join(params.match_all ? ' AND ' : ' OR ')})`,
+      extraValues: params.technologies.map((t) => `%${t}%`),
+    };
+    const lim = clampLimit(params.max_results);
+    const res = await pages.find(filter, lim);
+    return {
+      data: res.rows,
+      returned: res.rows.length,
+      truncated: res.truncated,
+      total: res.total,
+      note: res.total === 0 ? await pages.explainEmpty('these technologies') : undefined,
+    };
   } catch (err) {
     return { error: err.message };
   }
@@ -716,96 +632,79 @@ const searchGlobalSchema = z.object({
 });
 
 async function searchGlobal(params) {
-  const limit = params.max_results || 20;
+  const limit = clampLimit(params.max_results, 20);
   const results = {};
-  const principal = getCurrentPrincipal();
-  const vis3 = accessibleTargetSql(principal, 'st', 3);
-  const vis3And = vis3.clause ? ` AND ${vis3.clause}` : '';
-  const vis2 = accessibleTargetSql(principal, 'st', 2);
-  const vis2And = vis2.clause ? ` AND ${vis2.clause}` : '';
+  const unreadable = [];
+  const like = `%${params.search_term}%`;
+  const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 2);
+  const visAnd = vis.clause ? ` AND ${vis.clause}` : '';
 
-  // Search subdomains
+  const searches = {
+    subdomains: `SELECT cs.subdomain, st.scope_target, st.type
+       FROM consolidated_subdomains cs JOIN scope_targets st ON st.id = cs.scope_target_id
+       WHERE cs.subdomain ILIKE $1`,
+    target_urls: `SELECT tu.url, tu.status_code, tu.title, st.scope_target, st.type
+       FROM target_urls tu JOIN scope_targets st ON st.id = tu.scope_target_id
+       WHERE (tu.url ILIKE $1 OR tu.title ILIKE $1)`,
+    url_endpoints: `SELECT e.url, e.method, e.status_codes, st.scope_target, st.type
+       FROM consolidated_url_endpoints e JOIN scope_targets st ON st.id = e.scope_target_id
+       WHERE e.deleted_at IS NULL AND e.url ILIKE $1`,
+    company_domains: `SELECT cd.domain, cd.source, st.scope_target
+       FROM consolidated_company_domains cd JOIN scope_targets st ON st.id = cd.scope_target_id
+       WHERE cd.domain ILIKE $1`,
+    network_ranges: `SELECT nr.cidr_block, nr.asn, nr.organization, st.scope_target
+       FROM consolidated_network_ranges nr JOIN scope_targets st ON st.id = nr.scope_target_id
+       WHERE (nr.cidr_block ILIKE $1 OR nr.organization ILIKE $1 OR nr.asn ILIKE $1)`,
+  };
+  for (const [name, sql] of Object.entries(searches)) {
+    try {
+      const res = await query(`${sql}${visAnd} LIMIT ${limit}`, [like, ...vis.params]);
+      if (res.rows.length > 0) results[name] = res.rows;
+    } catch (err) {
+      unreadable.push(`${name}: ${err.message}`);
+    }
+  }
+
+  // Nuclei findings
   try {
     const res = await query(
-      `SELECT cs.subdomain, st.scope_target, st.type
-       FROM consolidated_subdomains cs
-       JOIN scope_targets st ON st.id = cs.scope_target_id
-       WHERE cs.subdomain ILIKE $1${vis3And} LIMIT $2`,
-      [`%${params.search_term}%`, limit, ...vis3.params]
-    );
-    if (res.rows.length > 0) results.subdomains = res.rows;
-  } catch {}
-
-  // Search target URLs
-  try {
-    const res = await query(
-      `SELECT tu.url, tu.status_code, tu.title, st.scope_target, st.type
-       FROM target_urls tu
-       JOIN scope_targets st ON st.id = tu.scope_target_id
-       WHERE (tu.url ILIKE $1 OR tu.title ILIKE $1)${vis3And} LIMIT $2`,
-      [`%${params.search_term}%`, limit, ...vis3.params]
-    );
-    if (res.rows.length > 0) results.target_urls = res.rows;
-  } catch {}
-
-  // Search company domains
-  try {
-    const res = await query(
-      `SELECT cd.domain, cd.source, st.scope_target
-       FROM consolidated_company_domains cd
-       JOIN scope_targets st ON st.id = cd.scope_target_id
-       WHERE cd.domain ILIKE $1${vis3And} LIMIT $2`,
-      [`%${params.search_term}%`, limit, ...vis3.params]
-    );
-    if (res.rows.length > 0) results.company_domains = res.rows;
-  } catch {}
-
-  // Search network ranges
-  try {
-    const res = await query(
-      `SELECT nr.cidr_block, nr.asn, nr.organization, st.scope_target
-       FROM consolidated_network_ranges nr
-       JOIN scope_targets st ON st.id = nr.scope_target_id
-       WHERE (nr.cidr_block ILIKE $1 OR nr.organization ILIKE $1 OR nr.asn ILIKE $1)${vis3And} LIMIT $2`,
-      [`%${params.search_term}%`, limit, ...vis3.params]
-    );
-    if (res.rows.length > 0) results.network_ranges = res.rows;
-  } catch {}
-
-  // Search nuclei findings
-  try {
-    const res = await query(
-      `SELECT ns.result, st.scope_target
+      `SELECT ns.result, ns.status, st.scope_target
        FROM nuclei_scans ns
        JOIN scope_targets st ON st.id = ns.scope_target_id
-       WHERE ns.status = 'success' AND ns.result ILIKE $1${vis2And} LIMIT 5`,
-      [`%${params.search_term}%`, ...vis2.params]
+       WHERE ns.status IN ('success', 'cancelled') AND ns.result ILIKE $1${visAnd}
+       ORDER BY ns.created_at DESC LIMIT 5`,
+      [like, ...vis.params]
     );
-    if (res.rows.length > 0) {
-      const findings = [];
-      for (const row of res.rows) {
-        try {
-          const parsed = JSON.parse(row.result);
-          if (Array.isArray(parsed)) {
-            const matching = parsed.filter(f => {
-              const str = JSON.stringify(f).toLowerCase();
-              return str.includes(params.search_term.toLowerCase());
-            }).slice(0, 5);
-            if (matching.length > 0) {
-              findings.push({ scope_target: row.scope_target, findings: matching.map(f => ({
-                name: f.info?.name,
-                severity: f.info?.severity,
-                host: f.host,
-                matched_at: f['matched-at'] || f.matchedAt,
-              }))});
-            }
-          }
-        } catch {}
+    const findings = [];
+    for (const row of res.rows) {
+      let parsed;
+      try { parsed = JSON.parse(row.result); } catch { continue; }
+      if (!Array.isArray(parsed)) continue;
+      const term = params.search_term.toLowerCase();
+      const matching = parsed.filter((f) => JSON.stringify(f).toLowerCase().includes(term)).slice(0, 5);
+      if (matching.length > 0) {
+        findings.push({
+          scope_target: row.scope_target,
+          partial: row.status === 'cancelled' || undefined,
+          findings: matching.map((f) => ({
+            name: f.info?.name,
+            severity: f.info?.severity,
+            host: f.host,
+            matched_at: f['matched-at'] || f.matchedAt,
+          })),
+        });
       }
-      if (findings.length > 0) results.nuclei_findings = findings;
     }
-  } catch {}
+    if (findings.length > 0) results.nuclei_findings = findings;
+  } catch (err) {
+    unreadable.push(`nuclei_findings: ${err.message}`);
+  }
 
+  if (Object.keys(results).length === 0) {
+    results.note = 'Nothing matched in subdomains, target URLs, URL endpoints, company domains, network ranges '
+      + 'or Nuclei findings of the targets you have access to.';
+  }
+  if (unreadable.length > 0) results.unreadable = unreadable;
   return results;
 }
 
