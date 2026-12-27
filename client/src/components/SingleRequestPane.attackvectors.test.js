@@ -127,6 +127,13 @@ describe('renderHttpNodes parameter highlight', () => {
     });
   });
 
+  test('a query parameter is not marked in a header, and a cookie name only there', () => {
+    const http = httpSegments('GET /reflect?q=1 HTTP/1.1\r\nAccept-Language: en;q=0.9\r\n\r\n');
+    expect(highlightSpans(renderHttpNodes(http, false, [{ name: 'q', inHeader: false }])).length).toBe(1);
+    expect(highlightSpans(renderHttpNodes(http, false, [{ name: 'q', inHeader: true }])).length).toBe(1);
+    expect(highlightSpans(renderHttpNodes(http, false, ['q'])).length).toBe(2);
+  });
+
   test('no term, an empty list, or a non-matching term produces no highlight span', () => {
     expect(highlightSpans(renderHttpNodes(segs, false, null)).length).toBe(0);
     expect(highlightSpans(renderHttpNodes(segs, false, [])).length).toBe(0);
