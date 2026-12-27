@@ -197,6 +197,12 @@ func TestResolveBaseURLFallsBackToFlowBase(t *testing.T) {
 	if got := resolveBaseURL("nonsense", "https://app.example.com"); got != "https://app.example.com" {
 		t.Errorf("resolveBaseURL = %q", got)
 	}
+	if got := resolveBaseURL("nonsense", "http://app.example.com"+baseFromTarget); got != "" {
+		t.Errorf("a step without a host was sent to the scope target: %q", got)
+	}
+	if got := resolveBaseURL("GET / HTTP/1.1\r\nHost: app.example.com:8080\r\n\r\n", "http://app.example.com"+baseFromTarget); got != "http://app.example.com:8080" {
+		t.Errorf("the scope target's scheme was not used: %q", got)
+	}
 	if got := resolveBaseURL("nonsense", ""); got != "" {
 		t.Errorf("resolveBaseURL = %q, want empty", got)
 	}

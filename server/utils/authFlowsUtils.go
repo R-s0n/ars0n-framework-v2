@@ -834,10 +834,10 @@ func resolveBaseURL(rawRequest, flowBaseURL string) string {
 		}
 		return "https://" + req.Host
 	}
-	if strings.TrimSpace(flowBaseURL) != "" {
-		return flowBaseURL
+	if strings.HasSuffix(flowBaseURL, baseFromTarget) {
+		return ""
 	}
-	return ""
+	return strings.TrimSpace(flowBaseURL)
 }
 
 // resolveStepBaseURL is resolveBaseURL for a stored step. A recorded step goes back to exactly where
@@ -1017,6 +1017,10 @@ func getPriorSteps(flowID string, beforeOrder int) ([]AuthFlowStep, error) {
 	return steps, nil
 }
 
+// baseFromTarget marks a base URL taken from the scope target. It says http or https for a step that
+// names its host. A step that names none is still refused, because nobody said where it goes.
+const baseFromTarget = "#scope-target"
+
 func getFlowBaseURL(flowID string) (string, error) {
 	var baseURL, scopeTargetID string
 	err := dbPool.QueryRow(context.Background(),
@@ -1024,7 +1028,9 @@ func getFlowBaseURL(flowID string) (string, error) {
 		Scan(&baseURL, &scopeTargetID)
 	if err == nil && strings.TrimSpace(baseURL) == "" {
 		// A flow without its own base URL uses the target's, so an http target is not tried on https.
-		_, _, baseURL = ScopeTargetBase(scopeTargetID)
+		if _, _, base := ScopeTargetBase(scopeTargetID); base != "" {
+			baseURL = base + baseFromTarget
+		}
 	}
 	return baseURL, err
 }

@@ -500,7 +500,9 @@ func sessionRefreshTargets(flowID string) (hosts []string, flowName string, refu
 			hosts = append(hosts, h)
 		}
 	}
-	add(baseURL)
+	if !strings.HasSuffix(baseURL, baseFromTarget) {
+		add(baseURL)
+	}
 	for _, s := range steps {
 		// resolveStepBaseURL is the SAME function the replay uses to decide where each step goes, so
 		// what is checked here is what will be sent rather than a second guess at it.
