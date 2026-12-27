@@ -33,6 +33,19 @@ CREATE TABLE IF NOT EXISTS auto_scan_sessions (
 			final_live_web_servers INTEGER
 		);
 
+-- Up to beta-0.0.7 the browser ran Auto scan, and only an open page closed its session. No scan is
+-- behind such a row any more, one target can have several, and a row left open would be started again.
+DO $$
+BEGIN
+	IF to_regclass('auto_scan_sessions_one_live_per_target') IS NULL THEN
+		UPDATE auto_scan_sessions
+		   SET status = 'interrupted',
+		       ended_at = COALESCE(ended_at, NOW()),
+		       error_message = COALESCE(error_message, 'This Auto scan was still open when the framework was upgraded. Start it again if you need it.')
+		 WHERE status IN ('pending', 'running');
+	END IF;
+END $$;
+
 CREATE UNIQUE INDEX IF NOT EXISTS auto_scan_sessions_one_live_per_target
 			ON auto_scan_sessions (scope_target_id)
 			WHERE status IN ('pending', 'running');
@@ -830,15 +843,18 @@ WITH existing_max AS (
 		),
 		numbered AS (
 		    SELECT p.id,
-		           p.prefix || LPAD((COALESCE(e.max_num, 0) + ROW_NUMBER() OVER (
+		           p.prefix,
+		           (COALESCE(e.max_num, 0) + ROW_NUMBER() OVER (
 		               PARTITION BY p.scope_target_id, p.prefix
 		               ORDER BY p.created_at, p.id
-		           ))::text, 3, '0') AS code
+		           ))::text AS num
 		      FROM pending p
 		      LEFT JOIN existing_max e
 		        ON e.scope_target_id = p.scope_target_id AND e.prefix = p.prefix
 		)
-		UPDATE threat_model t SET threat_code = n.code FROM numbered n WHERE t.id = n.id;
+		-- LPAD cuts a number that is longer than its width, and then two threats would share a code.
+		UPDATE threat_model t SET threat_code = n.prefix || LPAD(n.num, GREATEST(3, LENGTH(n.num)), '0')
+		  FROM numbered n WHERE t.id = n.id;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_threat_model_scope_code
 		    ON threat_model (scope_target_id, threat_code);
