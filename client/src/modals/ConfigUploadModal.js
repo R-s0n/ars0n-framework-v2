@@ -221,6 +221,7 @@ export default function ConfigUploadModal({
     try {
       let successCount = 0;
       let failCount = 0;
+      let existingCount = 0;
       const errors = [];
 
       for (const target of targetsToImport) {
@@ -234,6 +235,8 @@ export default function ConfigUploadModal({
           });
           if (response.ok) {
             successCount += 1;
+          } else if (response.status === 409) {
+            existingCount += 1;
           } else {
             failCount += 1;
             // eslint-disable-next-line no-await-in-loop
@@ -248,6 +251,7 @@ export default function ConfigUploadModal({
       setUploadResult({
         total: targetsToImport.length,
         success: successCount,
+        existing: existingCount,
         failed: failCount,
         errors: errors.slice(0, 5),
       });
@@ -359,6 +363,7 @@ export default function ConfigUploadModal({
           <Callout tone={uploadResult.failed > 0 ? 'warning' : 'success'} compact>
             <strong>Import complete.</strong> Imported {uploadResult.success} of {uploadResult.total}{' '}
             targets.
+            {uploadResult.existing > 0 && ` Already added: ${uploadResult.existing}.`}
             {uploadResult.errors.length > 0 && (
               <ul className="af-drawer-md-list mt-1 mb-0">
                 {uploadResult.errors.map((e, idx) => (
