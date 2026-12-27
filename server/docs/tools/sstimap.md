@@ -30,30 +30,28 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Time-based delay (`--blind-delay`) | 4 seconds | int | 4 seconds |
-| Boolean error regex (`--bool-err`) | Tool default | string | Passed to tool runner. |
-| Boolean matching parameters (`--bool-match`) | code,header_count,byte_len,body_len,... | string | code,header_count,byte_len,body_len,... |
-| Boolean true regex (`--bool-ok`) | Tool default | string | Passed to tool runner. |
-| Cookies (`-C`) | name=value, one per row. Sent with every request, for authentication. The session tokens the framework already holds and the cookies the vector's recorded request carried are merged in; a cookie vector's own cookie is added and yours of that name is dropped | string | name=value, one per row. Sent with every request, for authentication. The session tokens the framework already holds and the cookies the vector's recorded request carried are merged in; a cookie vector's own cookie is added and yours of that name is dropped |
-| Body data type (`--data-type`) | auto | string | auto |
-| Delay between requests (`--delay`) | Tool default | float | Passed to tool runner. |
-| Download a file (`-D`) | REMOTE LOCAL | string | REMOTE LOCAL |
-| Engines to test (`-e`) | the detected one. Use * for all | string | the detected one. Use * for all |
-| Language code to evaluate (`-X`) | Tool default | string | Passed to tool runner. |
-| Try generic-engine payloads (`--generic`) | Tool default | On or off | Passed to tool runner. |
-| Headers (`-H`) | Name: value, one per row. Sent with every request, for authentication | string | Name: value, one per row. Sent with every request, for authentication |
-| Injection points (`-P`) | QBHC, meaning Query, Body, Headers and Cookies are ALL tested without a marker. This is why SSTImap needs no level for a cookie or a header | string | QBHC, meaning Query, Body, Headers and Cookies are ALL tested without a marker. This is why SSTImap needs no level for a cookie or a header |
-| Include legacy payloads (`--legacy`) | off. These no longer work on current engine versions | On or off | off. These no longer work on current engine versions |
-| Escaping level (`-l`) | 1, and the range is 1-5 | int | 1, and the range is 1-5 |
-| Log HTTP responses (`--log-response`) | Tool default | On or off | Passed to tool runner. |
-| Injection marker (`-M`) | *. The framework places it for a path vector | string | *. The framework places it for a path vector |
-| Proxy (`-p`) | Tool default | string | Passed to tool runner. |
-| Random user agent (`-A`) | Tool default | On or off | Passed to tool runner. |
-| Expected remote shell (`--remote-shell`) | /bin/sh | string | /bin/sh |
-| Techniques (`-r`) | REBT: Rendered, Error-based, Boolean blind, Time-based blind | string | REBT: Rendered, Error-based, Boolean blind, Time-based blind |
-| Template code to evaluate (`-T`) | e.g. 7*7, to prove evaluation | string | e.g. 7*7, to prove evaluation |
+| Delay in time-based tests (`--blind-delay`) | 4 seconds | int | 4 seconds |
+| Pattern when the answer is an error (`--bool-err`) | regex | string | regex |
+| What to compare in boolean tests (`--bool-match`) | code,header_count,byte_len,body_len | string | code,header_count,byte_len,body_len |
+| Pattern when the answer is true (`--bool-ok`) | regex | string | regex |
+| Cookies (`-C`) | name=value | string | Sent with every request, together with the session of this target. |
+| Format of the body (`--data-type`) | auto | string | auto |
+| Pause between requests (`--delay`) | Tool default | float | In seconds. |
+| Template engine to test (`-e`) | found automatically | string | Use * to test all engines. |
+| Code to run (`-X`) | Tool default | string | Runs on the target in the language of the application. Use a harmless line. |
+| Also try general payloads (`--generic`) | Tool default | On or off | Passed to tool runner. |
+| Headers (`-H`) | Name: value | string | Sent with every request, together with the session of this target. |
+| Inputs to test (`-P`) | QBHC | string | Q is the query, B the body, H headers and C cookies. |
+| Also try payloads for old versions (`--legacy`) | off | On or off | These do not work on current template engines. |
+| Escaping level (`-l`) | 1 | int | 1 to 5. A higher level tries more ways out of the surrounding code and sends more requests. |
+| Store the responses in the output (`--log-response`) | Tool default | On or off | Passed to tool runner. |
+| Injection marker (`-M`) | * | string | Marks the place of the payload. The framework sets it for path vectors. |
+| Proxy (`-p`) | http://127.0.0.1:8080 | string | Use an address the SSTImap container can reach. |
+| Random user agent (`-A`) | Tool default | On or off | Uses the name of a random browser. |
+| Techniques (`-r`) | REBT | string | R shows the result, E uses errors, B is boolean and T uses time. Leave letters out for a shorter scan. |
+| Template code to run (`-T`) | 7*7 | string | Runs in the template engine of the target. A calculation is enough to prove the finding. |
 | User agent (`-a`) | Tool default | string | Passed to tool runner. |
-| Verify TLS certificates (`--verify-ssl`) | off | On or off | off |
+| Check certificates (`--verify-ssl`) | off | On or off | off |
 <!-- /generated -->
 
 ## Read the results

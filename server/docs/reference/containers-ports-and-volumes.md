@@ -25,7 +25,7 @@ Total services defined in `docker-compose.yml`: **59**. Named volumes: **9** (`a
 | `db-init` | - | control-net | default | `./docker/db/provision-roles.sh` |
 | `dnsx` | - | scanner-net | recon, full | - |
 | `docker-broker` | - | control-net | default | `/var/run/docker.sock`, `broker_token` |
-| `domdig` | - | scanner-net | vectors, full | - |
+| `domdig` | - | scanner-net | vectors, full | `./wordlists` |
 | `ffuf` | - | scanner-net | recon, full | `./wordlists`, `ffuf_ipc` |
 | `forbidden` | - | scanner-net | vectors, full | `./wordlists` |
 | `gau` | - | scanner-net | recon, full | - |
@@ -48,13 +48,13 @@ Total services defined in `docker-compose.yml`: **59**. Named volumes: **9** (`a
 | `metabigor` | - | scanner-net | recon, full | - |
 | `nginx` | `${ARS0N_HTTP_PORT:-80}:8080` | edge-net | dev-only | - |
 | `nomore403` | - | scanner-net | vectors, full | `./wordlists` |
-| `nuclei` | - | scanner-net | recon, full | - |
+| `nuclei` | - | scanner-net | recon, full | `./wordlists` |
 | `oracle` | - | scanner-net, control-net | default | - |
 | `pphack` | - | scanner-net | vectors, full | `./wordlists` |
 | `recollapse` | - | scanner-net | vectors, full | - |
 | `session-keeper` | - | keeper-egress-net | default | `session_keeper_ipc` |
 | `shuffledns` | - | scanner-net | recon, full | `./docker/shuffledns/wordlists` |
-| `smugglex` | - | scanner-net | vectors, full | - |
+| `smugglex` | - | scanner-net | vectors, full | `./wordlists` |
 | `snallygaster` | - | scanner-net | vectors, full | `./wordlists` |
 | `sqlidetector` | - | scanner-net | vectors, full | - |
 | `sqlmap` | - | scanner-net | vectors, full | `./wordlists` |
@@ -62,7 +62,7 @@ Total services defined in `docker-compose.yml`: **59**. Named volumes: **9** (`a
 | `sstimap` | - | scanner-net | vectors, full | - |
 | `subdomainizer` | - | scanner-net | recon, full | - |
 | `subfinder` | - | scanner-net | recon, full | - |
-| `tinja` | - | scanner-net | vectors, full | - |
+| `tinja` | - | scanner-net | vectors, full | `./wordlists` |
 | `trufflehog` | - | scanner-net | vectors, full | `./wordlists` |
 | `upload-bypass` | - | scanner-net | vectors, full | `./wordlists` |
 | `waf-probe` | - | scanner-net | recon, full | - |

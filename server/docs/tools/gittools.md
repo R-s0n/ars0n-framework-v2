@@ -30,8 +30,8 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Directories with an exposed .git (one per line) | https://target/app/admin/ | csv | https://target/app/admin/ |
-| Rebuild every commit into its own directory | Tool default | On or off | Passed to tool runner. |
+| Folders with an open .git | https://example.com/app/ | csv | One per line. Enter the folder that contains .git. |
+| Restore the files of every commit | off | On or off | Also finds secrets that were deleted later. Takes longer and needs more space. |
 <!-- /generated -->
 
 ## Read the results

@@ -7,12 +7,13 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **64** (from 801 registered API bindings).
+Total endpoints in this group: **65** (from 813 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
 | `POST` | `/api/scope-rules` | Target editor, owner, or admin (api:write) |
-| `POST` | `/api/scope-rules/preview` | Signed-in user (api:write) |
+| `POST` | `/api/scope-rules/from-import` | Signed-in user (api:write) |
+| `POST` | `/api/scope-rules/preview` | Target editor, owner, or admin (api:write) |
 | `DELETE` | `/api/scope-rules/{rule_id}` | Target editor, owner, or admin (api:write) |
 | `PATCH` | `/api/scope-rules/{rule_id}` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scope-rules/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |

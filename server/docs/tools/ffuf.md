@@ -27,7 +27,9 @@ summary: Hidden paths and parameters, brute-forced in a paced scan flow.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-This tool runs with framework defaults and has no separate per-tool configuration table. Global settings in [Custom HTTP](../reference/custom-http.md) and [API keys](../reference/api-keys.md) apply where relevant.
+| Setting | Default | Range | What it does |
+| --- | --- | --- | --- |
+| Global rate limit (Settings, Rate limits) | `0` | 0 to 500 | Requests per second. 0 means no limit. |
 <!-- /generated -->
 
 ## Read the results

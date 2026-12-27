@@ -10,7 +10,7 @@ summary: Every provider, what it unlocks and which tools use it.
 | Provider | Category | Store | Fields | Tools using it |
 | --- | --- | --- | --- | --- |
 | SecurityTrails | Recon data | `api-keys` | API key | AI / Integrations |
-| Censys | Recon data | `api-keys` | App ID, App secret | AI / Integrations |
+| Censys | Recon data | `api-keys` | Personal access token, Organization ID | AI / Integrations |
 | Shodan | Recon data | `api-keys` | API key | AI / Integrations |
 | GitHub | Recon data | `api-keys` | Personal access token | AI / Integrations |
 | OpenAI | AI | `ai-api-keys` | API key, Organization ID | AI / Integrations |

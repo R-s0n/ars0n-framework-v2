@@ -30,13 +30,13 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Directories with an exposed .git (one per line) | https://target/app/admin/ | csv | https://target/app/admin/ |
-| Header (NAME=VALUE) (`-H`) | Tool default | string | Passed to tool runner. |
-| Simultaneous requests (`-j`) | Tool default | int | Passed to tool runner. |
-| Proxy (`--proxy`) | Tool default | string | Passed to tool runner. |
-| Attempts before giving up (`-r`) | Tool default | int | Passed to tool runner. |
-| Timeout (s) (`-t`) | Tool default | int | Passed to tool runner. |
-| User-Agent (`-u`) | Tool default | string | Passed to tool runner. |
+| Folders with an open .git | https://example.com/app/ | csv | One per line. Enter the folder that contains .git. |
+| Headers (`-H`) | Name=value | string | Sent with every request. |
+| Requests at the same time (`-j`) | Tool default | int | Passed to tool runner. |
+| Proxy (`--proxy`) | http://127.0.0.1:8080 | string | Use an address the git-dumper container can reach. |
+| Attempts (`-r`) | Tool default | int | How often a file is tried. |
+| Request timeout (`-t`) | Tool default | int | In seconds. |
+| User agent (`-u`) | Tool default | string | Passed to tool runner. |
 <!-- /generated -->
 
 ## Read the results

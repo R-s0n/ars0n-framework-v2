@@ -34,7 +34,7 @@ describe('HelpPanel and failed scan How to fix it flow', () => {
         return {
           ok: true,
           json: async () => ({
-            version: '2.0.0-rc.1',
+            version: '2.0.0-beta.1',
             contents: { sections: [] },
             pages: [],
             errors: [

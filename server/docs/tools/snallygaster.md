@@ -30,12 +30,12 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Debug output (`-d`) | Tool default | On or off | Passed to tool runner. |
-| Endpoints to scan (one per line) | https://target/app/admin/ | csv | https://target/app/admin/ |
-| Include informational tests (`-i`) | Tool default | On or off | Passed to tool runner. |
-| Include noisy tests (boring bugs, no security issue) (`-n`) | Tool default | On or off | Passed to tool runner. |
-| Only these tests (comma separated) (`-t`) | Tool default | string | Passed to tool runner. |
-| User-Agent (`--useragent`) | Tool default | string | Passed to tool runner. |
+| Detailed output (`-d`) | Tool default | On or off | Passed to tool runner. |
+| URLs to scan | https://example.com/app/ | csv | One folder per line. Only these folders are scanned, with about 189 requests each. |
+| Also run tests for information (`-i`) | off | On or off | off |
+| Also report minor bugs (`-n`) | off | On or off | These are not security problems. |
+| Run only these tests (`-t`) | all | string | Names with commas between them. |
+| User agent (`--useragent`) | Tool default | string | Passed to tool runner. |
 <!-- /generated -->
 
 ## Read the results

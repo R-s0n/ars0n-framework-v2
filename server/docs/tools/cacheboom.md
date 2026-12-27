@@ -30,8 +30,8 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Cookies (`-c`) | name=value; name2=value2 | string | name=value; name2=value2 |
-| Threads (`-t`) | 10. Also used as a rate limit: CacheBoom sleeps 1/threads seconds between requests | int | 10. Also used as a rate limit: CacheBoom sleeps 1/threads seconds between requests |
+| Cookies (`-c`) | name=value; name2=value2 | string | Sent with every request. |
+| Requests at the same time (`-t`) | 10 | int | A lower value also makes the scan pause longer between requests. |
 <!-- /generated -->
 
 ## Read the results

@@ -30,13 +30,13 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Headers (`-H`) | Name:value,Name2:value2. These are STATIC values, they are not fuzzed | string | Name:value,Name2:value2. These are STATIC values, they are not fuzzed |
-| Limit tags and events (`--limit`) | all. A limit of 4 uses only the first 4 tags and events | int | all. A limit of 4 uses only the first 4 tags and events |
-| Custom payload file (`-p`) | generated payloads. Supplying a file switches xssFuzz to static testing and skips generation entirely | path | generated payloads. Supplying a file switches xssFuzz to static testing and skips generation entirely |
-| Only this HTML tag (`--tag`) | every tag in src/tags.txt | string | every tag in src/tags.txt |
-| Concurrent requests (`-t`) | 5 | int | 5 |
-| Validate in a browser (`-V`) | off, and without it a finding means a dangerous character survived rather than that script ran | On or off | off, and without it a finding means a dangerous character survived rather than that script ran |
-| Verbose output (`--verbose`) | Tool default | On or off | Passed to tool runner. |
+| Headers (`-H`) | Name:value,Name2:value2 | string | Sent with every request. The values are not tested. |
+| Tags and events to try (`--limit`) | all | int | A limit of 4 uses the first 4 tags and events, which is quicker and finds less. |
+| Payload file (`-p`) | payloads made for each parameter | path | It replaces the generated payloads. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Test only this HTML tag (`--tag`) | all tags | string | all tags |
+| Requests at the same time (`-t`) | 5 | int | 5 |
+| Check findings in a browser (`-V`) | off | On or off | Proves that the script runs. Without it, a finding means that a dangerous character came back unchanged. |
+| Detailed output (`--verbose`) | off | On or off | off |
 <!-- /generated -->
 
 ## Read the results

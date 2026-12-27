@@ -30,22 +30,21 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Cookies (`-c`) | name=value. These are STATIC values: TInjA has no flag that fuzzes a cookie, so they are purely authentication. The session tokens the framework already holds and the cookies the vector's recorded request carried are merged in | string | name=value. These are STATIC values: TInjA has no flag that fuzzes a cookie, so they are purely authentication. The session tokens the framework already holds and the cookies the vector's recorded request carried are merged in |
-| Client-side template injection (`--csti`) | off. Turning it on starts a headless browser, which is what makes TInjA able to find CSTI at all | On or off | off. Turning it on starts a headless browser, which is what makes TInjA able to find CSTI at all |
-| Escape HTML in the report (`--escapereport`) | Tool default | On or off | Passed to tool runner. |
-| Headers (`-H`) | Name: value. Sent with every request, for authentication. Fuzzing a header is done by the framework naming it to --testheaders | string | Name: value. Sent with every request, for authentication. Fuzzing a header is done by the framework naming it to --testheaders |
-| Use HTTP for raw requests (`--http`) | Tool default | On or off | Passed to tool runner. |
-| Polyglot length limit (`--lengthlimit`) | 0, unlimited | int | 0, unlimited |
+| Cookies (`-c`) | name=value | string | Sent with every request, together with the session of this target. |
+| Test for client-side injection (`--csti`) | off | On or off | Opens the page in a browser to find injection into AngularJS and similar templates. The scan takes longer. |
+| Escape HTML in the report (`--escapereport`) | off | On or off | off |
+| Headers (`-H`) | Name: value | string | Sent with every request, together with the session of this target. |
+| Longest payload (`--lengthlimit`) | no limit | int | no limit |
 | Extra parameters (`-p`) | Tool default | string | Passed to tool runner. |
-| Preceding context length (`--precedinglength`) | 30 characters | int | 30 characters |
-| Proxy certificate (`--proxycertpath`) | Tool default | path | Passed to tool runner. |
-| Proxy URL (`--proxyurl`) | Tool default | string | Passed to tool runner. |
-| Requests per second (`-r`) | 0, unlimited | float | 0, unlimited |
-| Reflection URLs (`--reflection`) | where a stored injection would show up | string | where a stored injection would show up |
-| Subsequent context length (`--subsequentlength`) | 30 characters | int | 30 characters |
-| Timeout (`--timeout`) | 15 seconds | int | 15 seconds |
-| Send Chrome's user agent (`--useragentchrome`) | TInjA v1.2.0, which some WAFs block on sight | On or off | TInjA v1.2.0, which some WAFs block on sight |
-| Verbosity (`-v`) | 1 | 0, 1, 2 | 1 |
+| Text to show before a finding (`--precedinglength`) | 30 characters | int | 30 characters |
+| Proxy certificate (`--proxycertpath`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Proxy (`--proxyurl`) | http://127.0.0.1:8080 | string | Use an address the TInjA container can reach. |
+| Requests per second (`-r`) | no limit | float | no limit |
+| Pages that show stored input (`--reflection`) | where a stored injection would show up | string | Use it if the injected value has its effect on another page. |
+| Text to show after a finding (`--subsequentlength`) | 30 characters | int | 30 characters |
+| Request timeout (`--timeout`) | 15 seconds | int | 15 seconds |
+| Use the Chrome user agent (`--useragentchrome`) | off | On or off | The own user agent of TInjA is blocked by some web application firewalls. |
+| Detail of the output (`-v`) | 1 | 0, 1, 2 | 1 |
 <!-- /generated -->
 
 ## Read the results

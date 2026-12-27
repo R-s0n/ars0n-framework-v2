@@ -30,13 +30,13 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Concurrent workers (`--concurrency`) | Tool default | int | Passed to tool runner. |
-| Endpoints to scan (one per line) | https://target/app.js | csv | https://target/app.js |
-| Exclude these detectors (`--exclude-detectors`) | Tool default | string | Passed to tool runner. |
-| Only the first unverified result per chunk (`--filter-unverified`) | Tool default | On or off | Passed to tool runner. |
-| Only these detectors (`--include-detectors`) | Tool default | string | Passed to tool runner. |
-| Skip live verification (`--no-verification`) | Tool default | On or off | Passed to tool runner. |
-| Result types (`--results`) | verified,unverified,unknown | string | verified,unverified,unknown |
+| Files to scan at the same time (`--concurrency`) | Tool default | int | Passed to tool runner. |
+| URLs to scan | https://example.com/app.js | csv | One per line. Only these URLs are scanned. |
+| Do not look for these secrets (`--exclude-detectors`) | none | string | none |
+| Report fewer unverified results (`--filter-unverified`) | off | On or off | Reports only the first one for each part of a file and type of secret. |
+| Look only for these secrets (`--include-detectors`) | all | string | all |
+| Do not try the secrets (`--no-verification`) | off | On or off | Otherwise TruffleHog sends each secret to the service it belongs to, to see if it works. |
+| Results to report (`--results`) | verified,unverified,unknown | string | Verified means that TruffleHog tried the secret and it works. |
 <!-- /generated -->
 
 ## Read the results
