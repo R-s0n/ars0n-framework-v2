@@ -43,7 +43,7 @@ export const initiateWaybackURLsScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Wayback URLs scan', error);
+    notifyScanError('waybackurls', error, activeTarget?.id);
     console.error('[WAYBACKURLS] Error initiating WaybackURLs scan:', error);
     setIsWaybackURLsScanning(false);
     return false;

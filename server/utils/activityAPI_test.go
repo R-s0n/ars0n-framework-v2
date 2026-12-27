@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+// A status word Activity does not know shows a finished run as failed.
+func TestActivityKnowsEveryStoredRunStatus(t *testing.T) {
+	want := map[string]string{
+		TriageRunRunning: "running", TriageRunCompleted: "completed", TriageRunCancelled: "cancelled", TriageRunError: "failed", TriageRunIncomplete: "partial",
+		flowRunPending: "queued", flowRunAborted: "cancelled", detectedFlowRunPlanned: "queued", detectedFlowRunStopped: "cancelled",
+		refreshRunAwaiting: "paused", refreshRunFailed: "failed",
+	}
+	for raw, state := range want {
+		if got := activityState(activityStateInput{Kind: "triage_run", Label: "Triage", RawStatus: raw}); got.State != state || got.UnrecognizedStatus != "" {
+			t.Errorf("%q is shown as %q (unrecognized %q), want %q", raw, got.State, got.UnrecognizedStatus, state)
+		}
+	}
+}
+
 func TestActivityStateMapping(t *testing.T) {
 	cases := []struct {
 		name             string

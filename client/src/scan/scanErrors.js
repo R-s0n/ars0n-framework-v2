@@ -102,4 +102,16 @@ export function explainScanError(toolKey, raw) {
   };
 }
 
+/** Why a start was refused. Without a known pattern the server's own sentence is the best answer. */
+export function explainStartError(toolKey, error) {
+  const explained = explainScanError(toolKey, error?.message || error || 'Could not start scan.');
+  if (explained?.fix !== 'scan-generic-error') return explained;
+  const long = explained.detail.length > 220;
+  return {
+    ...explained,
+    summary: long ? `${explained.detail.slice(0, 217)}...` : explained.detail,
+    detail: long ? explained.detail : null,
+  };
+}
+
 export default explainScanError;

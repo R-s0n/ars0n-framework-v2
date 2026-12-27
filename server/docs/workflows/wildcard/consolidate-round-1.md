@@ -16,7 +16,7 @@ A Wildcard scope target (for example `*.northwind.example`). No prior step is re
 
 1. Review the requirements and configure any needed options on the cards in **Consolidate and probe, round 1**.
 2. Start the tools (**Consolidate**, **httpx**) and watch progress on the cards or in **Activity**.
-3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
+3. Open **Live web servers** when httpx finishes to filter and check the servers that answered. Every round probes the whole list, not only the new subdomains.
 
 ## What good looks like
 

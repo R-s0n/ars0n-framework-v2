@@ -43,7 +43,7 @@ export const initiateX8Scan = async (
     );
 
   } catch (error) {
-    notifyScanError('X8 scan', error);
+    notifyScanError('x8', error, activeTarget?.id);
     console.error('[X8] Error initiating x8 scan:', error);
     setIsX8Scanning(false);
     return false;

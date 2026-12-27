@@ -3,7 +3,6 @@ package utils
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -79,162 +78,122 @@ func hackeroneReplyStatus(upstream int) int {
 	return upstream
 }
 
+// refuseHackerOne answers in the shape every caller of these routes reads. upstream is HackerOne's own
+// status, or 0 when the request never got that far.
+func refuseHackerOne(w http.ResponseWriter, status, upstream int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":          false,
+		"message":          message,
+		"hackerone_status": upstream,
+	})
+}
+
+func hackeroneStatusMessage(status int) string {
+	switch {
+	case status == http.StatusUnauthorized:
+		return "HackerOne did not accept this API key. Check the username and the token."
+	case status == http.StatusForbidden:
+		return "HackerOne does not let this API key read this. Check what the key may do."
+	case status == http.StatusNotFound:
+		return "HackerOne does not know this program."
+	case status == http.StatusTooManyRequests:
+		return "HackerOne got too many requests. Wait a minute, then try again."
+	case status >= 500:
+		return fmt.Sprintf("HackerOne has a problem right now (HTTP %d). Try again later.", status)
+	default:
+		return fmt.Sprintf("HackerOne answered with HTTP %d. Try again later.", status)
+	}
+}
+
+// askHackerOne sends one request with the caller's key and returns the JSON answer. When there is none,
+// it has written the reason to w and ok is false. A list always has a data field.
+func askHackerOne(w http.ResponseWriter, r *http.Request, apiKey, targetURL string, list bool) (body []byte, ok bool) {
+	username, token, _ := strings.Cut(strings.TrimSpace(apiKey), ":")
+	if username == "" || token == "" || strings.Contains(token, ":") {
+		refuseHackerOne(w, http.StatusBadRequest, 0, "Enter the API key as username:token.")
+		return nil, false
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+	if err != nil {
+		refuseHackerOne(w, http.StatusInternalServerError, 0, "Could not prepare the request to HackerOne.")
+		return nil, false
+	}
+	req.SetBasicAuth(username, token)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := hackeroneHTTPClient.Do(req)
+	if err != nil {
+		refuseHackerOne(w, http.StatusBadGateway, 0, "Could not reach HackerOne. Check the internet connection of this server.")
+		return nil, false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		if wait := resp.Header.Get("Retry-After"); wait != "" {
+			w.Header().Set("Retry-After", wait)
+		}
+		refuseHackerOne(w, hackeroneReplyStatus(resp.StatusCode), resp.StatusCode, hackeroneStatusMessage(resp.StatusCode))
+		return nil, false
+	}
+
+	if body, err = ReadAllLimited(resp.Body, hackeroneMaxRespBytes); err != nil {
+		refuseHackerOne(w, http.StatusBadGateway, resp.StatusCode, "The answer from HackerOne broke off. Try again.")
+		return nil, false
+	}
+	var answer map[string]json.RawMessage
+	if json.Unmarshal(body, &answer) != nil || (list && answer["data"] == nil) {
+		refuseHackerOne(w, http.StatusBadGateway, resp.StatusCode, "The answer did not come from the HackerOne API. A proxy or a login page may be in between.")
+		return nil, false
+	}
+	return body, true
+}
+
 func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, hackeroneMaxReqBytes)
 	var requestData struct {
 		APIKey string `json:"api_key"`
 	}
-
 	if err := json.NewDecoder(r.Body).Decode(&requestData); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	parts := strings.Split(requestData.APIKey, ":")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		http.Error(w, "Invalid API key format", http.StatusBadRequest)
+	if _, ok := askHackerOne(w, r, requestData.APIKey, hackeroneAPIBaseURL+"?page%5Bsize%5D=1", true); !ok {
 		return
 	}
-
-	username := parts[0]
-	token := parts[1]
-
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, hackeroneAPIBaseURL+"?page%5Bsize%5D=1", nil)
-	if err != nil {
-		http.Error(w, "Failed to create request", http.StatusInternalServerError)
-		return
-	}
-
-	req.SetBasicAuth(username, token)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := hackeroneHTTPClient.Do(req)
-	if err != nil {
-		http.Error(w, "Failed to connect to HackerOne API", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(hackeroneReplyStatus(resp.StatusCode))
-
-	if resp.StatusCode == http.StatusOK {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"success": true,
-			"message": "API key is valid",
-		})
-	} else {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"success": false,
-			"message": "Invalid API credentials",
-		})
-	}
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"message": "API key is valid",
+	})
 }
 
 func GetHackerOneProgram(w http.ResponseWriter, r *http.Request) {
-	apiKey := r.Header.Get("X-HackerOne-API-Key")
-	if apiKey == "" {
-		http.Error(w, "API key required", http.StatusBadRequest)
-		return
-	}
-
-	parts := strings.Split(apiKey, ":")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		http.Error(w, "Invalid API key format", http.StatusBadRequest)
-		return
-	}
-
-	username := parts[0]
-	token := parts[1]
-
-	programHandle := r.URL.Query().Get("handle")
-	if programHandle == "" {
-		http.Error(w, "Program handle required", http.StatusBadRequest)
-		return
-	}
-
-	targetURL, err := buildHackerOneProgramURL(programHandle)
+	targetURL, err := buildHackerOneProgramURL(r.URL.Query().Get("handle"))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		refuseHackerOne(w, http.StatusBadRequest, 0, "A HackerOne handle has only letters, numbers, - and _.")
 		return
 	}
-
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
-	if err != nil {
-		http.Error(w, "Failed to create request", http.StatusInternalServerError)
-		return
+	if body, ok := askHackerOne(w, r, r.Header.Get("X-HackerOne-API-Key"), targetURL, false); ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(body)
 	}
-
-	req.SetBasicAuth(username, token)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := hackeroneHTTPClient.Do(req)
-	if err != nil {
-		http.Error(w, "Failed to connect to HackerOne API", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-
-	body, err := ReadAllLimited(resp.Body, hackeroneMaxRespBytes)
-	if err != nil {
-		http.Error(w, "Failed to read response", http.StatusBadGateway)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(hackeroneReplyStatus(resp.StatusCode))
-	w.Write(body)
 }
 
 func ListHackerOnePrograms(w http.ResponseWriter, r *http.Request) {
-	apiKey := r.Header.Get("X-HackerOne-API-Key")
-	if apiKey == "" {
-		http.Error(w, "API key required", http.StatusBadRequest)
-		return
-	}
-
-	parts := strings.Split(apiKey, ":")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		http.Error(w, "Invalid API key format", http.StatusBadRequest)
-		return
-	}
-
-	username := parts[0]
-	token := parts[1]
-
 	targetURL, err := buildHackerOneProgramsListURL(
 		r.URL.Query().Get("page[size]"),
 		r.URL.Query().Get("page[number]"),
 	)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		refuseHackerOne(w, http.StatusBadRequest, 0, err.Error())
 		return
 	}
-
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
-	if err != nil {
-		http.Error(w, "Failed to create request", http.StatusInternalServerError)
-		return
+	if body, ok := askHackerOne(w, r, r.Header.Get("X-HackerOne-API-Key"), targetURL, true); ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(body)
 	}
-
-	req.SetBasicAuth(username, token)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := hackeroneHTTPClient.Do(req)
-	if err != nil {
-		http.Error(w, "Failed to connect to HackerOne API", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-
-	body, err := ReadAllLimited(resp.Body, hackeroneMaxRespBytes)
-	if err != nil {
-		http.Error(w, "Failed to read response", http.StatusBadGateway)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(hackeroneReplyStatus(resp.StatusCode))
-	w.Write(body)
 }

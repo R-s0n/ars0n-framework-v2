@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSettingsPayload } from '../toolOptionSchema';
 
-function stableSerialize(value) {
+export function stableSerialize(value) {
   if (value instanceof Set) {
     return JSON.stringify([...value].map(String).sort());
   }
