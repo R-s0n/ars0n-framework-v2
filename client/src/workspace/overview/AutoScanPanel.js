@@ -129,8 +129,12 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
       if (hlText) parts.push(hlText);
       return parts.join(' \u00b7 ');
     }
-    return `Queued \u00b7 ${sec.stepsEnabled} ${sec.stepsEnabled === 1 ? 'step' : 'steps'}`;
+    const steps = countOf(sec.stepsEnabled, 'steps');
+    return status === 'idle' ? steps : `Queued \u00b7 ${steps}`;
   };
+
+  // Before the first run nothing waits for its turn.
+  const waitingWord = status === 'idle' ? 'Not started' : 'Queued';
 
   const cancelStepText = autoScan.label
     ? `Auto scan stops after the current step, ${autoScan.label}.`
@@ -165,7 +169,7 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
           {sections.map((sec) => {
             const expanded = isSectionExpanded(sec);
             const isCurrent = sec.state === 'current';
-            const stateWord = AUTO_SCAN_STATE_WORDS[sec.state] || 'Queued';
+            const stateWord = AUTO_SCAN_STATE_WORDS[sec.state] || waitingWord;
 
             return (
               <li
@@ -206,7 +210,7 @@ export default function AutoScanPanel({ autoScan: autoScanProp = null, ws: wsPro
                 </div>
 
                 {expanded && Array.isArray(sec.steps) && sec.steps.length > 0 && (
-                  <AutoScanSubsteps steps={sec.steps} />
+                  <AutoScanSubsteps steps={sec.steps} waitingWord={waitingWord} />
                 )}
               </li>
             );

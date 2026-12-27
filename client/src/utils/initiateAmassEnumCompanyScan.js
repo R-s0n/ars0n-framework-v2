@@ -20,7 +20,6 @@ export const initiateAmassEnumCompanyScan = async (activeTarget, domains, setIsS
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('Amass Enum Company scan initiated with ID:', scanId);
     setIsScanning(true);
 
     // Start monitoring the scan status

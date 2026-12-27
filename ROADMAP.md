@@ -1,22 +1,26 @@
-# Ars0n Framework v2 Roadmap
+# Roadmap
 
-This roadmap covers the **open-source (`GPL-3.0`) self-hosted Ars0n Framework v2**. Commercial hosted services offered separately by Ars0n Security are tracked independently.
+This is the plan for the open source Ars0n Framework v2. Services that Ars0n Security offers separately are not part of it.
 
-## Completed (v2.0.0-rc.1)
-- **Phase 0:** Critical security fixes (command injection, bundle SSRF/gzip/table allowlist, MCP export path confinement, secret redaction), boot data-loss fixes, and full GitHub Actions CI unlock across Go, React, MCP, Session Keeper, WAF Probe, and Chrome Extension suites.
-- **Phase 1:** Versioned PostgreSQL 18.6 SQL migration engine, 63 performance indexes, streaming `.rs0n` bundles with secret redaction, remote container process cancellation, graceful shutdown, and Company/Wildcard/URL reliability fixes.
-- **Phase 2:** Unified single/multi-user authentication (Argon2id, Passkeys, TOTP MFA, invites), per-target RBAC, external Master KEK vault, isolated Docker Execution Broker (removing `/var/run/docker.sock` from `api`), 4-network segmentation, SSRF/IMDS egress guards, hardened remote MCP (Streamable HTTP + OAuth 2.1 + scopes), and production Caddy TLS overlay.
-- **Phase 3:** Dark-mode design tokens (`tokens.css`), elimination of 21 CSS leaks, shared UI primitives (`ErrorBoundary`, accessible toasts/confirms), 81% initial JS bundle reduction via lazy modals, AVIF asset optimization, and Bootstrap Icons unification.
-- **Phase 4:** Automatic scanner container start in `docker-broker`, opt-in Compose profiles, multi-arch GHCR release pipeline with Cosign + SBOM, Chrome Web Store extension packaging, single-source `VERSION` sync, `GPL-3.0` governance, and comprehensive `docs/`.
+## Now: 2.0.0-beta.1
 
-## Next (Pre-GA Stabilization -> v2.0.0 GA)
-- Controlled hunter early-access testing across Windows 11, macOS Apple Silicon, and Ubuntu 24.04 (both GHCR pull installs and local source builds).
-- Full end-to-end pentest and regression pass on internet-exposed VPS deployments (`docker-compose.prod.yml`) and 10k+ asset `.rs0n` datasets.
-- Chrome Web Store publication of the Manual Crawling Extension.
-- Public `v2.0.0` GA release with signed multi-arch GHCR images.
+- The new workspace with Company, Wildcard and URL workflows, and workflows you build yourself
+- Accounts and teams, with passkeys and a role per person on each target
+- 163 tools for AI assistants over MCP, with Activity and AI mode to watch them
+- Signed ready-made images for Intel and ARM, and update scripts that keep your data
+- Documentation inside the app
 
-## Post-v2.0 (v2.1+)
-- Shared internal Docker base images (`python311`, `chromium`, `alpine`, `debian`) to further reduce local build time and image footprint.
-- Native multi-arch `gau` and `amass` container wrappers eliminating remaining ephemeral Docker Hub pulls.
-- Scheduled recurring scans and diff-based alerting for new subdomains, live services, and findings.
-- Year 2 Stage 1 community transition (`ars0n-security` org, triage team, and DCO-based `docs/`/`knowledge-base/`/`wordlists/` pull requests).
+[CHANGELOG.md](CHANGELOG.md) has the full list.
+
+## Next: more betas, then 2.0.0
+
+- What you [report](https://github.com/R-s0n/ars0n-framework-v2/issues)
+- Tests on Windows, Mac and Linux, with ready-made images and with images you build yourself
+- Example data you can import, so that you can look around without scanning anything
+- The browser extension in the Chrome Web Store
+
+## Later: 2.1
+
+- Scans that repeat on a schedule and tell you what is new
+- More target types: API, Mobile, Source code, Network range, Desktop app, AI app, Smart contract, and Hardware and IoT
+- Smaller images that build faster
