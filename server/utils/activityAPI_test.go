@@ -74,9 +74,10 @@ func TestActivityStateMapping(t *testing.T) {
 			wantState: "cancelling",
 		},
 		{
-			name:      "awaiting_input is paused",
-			in:        activityStateInput{Kind: "session_refresh", Label: "Session refresh", RawStatus: "awaiting_input"},
-			wantState: "paused",
+			name:        "awaiting_input is paused and waits for your_input",
+			in:          activityStateInput{Kind: "session_refresh", Label: "Session refresh", RawStatus: "awaiting_input"},
+			wantState:   "paused",
+			wantWaiting: "your_input",
 		},
 		{
 			name:      "paused is paused",
