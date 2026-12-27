@@ -81,10 +81,13 @@ const TOOL_MATCHERS = {
 };
 
 const GENERIC_MATCHERS = [
-  { match: /401|unauthorized|invalid api key/i, say: 'The service rejected the API key. Check it in Settings, API keys.', fix: 'generic-invalid-api-key' },
-  { match: /429|rate limit|too many requests/i, say: 'The remote service rate-limited the request. Try again later.', fix: 'generic-rate-limit' },
+  { match: /broker error/i, say: 'The framework could not reach its Docker service. Run the doctor script to see why.', fix: 'scan-generic-error' },
+  { match: /resource temporarily unavailable|newosproc|create new OS thread|pthread_create/i, say: 'The tool ran out of processes. Restart the framework and run the scan again.', fix: 'scan-generic-error' },
+  { match: /\b401\b|unauthorized|invalid api key/i, say: 'The service rejected the API key. Check it in Settings, API keys.', fix: 'generic-invalid-api-key' },
+  { match: /\b429\b|rate limit|too many requests/i, say: 'The remote service rate-limited the request. Try again later.', fix: 'generic-rate-limit' },
   { match: /timeout|timed out|deadline exceeded/i, say: 'The scan timed out before it finished. Try again later.', fix: 'generic-scan-timeout' },
-  { match: /failed to fetch|networkerror|econnrefused|connection refused/i, say: 'Could not reach the framework API. Check that the server is running.', fix: 'api-connection-refused' },
+  // "connection refused" alone is what a tool says about a target that does not answer.
+  { match: /failed to fetch|networkerror|econnrefused/i, say: 'Could not reach the framework API. Check that the server is running.', fix: 'api-connection-refused' },
 ];
 
 export function knownErrorFixIds() {

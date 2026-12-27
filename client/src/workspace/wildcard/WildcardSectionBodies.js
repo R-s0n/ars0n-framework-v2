@@ -56,7 +56,8 @@ function WildcardScanCard({
 export function WildcardActiveEnumerationBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
   const lastScan = ws.scanHistory?.[ws.scanHistory.length - 1] || null;
-  const totalRes = (typeof ws.getResultLength === 'function' ? ws.getResultLength(lastScan) : 0) || 0;
+  // The helper answers "---" without a scan.
+  const totalRes = Number(ws.getResultLength?.(lastScan)) || 0;
 
   return (
     <CardGrid

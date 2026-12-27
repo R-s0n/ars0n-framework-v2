@@ -31,8 +31,6 @@ export const initiateGAUURLScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[GAU-URL] GAU URL scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsGAUURLScanning,
