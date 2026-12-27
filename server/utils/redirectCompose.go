@@ -32,8 +32,7 @@ func ComposeREcollapse(v VectorInput, settings map[string]any, reportPath string
 
 	webhook := strings.TrimSpace(stringifySetting(v.Section["listeningWebhookURL"]))
 	if webhook == "" {
-		return nil, []string{"No listening webhook URL is configured, so there is nothing to build " +
-			"payloads out of. Set it on the Webhook tab of this tool's Config."}
+		return nil, []string{"No webhook URL is set. Open the settings of REcollapse and set it first."}
 	}
 
 	seed := strings.TrimRight(webhook, "/") + "/" + vectorTokenPlaceholder
@@ -89,11 +88,8 @@ func ComposeNucleiDast(v VectorInput, settings map[string]any, reportPath string
 	// reason (vectorScan.go), so this travels with the exact zero it qualifies. response-ssrf and the
 	// open-redirect pair are unaffected: they prove themselves from the response and need no callback.
 	if nucleiBlindSSRFDegraded(settings) {
-		warnings = append(warnings, "blind-ssrf OUT-OF-BAND coverage is UNTESTED on this build: nuclei "+
-			"proves blind SSRF only through interactsh, and this nuclei build has been seen unable to "+
-			"decrypt interactsh interaction data, so a clean result here is NOT evidence the target makes "+
-			"no blind out-of-band request. Cover out-of-band SSRF with the REcollapse webhook probe, or "+
-			"set a working Interactsh server. response-ssrf and open-redirect are unaffected.")
+		warnings = append(warnings, "This scan can miss requests that the server makes without "+
+			"showing the result. Run REcollapse with a webhook to find those.")
 	}
 	return args, warnings
 }
@@ -132,12 +128,11 @@ func nucleiTemplatePaths(settings map[string]any, warnings *[]string) []string {
 		}
 		// Reported rather than dropped. A template set that silently vanishes is how an operator comes
 		// to believe a class of bug was tested for.
-		*warnings = append(*warnings, "Ignored unknown template set "+name+
-			". The sets are ssrf, redirect, rfi, xxe, xinclude and crlf.")
+		*warnings = append(*warnings, "There is no test named "+name+
+			". Use ssrf, redirect, rfi, xxe, xinclude or crlf.")
 	}
 	if len(paths) == 0 {
-		*warnings = append(*warnings, "No template set resolved, so the defaults were used instead of "+
-			"running nuclei with no templates at all, which reports success having tested nothing.")
+		*warnings = append(*warnings, "No valid test is selected, so the default tests are used.")
 		for _, name := range nucleiDefaultTemplateSets {
 			paths = append(paths, nucleiTemplateSets[name])
 		}
@@ -203,8 +198,7 @@ func ComposeSSRFmap(v VectorInput, settings map[string]any, reportPath string) (
 
 	param := markableParam(v)
 	if param == "" {
-		return nil, []string{"SSRFmap needs a parameter name and this vector names none, so there is " +
-			"nothing for it to target."}
+		return nil, []string{"SSRFmap needs a parameter, and this vector names none."}
 	}
 
 	args := []string{"/opt/SSRFmap/ssrfmap.py", "-r", reportPath + ".req", "-p", param}
@@ -218,18 +212,12 @@ func ComposeSSRFmap(v VectorInput, settings map[string]any, reportPath string) (
 	if !operatorChoseModules {
 		if v.SSRFFetchConfirmed {
 			args = append(args, "-m", ssrfmapFetchModules)
-			warnings = append(warnings, "The finding that unlocked SSRFmap on this vector proved a "+
-				"server-side FETCH (a local file, a cloud metadata document, an internal service, or an "+
-				"out-of-band callback), so this run used the cloud metadata readers ("+ssrfmapFetchModules+
-				") instead of portscan: the aws and gce modules send the IMDSv2 and computeMetadata headers "+
-				"the target itself must carry, which a URL-only probe cannot reach. Choose modules "+
-				"explicitly to override.")
+			warnings = append(warnings, "The target makes requests for this parameter, so this scan "+
+				"tried to read cloud data ("+ssrfmapFetchModules+"). Choose other modules in the settings.")
 		} else {
 			args = append(args, "-m", "portscan")
-			warnings = append(warnings, "No modules were chosen, so this run used portscan only. The "+
-				"modules that read files or talk to internal databases are a deliberate choice. A bare open "+
-				"redirect does not escalate here, because a redirect is a browser-side navigation rather than "+
-				"a server-side fetch.")
+			warnings = append(warnings, "No module is selected, so this scan only looks for open "+
+				"ports. Choose other modules in the settings.")
 		}
 	}
 
