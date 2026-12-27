@@ -16,6 +16,13 @@ WORKDIR /src
 # golang.org/x/net v0.60.0, x/sys v0.48.0, x/text v0.42.0; "go 1.26.0" with no toolchain line, so no
 # toolchain download). rodbin.go points rod at the distro chromium; see the comment in that file.
 COPY pin/go.mod pin/go.sum rodbin.go ./
+# --csti opened the browser only for input that came back unchanged. A page that encodes HTML, as most do,
+# was never opened, so its AngularJS injection was called clean. The browser also takes any certificate now,
+# as TInjA does. Fails if a change did not apply.
+RUN sed -i -e 's/if polytype != BACKSLASHED && response == respUnmodified && config.CSTI/if encoded, _ := isEncoded(response, polyglot); polytype != BACKSLASHED \&\& (response == respUnmodified || encoded) \&\& config.CSTI/' \
+        -e 's/rodBrowser.MustConnect().MustPage(url)/rodBrowser.MustConnect().MustIgnoreCertErrors(true).MustPage(url)/' pkg/analyze.go \
+    && grep -q 'respUnmodified || encoded) && config.CSTI' pkg/analyze.go \
+    && grep -q 'MustIgnoreCertErrors(true).MustPage(url)' pkg/analyze.go
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     for i in 1 2 3 4 5; do GODEBUG=http2client=0 go mod download && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient Go module proxy error"; sleep $((i * 5)); done \

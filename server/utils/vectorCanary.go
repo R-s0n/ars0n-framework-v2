@@ -161,18 +161,20 @@ var vectorCanaries = map[string]CanarySpec{
 	//
 	//	if any(x in check_parameter.lower() for x in settings.HTTP_HEADERS)
 	//
-	// where HTTP_HEADERS is ["user-agent", "referer", "host"], matched as a SUBSTRING. So `-p host`
-	// does not name the query parameter at all: commix reads it as the Host header, injects into the
-	// Host header, the oracle answers 400 to a Host it does not serve, and --batch answers "N" to
+	// where HTTP_HEADERS is ["user-agent", "referer", "host"]. A name that only contains one of them,
+	// such as hostname, turned out to be tested all the same. So `-p host` does not name the query
+	// parameter at all: commix reads it as the Host header, injects into the Host header, the oracle
+	// answers 400 to a Host it does not serve, and --batch answers "N" to
 	// "Do you want to ignore HTTP response code '400'?", after which it prints "Skipping further
 	// testing on the target URL." The verbatim trace was:
 	//
 	//	[info] Setting HTTP Header parameter 'host' for tests.
 	//	[info] Skipping further testing on the target URL.
 	//
-	// Any parameter whose NAME contains host, referer or user-agent does this. The oracle already
-	// accepts cmd as an alias for the same injectable input, so the control moves rather than the
-	// oracle. With it, commix reports the parameter injectable via the classic technique.
+	// A parameter CALLED host, referer or user-agent does this. docker/commix/Dockerfile changes it, but
+	// the control must also pass in a container that was not rebuilt. The oracle already accepts cmd as
+	// an alias for the same injectable input, so the control moves rather than the oracle. With it,
+	// commix reports the parameter injectable via the classic technique.
 	"commix": {
 		Path: "/cmdi", Param: "cmd", Method: "GET", InsertionPoint: "query",
 		Why: "It probably sent no request. Check its settings and read the output of the scan.",

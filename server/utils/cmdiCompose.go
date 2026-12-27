@@ -347,6 +347,12 @@ func ComposeCommix(v VectorInput, settings map[string]any, reportPath string) ([
 		}
 		name := strings.ToLower(markableParam(v))
 		value := v.valueFor(name)
+		args = append(args, "-p", name)
+		// Many servers answer 400 to the control characters in some payloads, and Commix stops at the
+		// first error it was not told to ignore.
+		if stringifySetting(settings["ignoreCode"]) == "" {
+			args = append(args, "--ignore-code", "400")
+		}
 		switch name {
 		case "referer":
 			args = append(args, "--referer", value)
@@ -383,7 +389,7 @@ func ComposeCommix(v VectorInput, settings map[string]any, reportPath string) ([
 		// parameters; with it, both report 1. A scan whose results depend on whether the same target
 		// was scanned before is worse than a slow one, because the empty result looks like an answer.
 		"--flush-session",
-		"--output-dir", "/tmp/commix-out",
+		"--output-dir", reportPath+".commix",
 	)
 	return args, warnings
 }
