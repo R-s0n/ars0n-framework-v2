@@ -96,8 +96,23 @@ func hostMatchesWildcard(host, wildcardScope string) bool {
 	return host == base || strings.HasSuffix(host, "."+base)
 }
 
+// normalizeURLMatchKey is the form two addresses share when they are the same site. httpx writes the
+// default port out and people leave it off. A path keeps its case, because servers tell them apart.
 func normalizeURLMatchKey(raw string) string {
-	return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+	raw = strings.TrimSpace(raw)
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return strings.TrimRight(strings.ToLower(raw), "/")
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
+	switch parsed.Scheme {
+	case "https":
+		parsed.Host = strings.TrimSuffix(parsed.Host, ":443")
+	case "http":
+		parsed.Host = strings.TrimSuffix(parsed.Host, ":80")
+	}
+	return strings.TrimRight(parsed.String(), "/")
 }
 
 func isLiveScanStatus(status string) bool {
@@ -183,31 +198,14 @@ func collectParentCandidates(ctx context.Context, parentID, parentType, childTyp
 		}
 
 	case strings.EqualFold(parentType, "Wildcard") && childType == "URL":
-		// Pull URLs from the latest successful httpx scan first, then any promoted target_urls.
-		var raw sql.NullString
-		err := dbPool.QueryRow(ctx, `
-			SELECT result FROM httpx_scans
-			 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL AND result <> ''
-			 ORDER BY created_at DESC LIMIT 1`, parentID).Scan(&raw)
-		if err == nil && raw.Valid {
-			for _, line := range strings.Split(raw.String, "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" {
-					continue
-				}
-				if strings.HasPrefix(line, "{") {
-					var obj struct {
-						URL string `json:"url"`
-					}
-					if json.Unmarshal([]byte(line), &obj) == nil && obj.URL != "" {
-						add(obj.URL)
-						continue
-					}
-				}
-				add(line)
+		// Pull URLs from the latest finished httpx scan first, then any promoted target_urls that still
+		// answer.
+		if live, err := LatestLiveWebServers(ctx, parentID); err == nil {
+			for _, address := range live {
+				add(address)
 			}
 		}
-		if rows, qerr := dbPool.Query(ctx, `SELECT DISTINCT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL AND url <> '' ORDER BY url ASC`, parentID); qerr == nil {
+		if rows, qerr := dbPool.Query(ctx, `SELECT DISTINCT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL AND url <> '' AND NOT COALESCE(no_longer_live, false) ORDER BY url ASC`, parentID); qerr == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var u string
@@ -258,7 +256,7 @@ func collectChildMetricsAndStatus(ctx context.Context, childType string, targetI
 		runGrouped("subdomains",
 			`SELECT scope_target_id::text, count(*)::int FROM consolidated_subdomains WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 1`)
 		runGrouped("live_servers",
-			`SELECT scope_target_id::text, count(*)::int FROM target_urls WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 1`)
+			`SELECT scope_target_id::text, count(*)::int FROM target_urls WHERE scope_target_id = ANY($1::uuid[]) AND NOT COALESCE(no_longer_live, false) GROUP BY 1`)
 
 		if rows, err := dbPool.Query(ctx, `
 			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, result,

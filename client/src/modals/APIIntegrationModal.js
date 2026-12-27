@@ -316,6 +316,7 @@ export default function APIIntegrationModal({
     try {
       let successCount = 0;
       let failCount = 0;
+      let existingCount = 0;
       const errors = [];
       for (const target of targetsToImport) {
         try {
@@ -327,6 +328,7 @@ export default function APIIntegrationModal({
             body: JSON.stringify(payload),
           });
           if (response.ok) successCount += 1;
+          else if (response.status === 409) existingCount += 1;
           else {
             failCount += 1;
             // eslint-disable-next-line no-await-in-loop
@@ -340,6 +342,7 @@ export default function APIIntegrationModal({
       setImportResult({
         total: targetsToImport.length,
         success: successCount,
+        existing: existingCount,
         failed: failCount,
         errors: errors.slice(0, 5),
       });
@@ -546,6 +549,7 @@ export default function APIIntegrationModal({
           <Callout tone={importResult.failed > 0 ? 'warning' : 'success'} compact>
             <strong>Import complete.</strong> Imported {importResult.success} of {importResult.total}{' '}
             targets.
+            {importResult.existing > 0 && ` Already added: ${importResult.existing}.`}
             {importResult.errors.length > 0 && (
               <ul className="af-drawer-md-list mt-1 mb-0">
                 {importResult.errors.map((e, idx) => (

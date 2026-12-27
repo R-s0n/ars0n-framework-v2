@@ -309,3 +309,50 @@ func TestDeletingAWorkflowClearsItFromOtherWorkflows(t *testing.T) {
 		t.Errorf("child workflow = %v (%v), want the default", workflowID, err)
 	}
 }
+
+func TestNucleiStartsWithoutSavedSettings(t *testing.T) {
+	w := newWildcardWorkflowTest(t)
+	site := insertLifecycleTarget(t, w.ctx, "URL", "workspace", w.user.ID)
+	var address string
+	if err := dbPool.QueryRow(w.ctx, `SELECT scope_target FROM scope_targets WHERE id = $1`, site).Scan(&address); err != nil {
+		t.Fatal(err)
+	}
+
+	var cfg map[string]interface{}
+	w.call("GET", "/nuclei-config/"+site, "", &cfg)
+	if createdAt, sent := cfg["created_at"]; !sent || createdAt != nil {
+		t.Errorf("created_at is %v (sent: %v): null is how the assistant sees that nothing was saved", createdAt, sent)
+	}
+
+	started := func(target string) (targets, templates []string) {
+		t.Helper()
+		var out struct {
+			ScanID string `json:"scan_id"`
+		}
+		if code, body := w.call("POST", "/scopetarget/"+target+"/scans/nuclei/start", "{}", &out); code != 200 || out.ScanID == "" {
+			t.Fatalf("starting Nuclei answered %d %s", code, body)
+		}
+		if err := dbPool.QueryRow(w.ctx, `SELECT targets, templates FROM nuclei_scans WHERE scan_id = $1`, out.ScanID).Scan(&targets, &templates); err != nil {
+			t.Fatal(err)
+		}
+		return targets, templates
+	}
+
+	targets, templates := started(site)
+	if len(targets) != 1 || targets[0] != address || strings.Join(templates, ",") != strings.Join(utils.DefaultNucleiTemplates, ",") {
+		t.Errorf("without settings it runs %v on %v", templates, targets)
+	}
+
+	// Saved templates without targets keep the templates and fill in only the targets.
+	if code, body := w.call("POST", "/nuclei-config/"+site, `{"targets":[],"templates":["exposures"],"severities":["high"]}`, nil); code != 200 {
+		t.Fatalf("saving answered %d %s", code, body)
+	}
+	if targets, templates = started(site); len(targets) != 1 || targets[0] != address || strings.Join(templates, ",") != "exposures" {
+		t.Errorf("with saved templates it runs %v on %v", templates, targets)
+	}
+
+	wildcard := insertLifecycleTarget(t, w.ctx, "Wildcard", "workspace", w.user.ID)
+	if code, body := w.call("POST", "/scopetarget/"+wildcard+"/scans/nuclei/start", "{}", nil); code != 400 || !strings.Contains(body, "Run httpx first") {
+		t.Errorf("a Wildcard target without web servers answered %d %s", code, body)
+	}
+}

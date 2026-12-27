@@ -119,7 +119,8 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 	// For a Wildcard target the live web servers ARE the target URLs: httpx results are promoted into
 	// that table, which is also what the workflow's own Live Web Servers count reads.
 	countInto("live_servers",
-		`SELECT scope_target_id::text, count(*) FROM target_urls GROUP BY 1`)
+		`SELECT scope_target_id::text, count(*) FROM target_urls
+		 WHERE NOT COALESCE(no_longer_live, false) GROUP BY 1`)
 	countInto("endpoints",
 		`SELECT scope_target_id::text, count(*) FROM consolidated_url_endpoints
 		 WHERE deleted_at IS NULL GROUP BY 1`)
