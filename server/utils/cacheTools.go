@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"context"
+	"fmt"
 	"net/url"
 	"sort"
 	"strings"
@@ -261,6 +263,40 @@ func ComposeWCVS(v VectorInput, settings map[string]any, reportPath string) ([]s
 		"--nostatusline",
 	)
 	return args, warnings
+}
+
+// wcvsLists moves repeated headers, cookies and parameters to files. WCVS keeps only the last one when a
+// flag comes more than once. files holds the content by path.
+func wcvsLists(args []string, reportPath string) (out []string, files map[string]string) {
+	files = map[string]string{}
+	for _, flag := range []string{"--setheaders", "--setcookies", "--setparameters"} {
+		var values, rest []string
+		for i := 0; i < len(args); i++ {
+			if args[i] == flag && i+1 < len(args) {
+				values = append(values, args[i+1])
+				i++
+			} else {
+				rest = append(rest, args[i])
+			}
+		}
+		if len(values) < 2 {
+			continue
+		}
+		path := reportPath + "." + strings.TrimPrefix(flag, "--")
+		files[path] = strings.Join(values, "\n") + "\n"
+		args = append(rest, flag, "file:"+path)
+	}
+	return args, files
+}
+
+func writeWCVSLists(ctx context.Context, container string, args []string, reportPath string) ([]string, error) {
+	args, files := wcvsLists(args, reportPath)
+	for path, content := range files {
+		if err := writeContainerFile(ctx, container, path, content); err != nil {
+			return nil, fmt.Errorf("its headers could not be written: %w", err)
+		}
+	}
+	return args, nil
 }
 
 // ComposeCacheBoom builds the CacheBoom argv for one URL and one mode.

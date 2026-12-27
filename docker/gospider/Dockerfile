@@ -23,13 +23,20 @@ WORKDIR /src
 # antchfx/xpath v1.3.9, antchfx/xmlquery v1.3.1, sirupsen/logrus v1.9.3, google.golang.org/protobuf v1.33.0.
 # docker-compose.yml builds this image with the REPOSITORY ROOT as its context, hence the full path.
 COPY docker/gospider/pin/go.mod docker/gospider/pin/go.sum ./
-# The one source change. Current golang.org/x/net/publicsuffix (deliberately) refuses an eTLD+1 for an
+# Two source changes. The first: current golang.org/x/net/publicsuffix (deliberately) refuses an eTLD+1 for an
 # IP address, and gospider v1.1.6 treats that as "Failed to parse domain" and exits 1, so every crawl of
 # an IP host would fail. An IP host is now its own scope domain. The build fails if the patch did not apply.
 RUN sed -i 's#^\t"net/http"$#\t"net"\n\t"net/http"#' core/utils.go \
     && sed -i 's#^\tdomain, err := publicsuffix.EffectiveTLDPlusOne(site.Hostname())$#&\n\tif err != nil \&\& net.ParseIP(site.Hostname()) != nil {\n\t\treturn site.Hostname()\n\t}#' core/utils.go \
     && grep -q '^	"net"$' core/utils.go \
     && grep -q 'net.ParseIP(site.Hostname()) != nil' core/utils.go
+# The second: GoSpider sends the headers of -H with pages only. label.go adds them to JavaScript files,
+# robots.txt and the sitemaps. It also wrote the User-Agent in lower case.
+COPY docker/gospider/label.go core/label.go
+RUN sed -i 's#^\t\tc.UserAgent = ua$#\t\tc.UserAgent = randomUA#' core/crawler.go \
+    && sed -i 's#^\tlinkFinderCollector := c.Clone()$#&\n\tlabelRequests(site, linkFinderCollector, headers, randomUA)#' core/crawler.go \
+    && grep -q '^		c.UserAgent = randomUA$' core/crawler.go \
+    && grep -q '^	labelRequests(site, ' core/crawler.go
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     for i in 1 2 3 4 5; do GODEBUG=http2client=0 go mod download && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient Go module proxy error"; sleep $((i * 5)); done \

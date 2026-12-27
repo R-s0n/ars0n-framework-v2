@@ -6,7 +6,7 @@ export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, se
     let companyName = activeTarget.scope_target;
     
     try {
-        const body = { company_name: companyName };
+        const body = { scope_target_id: activeTarget.id, company_name: companyName };
         if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
         
         const response = await targetFetch(`/api/amass-intel/run`, {

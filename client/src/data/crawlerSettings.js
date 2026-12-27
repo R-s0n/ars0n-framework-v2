@@ -7,7 +7,7 @@
 export const CRAWLER_SETTINGS = Object.freeze({
   katana: [
     { group: 'Pacing', key: 'timeoutMinutes', label: 'Timeout per host (minutes)', type: 'number', defaultValue: 20, min: 1, max: 240, help: 'Applies to each host separately.' },
-    { group: 'Pacing', key: 'rateLimit', label: 'Rate limit (req/s)', type: 'number', defaultValue: 0, min: 0, max: 500, help: 'Zero uses Katana default of 150 requests per second.' },
+    { group: 'Pacing', key: 'rateLimit', label: 'Rate limit (req/s)', type: 'number', defaultValue: 0, min: 0, max: 500, help: 'Zero uses the rate of the target, then the one from Settings.' },
     { group: 'Pacing', key: 'concurrency', label: 'Concurrency (-c)', type: 'number', defaultValue: 10, min: 1, max: 100, help: 'Requests at the same time.' },
     { group: 'Pacing', key: 'parallelism', label: 'Parallelism (-p)', type: 'number', defaultValue: 15, min: 1, max: 100, help: 'Concurrent target URLs processed.' },
     { group: 'Crawl', key: 'depth', label: 'Depth', type: 'number', defaultValue: 5, min: 1, max: 20, help: 'How many links deep the crawl goes.' },
