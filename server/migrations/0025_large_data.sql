@@ -61,3 +61,29 @@ UPDATE scope_targets st
        SELECT 1 FROM scope_targets other
         WHERE other.id <> st.id AND other.type = 'Wildcard'
           AND LOWER(other.scope_target) = LOWER(st.scope_target));
+
+-- Investigate on the attack surface of a company is a tracked run now. Same columns, trigger and
+-- indexes as the run tables of 0008_scan_activity.sql.
+CREATE TABLE IF NOT EXISTS fqdn_investigation_runs (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  scan_id         UUID NOT NULL UNIQUE,
+  scope_target_id UUID NOT NULL REFERENCES scope_targets(id) ON DELETE CASCADE,
+  status          VARCHAR(50) NOT NULL DEFAULT 'pending',
+  result_count    INTEGER NOT NULL DEFAULT 0,
+  error           TEXT,
+  execution_time  TEXT,
+  created_at      TIMESTAMP DEFAULT NOW(),
+  finished_at     TIMESTAMPTZ,
+  progress_done   INTEGER,
+  progress_total  INTEGER,
+  progress_label  TEXT,
+  progress_item   TEXT
+);
+DROP TRIGGER IF EXISTS trg_fqdn_investigation_runs_finished ON fqdn_investigation_runs;
+CREATE TRIGGER trg_fqdn_investigation_runs_finished BEFORE INSERT OR UPDATE OF status
+  ON fqdn_investigation_runs FOR EACH ROW EXECUTE FUNCTION ars0n_stamp_scan_finished();
+CREATE INDEX IF NOT EXISTS idx_fqdn_investigation_runs_target ON fqdn_investigation_runs (scope_target_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_fqdn_investigation_runs_live ON fqdn_investigation_runs (status)
+  WHERE status IN ('pending','queued','starting','running','processing','cancelling','awaiting_input','paused');
+CREATE INDEX IF NOT EXISTS idx_fqdn_investigation_runs_finished ON fqdn_investigation_runs (finished_at DESC)
+  WHERE finished_at IS NOT NULL;
