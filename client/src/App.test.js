@@ -315,6 +315,57 @@ describe('App', () => {
     await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
   });
 
+  const requests = () => fetch.mock.calls.map(([input]) => String(input));
+
+  test('a link to a target opens that target first, and asks nothing about the one the server calls active', async () => {
+    await renderApp([A, B], '#/url/endpoints?t=t-b');
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(window.location.hash).toBe('#/url/endpoints?t=t-b');
+    expect(requests().filter((path) => path.includes('t-a'))).toEqual([]);
+    expect(requests().some((path) => path === '/api/consolidated-endpoints/t-b')).toBe(true);
+    expect(writes.filter((w) => w.path.endsWith('/activate')).map((w) => w.path)).toEqual(['/api/scopetarget/t-b/activate']);
+  });
+
+  test('a list refresh keeps the open target when another window made a different one active', async () => {
+    await renderApp([A, B], '#/targets');
+    server['GET /api/scopetarget/read'] = () => [{ ...A, active: false }, { ...B, active: true }];
+    await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '*.new.example' } });
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(writes.some((w) => w.path === '/api/scopetarget/add')).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(targetBar()).toHaveAccessibleName(/a\.example/);
+  });
+
+  test('the Metadata card of a Company target is filled again after a reload', async () => {
+    const scan = { scan_id: 'ip-1', status: 'success', live_web_servers_found: 12, created_at: '2026-12-26T10:00:00Z' };
+    await renderApp([company('c-1', 'One Corp', true)], '#/company/live-web-servers', {
+      'GET /api/scopetarget/c-1/scans/ip-port': { scans: [scan] },
+      'GET /api/ip-port-scan/status/ip-1': { status: 200, body: scan },
+      'GET /api/consolidated-network-ranges/c-1': { network_ranges: [{ cidr_block: '192.0.2.0/24' }], count: 1 },
+      'GET /api/ip-port-scan/ip-1/metadata-scans': [
+        { scan_id: 'md-1', status: 'success', created_at: '2026-12-26T11:00:00Z', total_urls: 12, processed_urls: 12 },
+      ],
+    });
+    await waitFor(() => expect(requests()).toContain('/api/ip-port-scan/ip-1/metadata-scans'));
+    const card = document.querySelector('[data-card="company/live-web-servers/pipeline"]');
+    await waitFor(() => expect(card).toHaveTextContent('Captured'));
+  });
+
+  test('the Amass card counts the cloud domains of the last scan', async () => {
+    const scan = { scan_id: 'm-1', status: 'success', created_at: '2026-12-26T10:00:00Z' };
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/active-enumeration', {
+      'GET /api/scopetarget/t-w/scans/amass': [scan],
+      'GET /api/amass/m-1/cloud': { aws_domains: ['a.cloud.example', 'b.cloud.example'], azure_domains: null, gcp_domains: null },
+      'GET /api/amass/m-1/subdomain': ['www.x.example'],
+      'GET /api/amass/m-1/dns': [],
+    });
+    const card = document.querySelector('[data-card="wildcard/active-enumeration/amass"]');
+    await waitFor(() => expect(card).toHaveTextContent(/(2Cloud domains|Cloud domains2)/));
+  });
+
   test('Send to URL populator fills in one URL per line', async () => {
     const scan = {
       scan_id: 'h-1',

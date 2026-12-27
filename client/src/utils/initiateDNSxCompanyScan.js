@@ -30,7 +30,8 @@ export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanni
         setDNSxCompanyScans, 
         setMostRecentDNSxCompanyScan, 
         setMostRecentDNSxCompanyScanStatus,
-        setDNSxCompanyDNSRecords
+        setDNSxCompanyDNSRecords,
+        activeTarget
       );
     } else {
       throw new Error(`HTTP error! status: ${response.status}`);
