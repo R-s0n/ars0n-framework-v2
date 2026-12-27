@@ -28,7 +28,10 @@ const CASES = [
   [['beta-0.1.2', 'pre-alpha', 'v1.9.0', 'v2.0.0-beta.1'], 'v2.0.0-beta.1', ''],
   [['v2.0.0-beta.9', 'v2.0.0-beta.10', 'v2.0.0-beta.2'], 'v2.0.0-beta.9', 'v2.0.0-beta.10'],
   [['v2.0.0-rc.1', 'v2.0.0', 'v2.0.0-beta.3'], 'v2.0.0-rc.1', 'v2.0.0'],
-  [['v2.0.0-beta.1'], 'v2.0.0-rc.1', ''],
+  // rc.1 was the number of the main branch before the first release and was never published.
+  [['v2.0.0-beta.1'], 'v2.0.0-rc.1', 'v2.0.0-beta.1'],
+  [['v2.0.0-beta.1', 'v2.0.0-rc.1'], 'v2.0.0-rc.1', ''],
+  [['v2.0.0-beta.1'], 'v2.0.0-rc.2', ''],
   [['v2.0.0-rc.1'], 'v2.0.0', ''],
   [['v2.9.0', 'v2.10.0', 'v2.10.0-rc.1'], 'v2.9.0', 'v2.10.0'],
   [['v2.0.0-beta.1', 'v2.1.0-test', 'v3', 'v2.0.0;id'], 'v2.0.0-beta.1', ''],

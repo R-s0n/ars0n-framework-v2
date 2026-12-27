@@ -67,8 +67,12 @@ newest_tag() {
 }
 
 # Is tag $1 newer than tag $2? An empty $2 is a beta-0.1 install, which has no VERSION file.
+# The main branch carried the number 2.0.0-rc.1 before the first v2 release, and that version was never
+# published, so any published one is newer.
 is_newer() {
-    [ -n "$1" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | newest_tag)" = "$1" ]
+    local old="$2"
+    if [ "$old" = "v2.0.0-rc.1" ]; then old=""; fi
+    [ -n "$1" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$old" | newest_tag)" = "$1" ]
 }
 
 # GitHub's "latest release" skips betas, so ask git for the tags instead.
