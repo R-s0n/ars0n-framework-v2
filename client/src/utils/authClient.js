@@ -78,6 +78,17 @@ function isPublicAuthPath(path) {
   return PUBLIC_AUTH_PATHS.some((p) => path === p || path.startsWith(p + '?'));
 }
 
+// Only the api's own sign-in check ends the session. A 401 with another code is about something else,
+// such as a key for an outside service, and signing out would throw away unsaved work.
+async function saysSignedOut(response) {
+  try {
+    const body = await response.clone().json();
+    return body?.error === 'unauthorized' || body?.error === 'unauthenticated';
+  } catch {
+    return false;
+  }
+}
+
 export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
   onUnauthorizedCallback = typeof onUnauthorized === 'function' ? onUnauthorized : null;
   if (installed || typeof window === 'undefined' || typeof window.fetch !== 'function') {
@@ -121,7 +132,7 @@ export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
     }
 
     if (response && response.status === 401 && !isPublicAuthPath(path)) {
-      if (typeof onUnauthorizedCallback === 'function') {
+      if (typeof onUnauthorizedCallback === 'function' && (await saysSignedOut(response))) {
         onUnauthorizedCallback();
       }
     }
@@ -142,9 +153,27 @@ export function uninstallAuthFetchInterceptor() {
 
 // --- WebAuthn / Passkey Helpers ---
 
+// A passkey belongs to a hostname, and browsers refuse to make one for an IP address.
+function isIPAddressHost() {
+  const host = typeof window === 'undefined' ? '' : window.location.hostname;
+  return /^\d+(\.\d+){3}$/.test(host) || host.includes(':');
+}
+
+// passkeyBlocker says why passkeys do not work on this page, or returns '' when they do.
+export function passkeyBlocker() {
+  if (isIPAddressHost()) {
+    const { hostname, port } = window.location;
+    return hostname.startsWith('127.') || hostname === '[::1]'
+      ? `Passkeys need a hostname. Open http://localhost${port ? `:${port}` : ''} instead.`
+      : 'Passkeys need a hostname. Open the framework by its name instead of its IP address.';
+  }
+  return isWebAuthnSupported() ? '' : 'Passkeys need HTTPS or localhost, and a browser that supports them.';
+}
+
 export function isWebAuthnSupported() {
   return (
     typeof window !== 'undefined' &&
+    !isIPAddressHost() &&
     typeof window.PublicKeyCredential !== 'undefined' &&
     typeof navigator !== 'undefined' &&
     Boolean(navigator.credentials) &&
@@ -177,7 +206,7 @@ export function bufferToBase64Url(buf) {
 
 export async function registerPasskey(label) {
   if (!isWebAuthnSupported()) {
-    throw new Error('Passkeys are not supported in this browser or context (HTTPS or localhost required).');
+    throw new Error(passkeyBlocker());
   }
   const beginRes = await fetch('/api/auth/webauthn/register/begin', {
     method: 'POST',
@@ -232,7 +261,7 @@ export async function registerPasskey(label) {
 
 export async function loginWithPasskey(email = '') {
   if (!isWebAuthnSupported()) {
-    throw new Error('Passkeys are not supported in this browser or context (HTTPS or localhost required).');
+    throw new Error(passkeyBlocker());
   }
   const beginRes = await fetch('/api/auth/webauthn/login/begin', {
     method: 'POST',
