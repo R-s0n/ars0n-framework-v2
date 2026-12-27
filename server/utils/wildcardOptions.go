@@ -1536,7 +1536,7 @@ var nucleiWildcardOptions = map[string]WildcardOptionMeta{
 		Flag: "-hbs", Provenance: "runner", Min: wfNum(1), Max: wfNum(100), RequiresKey: "headless",
 		ShadowedBy:  "nuclei_configs.advanced_config.headless_bulk_size",
 		Placeholder: "10, which the runner passes when headless is on and the key is absent. Persisted key: headless_bulk_size.",
-		Why:         "Browser instances are expensive, and this and headlessConcurrency are the difference between a headless pass finishing and the container running out of memory.",
+		Why:         "Browser instances are expensive, and this and headlessConcurrency are the difference between a headless pass finishing and the container running out of memory. When the two multiplied give more than 20 pages, the runner lowers them to at most 5 and 4.",
 	},
 	"headlessConcurrency": {
 		Kind: "int", Group: "Headless Browser", Label: "Headless template concurrency",
@@ -1594,11 +1594,11 @@ var screenshotWildcardOwned = map[string]string{
 
 var screenshotWildcardOptions = map[string]WildcardOptionMeta{
 	"concurrency": {
-		Kind: "int", Group: "Performance", Label: "Concurrent templates",
-		Flag: "-c", Provenance: "runner", Min: wfNum(1), Max: wfNum(100),
-		Placeholder: "25, which is what the runner passes.",
-		Why:         "Headless Chrome is the most memory-hungry thing this framework runs. This is the knob that decides how many browsers exist at once.",
-		Danger:      "Raising it on a constrained host gets the nuclei container OOM-killed mid-run, and the framework records the screenshot step as having produced fewer images rather than as having failed.",
+		Kind: "int", Group: "Performance", Label: "Pages at once",
+		Flag: "-hbs", Provenance: "measured", Min: wfNum(1), Max: wfNum(maxHeadlessPages),
+		Placeholder: "5, which is what the runner passes.",
+		Why:         "How many browser pages are open at the same time. Each one costs about 50 processes and 120 MB of memory.",
+		Danger:      "More pages rarely make the run faster: 5 and 10 pages took the same time for 40 sites. On a small machine a high number makes pages fail, and those sites then have no screenshot.",
 	},
 	"rateLimit": {
 		Kind: "int", Group: "Performance", Label: "Rate limit", Unit: "requests/sec",
@@ -1615,11 +1615,6 @@ var screenshotWildcardOptions = map[string]WildcardOptionMeta{
 		Kind: "int", Group: "Performance", Label: "Retries per host",
 		Flag: "-retries", Provenance: "runner", Min: wfNum(0), Max: wfNum(5),
 		Placeholder: "1, which is what the runner passes.",
-	},
-	"bulkSize": {
-		Kind: "int", Group: "Performance", Label: "Hosts per batch",
-		Flag: "-bs", Provenance: "runner", Min: wfNum(1), Max: wfNum(200),
-		Placeholder: "25, which is what the runner passes.",
 	},
 	"systemChrome": {
 		Kind: "bool", Group: "Headless Browser", Label: "Use the container's installed Chrome",
