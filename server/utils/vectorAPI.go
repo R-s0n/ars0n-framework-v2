@@ -41,7 +41,7 @@ func GetVectorScanStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No XSS tool called "+toolKey+".")
 		return
 	}
-	ctx := context.Background()
+	ctx := r.Context()
 
 	out := map[string]interface{}{"tool": tool.Key, "tool_name": tool.Name}
 
