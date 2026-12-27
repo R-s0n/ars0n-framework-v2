@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -271,6 +272,86 @@ func wildcardSettingIsSet(settings map[string]any, key string) bool {
 	return true
 }
 
+// hostRuns keeps what became of each live host in a scan that starts its tool once per host. One
+// host that fails must not end the scan, and must not vanish from it either.
+type hostRuns struct {
+	total  int      // hosts the tool was started for
+	worked int      // hosts whose output was read, whole or in part
+	cut    []string // hosts stopped by the 300 second limit on the command line
+	failed []string // hosts that failed for another reason, with the reason
+}
+
+// add records one host. err is what running the tool returned, and kept says whether any of its
+// output is used.
+func (h *hostRuns) add(host string, err error, timedOut bool, stderr string, kept bool) {
+	h.total++
+	if kept {
+		h.worked++
+	}
+	if err == nil {
+		return
+	}
+	// timeout(1) answers 124, or 143 when it reports the signal it sent.
+	var exit *exec.ExitError
+	if timedOut || (errors.As(err, &exit) && (exit.ExitCode() == 124 || exit.ExitCode() == 143)) {
+		h.cut = append(h.cut, host)
+		return
+	}
+	reason := shortReason(stderr)
+	if reason == "" {
+		reason = err.Error()
+	}
+	h.failed = append(h.failed, host+" ("+reason+")")
+}
+
+// summary names the hosts that did not finish, or is "" when all did.
+func (h *hostRuns) summary() string {
+	const shown = 5
+	list := func(hosts []string) string {
+		if len(hosts) > shown {
+			return strings.Join(hosts[:shown], ", ") + fmt.Sprintf(" and %d more", len(hosts)-shown)
+		}
+		return strings.Join(hosts, ", ")
+	}
+	var parts []string
+	if len(h.cut) > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d web servers stopped at the 5 minute limit: %s.", len(h.cut), h.total, list(h.cut)))
+	}
+	if len(h.failed) > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d web servers failed: %s.", len(h.failed), h.total, list(h.failed)))
+	}
+	return strings.Join(parts, " ")
+}
+
+// record stores the hosts that did not finish on the scan. The status stays success or completed,
+// which is what the readers of the results look for; the recorded limit is what makes Activity show
+// the run as partial.
+func (h *hostRuns) record(ctx context.Context, kind, table, scanID string) {
+	summary := h.summary()
+	if summary == "" {
+		return
+	}
+	if _, err := dbPool.Exec(context.WithoutCancel(ctx),
+		fmt.Sprintf(`UPDATE %s SET error = $1 WHERE scan_id = $2`, table), summary, scanID); err != nil {
+		log.Printf("[ERROR] Failed to record the unfinished hosts of %s scan %s: %v", kind, scanID, err)
+	}
+	if len(h.cut) > 0 {
+		RecordScanStop(ctx, kind, scanID, &StopCause{By: "limit", Reason: "run_time_limit", Detail: "300"})
+	}
+}
+
+// emptyOutcome is the status and message of a scan that found nothing. It is a failure when no host
+// gave any output.
+func (h *hostRuns) emptyOutcome() (status, message string) {
+	if h.total > 0 && h.worked == 0 {
+		return "error", h.summary()
+	}
+	if summary := h.summary(); summary != "" {
+		return "completed", "No results found. " + summary
+	}
+	return "completed", "No results found"
+}
+
 func executeAndParseGoSpiderScan(scanID, domain string) {
 	ctx, end := BeginScanRun("gospider", scanID)
 	defer end()
@@ -324,6 +405,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 	seen := make(map[string]bool)
 	var allStdout, allStderr bytes.Buffer
 	var commands []string
+	var hosts hostRuns
 	settingsRecorded := false
 
 	for _, urlLine := range urls {
@@ -370,6 +452,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		cmd.Stderr = &stderr
 
 		err := cmd.Run()
+		timedOut := urlCtx.Err() == context.DeadlineExceeded
 		stopWatch()
 		urlCancel()
 		scanDuration := time.Since(scanStartTime)
@@ -381,8 +464,10 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			}
 			log.Printf("[WARN] GoSpider scan failed for %s: %v", httpxResult.URL, err)
 			log.Printf("[WARN] stderr output: %s", stderr.String())
-			continue
 		}
+		// A crawl that is cut short has usually printed most of what it found, so its output is read
+		// like that of any other host.
+		hosts.add(httpxResult.URL, err, timedOut, stderr.String(), err == nil || stdout.Len() > 0)
 
 		log.Printf("[DEBUG] Raw stdout length for %s: %d bytes", httpxResult.URL, stdout.Len())
 		if stdout.Len() == 0 {
@@ -496,9 +581,11 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		log.Printf("[DEBUG] First 10 subdomains found: %v", allSubdomains[:min(10, len(allSubdomains))])
 	}
 
+	hosts.record(ctx, "gospider", "gospider_scans", scanID)
 	if result == "" {
 		log.Printf("[WARN] No output from any GoSpider scan")
-		updateGoSpiderScanStatus(scanID, "completed", "", "No results found", strings.Join(commands, "\n"), execTime, allStdout.String())
+		status, why := hosts.emptyOutcome()
+		updateGoSpiderScanStatus(scanID, status, "", why, strings.Join(commands, "\n"), execTime, allStdout.String())
 	} else {
 		updateGoSpiderScanStatus(scanID, "success", result, allStderr.String(), strings.Join(commands, "\n"), execTime, allStdout.String())
 	}
@@ -683,12 +770,17 @@ func RunSubdomainizerScan(w http.ResponseWriter, r *http.Request) {
 // are switches with no flag of their own: the operator chooses whether the work is kept, the runner
 // chooses where it lands.
 const (
-	subdomainizerWildcardMount        = "/tmp/subdomainizer-mounts"
-	subdomainizerWildcardOutputPath   = subdomainizerWildcardMount + "/output.txt"
-	subdomainizerWildcardSecretsPath  = subdomainizerWildcardMount + "/secrets.txt"
-	subdomainizerWildcardCloudPath    = subdomainizerWildcardMount + "/cloud.txt"
-	subdomainizerWildcardGithubSecret = subdomainizerWildcardMount + "/github-secrets.txt"
+	subdomainizerWildcardOutputFile   = "/output.txt"
+	subdomainizerWildcardSecretsFile  = "/secrets.txt"
+	subdomainizerWildcardCloudFile    = "/cloud.txt"
+	subdomainizerWildcardGithubSecret = "/github-secrets.txt"
 )
+
+// subdomainizerWildcardMount is the folder one scan writes to. Each scan has its own, because it is
+// deleted when the scan ends and two scans can run at once.
+func subdomainizerWildcardMount(scanID string) string {
+	return "/tmp/subdomainizer-" + scanID
+}
 
 var subdomainizerWildcardBaseArity = map[string]int{
 	"-u": 1, "-k": 0, "-o": 1, "-sop": 1, "-cop": 1, "-gop": 1,
@@ -696,8 +788,8 @@ var subdomainizerWildcardBaseArity = map[string]int{
 
 // buildSubdomainizerWildcardCommand builds the argument vector for one live host.
 //
-// PURE. With an empty settings map it returns exactly the vector this runner has always produced,
-// pinned by TestSubdomainizerWildcardDefaultCommandIsUnchanged.
+// PURE. mount is the scan's own folder. With an empty settings map it returns exactly the vector this
+// runner has always produced, pinned by TestSubdomainizerWildcardDefaultCommandIsUnchanged.
 //
 // THREE THINGS HERE ARE NOT A PLAIN FLAG COMPOSITION, and each of them is a measured scan-killer
 // rather than a matter of taste:
@@ -719,7 +811,7 @@ var subdomainizerWildcardBaseArity = map[string]int{
 //     must own. collectSecrets is already paid for on every run today and the file is deleted unread
 //     at the end of the scan; turning it off is the only one of the three that changes the command
 //     line as things stand.
-func buildSubdomainizerWildcardCommand(targetURL string, tool WildcardTool, settings map[string]any) ([]string, []string) {
+func buildSubdomainizerWildcardCommand(mount, targetURL string, tool WildcardTool, settings map[string]any) ([]string, []string) {
 	var notes []string
 
 	skip := map[string]bool{
@@ -754,22 +846,22 @@ func buildSubdomainizerWildcardCommand(targetURL string, tool WildcardTool, sett
 		base = append(base, "-k")
 	}
 
-	base = append(base, "-o", subdomainizerWildcardOutputPath)
+	base = append(base, "-o", mount+subdomainizerWildcardOutputFile)
 
 	// collectSecrets: on today and always has been. Only an explicit false changes the command line.
 	if keepSecrets, set := settings["collectSecrets"].(bool); !set || keepSecrets {
-		base = append(base, "-sop", subdomainizerWildcardSecretsPath)
+		base = append(base, "-sop", mount+subdomainizerWildcardSecretsFile)
 	} else {
 		notes = append(notes, "collectSecrets is off, so -sop was not sent. Nothing currently reads that file on a "+
 			"default run anyway, so this saves the extraction work rather than losing a result.")
 	}
 	if truthySetting(settings["collectCloudAssets"]) {
-		base = append(base, "-cop", subdomainizerWildcardCloudPath)
+		base = append(base, "-cop", mount+subdomainizerWildcardCloudFile)
 		notes = append(notes, "collectCloudAssets is on, so -cop was added with a runner-owned path and the file is "+
 			"read back into this scan's stored output before the mount directory is deleted.")
 	}
 	if truthySetting(settings["collectGithubSecrets"]) && !skip["gitScan"] && truthySetting(settings["gitScan"]) {
-		base = append(base, "-gop", subdomainizerWildcardGithubSecret)
+		base = append(base, "-gop", mount+subdomainizerWildcardGithubSecret)
 		notes = append(notes, "collectGithubSecrets is on, so -gop was added with a runner-owned path.")
 	}
 
@@ -840,16 +932,16 @@ func subdomainizerSANHostnames(stdout, domain string) []string {
 // the file unread, so the extraction work is already being paid for on every wildcard scan. Reading
 // it back only happens when the operator explicitly turns the switch on, so a scan with no stored
 // settings produces exactly the output it always did.
-func subdomainizerWildcardCollectedFiles(settings map[string]any) []struct{ label, path string } {
+func subdomainizerWildcardCollectedFiles(mount string, settings map[string]any) []struct{ label, path string } {
 	var out []struct{ label, path string }
 	if keep, set := settings["collectSecrets"].(bool); set && keep {
-		out = append(out, struct{ label, path string }{"Secrets found in page and JavaScript", subdomainizerWildcardSecretsPath})
+		out = append(out, struct{ label, path string }{"Secrets found in page and JavaScript", mount + subdomainizerWildcardSecretsFile})
 	}
 	if truthySetting(settings["collectCloudAssets"]) {
-		out = append(out, struct{ label, path string }{"Cloud service URLs", subdomainizerWildcardCloudPath})
+		out = append(out, struct{ label, path string }{"Cloud service URLs", mount + subdomainizerWildcardCloudFile})
 	}
 	if truthySetting(settings["collectGithubSecrets"]) && truthySetting(settings["gitScan"]) {
-		out = append(out, struct{ label, path string }{"Secrets found on GitHub", subdomainizerWildcardGithubSecret})
+		out = append(out, struct{ label, path string }{"Secrets found on GitHub", mount + subdomainizerWildcardGithubSecret})
 	}
 	return out
 }
@@ -891,11 +983,12 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			len(subdomainizerSettings), subdomainizerScopeTargetID)
 	}
 
+	mount := subdomainizerWildcardMount(scanID)
 	mkCtx, mkCancel := scanHousekeepingCtx(ctx)
 	mkdirCmd := exec.CommandContext(mkCtx,
 		"docker", "exec",
 		"ars0n-framework-v2-subdomainizer-1",
-		"mkdir", "-p", subdomainizerWildcardMount,
+		"mkdir", "-p", mount,
 	)
 	mkErr := mkdirCmd.Run()
 	mkCancel()
@@ -910,7 +1003,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		cleanupCmd := exec.CommandContext(rmCtx,
 			"docker", "exec",
 			"ars0n-framework-v2-subdomainizer-1",
-			"rm", "-rf", subdomainizerWildcardMount,
+			"rm", "-rf", mount,
 		)
 		if err := cleanupCmd.Run(); err != nil {
 			log.Printf("[WARN] Failed to cleanup files in container: %v", err)
@@ -921,7 +1014,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 	chmodCmd := exec.CommandContext(chCtx,
 		"docker", "exec",
 		"ars0n-framework-v2-subdomainizer-1",
-		"chmod", "777", subdomainizerWildcardMount,
+		"chmod", "777", mount,
 	)
 	chErr := chmodCmd.Run()
 	chCancel()
@@ -938,6 +1031,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 	seen := make(map[string]bool)
 	var allStdout, allStderr bytes.Buffer
 	var commands []string
+	var hosts hostRuns
 	settingsRecorded := false
 
 	for _, urlLine := range urls {
@@ -962,7 +1056,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 
 		log.Printf("[INFO] Running Subdomainizer against URL: %s", httpxResult.URL)
 
-		argv, settingNotes := buildSubdomainizerWildcardCommand(httpxResult.URL, subdomainizerTool, subdomainizerSettings)
+		argv, settingNotes := buildSubdomainizerWildcardCommand(mount, httpxResult.URL, subdomainizerTool, subdomainizerSettings)
 		if preamble := wildcardSettingsPreamble(
 			subdomainizerTool, subdomainizerScopeTargetID, subdomainizerSettings, settingNotes); preamble != "" && !settingsRecorded {
 			allStdout.WriteString(preamble)
@@ -982,6 +1076,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		cmd.Stderr = &stderr
 
 		err := cmd.Run()
+		timedOut := subCtx.Err() == context.DeadlineExceeded
 		stopWatch()
 		subCancel()
 		if err != nil {
@@ -990,6 +1085,11 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			}
 			log.Printf("[WARN] Subdomainizer scan failed for %s: %v", httpxResult.URL, err)
 			log.Printf("[WARN] stderr output: %s", stderr.String())
+			// The tool writes its file at the very end, so a host that did not finish has nothing to
+			// read, and the file there is the previous host's.
+			hosts.add(httpxResult.URL, err, timedOut, stderr.String(), false)
+			allStderr.WriteString(fmt.Sprintf("\n=== Errors for %s ===\n", httpxResult.URL))
+			allStderr.Write(stderr.Bytes())
 			continue
 		}
 
@@ -997,7 +1097,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		catCmd := exec.CommandContext(catCtx,
 			"docker", "exec",
 			"ars0n-framework-v2-subdomainizer-1",
-			"cat", subdomainizerWildcardOutputPath,
+			"cat", mount+subdomainizerWildcardOutputFile,
 		)
 
 		var outputContent bytes.Buffer
@@ -1006,8 +1106,10 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		catCancel()
 		if catErr != nil {
 			log.Printf("[WARN] Failed to read output file for %s: %v", httpxResult.URL, catErr)
+			hosts.add(httpxResult.URL, errors.New("its results could not be read"), false, "", false)
 			continue
 		}
+		hosts.add(httpxResult.URL, nil, false, "", true)
 
 		lines := strings.Split(outputContent.String(), "\n")
 		for _, line := range lines {
@@ -1032,7 +1134,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 
 		allStdout.WriteString(fmt.Sprintf("\n=== Results for %s ===\n", httpxResult.URL))
 		allStdout.Write(stdout.Bytes())
-		for _, extra := range subdomainizerWildcardCollectedFiles(subdomainizerSettings) {
+		for _, extra := range subdomainizerWildcardCollectedFiles(mount, subdomainizerSettings) {
 			extraCtx, extraCancel := scanHousekeepingCtx(ctx)
 			readCmd := exec.CommandContext(extraCtx, "docker", "exec", "ars0n-framework-v2-subdomainizer-1", "cat", extra.path)
 			var content bytes.Buffer
@@ -1060,9 +1162,11 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 	log.Printf("[INFO] All Subdomainizer scans completed in %s", execTime)
 	log.Printf("[DEBUG] Found %d unique subdomains", len(allSubdomains))
 
+	hosts.record(ctx, "subdomainizer", "subdomainizer_scans", scanID)
 	if result == "" {
 		log.Printf("[WARN] No output from any Subdomainizer scan")
-		updateSubdomainizerScanStatus(scanID, "completed", "", "No results found", strings.Join(commands, "\n"), execTime, allStdout.String())
+		status, why := hosts.emptyOutcome()
+		updateSubdomainizerScanStatus(scanID, status, "", why, strings.Join(commands, "\n"), execTime, allStdout.String())
 	} else {
 		updateSubdomainizerScanStatus(scanID, "success", result, allStderr.String(), strings.Join(commands, "\n"), execTime, allStdout.String())
 	}
