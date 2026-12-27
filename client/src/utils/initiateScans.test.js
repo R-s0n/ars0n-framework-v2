@@ -33,5 +33,9 @@ describe('scan start helpers', () => {
     if (/(AmassEnum|Katana)Company/.test(name)) rest[0] = ['example.com'];
     expect(await start(target, ...rest)).toBe(false);
     expect(fetch).toHaveBeenCalled();
+    // Two people can each hold a target for the same domain, so a run that names a domain also
+    // names the target it belongs to.
+    const body = JSON.parse(fetch.mock.calls[0][1]?.body || '{}');
+    if (body.fqdn) expect(body.scope_target_id).toBe('t-1');
   });
 });

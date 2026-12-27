@@ -21,7 +21,7 @@ const initiateShuffleDNSScan = async (
   }
 
   try {
-    const body = { fqdn: domain };
+    const body = { scope_target_id: activeTarget.id, fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     const response = await targetFetch(
       `/api/shuffledns/run`,

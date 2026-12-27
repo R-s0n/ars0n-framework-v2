@@ -54,18 +54,24 @@ type NucleiScreenshotStatus struct {
 
 // RunNucleiScreenshotScan handles the HTTP request to start a new Nuclei screenshot scan
 func RunNucleiScreenshotScan(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	scopeTargetID := vars["id"]
-
-	if scopeTargetID == "" {
-		http.Error(w, "Scope target ID is required", http.StatusBadRequest)
-		return
-	}
-
 	var payload struct {
+		ScopeTargetID     string  `json:"scope_target_id,omitempty"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&payload)
+
+	// The same run is served with the id in the path and with the id in the body.
+	scopeTargetID := mux.Vars(r)["id"]
+	if scopeTargetID == "" {
+		if payload.ScopeTargetID == "" {
+			http.Error(w, "Scope target ID is required", http.StatusBadRequest)
+			return
+		}
+		var ok bool
+		if scopeTargetID, _, ok = wildcardRunTarget(w, r, payload.ScopeTargetID, ""); !ok {
+			return
+		}
+	}
 
 	log.Printf("[INFO] Starting Nuclei screenshot scan for scope target ID: %s", scopeTargetID)
 
@@ -190,7 +196,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		LIMIT 1`, scopeTargetID).Scan(&httpxResults)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
-		UpdateNucleiScreenshotScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get httpx results: %v", err), "", time.Since(startTime).String())
+		UpdateNucleiScreenshotScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 		return
 	}
 

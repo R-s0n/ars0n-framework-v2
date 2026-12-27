@@ -308,7 +308,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			LIMIT 1`, scopeTargetID).Scan(&httpxResults)
 		if err != nil {
 			log.Printf("[ERROR] Failed to get httpx results: %v", err)
-			UpdateMetaDataScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get httpx results: %v", err), "", time.Since(startTime).String())
+			UpdateMetaDataScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 			return
 		}
 
@@ -1343,7 +1343,7 @@ func extractDNSRecord(line string) string {
 func UpdateMetaDataScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Nuclei SSL scan status for %s to %s", scanID, status)
 	// error is the reason the window shows; it used to stay empty on every failure.
-	query := `UPDATE metadata_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5,
+	query := `UPDATE metadata_scans SET status = $1::text, result = $2, stderr = $3, command = $4, execution_time = $5,
 		error = CASE WHEN $1::text = 'error' THEN $3 ELSE NULL END WHERE scan_id = $6`
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {

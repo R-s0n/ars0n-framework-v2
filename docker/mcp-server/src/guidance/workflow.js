@@ -113,10 +113,10 @@ module.exports = {
     step: S_PRE,
     tool: 'Starts the nineteen-step WILDCARD auto-scan sequence server side, so the run survives a ' +
       'closed tab, and returns a session id immediately.',
-    lies: 'scan_type is accepted and then ignored: the Go handler reads only scope_target_id, so ' +
-      'passing "url" or "company" still runs the Wildcard sequence against a scope target it will ' +
-      'mangle into a bare domain. Which steps run comes from the GLOBAL auto-scan config, not from ' +
-      'this call, and a session left in "running" blocks every future start on that target.',
+    lies: 'Which steps run comes from the GLOBAL auto-scan config, not from this call. A Company or ' +
+      'URL target is refused. "completed" does not mean every step worked: read failed_steps and ' +
+      'error_message in get_auto_scan_sessions. A session left in "running" blocks every future ' +
+      'start on that target.',
     next: 'get_auto_scan_sessions, then get_tool_output',
     derived: false,
   },
