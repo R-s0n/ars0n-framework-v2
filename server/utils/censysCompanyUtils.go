@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"sort"
@@ -94,227 +92,91 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		UpdateCensysCompanyScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	apiID, apiSecret := key.AppID, key.AppSecret
 
 	log.Printf("[CENSYS-COMPANY] [INFO] Successfully retrieved Censys API credentials")
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
-	// both write. Absent is the normal case and produces exactly one GET to the certificates search
-	// endpoint with per_page=100, a 60-second client timeout, no retries and no pagination, and the
-	// names read from hits[].parsed.names - which is exactly what this runner has always done.
+	// both write. Absent is the normal case.
 	scopeTargetID := companyScopeTargetForScan(
 		context.Background(), "censys_company_scans", scanID, "censys_company")
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "censys_company")
+	notes = append(notes, companyUnwireableNotes(censysCompanyUnwireable, settings)...)
 	plan := censysCompanyPlanFor(companyName, settings)
 	if plan.Configured {
 		log.Printf("[CENSYS-COMPANY] [INFO] Running with stored Company settings for scope target %s: %s",
 			scopeTargetID, companySettingsSummary(settings))
 	}
-	command := func() string {
-		if len(settings) == 0 && len(notes) == 0 {
-			return ""
-		}
-		return "GET " + censysCompanyRequestURL(plan, "") + "\n" +
+	companyLogNotes("CENSYS-COMPANY", notes)
+	command := ""
+	if len(settings) > 0 || len(notes) > 0 {
+		command = "POST " + censysAPIBase + "/v3/global/search/query query=" + censysCompanyQuery(plan) + "\n" +
 			companySettingsPreamble(tool, scopeTargetID, settings, notes)
 	}
 
-	client := &http.Client{Timeout: plan.Timeout}
-
-	domains := make(map[string]bool)
-	total := 0
-	pagesFetched := 0
-	cursor := ""
-
-	for page := 1; page <= plan.MaxPages; page++ {
-		if ScanStopped(ctx, "censys_company", scanID) {
-			return
-		}
-		requestURL := censysCompanyRequestURL(plan, cursor)
-
-		var resp *http.Response
-		// The retry loop is a no-op at the default: plan.Retries is 0 unless somebody set it, so this
-		// makes exactly one request and takes exactly the paths it always took. Censys enforces a low
-		// request rate on free and community accounts, so a 429 is normal rather than exceptional when
-		// several company scans overlap, and today one destroys the whole scan.
-		for attempt := 0; ; attempt++ {
-			if ScanStopped(ctx, "censys_company", scanID) {
-				return
-			}
-			req, reqErr := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
-			if reqErr != nil {
-				log.Printf("[CENSYS-COMPANY] [ERROR] Failed to create HTTP request: %v", reqErr)
-				UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create HTTP request: %v", reqErr), command(), time.Since(startTime).String())
-				return
-			}
-			req.SetBasicAuth(apiID, apiSecret)
-			req.Header.Set("Accept", "application/json")
-			log.Printf("[CENSYS-COMPANY] [INFO] Making request to Censys API: %s", requestURL)
-
-			resp, err = client.Do(req)
-			if ScanStopped(ctx, "censys_company", scanID) {
-				if resp != nil {
-					resp.Body.Close()
-				}
-				return
-			}
-			retryable := err != nil || (resp != nil && (resp.StatusCode == 429 || resp.StatusCode >= 500))
-			if !retryable || attempt >= plan.Retries {
-				break
-			}
-			if resp != nil {
-				resp.Body.Close()
-			}
-			notes = append(notes, fmt.Sprintf("Censys page %d attempt %d of %d failed and was retried.",
-				page, attempt+1, plan.Retries+1))
-			if plan.RetryBackoff > 0 {
-				if sleepCtx(ctx, plan.RetryBackoff) != nil {
-					return
-				}
-			}
-		}
-		if ScanStopped(ctx, "censys_company", scanID) {
-			if resp != nil {
-				resp.Body.Close()
-			}
-			return
-		}
-
-		if err != nil {
-			log.Printf("[CENSYS-COMPANY] [ERROR] Failed to make request to Censys API: %v", err)
-			UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to make request to Censys API: %v", err), command(), time.Since(startTime).String())
-			return
-		}
-
-		if resp.StatusCode == 429 {
-			resp.Body.Close()
-			log.Printf("[CENSYS-COMPANY] [ERROR] Censys API rate limit exceeded")
-			UpdateCensysCompanyScanStatus(scanID, "error", "", "Censys API rate limit exceeded. Please upgrade your plan or try again later.", command(), time.Since(startTime).String())
-			return
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			body, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			log.Printf("[CENSYS-COMPANY] [ERROR] Censys API returned non-200 status code: %d, body: %s", resp.StatusCode, string(body))
-			UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Censys API returned status code: %d, body: %s", resp.StatusCode, string(body)), command(), time.Since(startTime).String())
-			return
-		}
-
-		// The response struct decodes BOTH candidate name paths and the pagination cursor. Decoding an
-		// extra field cannot change behaviour: which path is READ is namesFieldPath, whose default is the
-		// original parsed.names, and the cursor is only used when maxPages is above 1.
-		var response struct {
-			Result struct {
-				Hits []struct {
-					Parsed struct {
-						// UNCHANGED from the original: a plain []string. Its tolerance is part of what an
-						// existing scan does with a malformed response and must not move.
-						Names   []string `json:"names"`
-						Subject struct {
-							CommonName censysFlexibleNames `json:"common_name"`
-						} `json:"subject"`
-					} `json:"parsed"`
-					// NEW, and decode-proof: see censysFlexibleNames. The live shape of the top-level names
-					// array was never observed, and a wrong guess must not be able to error every scan.
-					Names censysFlexibleNames `json:"names"`
-				} `json:"hits"`
-				Total int `json:"total"`
-				Links struct {
-					Next string `json:"next"`
-				} `json:"links"`
-			} `json:"result"`
-		}
-
-		decodeErr := json.NewDecoder(resp.Body).Decode(&response)
-		resp.Body.Close()
-		if decodeErr != nil {
-			log.Printf("[CENSYS-COMPANY] [ERROR] Failed to decode Censys API response: %v", decodeErr)
-			UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to decode Censys API response: %v", decodeErr), command(), time.Since(startTime).String())
-			return
-		}
-
-		pagesFetched = page
-		total = response.Result.Total
-		for _, hit := range response.Result.Hits {
-			commonName := ""
-			if len(hit.Parsed.Subject.CommonName) > 0 {
-				commonName = hit.Parsed.Subject.CommonName[0]
-			}
-			for _, raw := range censysCompanyNamesFrom(plan, hit.Parsed.Names, hit.Names, commonName) {
-				if name := censysCompanyKeep(plan, raw); name != "" {
-					domains[name] = true
-				}
-			}
-		}
-
-		cursor = response.Result.Links.Next
-		if cursor == "" || len(response.Result.Hits) == 0 {
-			break
-		}
-		// Pacing, and it only exists once pagination does. rateLimitPerSecond declares RequiresKey
-		// maxPages in the vocabulary for exactly that reason, so companySafeSettings has already dropped
-		// it when pagination is off.
-		if plan.RateLimit > 0 && page < plan.MaxPages {
-			if sleepCtx(ctx, time.Duration(float64(time.Second)/plan.RateLimit)) != nil {
-				return
-			}
-		}
-	}
-
-	uniqueDomains := make([]string, 0, len(domains))
-	for domain := range domains {
-		uniqueDomains = append(uniqueDomains, domain)
-	}
-	// SORTED, where the original ranged a map and produced a different order on every run for the same
-	// input. Nothing can depend on a randomised order.
-	sort.Strings(uniqueDomains)
-
-	// TRUNCATION IS RECORDED. result.total was already decoded and already stored as meta.total, which
-	// is exactly what made this defect invisible: a company with 48,000 matching certificates was
-	// stored with a healthy-looking total beside a list of 100, and nothing said so.
-	if total > 0 && len(uniqueDomains) > 0 && pagesFetched*plan.PerPage < total {
-		notes = append(notes, fmt.Sprintf(
-			"Censys has %d matching certificates. This scan read %d pages with up to %d each. Raise the number of pages to see the rest.",
-			total, pagesFetched, plan.PerPage))
-	}
-	// THE SUSPECTED SILENT-ZERO, MADE VISIBLE. A large total beside an empty domain list is the exact
-	// tell that hits[].parsed.names is the wrong path and the live shape is a TOP-LEVEL names array.
-	if total > 0 && len(uniqueDomains) == 0 {
-		notes = append(notes, fmt.Sprintf(
-			"Censys has %d matching certificates, but none of the names in them could be used.", total))
-	}
-
-	result := map[string]interface{}{
-		"domains": uniqueDomains,
-		"meta": map[string]interface{}{
-			"total": total,
-		},
-	}
-
-	resultJSON, err := json.Marshal(result)
-	if err != nil {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to marshal result: %v", err)
-		UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to marshal result: %v", err), command(), time.Since(startTime).String())
-		return
-	}
-
-	companyLogNotes("CENSYS-COMPANY", notes)
-
-	// THE ANTI-SILENT-NOTHING CONTROL, off by default. A response that parses into zero domains while
-	// meta.total is non-zero is not a clean result, it is a parser mismatch, and it should not be
-	// possible to store it as a success.
-	if plan.FailOnZeroDomains && len(uniqueDomains) == 0 {
-		errorMsg := fmt.Sprintf("Censys has %d matching certificates, but none of the names in them could be used.", total)
-		UpdateCensysCompanyScanStatus(scanID, "error", string(resultJSON), errorMsg, command(), time.Since(startTime).String())
-		return
-	}
-
+	domains, reading, err := searchCensysForCompany(ctx, key, plan)
 	if ScanStopped(ctx, "censys_company", scanID) {
 		return
 	}
+	if err != nil {
+		log.Printf("[CENSYS-COMPANY] [ERROR] The search ended early: %v", err)
+	}
+	status, result, message := keyedScanOutcome(censysService, companyName, domains, len(domains), reading, err, plan.FailOnZeroDomains)
+	UpdateCensysCompanyScanStatus(scanID, status, result, message, command, time.Since(startTime).String())
+	log.Printf("[CENSYS-COMPANY] [INFO] Censys Company scan for company %s ended as %s (scan ID: %s)", companyName, status, scanID)
+}
 
-	UpdateCensysCompanyScanStatus(scanID, "success", string(resultJSON), "", command(), time.Since(startTime).String())
-	log.Printf("[CENSYS-COMPANY] [INFO] Successfully completed Censys Company scan for company %s (scan ID: %s)", companyName, scanID)
+// searchCensysForCompany reads the certificates of a company page by page and returns the names in them.
+// What was read before an error is returned with the error.
+func searchCensysForCompany(ctx context.Context, key toolAPIKey, plan censysCompanyPlan) ([]string, keyedReading, error) {
+	client := &http.Client{Timeout: plan.Timeout}
+	found := map[string]bool{}
+	var reading keyedReading
+	var err error
+	pageToken := ""
+	for page := 1; page <= plan.MaxPages; page++ {
+		var answer censysSearchAnswer
+		log.Printf("[CENSYS-COMPANY] [INFO] Reading page %d of the certificates for %s", page, plan.CompanyName)
+		err = censysService.ask(ctx, client, key.APIKey, plan.Retries, plan.RetryBackoff, func() (*http.Request, error) {
+			return censysCompanyRequest(key, plan, pageToken)
+		}, &answer)
+		if err != nil {
+			break
+		}
+
+		reading.Pages = page
+		reading.Read += len(answer.Result.Hits)
+		reading.Total = max(int(answer.Result.TotalHits), reading.Read)
+		reading.TotalPages = pagesFor(reading.Total, plan.PerPage)
+		for _, hit := range answer.Result.Hits {
+			certificate := hit.Certificate.Resource
+			names := certificate.Names
+			if plan.IncludeSubjectCommonName {
+				names = append(names, certificate.Parsed.Subject.CommonName...)
+			}
+			for _, raw := range names {
+				if name := censysCompanyKeep(plan, raw); name != "" {
+					found[name] = true
+				}
+			}
+		}
+
+		pageToken = answer.Result.NextPageToken
+		if pageToken == "" || len(answer.Result.Hits) == 0 {
+			break
+		}
+		if plan.RateLimit > 0 && page < plan.MaxPages {
+			if err = sleepCtx(ctx, time.Duration(float64(time.Second)/plan.RateLimit)); err != nil {
+				break
+			}
+		}
+	}
+
+	domains := make([]string, 0, len(found))
+	for domain := range found {
+		domains = append(domains, domain)
+	}
+	sort.Strings(domains)
+	return domains, reading, err
 }
 
 func UpdateCensysCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {

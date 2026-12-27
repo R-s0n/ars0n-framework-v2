@@ -8,6 +8,7 @@ import {
   FilterBar,
   LoadingState,
 } from '../components/ui';
+import { DRAWN_PER_TYPE, OPEN_UP_TO, assetLinks, graphView } from '../utils/attackSurfaceGraph';
 import fetchAttackSurfaceAssets from '../utils/fetchAttackSurfaceAssets';
 import { formatCount } from '../utils/formatters';
 import { readToken } from '../utils/cssTokens';
@@ -21,14 +22,6 @@ const ASSET_TYPE_TOKEN = {
   fqdn: '--graph-fqdn',
 };
 
-const ASSET_TYPE_COLORS = Object.fromEntries(
-  Object.entries(ASSET_TYPE_TOKEN).map(([k, tok]) => [k, `var(${tok})`])
-);
-
-function graphColor(tokenName) {
-  return readToken(tokenName) || readToken('--graph-fallback');
-}
-
 const ASSET_TYPE_LABELS = {
   asn: 'ASN',
   network_range: 'Network range',
@@ -38,14 +31,15 @@ const ASSET_TYPE_LABELS = {
   fqdn: 'Domain',
 };
 
-const NODE_SIZES = {
-  asn: 8,
-  network_range: 6,
-  ip_address: 4,
-  live_web_server: 5,
-  cloud_asset: 5,
-  fqdn: 4,
+const ASSET_TYPE_PLURALS = {
+  asn: 'ASNs',
+  network_range: 'Network ranges',
+  ip_address: 'IP addresses',
+  live_web_server: 'Live web servers',
+  cloud_asset: 'Cloud assets',
+  fqdn: 'Domains',
 };
+const pluralOf = (type) => ASSET_TYPE_PLURALS[type] || type;
 
 const LINK_COLOR_TOKEN = {
   contains: '--graph-asn',
@@ -58,6 +52,36 @@ const LINK_COLOR_TOKEN = {
   cloud_hosted: '--graph-link-cloud',
 };
 
+function graphColor(tokenName) {
+  return readToken(tokenName) || readToken('--graph-fallback');
+}
+
+// Lines between assets are pale, so that the assets stand out.
+const pale = (color) => (/^#[0-9a-f]{6}$/i.test(color) ? `${color}70` : color);
+
+const colorsOf = (tokens) => Object.fromEntries(Object.entries(tokens).map(([key, token]) => [key, graphColor(token)]));
+
+// The names of a graph are fixed to the size of the screen, so they only have room if there are few or if
+// somebody zooms in.
+const LABELS_FROM_ZOOM = 1.8;
+const nodeRadius = (node) => (node.group ? 10 + 4 * Math.log10(node.total + 1) : 5);
+
+// The graph library reads a text as HTML, and names come from the scanned targets.
+const tooltip = (text) => Object.assign(document.createElement('span'), { textContent: text });
+
+function drawText(ctx, text, x, y, size, color, background) {
+  ctx.font = `${size}px Sans-Serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (background) {
+    const width = ctx.measureText(text).width + size * 0.6;
+    ctx.fillStyle = background;
+    ctx.fillRect(x - width / 2, y - size * 0.65, width, size * 1.3);
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
 export default function AttackSurfaceVisualizationModal({
   show,
   onHide,
@@ -66,13 +90,17 @@ export default function AttackSurfaceVisualizationModal({
   scopeTargetName,
 }) {
   const closeFn = onHide || handleClose;
-  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+  const [assets, setAssets] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [nodeDetails, setNodeDetails] = useState(null);
   const [filterType, setFilterType] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [openedByHand, setOpenedByHand] = useState({});
   const graphRef = useRef();
+  const [size, setSize] = useState(null);
+  const knownNodes = useRef(new Map());
+  const fitWhenSettled = useRef(true);
 
   const fetchAttackSurfaceData = useCallback(async () => {
     if (!scopeTargetId) return;
@@ -80,107 +108,7 @@ export default function AttackSurfaceVisualizationModal({
     setError(null);
     try {
       const data = await fetchAttackSurfaceAssets({ id: scopeTargetId });
-      if (data.assets && data.assets.length > 0) {
-        const nodes = data.assets.map((asset) => ({
-          id: asset.id,
-          label: asset.asset_identifier,
-          type: asset.asset_type,
-          asset,
-          color: graphColor(ASSET_TYPE_TOKEN[asset.asset_type] || '--graph-fallback'),
-          size: NODE_SIZES[asset.asset_type] || 4,
-        }));
-
-        const links = [];
-        const linkSet = new Set();
-
-        data.assets.forEach((asset) => {
-          if (asset.relationships) {
-            asset.relationships.forEach((rel) => {
-              const linkKey = `${rel.parent_asset_id}-${rel.child_asset_id}-${rel.relationship_type}`;
-              if (!linkSet.has(linkKey)) {
-                links.push({
-                  source: rel.parent_asset_id,
-                  target: rel.child_asset_id,
-                  type: rel.relationship_type,
-                  color: graphColor(LINK_COLOR_TOKEN[rel.relationship_type] || '--graph-fallback'),
-                  label: rel.relationship_type,
-                });
-                linkSet.add(linkKey);
-              }
-            });
-          }
-        });
-
-        data.assets.forEach((asset) => {
-          data.assets.forEach((otherAsset) => {
-            if (asset.id === otherAsset.id) return;
-            if (asset.asset_type === 'ip_address' && otherAsset.asset_type === 'fqdn') {
-              if (otherAsset.resolved_ips && otherAsset.resolved_ips.includes(asset.ip_address)) {
-                const linkKey = `${otherAsset.id}-${asset.id}-resolves_to`;
-                if (!linkSet.has(linkKey)) {
-                  links.push({
-                    source: otherAsset.id,
-                    target: asset.id,
-                    type: 'resolves_to',
-                    color: graphColor('--graph-link-resolve'),
-                    label: 'resolves to',
-                  });
-                  linkSet.add(linkKey);
-                }
-              }
-            }
-            if (asset.asset_type === 'live_web_server' && otherAsset.asset_type === 'fqdn') {
-              if (asset.domain === otherAsset.fqdn) {
-                const linkKey = `${otherAsset.id}-${asset.id}-hosts`;
-                if (!linkSet.has(linkKey)) {
-                  links.push({
-                    source: otherAsset.id,
-                    target: asset.id,
-                    type: 'hosts',
-                    color: graphColor('--graph-link-host'),
-                    label: 'hosts',
-                  });
-                  linkSet.add(linkKey);
-                }
-              }
-            }
-            if (asset.asset_type === 'live_web_server' && otherAsset.asset_type === 'ip_address') {
-              if (asset.ip_address === otherAsset.ip_address) {
-                const linkKey = `${otherAsset.id}-${asset.id}-runs_on`;
-                if (!linkSet.has(linkKey)) {
-                  links.push({
-                    source: otherAsset.id,
-                    target: asset.id,
-                    type: 'runs_on',
-                    color: graphColor('--graph-link-host'),
-                    label: 'runs on',
-                  });
-                  linkSet.add(linkKey);
-                }
-              }
-            }
-            if (asset.asset_type === 'cloud_asset' && otherAsset.asset_type === 'fqdn') {
-              if (asset.domain && asset.domain.includes(otherAsset.fqdn)) {
-                const linkKey = `${otherAsset.id}-${asset.id}-cloud_service`;
-                if (!linkSet.has(linkKey)) {
-                  links.push({
-                    source: otherAsset.id,
-                    target: asset.id,
-                    type: 'cloud_service',
-                    color: graphColor('--graph-link-service'),
-                    label: 'cloud service',
-                  });
-                  linkSet.add(linkKey);
-                }
-              }
-            }
-          });
-        });
-
-        setGraphData({ nodes, links });
-      } else {
-        setGraphData({ nodes: [], links: [] });
-      }
+      setAssets(data.assets || []);
     } catch {
       setError('Could not load attack surface data. Try again.');
     } finally {
@@ -194,46 +122,109 @@ export default function AttackSurfaceVisualizationModal({
     }
   }, [show, scopeTargetId, fetchAttackSurfaceData]);
 
-  const handleNodeClick = useCallback((node) => {
-    setNodeDetails(node.asset);
+  const matching = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return assets.filter((asset) =>
+      (!filterType || asset.asset_type === filterType)
+      && (!term
+        || String(asset.asset_identifier || '').toLowerCase().includes(term)
+        || String(asset.asset_type || '').toLowerCase().includes(term)));
+  }, [assets, filterType, searchTerm]);
+
+  const openByDefault = Boolean(filterType) || matching.length <= OPEN_UP_TO;
+  const isOpen = useCallback((type) => openedByHand[type] ?? openByDefault, [openedByHand, openByDefault]);
+  const toggleType = useCallback(
+    (type) => setOpenedByHand((prev) => ({ ...prev, [type]: !(prev[type] ?? openByDefault) })),
+    [openByDefault]
+  );
+
+  // A type that was closed by hand must not hide what a new search finds.
+  const applyFilter = useCallback((term, type) => {
+    setSearchTerm(term);
+    setFilterType(type);
+    setOpenedByHand((prev) => Object.fromEntries(Object.entries(prev).filter(([, open]) => open)));
   }, []);
+
+  const links = useMemo(() => assetLinks(assets), [assets]);
+  const view = useMemo(
+    () => graphView({ assets: matching, links, isOpen, known: knownNodes.current }),
+    [matching, links, isOpen]
+  );
+  const groups = view.nodes.filter((node) => node.group);
+  const drawnAssets = view.nodes.length - groups.length;
+
+  const colors = useMemo(() => ({
+    type: colorsOf(ASSET_TYPE_TOKEN),
+    link: colorsOf(LINK_COLOR_TOKEN),
+    other: graphColor('--graph-fallback'),
+    text: graphColor('--text-secondary'),
+    labelBackground: graphColor('--graph-label-bg'),
+  }), []);
+  const nodeColor = (node) => colors.type[node.type] || colors.other;
+
+  const zoomToFit = useCallback(() => {
+    if (graphRef.current) {
+      graphRef.current.zoomToFit(400, 60);
+    }
+  }, []);
+
+  // The graph library takes the size of the browser window unless it gets one, and then a part is cut off.
+  const canvasArea = useCallback((el) => {
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => setSize({ width: el.clientWidth, height: el.clientHeight }));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // The library takes over the new size a moment later.
+  useEffect(() => {
+    const timer = setTimeout(zoomToFit, 50);
+    return () => clearTimeout(timer);
+  }, [size, zoomToFit]);
+
+  // Only the link to its type holds an asset in place. The other links and the pull to the center would
+  // draw all types into one heap.
+  useEffect(() => {
+    fitWhenSettled.current = true;
+    const graph = graphRef.current;
+    if (!graph?.d3Force) return;
+    graph.d3Force('center', null);
+    graph.d3Force('charge').strength((node) => (node.group ? -200 : -60));
+    graph.d3Force('link').distance(80).strength((link) => (link.member ? 0.6 : 0.01));
+  }, [view]);
+
+  const handleNodeClick = useCallback((node) => {
+    if (node.group) toggleType(node.type);
+    else setNodeDetails(node.asset);
+  }, [toggleType]);
 
   const handleBackgroundClick = useCallback(() => {
     setNodeDetails(null);
   }, []);
 
-  const currentData = useMemo(() => {
-    let filteredNodes = graphData.nodes;
-    let filteredLinks = graphData.links;
-
-    if (filterType) {
-      filteredNodes = filteredNodes.filter((node) => node.type === filterType);
-      const nodeIds = new Set(filteredNodes.map((n) => n.id));
-      filteredLinks = filteredLinks.filter(
-        (link) => nodeIds.has(link.source.id || link.source) && nodeIds.has(link.target.id || link.target)
-      );
+  const drawNode = (node, ctx, zoom) => {
+    const radius = nodeRadius(node);
+    if (node.group) {
+      drawText(ctx, node.drawn ? '\u2212' : '+', node.x, node.y, radius * 1.4, colors.labelBackground);
+      const count = node.drawn && node.drawn < node.total
+        ? `${formatCount(node.drawn)} of ${formatCount(node.total)}`
+        : formatCount(node.total);
+      drawText(ctx, `${pluralOf(node.type)}: ${count}`, node.x, node.y + radius + 11 / zoom, 14 / zoom, nodeColor(node), colors.labelBackground);
+    } else if (drawnAssets <= OPEN_UP_TO || zoom >= LABELS_FROM_ZOOM) {
+      drawText(ctx, node.label, node.x, node.y + radius + 9 / zoom, 12 / zoom, nodeColor(node), colors.labelBackground);
     }
+  };
 
-    if (searchTerm.trim()) {
-      const searchLower = searchTerm.trim().toLowerCase();
-      filteredNodes = filteredNodes.filter(
-        (node) =>
-          String(node.label || '').toLowerCase().includes(searchLower) ||
-          String(node.type || '').toLowerCase().includes(searchLower)
-      );
-      const nodeIds = new Set(filteredNodes.map((n) => n.id));
-      filteredLinks = filteredLinks.filter(
-        (link) => nodeIds.has(link.source.id || link.source) && nodeIds.has(link.target.id || link.target)
-      );
-    }
-
-    return { nodes: filteredNodes, links: filteredLinks };
-  }, [graphData, filterType, searchTerm]);
+  const betweenGroups = (link) => Boolean(link.source.group && link.target.group);
+  const drawLinkCount = (link, ctx, zoom) => {
+    if (!betweenGroups(link)) return;
+    drawText(ctx, formatCount(link.count), (link.source.x + link.target.x) / 2, (link.source.y + link.target.y) / 2, 12 / zoom, colors.text, colors.labelBackground);
+  };
 
   const typeOptions = useMemo(() => {
     const counts = new Map();
-    for (const n of graphData.nodes) {
-      counts.set(n.type, (counts.get(n.type) || 0) + 1);
+    for (const asset of assets) {
+      counts.set(asset.asset_type, (counts.get(asset.asset_type) || 0) + 1);
     }
     return [
       { value: '', label: 'All asset types' },
@@ -243,13 +234,7 @@ export default function AttackSurfaceVisualizationModal({
         count: counts.get(key) || 0,
       })),
     ];
-  }, [graphData.nodes]);
-
-  const zoomToFit = useCallback(() => {
-    if (graphRef.current) {
-      graphRef.current.zoomToFit(400);
-    }
-  }, []);
+  }, [assets]);
 
   const resetView = useCallback(() => {
     if (graphRef.current) {
@@ -284,7 +269,7 @@ export default function AttackSurfaceVisualizationModal({
           <FilterBar
             preset="faceted"
             query={searchTerm}
-            onQueryChange={setSearchTerm}
+            onQueryChange={(term) => applyFilter(term, filterType)}
             searchPlaceholder="Filter assets..."
             facets={[
               {
@@ -292,36 +277,43 @@ export default function AttackSurfaceVisualizationModal({
                 label: 'Asset type',
                 value: filterType,
                 options: typeOptions,
-                onChange: setFilterType,
+                onChange: (type) => applyFilter(searchTerm, type),
               },
             ]}
-            shown={currentData.nodes.length}
-            total={graphData.nodes.length}
+            shown={matching.length}
+            total={assets.length}
             noun={{ one: 'asset', many: 'assets' }}
-            onClearFilters={() => {
-              setFilterType('');
-              setSearchTerm('');
-            }}
+            onClearFilters={() => applyFilter('', '')}
           />
-          <div className="af-a5-inline">
-            {Object.entries(ASSET_TYPE_LABELS).map(([key, label]) => (
-              <span key={key} className="af-a5-inline" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
+          <div className="af-a5-inline" role="group" aria-label="Asset types in the graph">
+            {groups.map((group) => (
+              <button
+                key={group.type}
+                type="button"
+                className={`af-chip${group.drawn ? ' is-active' : ''}`}
+                aria-pressed={group.drawn > 0}
+                onClick={() => toggleType(group.type)}
+              >
                 <span
                   aria-hidden="true"
                   style={{
                     width: '10px',
                     height: '10px',
                     borderRadius: '999px',
-                    display: 'inline-block',
-                    backgroundColor: ASSET_TYPE_COLORS[key],
+                    backgroundColor: `var(${ASSET_TYPE_TOKEN[group.type] || '--graph-fallback'})`,
                   }}
                 />
-                {label}
-              </span>
+                <span>{pluralOf(group.type)}</span>
+                <span className="af-chip-n">{formatCount(group.total)}</span>
+              </button>
             ))}
-            <span className="af-a5-hint af-tabular">
-              {formatCount(currentData.nodes.length)} nodes &middot; {formatCount(currentData.links.length)} links
-            </span>
+            {groups.length > 0 && (
+              <span className="af-a5-hint">
+                {groups.some((group) => group.drawn && group.drawn < group.total)
+                  ? `The graph shows the ${DRAWN_PER_TYPE} best connected assets of a type. Filter to see others.`
+                  : 'Click a type to show or hide its assets.'}
+              </span>
+            )}
           </div>
         </div>
 
@@ -340,7 +332,7 @@ export default function AttackSurfaceVisualizationModal({
               </div>
             </Callout>
           </div>
-        ) : graphData.nodes.length === 0 ? (
+        ) : assets.length === 0 ? (
           <div className="af-a6-scroll">
             <EmptyState
               icon="bi-diagram-3"
@@ -348,48 +340,39 @@ export default function AttackSurfaceVisualizationModal({
               body="Consolidate company assets first to populate the graph."
             />
           </div>
+        ) : matching.length === 0 ? (
+          <div className="af-a6-scroll">
+            <EmptyState icon="bi-search" title="No assets match these filters" body="Change or clear them to see the graph again." />
+          </div>
         ) : (
           <div style={{ display: 'flex', flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}>
-            <div style={{ flex: '1 1 auto', position: 'relative', minWidth: 0 }}>
+            <div ref={canvasArea} style={{ flex: '1 1 auto', position: 'relative', minWidth: 0, overflow: 'hidden' }}>
               <ForceGraph2D
                 ref={graphRef}
-                graphData={currentData}
-                nodeLabel="label"
-                nodeColor="color"
-                nodeVal="size"
-                linkColor="color"
-                linkWidth={2}
-                linkDirectional={true}
-                linkDirectionalArrowLength={6}
-                linkDirectionalArrowRelPos={1}
-                linkDirectionalParticles={2}
-                linkDirectionalParticleSpeed={0.006}
+                {...size}
+                graphData={view}
+                nodeLabel={(node) => tooltip(node.group
+                  ? `${pluralOf(node.type)}: ${formatCount(node.total)}. Click to ${node.drawn ? 'hide' : 'show'} them.`
+                  : node.label)}
+                nodeColor={nodeColor}
+                nodeRelSize={1}
+                nodeVal={(node) => nodeRadius(node) ** 2}
+                linkLabel={(link) => (link.member ? null : tooltip(betweenGroups(link)
+                  ? `${pluralOf(link.source.type)} and ${pluralOf(link.target.type)}: ${formatCount(link.count)} links`
+                  : String(link.type || '').replace(/_/g, ' ')))}
+                linkColor={(link) => (betweenGroups(link) ? colors.other : pale(link.member ? colors.other : colors.link[link.type] || colors.other))}
+                linkWidth={(link) => (betweenGroups(link) ? 1 + Math.log10(link.count) : 1)}
+                linkCanvasObject={drawLinkCount}
+                linkCanvasObjectMode={() => 'after'}
                 onNodeClick={handleNodeClick}
                 onBackgroundClick={handleBackgroundClick}
-                cooldownTicks={200}
-                d3AlphaDecay={0.02}
-                d3VelocityDecay={0.3}
-                linkStrength={0.5}
-                nodeStrength={-400}
-                chargeStrength={-200}
-                nodeCanvasObject={(node, ctx, globalScale) => {
-                  const label = node.label;
-                  const fontSize = 12 / globalScale;
-                  ctx.font = `${fontSize}px Sans-Serif`;
-                  const textWidth = ctx.measureText(label).width;
-                  const bckgDimensions = [textWidth, fontSize].map((n) => n + fontSize * 0.2);
-                  ctx.fillStyle = graphColor('--graph-label-bg');
-                  ctx.fillRect(
-                    node.x - bckgDimensions[0] / 2,
-                    node.y - bckgDimensions[1] / 2,
-                    ...bckgDimensions
-                  );
-                  ctx.textAlign = 'center';
-                  ctx.textBaseline = 'middle';
-                  ctx.fillStyle = node.color;
-                  ctx.fillText(label, node.x, node.y);
-                  node.__bckgDimensions = bckgDimensions;
+                onEngineStop={() => {
+                  if (fitWhenSettled.current) zoomToFit();
+                  fitWhenSettled.current = false;
                 }}
+                cooldownTicks={120}
+                maxZoom={8}
+                nodeCanvasObject={drawNode}
                 nodeCanvasObjectMode={() => 'after'}
               />
             </div>

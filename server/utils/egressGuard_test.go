@@ -29,7 +29,7 @@ var unguardedOK = map[string]string{
 	"utils/censysCompanyUtils.go":                      "only calls Censys",
 	"utils/companyDomainUtils.go":                      "only calls crt.sh",
 	"utils/consolidateAttackSurface.go getASNInfoFast": "only calls ipapi.co",
-	"utils/githubReconUtils.go gitHubRejectsToken":     "only calls GitHub",
+	"utils/githubReconUtils.go askGitHub":              "only calls GitHub",
 	"utils/hackeroneProxyUtils.go":                     "only calls HackerOne",
 	"utils/investigateUtils.go getASNInfo":             "only calls ipapi.co and ip-api.com",
 	"utils/securitytrailsCompanyUtils.go":              "only calls SecurityTrails",

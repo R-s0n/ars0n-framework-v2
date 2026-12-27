@@ -500,8 +500,8 @@ func TestTheSessionKeeperGetsTheTargetsHeader(t *testing.T) {
 // filesWithOwnRequests are the files that make HTTP requests without a label call of their own.
 var filesWithOwnRequests = map[string]string{
 	"apiPopulatorUtils.go": "outside service", "burpsuiteUtils.go": "outside service", "censysCompanyUtils.go": "outside service",
-	"companyDomainUtils.go": "outside service", "companyOptionsRootDomains.go": "outside service",
-	"companyOptionsRootDomainsApi.go": "outside service", "dbImportExport.go": "outside service", "githubReconUtils.go": "outside service",
+	"companyDomainUtils.go": "outside service", "companyWireRootDomains.go": "outside service",
+	"companyWireRootDomainsApi.go": "outside service", "dbImportExport.go": "outside service", "githubReconUtils.go": "outside service",
 	"hackeroneProxyUtils.go": "outside service", "oobWebhook.go": "outside service", "redirectPayloads.go": "outside service",
 	"securitytrailsCompanyUtils.go": "outside service", "shodanCompanyUtils.go": "outside service",
 	"subdomainScrapingUtils.go": "outside service",

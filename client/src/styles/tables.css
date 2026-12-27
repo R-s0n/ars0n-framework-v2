@@ -3100,6 +3100,11 @@
   background-color: var(--surface-panel);
 }
 
+/* A filter bar has no width of its own, because its layout depends on the width it gets. */
+.af-a6-bar > .af-filter-shell {
+  flex: 1 1 100%;
+}
+
 .af-a6-pane-head {
   display: flex;
   align-items: center;

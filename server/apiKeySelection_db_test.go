@@ -65,6 +65,49 @@ func TestOneKeyOfAToolIsSelected(t *testing.T) {
 	}
 }
 
+// Censys retired the App ID and secret in 2026. Somebody who still has such a key adds a token, and the scans
+// have to use it although the old key was the selected one.
+func TestACensysTokenReplacesTheOldKind(t *testing.T) {
+	w := newWildcardWorkflowTest(t)
+	w.user.Role = "admin"
+	old, added := "Test "+uuid.New().String(), "Test "+uuid.New().String()
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(context.Background(), `DELETE FROM api_keys WHERE api_key_name IN ($1, $2)`, old, added)
+	})
+	if _, err := dbPool.Exec(w.ctx, `INSERT INTO api_keys (tool_name, api_key_name, api_key_value, is_selected)
+		VALUES ('Censys', $1, '{"app_id":"id","app_secret":"secret"}', TRUE)`, old); err != nil {
+		t.Fatal(err)
+	}
+	add := func(values string) (int, string) {
+		return w.call(http.MethodPost, "/api/api-keys", `{"tool_name":"Censys","api_key_name":"`+added+`","key_values":`+values+`}`, nil)
+	}
+	for _, values := range []string{`{"app_id":"id","app_secret":"secret"}`, `{"api_key":"censys_token"}`} {
+		if code, text := add(values); code != http.StatusBadRequest {
+			t.Errorf("%s was saved: %d %s", values, code, text)
+		}
+	}
+	if code, text := add(`{"api_key":"censys_token","organization_id":"11111111-2222"}`); code != http.StatusCreated {
+		t.Fatalf("add answered %d %s", code, text)
+	}
+
+	var keys []struct {
+		Name     string            `json:"api_key_name"`
+		Selected bool              `json:"is_selected"`
+		Values   map[string]string `json:"key_values"`
+	}
+	if code, text := w.call(http.MethodGet, "/api/api-keys", "", &keys); code != http.StatusOK {
+		t.Fatalf("list answered %d %s", code, text)
+	}
+	for _, k := range keys {
+		if k.Name == old && k.Selected {
+			t.Error("the scans still use the App ID and secret")
+		}
+		if k.Name == added && (!k.Selected || k.Values["api_key"] != "********oken" || k.Values["organization_id"] != "*********2222") {
+			t.Errorf("the new key is listed as %+v", k)
+		}
+	}
+}
+
 // The tool cards of a member who is no admin depend on this answer. It must not say more than they need.
 func TestMembersSeeWhichToolsHaveAKeyAndNothingElse(t *testing.T) {
 	w := newWildcardWorkflowTest(t)

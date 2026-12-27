@@ -220,7 +220,9 @@ func activityState(in activityStateInput) activityStateResult {
 		return activityStateResult{State: "running"}
 	case "cancelling":
 		return activityStateResult{State: "cancelling"}
-	case "awaiting_input", "paused":
+	case "awaiting_input":
+		return activityStateResult{State: "paused", WaitingFor: "your_input"}
+	case "paused":
 		return activityStateResult{State: "paused"}
 	case "cancelled", "canceled", "stopped", "aborted":
 		if in.RunnerAlive {

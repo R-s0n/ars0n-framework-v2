@@ -4,8 +4,8 @@ import {
   Button,
   DataTable,
   EmptyState,
-  ErrorBanner,
   FilterBar,
+  RunErrorNote,
   RunHistorySheet,
   OlderRunNote,
   StatusPill,
@@ -126,7 +126,7 @@ export const GitHubReconResultsModal = ({ show, handleClose, scan }) => {
             </div>
           </div>
 
-          {scan.error && <ErrorBanner error={scan.error} />}
+          <RunErrorNote run={scan} />
 
           {activeTab === 'raw' && rawLines.length > 0 ? (
             <div>

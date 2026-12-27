@@ -63,8 +63,8 @@ func TestConsolidatedCompanyDomainsAreCheckedAndTrimmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertStrings(t, companyConsolidatedDomains(t, ctx, target), []string{
-		"cert.test ctl_company", "object.test shodan_company", "plain.test shodan_company",
-		"shared.test google_dorking", "www.example.test google_dorking",
+		"cert.test ctl_company", "example.test google_dorking", "object.test shodan_company",
+		"plain.test shodan_company", "shared.test google_dorking",
 	}, "consolidated domains")
 
 	trim := func(remove func() error) {
@@ -86,6 +86,60 @@ func TestConsolidatedCompanyDomainsAreCheckedAndTrimmed(t *testing.T) {
 	trim(func() error { _, err := DeleteAllShodanCompanyDomainsFromTool(target); return err })
 	trim(func() error { _, err := DeleteAllCTLCompanyDomainsFromTool(target); return err })
 	assertStrings(t, companyConsolidatedDomains(t, ctx, target), []string{}, "after trimming whole sources")
+}
+
+func TestOnlyRootDomainsAreConsolidated(t *testing.T) {
+	for _, c := range []struct {
+		raw    string
+		byHand bool
+		want   string
+	}{
+		{"*.wild0.example.test", false, "example.test"},
+		{"www.example.co.uk", false, "example.co.uk"},
+		{"https://shop.example.test:8443/a", false, "example.test"},
+		{"co.uk", false, ""},
+		{"ec2-192-0-2-1.compute.amazonaws.com", false, ""},
+		{"ec2-192-0-2-1.eu-west-1.compute.amazonaws.com", false, ""},
+		{"d1.cloudfront.net", false, ""},
+		{"example.github.io", false, ""},
+		{"sni.cloudflaressl.com", false, ""},
+		{"notamazonaws.com", false, "notamazonaws.com"},
+		{"shop.example.test", true, "example.test"},
+		{"github.io", true, "github.io"},
+		{"amazonaws.com", true, "amazonaws.com"},
+	} {
+		if got := companyRootDomainOf(c.raw, c.byHand); got != c.want {
+			t.Errorf("companyRootDomainOf(%q, %v) = %q, want %q", c.raw, c.byHand, got, c.want)
+		}
+	}
+
+	// A list from before this rule can still be turned into targets.
+	if got, ok := normalizeChildValue("Wildcard", "*.*.wild0.example.test"); got != "*.wild0.example.test" || !ok {
+		t.Errorf("a wildcard name became the target %q", got)
+	}
+	if got, ok := normalizeChildValue("Wildcard", "*.shop.*.example.test"); ok {
+		t.Errorf("a name with a wildcard inside became the target %q", got)
+	}
+
+	ctx := companyTestDB(t)
+	target := companyTestTarget(t, ctx)
+	censys := uuid.New()
+	companyMustExec(t, ctx, `INSERT INTO censys_company_scans (scan_id, scope_target_id, company_name, status, result)
+		VALUES ($1, $2, 'Example', 'success', $3)`, censys, target, `{"domains":["*.wild0.example.test","www0.example.test","api.other.test","d1.cloudfront.net"]}`)
+	if _, err := ConsolidateCompanyDomains(target); err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, companyConsolidatedDomains(t, ctx, target), []string{"example.test censys_company", "other.test censys_company"}, "root domains")
+
+	// A list from before this rule holds the host names themselves.
+	companyMustExec(t, ctx, `INSERT INTO consolidated_company_domains (scope_target_id, domain, source) VALUES ($1, 'api.other.test', 'censys_company')`, target)
+	if err := TrimCompanyDomains(ctx, target, func() error {
+		_, err := dbPool.Exec(ctx, `UPDATE censys_company_scans SET result = '{"domains":["www0.example.test"]}' WHERE scan_id = $1`, censys)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, companyConsolidatedDomains(t, ctx, target), []string{"example.test censys_company"}, "after trimming other.test")
 }
 
 func TestTrimmingALiveServerDomainKeepsSimilarNames(t *testing.T) {

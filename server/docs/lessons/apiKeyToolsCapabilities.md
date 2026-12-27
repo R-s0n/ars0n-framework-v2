@@ -169,5 +169,5 @@ autonomous_system.organization: "Example Corporation"
 - [SecurityTrails API Reference](https://docs.securitytrails.com/reference): Complete API documentation and examples for SecurityTrails domain intelligence
 - [GitHub Advanced Search Syntax](https://docs.github.com/en/search-github/getting-started-with-searching-on-github/understanding-the-search-syntax): Comprehensive guide to GitHub's search operators and syntax for code discovery
 - [Shodan Search Guide](https://help.shodan.io/the-basics/search-query-fundamentals): Complete guide to Shodan search operators and techniques for infrastructure discovery
-- [Censys Search Tutorial](https://support.censys.io/hc/en-us/articles/360038761891-Censys-Search-Language): Documentation for Censys search language and advanced query techniques
+- [Censys Query Language](https://docs.censys.com/docs/censys-query-language): Documentation for Censys search language and advanced query techniques
 - [API Integration Best Practices](https://owasp.org/www-project-api-security/): OWASP guidelines for secure API integration and data handling
