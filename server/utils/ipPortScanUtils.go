@@ -194,6 +194,9 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 		updateIPPortScanCommand(scanID, ipPortScanPlanSummary(plan), plan.Notes)
 	}
 
+	plan.Scope = LoadScanScope(scopeTargetID)
+	plan.ShutOut = addressesOfDeniedNames(scanCtx, scopeTargetID, plan.Scope)
+
 	// Update scan with total ranges
 	updateIPPortScanProgress(scanID, "running", len(networkRanges), 0, 0, 0, 0)
 	ReportScanProgress(scanCtx, "ip_port_scan", scanID, 0, len(networkRanges), "Finding live IPs", "")
@@ -315,6 +318,13 @@ func mergeHostDiscoveryPorts(discoveryPorts, candidateWebPorts []int) []int {
 	return out
 }
 
+func (p ipPortScanPlan) portsInScope(ip string, ports []int) []int {
+	kept, _ := KeepInScope(p.Scope, ports, func(port int) string {
+		return "https://" + net.JoinHostPort(ip, strconv.Itoa(port)) + "/"
+	})
+	return kept
+}
+
 // Discover live IPs using a bounded worker pool and concurrent per-host TCP connect probes.
 func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []ConsolidatedNetworkRange, plan ipPortScanPlan) ([]string, error) {
 	log.Printf("[IP-PORT-SCAN] [INFO] Starting IP discovery for %d network ranges", len(networkRanges))
@@ -328,6 +338,7 @@ func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []Consoli
 		cidr string
 	}
 	var jobs []ipJob
+	leftOut := 0
 
 	for rangeIdx, networkRange := range networkRanges {
 		log.Printf("[IP-PORT-SCAN] [DEBUG] Processing network range %d/%d: %s", rangeIdx+1, len(networkRanges), networkRange.CIDRBlock)
@@ -347,11 +358,19 @@ func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []Consoli
 		}
 
 		for _, ip := range ips {
+			if plan.ShutOut[ip] || len(plan.portsInScope(ip, probePorts)) == 0 {
+				leftOut++
+				continue
+			}
 			jobs = append(jobs, ipJob{ip: ip, cidr: networkRange.CIDRBlock})
 		}
 	}
+	NoteLeftOut("ip_port_scan", scanID, leftOut)
 
 	if len(jobs) == 0 {
+		if leftOut > 0 {
+			return nil, nothingInScope{plan.Scope}
+		}
 		return nil, nil
 	}
 
@@ -376,7 +395,7 @@ func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []Consoli
 				if ctx.Err() != nil {
 					return
 				}
-				if isHostAlive(ctx, job.ip, probePorts, config.HostProbeTimeout) {
+				if isHostAlive(ctx, job.ip, plan.portsInScope(job.ip, probePorts), config.HostProbeTimeout) {
 					mu.Lock()
 					allLiveIPs = append(allLiveIPs, job.ip)
 					mu.Unlock()
@@ -531,8 +550,9 @@ func discoverLiveWebServers(ctx context.Context, scanID string, liveIPs []string
 	defer transport.CloseIdleConnections()
 
 	httpClient := &http.Client{
-		Timeout:   config.WebServiceTimeout,
-		Transport: transport,
+		Timeout:       config.WebServiceTimeout,
+		Transport:     transport,
+		CheckRedirect: plan.Scope.FollowInScope(10),
 	}
 
 	workers := config.MaxConcurrentPorts
@@ -556,7 +576,7 @@ func discoverLiveWebServers(ctx context.Context, scanID string, liveIPs []string
 				if ctx.Err() != nil {
 					return
 				}
-				openPorts := scanTCPPorts(ctx, ipAddr, plan.WebPorts, config.PortScanTimeout)
+				openPorts := scanTCPPorts(ctx, ipAddr, plan.portsInScope(ipAddr, plan.WebPorts), config.PortScanTimeout)
 				for _, port := range openPorts {
 					if ctx.Err() != nil {
 						return

@@ -6,7 +6,7 @@ import assert from 'assert';
 import {
   hostMatches, hostOf, toPuppeteerCookie, accessTokenFromBody, stripBearer, validateLoginConfig,
   buildLoginPlan, loginUrlAllowed, reloadIntervalMs, setCookieLine, needsReseed, isLoginURL, isAppHost,
-  judgeReload, loginAllowedAt, MAX_LOGINS_PER_HOUR,
+  judgeReload, loginAllowedAt, MAX_LOGINS_PER_HOUR, deniedByScope,
 } from './keeperLib.mjs';
 
 let pass = 0;
@@ -23,6 +23,14 @@ ok('a lookalike suffix is refused', !hostMatches('northwind.example.evil.com', a
 ok('empty allowlist refuses everything (fail closed)', !hostMatches('app.staging-v2.northwind.example', []));
 ok('empty host refused', !hostMatches('', allow));
 ok('case-insensitive match', hostMatches('APP.Staging-v2.northwind.example', allow));
+
+// --- deny rules, as the server writes them for !/logout and !cdn.example.com ---
+const deny = String.raw`(?i)^[a-z]+://(?:[^/?#@]*@)?(?:(?:[^/?#:]+|\[[0-9a-f:.]+\])(?::[0-9]+)?/+logout(?:[/?#;]|$)|cdn\.example\.com(?::[0-9]+)?(?:[/?#]|$))`;
+ok('a denied path is shut out on an allowed host', deniedByScope('https://app.example.com/Logout?x=1', deny));
+ok('a denied host is shut out below an allowed domain', deniedByScope('https://cdn.example.com/a.js', deny));
+ok('the rest of the host stays open', !deniedByScope('https://app.example.com/logouts', deny));
+ok('no rule shuts nothing out', !deniedByScope('https://app.example.com/logout', '') && !deniedByScope('https://app.example.com/', undefined));
+ok('a rule that cannot be read shuts everything out', deniedByScope('https://app.example.com/', '(?i)('));
 
 // --- hostOf ---
 ok('hostOf parses a url', hostOf('https://app.example.com/x?y=1') === 'app.example.com');

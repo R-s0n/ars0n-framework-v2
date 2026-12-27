@@ -114,7 +114,7 @@ var sqlmapOptions = map[string]VectorOptionMeta{
 	"retries":         {Kind: "int", Group: "Request", Label: "Retries", Flag: "--retries", Placeholder: "3", Help: "How often a request is repeated after a connection problem."},
 	"ignoreCode":      {Kind: "string", Group: "Request", Label: "Ignore these status codes", Flag: "--ignore-code", Placeholder: "401"},
 	"abortCode":       {Kind: "string", Group: "Request", Label: "Stop at these status codes", Flag: "--abort-code", Placeholder: "401,403"},
-	"ignoreRedirects": {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "--ignore-redirects"},
+	"ignoreRedirects": {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "--ignore-redirects", Placeholder: "always on", Help: "A redirect can lead out of scope."},
 	"ignoreProxy":     {Kind: "bool", Group: "Request", Label: "Do not use the system proxy", Flag: "--ignore-proxy"},
 	"forceSSL":        {Kind: "bool", Group: "Request", Label: "Always use HTTPS", Flag: "--force-ssl"},
 	"http2":           {Kind: "bool", Group: "Request", Label: "Use HTTP/2", Flag: "--http2"},

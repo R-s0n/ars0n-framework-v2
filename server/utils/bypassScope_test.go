@@ -190,13 +190,12 @@ func TestBypassScopeFailsClosed(t *testing.T) {
 		}
 	}
 
-	// Every enabled rule switched off is an EMPTY boundary, not a fallback to the legacy list.
-	// ScanScope.Allows takes the rules branch whenever any rule exists.
+	// A rule that is switched off counts as not there, so the target's own boundary answers.
 	disabled := scopeRulesFor(t, "=app.staging-v2.northwind.example")
 	disabled[0].Enabled = false
 	off := bypassScopeJudgeFor(newScanScope("app.staging-v2.northwind.example", nil, disabled), nil)
-	if off.InScope("https://app.staging-v2.northwind.example/x") {
-		t.Error("with every rule disabled the boundary is empty, matching ScanScope.Allows")
+	if !off.InScope("https://app.staging-v2.northwind.example/x") || off.InScope("https://app.contoso.example/x") {
+		t.Error("with every rule disabled the target's own boundary answers, matching ScanScope.Allows")
 	}
 }
 

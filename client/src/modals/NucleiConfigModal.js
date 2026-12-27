@@ -1017,38 +1017,27 @@ const NucleiConfigModal = ({
           key: 'http',
           title: 'HTTP configuration',
           setCount: countGroupChanges([
-            'follow_redirects', 'follow_host_redirects', 'max_redirects',
+            'max_redirects',
             'leave_default_ports', 'stop_at_first_match', 'custom_headers',
           ]),
           content: (
             <>
-              <Form.Check
-                type="switch"
-                id="nuclei-fr"
-                label="Follow redirects (-fr)"
-                checked={Boolean(adv.follow_redirects)}
-                onChange={(e) => updateAdv('follow_redirects', e.target.checked)}
-              />
-              <Form.Check
-                type="switch"
-                id="nuclei-fhr"
-                label="Follow host redirects (-fhr)"
-                checked={Boolean(adv.follow_host_redirects)}
-                onChange={(e) => updateAdv('follow_host_redirects', e.target.checked)}
-              />
               <div className="af-option-field">
                 <div className="af-option-label-row">
                   <label htmlFor="nuclei-max-redirects" className="af-option-label">Max redirects</label>
                   <code className="af-option-flag">-mr</code>
                 </div>
-                <Form.Control
-                  id="nuclei-max-redirects"
-                  type="number"
-                  size="sm"
-                  className="af-option-num-input"
-                  value={adv.max_redirects}
-                  onChange={(e) => updateAdv('max_redirects', parseInt(e.target.value, 10) || 10)}
-                />
+                <div className="af-option-num-row">
+                  <Form.Control
+                    id="nuclei-max-redirects"
+                    type="number"
+                    size="sm"
+                    className="af-option-num-input"
+                    value={adv.max_redirects}
+                    onChange={(e) => updateAdv('max_redirects', parseInt(e.target.value, 10) || 10)}
+                  />
+                  <span className="af-option-unit">redirects on the same host, never to another one</span>
+                </div>
               </div>
               <Form.Check
                 type="switch"

@@ -43,6 +43,8 @@ const (
 	KindSubdomains ScopeKind = "subdomains"
 	KindContains   ScopeKind = "contains"
 	KindRegex      ScopeKind = "regex"
+	// KindAny is every host of the target. It exists only as a deny with a path, such as !/logout.
+	KindAny ScopeKind = "any"
 
 	BlastNarrow  ScopeBlast = "narrow"
 	BlastBounded ScopeBlast = "bounded"
@@ -52,24 +54,33 @@ const (
 // ScopeRule is one operator-authored rule. Kept flat so the JSON shape is identical in Go, the REST
 // API, the MCP layer and the extension.
 type ScopeRule struct {
-	ID      string      `json:"id,omitempty"`
-	Effect  ScopeEffect `json:"effect"`
-	Kind    ScopeKind   `json:"kind"`
-	Value   string      `json:"value"`
-	Port    int         `json:"port,omitempty"`
-	Within  string      `json:"within,omitempty"`
-	IsIP    bool        `json:"is_ip,omitempty"`
-	Blast   ScopeBlast  `json:"blast"`
-	Enabled bool        `json:"enabled"`
+	ID     string      `json:"id,omitempty"`
+	Effect ScopeEffect `json:"effect"`
+	Kind   ScopeKind   `json:"kind"`
+	Value  string      `json:"value"`
+	Port   int         `json:"port,omitempty"`
+	Within string      `json:"within,omitempty"`
+	// Path limits the rule to this path and everything below it. Always in the form of
+	// NormalizeScopePath, and empty when the rule is about the whole host.
+	Path    string     `json:"path,omitempty"`
+	IsIP    bool       `json:"is_ip,omitempty"`
+	Blast   ScopeBlast `json:"blast"`
+	Enabled bool       `json:"enabled"`
+	// Level is 0 for a rule of the target itself, 1 for one of its parent target, and so on.
+	Level int `json:"level,omitempty"`
+	// From names the place a rule was set when that is not the target itself.
+	From string `json:"from,omitempty"`
 
 	compiled *regexp.Regexp
 }
 
-// ScopeAuthority is the subject of every decision: a host and the port it was reached on.
+// ScopeAuthority is the subject of every decision: a host, the port it was reached on and the path that
+// was asked for. A question about a host alone has no path.
 type ScopeAuthority struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`
 	IsIP bool   `json:"is_ip"`
+	Path string `json:"path,omitempty"`
 }
 
 // ScopeVerdict is the answer, with the rule that produced it so the UI can explain itself.
@@ -99,7 +110,7 @@ var containsHazards = map[string]bool{
 
 /* ------------------------------------------------------------------ step A: normalise */
 
-// NormalizeAuthority turns a URL or a bare authority into the {host, port} pair every decision is
+// NormalizeAuthority turns a URL or a bare authority into the {host, port, path} every decision is
 // made about. It returns ok=false for anything it cannot name, which is a DENY: a subject we cannot
 // name is a subject we cannot authorize.
 func NormalizeAuthority(input, schemeHint string) (ScopeAuthority, bool) {
@@ -111,6 +122,7 @@ func NormalizeAuthority(input, schemeHint string) (ScopeAuthority, bool) {
 
 	scheme := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(schemeHint)), ":")
 	authority := raw
+	path := ""
 
 	// A1. Split scheme from authority by hand rather than with net/url, whose leniency differs from
 	// the JS side in ways that would put the two evaluators out of step.
@@ -120,7 +132,9 @@ func NormalizeAuthority(input, schemeHint string) (ScopeAuthority, bool) {
 			return zero, false
 		}
 		authority = raw[i+3:]
+		path = "/"
 		if end := strings.IndexAny(authority, "/?#"); end != -1 {
+			path = NormalizeScopePath(untilQuery(authority[end:]))
 			authority = authority[:end]
 		}
 	}
@@ -214,7 +228,71 @@ func NormalizeAuthority(input, schemeHint string) (ScopeAuthority, bool) {
 		}
 	}
 
-	return ScopeAuthority{Host: host, Port: port, IsIP: isIP}, true
+	return ScopeAuthority{Host: host, Port: port, IsIP: isIP, Path: path}, true
+}
+
+func untilQuery(address string) string {
+	if end := strings.IndexAny(address, "?#"); end != -1 {
+		return address[:end]
+	}
+	return address
+}
+
+// NormalizeScopePath makes every spelling of a path one path, so a rule about /logout also holds for
+// //logout, /%6Cogout, /a/../logout, /logout;x=1 and /logout/.
+func NormalizeScopePath(path string) string {
+	for {
+		decoded := decodeScopePath(path)
+		if decoded == path {
+			break
+		}
+		path = decoded
+	}
+	var kept []string
+	for _, segment := range strings.Split(path, "/") {
+		segment, _, _ = strings.Cut(segment, ";")
+		switch segment {
+		case "", ".":
+		case "..":
+			if len(kept) > 0 {
+				kept = kept[:len(kept)-1]
+			}
+		default:
+			kept = append(kept, segment)
+		}
+	}
+	return "/" + strings.Join(kept, "/")
+}
+
+// decodeScopePath undoes one round of percent encoding. What a rule cannot be typed with (a space, ?, #
+// and everything that is not ASCII) stays encoded, in one spelling.
+func decodeScopePath(path string) string {
+	hex := func(i int) bool {
+		return i < len(path) && strings.IndexByte("0123456789abcdefABCDEF", path[i]) != -1
+	}
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c == '%' && hex(i+1) && hex(i+2) {
+			// %25 is an encoded percent sign, so %2541 is %41. Read here and not in the next round, or a
+			// long chain of them takes a round each.
+			for path[i+1:i+3] == "25" && hex(i+3) && hex(i+4) {
+				i += 2
+			}
+			n, _ := strconv.ParseUint(path[i+1:i+3], 16, 8)
+			c = byte(n)
+			i += 2
+		}
+		switch {
+		case c == '\\':
+			b.WriteByte('/')
+		case c > 0x20 && c < 0x7f && (c != '?' && c != '#'):
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }
 
 var (
@@ -370,10 +448,45 @@ func ParseScopeRule(line string) (ScopeRule, error) {
 		return hostShapedRule(effect, KindHost, rest[1:])
 	case strings.HasPrefix(rest, "*."):
 		return hostShapedRule(effect, KindSubdomains, rest[2:])
+	case strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "//"):
+		return hostShapedRule(effect, KindAny, rest)
 	default:
 		// Bare host. Unchanged meaning: this host and every subdomain of it.
 		return hostShapedRule(effect, KindSubtree, rest)
 	}
+}
+
+var reAddressRange = regexp.MustCompile(`^[0-9.]+/[0-9]{1,2}$`)
+
+// splitRuleAddress cuts a typed host, address or URL into its authority and its path. The path is empty
+// for a whole host, which is also what a URL that ends in a slash means.
+func splitRuleAddress(text string) (authority, path string, err error) {
+	if reAddressRange.MatchString(text) {
+		return "", "", fmt.Errorf("an address range cannot be a rule; add the addresses one by one, such as =%s",
+			text[:strings.Index(text, "/")])
+	}
+	if i := strings.Index(text, "://"); i > 0 {
+		text = text[i+3:]
+	}
+	text = strings.TrimPrefix(text, "//")
+	end := strings.IndexAny(text, "/?#")
+	if end == -1 {
+		return text, "", nil
+	}
+	authority, path = text[:end], untilQuery(text[end:])
+	query := strings.Trim(text[end+len(path):], "?#/")
+	path = strings.TrimSuffix(path, "/*")
+	if strings.Contains(path, "*") {
+		return "", "", fmt.Errorf(`a path cannot contain "*"; a rule already covers everything below its path`)
+	}
+	path = NormalizeScopePath(path)
+	if path != "/" {
+		return authority, path, nil
+	}
+	if query != "" {
+		return "", "", fmt.Errorf(`a rule cannot look at what comes after "?" or "#"; add a path, or only the host`)
+	}
+	return authority, "", nil
 }
 
 func hostShapedRule(effect ScopeEffect, kind ScopeKind, text string) (ScopeRule, error) {
@@ -382,9 +495,27 @@ func hostShapedRule(effect ScopeEffect, kind ScopeKind, text string) (ScopeRule,
 	if trimmed == "" {
 		return zero, fmt.Errorf("missing host")
 	}
+	authority, path, err := splitRuleAddress(trimmed)
+	if err != nil {
+		return zero, err
+	}
+	if kind == KindAny {
+		if effect != EffectDeny {
+			return zero, fmt.Errorf("a path alone can only be denied; put a host in front of it, such as app.example.com%s", trimmed)
+		}
+		if path == "" {
+			return zero, fmt.Errorf("this would deny every address; add a path, such as !/logout")
+		}
+		return finishRule(ScopeRule{Effect: effect, Kind: kind, Value: "*", Path: path})
+	}
+	if effect == EffectAuth {
+		// An auth rule only says which host may keep a session alive, and that is always a whole host.
+		path = ""
+	}
 
-	// Reuse the subject normaliser so a rule value and a subject can never normalise differently.
-	auth, ok := NormalizeAuthority(trimmed, "")
+	// Reuse the subject normaliser so a rule value and a subject can never normalise differently. Only a
+	// port that was typed counts: https:// in front of a host does not mean port 443 only.
+	auth, ok := NormalizeAuthority(authority, "")
 	if !ok {
 		return zero, fmt.Errorf("%q is not a valid host", trimmed)
 	}
@@ -394,7 +525,7 @@ func hostShapedRule(effect ScopeEffect, kind ScopeKind, text string) (ScopeRule,
 		return zero, fmt.Errorf("an IP address has no subdomains; use =%s", auth.Host)
 	}
 	return finishRule(ScopeRule{
-		Effect: effect, Kind: kind, Value: auth.Host, Port: auth.Port, IsIP: auth.IsIP,
+		Effect: effect, Kind: kind, Value: auth.Host, Port: auth.Port, IsIP: auth.IsIP, Path: path,
 	})
 }
 
@@ -588,6 +719,14 @@ func HasNestedQuantifier(body string) bool {
 	return false
 }
 
+// setOn is the tail of a sentence about a rule that was not set on the target itself.
+func (r ScopeRule) setOn() string {
+	if r.From == "" {
+		return ""
+	}
+	return " (set on " + r.From + ")"
+}
+
 /* ------------------------------------------------------------------ step B: one rule */
 
 // WithinDomain matches on a label boundary, never on a bare suffix: notexample.com is outside
@@ -612,6 +751,13 @@ func (r *ScopeRule) Matches(subject ScopeAuthority) bool {
 
 	if r.Within != "" && !WithinDomain(subject.Host, r.Within) {
 		return false
+	}
+
+	if r.Path != "" && !r.matchesPath(subject.Path) {
+		return false
+	}
+	if r.Kind == KindAny {
+		return true
 	}
 
 	// B5. An address is never subjected to label arithmetic, and a name never matches an address
@@ -644,6 +790,22 @@ func (r *ScopeRule) Matches(subject ScopeAuthority) bool {
 	return false
 }
 
+// matchesPath answers for a rule with a path. Like a port, a path nobody named satisfies no rule: a deny
+// of /logout says nothing about the host, and an allow of /shop does not open the rest of it.
+//
+// A deny ignores upper and lower case because many servers do too. An allow does not, so it never covers
+// more than was typed.
+func (r *ScopeRule) matchesPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	rule := r.Path
+	if r.Effect == EffectDeny {
+		rule, path = strings.ToLower(rule), strings.ToLower(path)
+	}
+	return path == rule || strings.HasPrefix(path, rule+"/")
+}
+
 /* ------------------------------------------------------------------ step C: the verdict */
 
 // Ranking used only to choose WHICH rule to name in the explanation. It never decides whether a
@@ -673,6 +835,12 @@ func pickScopeRule(matching []*ScopeRule) *ScopeRule {
 			}
 			continue
 		}
+		if len(r.Path) != len(best.Path) {
+			if len(r.Path) > len(best.Path) {
+				best = r
+			}
+			continue
+		}
 		if r.ID < best.ID {
 			best = r
 		}
@@ -684,18 +852,33 @@ func pickScopeRule(matching []*ScopeRule) *ScopeRule {
 type ScopeDecisionInput struct {
 	AdmitObserved bool
 	Observed      map[string]bool // "host:port" and/or bare "host"
+	// Boundary is the target's own boundary: its host, its domain and the hosts seen while browsing it.
+	// It answers when the target has no allow rule of its own, so a target with only deny rules keeps
+	// what it had, less what the rules deny.
+	Boundary func(host string) bool
 }
 
 // DecideScope is the whole decision. Deny wins unconditionally; the default is deny.
+//
+// A parent target's rules count too. Its denies count everywhere, and when it has allow rules, one of them
+// has to match as well: an allow rule on a target never opens what its parent keeps shut.
 func DecideScope(rules []ScopeRule, subject ScopeAuthority, ok bool, in ScopeDecisionInput) ScopeVerdict {
 	if !ok {
 		return ScopeVerdict{Allowed: false, Reason: "unnormalisable"}
 	}
 
 	var denies, allows, auths []*ScopeRule
+	allowed := map[int]bool{} // every level that has an allow rule, and whether one of them matches
 	for i := range rules {
 		r := &rules[i]
-		if !r.Enabled || !r.Matches(subject) {
+		if !r.Enabled {
+			continue
+		}
+		matches := r.Matches(subject)
+		if r.Effect == EffectAllow {
+			allowed[r.Level] = allowed[r.Level] || matches
+		}
+		if !matches {
 			continue
 		}
 		switch r.Effect {
@@ -706,6 +889,15 @@ func DecideScope(rules []ScopeRule, subject ScopeAuthority, ok bool, in ScopeDec
 		default:
 			allows = append(allows, r)
 		}
+	}
+	ownAllows, hasOwnAllows := allowed[0]
+	reason := "rule_allow"
+	if !hasOwnAllows && in.Boundary != nil && in.Boundary(subject.Host) {
+		ownAllows, reason = true, "target_boundary"
+	}
+	parentsAllow := true
+	for level, matched := range allowed {
+		parentsAllow = parentsAllow && (level == 0 || matched)
 	}
 
 	// Deny wins over everything, including auth: an explicit "never here" is a stronger statement
@@ -718,11 +910,11 @@ func DecideScope(rules []ScopeRule, subject ScopeAuthority, ok bool, in ScopeDec
 	// reports Auth:true alongside Allowed.
 	authMatched := len(auths) > 0
 
-	if len(allows) > 0 {
-		return ScopeVerdict{Allowed: true, Auth: authMatched, Rule: pickScopeRule(allows), Reason: "rule_allow"}
+	if ownAllows && parentsAllow {
+		return ScopeVerdict{Allowed: true, Auth: authMatched, Rule: pickScopeRule(allows), Reason: reason}
 	}
 
-	if in.AdmitObserved && in.Observed != nil {
+	if in.AdmitObserved && in.Observed != nil && parentsAllow {
 		key := subject.Host + ":" + strconv.Itoa(subject.Port)
 		if in.Observed[key] || in.Observed[subject.Host] {
 			return ScopeVerdict{Allowed: true, Auth: authMatched, Reason: "observed"}
@@ -782,6 +974,9 @@ func RenderScopeRule(r ScopeRule) string {
 		verb = "AUTH"
 		note = " (recorded for session refresh, never scanned)"
 	}
+	if r.Path != "" {
+		verb += " " + r.Path + " and everything below it on"
+	}
 	port := ""
 	if r.Port != 0 {
 		port = fmt.Sprintf(" on port %d only", r.Port)
@@ -806,6 +1001,8 @@ func RenderScopeRule(r ScopeRule) string {
 		base = fmt.Sprintf("%s any host%s whose name contains %q", verb, within, r.Value)
 	case KindRegex:
 		base = fmt.Sprintf("%s any host%s matching /%s/", verb, within, r.Value)
+	case KindAny:
+		base = verb + " every host of this target"
 	default:
 		base = fmt.Sprintf("%s %s", verb, r.Value)
 	}
@@ -836,11 +1033,13 @@ func CanonicalScopeText(r ScopeRule) string {
 
 	switch r.Kind {
 	case KindHost:
-		return prefix + "=" + host + port
+		return prefix + "=" + host + port + r.Path
 	case KindSubtree:
-		return prefix + host + port
+		return prefix + host + port + r.Path
 	case KindSubdomains:
-		return prefix + "*." + host + port
+		return prefix + "*." + host + port + r.Path
+	case KindAny:
+		return prefix + r.Path
 	case KindContains:
 		return prefix + "~" + r.Value + within
 	case KindRegex:

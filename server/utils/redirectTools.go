@@ -42,6 +42,8 @@ import "time"
 var nucleiDastGroups = []string{"Templates", "Fuzzing", "Pacing", "Request", "Output"}
 
 var nucleiDastOwned = map[string]string{
+	"-fr":               "Not available, because a redirect can lead out of scope.",
+	"-follow-redirects": "Not available, because a redirect can lead out of scope.",
 	"-u":                "Taken from the attack vector.",
 	"-target":           "Taken from the attack vector.",
 	"-l":                "Taken from the attack vector.",
@@ -71,7 +73,7 @@ var nucleiDastOptions = map[string]VectorOptionMeta{
 		Placeholder: "ssrf,redirect,rfi,xxe,xinclude", Help: "Add crlf to test for header injection too."},
 	"severity":         {Kind: "csv", Group: "Templates", Label: "Only these severities", Flag: "-severity", Choices: []string{"info", "low", "medium", "high", "critical"}, Placeholder: "all"},
 	"excludeTemplates": {Kind: "string", Group: "Templates", Label: "Leave out these templates", Flag: "-et", Repeatable: true},
-	"extraTemplates":   {Kind: "path", Group: "Templates", Label: "Own templates", Flag: "-t", Repeatable: true, Placeholder: "a directory inside the container", Help: "A folder inside the Nuclei container."},
+	"extraTemplates":   {Kind: "path", Group: "Templates", Label: "Own templates", Flag: "-t", Repeatable: true, Placeholder: "/app/wordlists/...", Help: "Put the templates in the framework's wordlists folder and write /app/wordlists/ before the name of their folder.", OwnFile: true},
 
 	// Fuzzing
 	"fuzzAggression": {Kind: "enum", Group: "Fuzzing", Label: "Number of payloads", Flag: "-fa", Choices: []string{"low", "medium", "high"},
@@ -91,7 +93,6 @@ var nucleiDastOptions = map[string]VectorOptionMeta{
 	"header": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Repeatable: true, Placeholder: "Name: value", Help: "Sent with every request."},
 	"proxy": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-proxy", Placeholder: "http://127.0.0.1:8080",
 		Help: "Use an address the Nuclei container can reach."},
-	"followRedirects":  {Kind: "bool", Group: "Request", Label: "Follow redirects", Flag: "-fr", Placeholder: "off", Help: "Leave it off. Open redirects are found in the redirect itself."},
 	"interactshServer": {Kind: "string", Group: "Request", Label: "Callback server", Flag: "-iserver", Placeholder: "the public servers of ProjectDiscovery", Help: "Receives the requests that prove blind findings. Set your own to keep them private."},
 	"noInteractsh":     {Kind: "bool", Group: "Request", Label: "Do not use a callback server", Flag: "-ni", Placeholder: "off", Help: "Finds only what the page itself shows. Nothing is sent to an outside service."},
 

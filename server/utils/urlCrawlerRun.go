@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -139,6 +140,10 @@ func crawlSeedURL(t ScanHostTarget, baseURL string) string {
 	return t.URL
 }
 
+// signOutAddress matches a page that ends the session. A crawl that sends one leaves these pages out, or
+// every page after them would be the sign-in page.
+const signOutAddress = `(?i)^[a-z]+://[^/?#]+/(?:[^?#]*/)?(?:log|sign)[-_]?(?:out|off)(?:[./?#;]|$)`
+
 // confineKatana keeps a Katana crawl inside the target's scope, and one host's credentials on that host.
 //
 // Katana's own field scope is the registrable domain, so on its own it walks from the crawled host to
@@ -163,13 +168,43 @@ func confineKatana(cfg KatanaURLConfig, seedURL string, auth crawlAuth, scope *S
 	cfg.FieldScope = katanaFieldScope(cfg.FieldScope, extractDomain(seedURL))
 	if allow != "" && exact {
 		args = append(args, "-cs", allow)
+	} else if _, all := scope.allowedPathsOn(extractDomain(seedURL)); !all {
+		args = append(args, "-cs", scope.HostURLPattern(extractDomain(seedURL)))
 	}
 	// Katana splits this value on commas, which only a regex rule can contain. Such a rule is not exact,
 	// so the crawl already stays on one host that passed it.
-	if deny != "" && !strings.Contains(deny, ",") {
+	if strings.Contains(deny, ",") {
+		deny = ""
+	}
+	if auth.sends() || auth.sendsTyped() {
+		deny = eitherPattern(deny, signOutAddress)
+	}
+	if deny != "" {
 		args = append(args, "-cos", deny)
 	}
 	return cfg, args
+}
+
+// katanaInScope is where a crawl that sends no credentials starts, and what keeps it in scope.
+func katanaInScope(ctx context.Context, address string, scope *ScanScope) (start string, args []string) {
+	start, auth := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
+	cfg, args := confineKatana(KatanaURLConfig{FieldScope: "rdn"}, start, auth, scope)
+	return start, append([]string{"-fs", cfg.FieldScope}, args...)
+}
+
+// katanaCompanyInScope does the same for a finished command of the company crawl, whose settings can hold
+// a field scope.
+func katanaCompanyInScope(ctx context.Context, argv []string, address string, scope *ScanScope) []string {
+	start, auth := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
+	argv = slices.Clone(argv)
+	argv[slices.Index(argv, "-u")+1] = start
+	cfg := KatanaURLConfig{FieldScope: "rdn"}
+	if at := slices.Index(argv, "-fs"); at >= 0 {
+		cfg.FieldScope = argv[at+1]
+		argv = slices.Delete(argv, at, at+2)
+	}
+	cfg, args := confineKatana(cfg, start, auth, scope)
+	return append(append(argv, "-fs", cfg.FieldScope), args...)
 }
 
 // katanaFieldScope turns one of Katana's words for a field scope into the pattern it stands for. Katana
@@ -197,7 +232,7 @@ func confineGoSpider(cfg GoSpiderURLConfig, seedURL string, auth *crawlAuth, sco
 	cfg.NoRedirect = true
 	host := extractDomain(seedURL)
 	if cfg.Whitelist == "" && cfg.WhitelistDomain == "" {
-		cfg.Whitelist = HostURLPattern(host)
+		cfg.Whitelist = scope.HostURLPattern(host)
 	} else if auth.sends() || auth.sendsTyped() {
 		hosts, _ := scopeRuleHostPattern(ScopeRule{Kind: KindSubtree, Value: RegistrableDomain(host)})
 		if auth.HostOnly || isIPLiteralHost(host) {
@@ -212,13 +247,20 @@ func confineGoSpider(cfg GoSpiderURLConfig, seedURL string, auth *crawlAuth, sco
 			*auth = crawlAuth{Withheld: "the whitelist could lead GoSpider to hosts these credentials are not for"}
 		}
 	}
-	if _, deny, _ := scope.URLPatterns(); deny != "" {
-		if cfg.Blacklist != "" {
-			deny = "(?:" + cfg.Blacklist + ")|(?:" + deny + ")"
-		}
-		cfg.Blacklist = deny
+	_, deny, _ := scope.URLPatterns()
+	if auth.sends() || auth.sendsTyped() {
+		deny = eitherPattern(deny, signOutAddress)
 	}
+	cfg.Blacklist = eitherPattern(cfg.Blacklist, deny)
 	return cfg
+}
+
+// eitherPattern matches what one of two patterns matches. An empty one matches nothing.
+func eitherPattern(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return "(?:" + a + ")|(?:" + b + ")"
 }
 
 // bindWhitelist limits typed whitelists to the hosts a crawl's credentials are for. GoSpider looks for a
@@ -226,7 +268,7 @@ func confineGoSpider(cfg GoSpiderURLConfig, seedURL string, auth *crawlAuth, sco
 // reports false for one that names hosts in a way that cannot be checked here.
 func bindWhitelist(whitelists []string, hosts string) (string, bool) {
 	const scheme = `(?i)^[a-z]+://(?:[^/?#@]*@)?`
-	allowed := regexp.MustCompile(scopeURLPattern([]string{hosts}))
+	allowed := regexp.MustCompile(scopeURLPattern([]string{hosts + `(?:[/?#]|$)`}))
 	var out []string
 	for _, whitelist := range whitelists {
 		if whitelist == "" {

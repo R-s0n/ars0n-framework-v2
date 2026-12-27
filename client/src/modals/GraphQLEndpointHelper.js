@@ -110,7 +110,7 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ host: activeTarget.scope_target, scope_target_id: activeTarget.id }),
       });
-      if (!res.ok) throw new Error(`detection failed (${res.status})`);
+      if (!res.ok) throw new Error((await res.text()).trim() || `detection failed (${res.status})`);
       setResult(await res.json());
     } catch (e) {
       setError(e.message);

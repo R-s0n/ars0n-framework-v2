@@ -247,7 +247,7 @@ test('Burp gets the servers of the last httpx run, and no older ones when it fou
   api = { POST: {} };
   const found = await wildcard.populateBurp({ action: 'urls', ...target });
   assert.deepEqual([found.sent, found.source], [1, 'httpx_scan']);
-  assert.deepEqual(sent[0].body, { urls: ['https://a.example.com:443'] });
+  assert.deepEqual(sent[0].body, { urls: ['https://a.example.com:443'], scope_target_id: target.target_id });
   assert.match(queries[0].sql, /status IN \('success', 'completed'\)/);
 
   sent.length = 0;

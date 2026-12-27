@@ -2004,7 +2004,7 @@ export const SingleRequestPane = ({
 
   useEffect(() => { syncMirrorScroll(); }, [showEol, wrapText, requestView]);
 
-  const replay = async () => {
+  const replay = async (sendOutOfScope = false) => {
     if (!rawRequest.trim()) {
       setRawResponse('Nothing to send. The request pane is empty.');
       setHasReplayed(false);
@@ -2037,7 +2037,9 @@ export const SingleRequestPane = ({
           raw_mode: rawMode,
           follow_redirects: followRedirects,
           max_redirects: maxRedirects,
-          ...(versionId ? { scope_target_id: targetIdRef.current, version_id: versionId } : {}),
+          ...(targetIdRef.current ? { scope_target_id: targetIdRef.current } : {}),
+          ...(versionId ? { version_id: versionId } : {}),
+          ...(sendOutOfScope === true ? { send_out_of_scope: true } : {}),
         }),
       });
       const body = await res.text();
@@ -2059,6 +2061,13 @@ export const SingleRequestPane = ({
         setRespStatus(null);
         setHasReplayed(true);
         setResponseSource('live');
+        return;
+      }
+
+      if (data && data.out_of_scope && await askConfirm({
+        title: 'Send this out of scope?', body: pickString(data, ['error']), confirmLabel: 'Send anyway',
+      })) {
+        await replay(true);
         return;
       }
 

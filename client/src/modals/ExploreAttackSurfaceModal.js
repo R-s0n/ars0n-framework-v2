@@ -113,9 +113,10 @@ const ExploreAttackSurfaceModal = ({ show, handleClose, activeTarget }) => {
       return;
     }
     setPopulating(true);
-    const { sent, failed, errors } = await sendThroughBurp(urls);
+    const { sent, failed, errors, leftOut = 0 } = await sendThroughBurp(urls, activeTarget?.id);
     setPopulating(false);
-    if (failed === 0) showToast(`Sent ${formatCount(sent)} URLs to Burp`, 'success');
+    const note = leftOut ? `. ${formatCount(leftOut)} out of scope were left out.` : '';
+    if (failed === 0) showToast(`Sent ${formatCount(sent)} URLs to Burp${note}`, 'success');
     else showToast(`${formatCount(failed)} of ${formatCount(urls.length)} URLs did not get through Burp. ${errors[0] || ''}`, 'danger');
   };
 

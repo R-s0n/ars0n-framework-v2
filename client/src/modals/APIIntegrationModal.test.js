@@ -25,6 +25,11 @@ test('a name with a space is looked up in every page of the program list', async
   const fullPage = Array.from({ length: 100 }, (_, i) => program(`other-${i}`, `Other ${i}`));
   await open((url) => {
     if (url.endsWith('/test-key')) return json(200, { success: true });
+    if (url.endsWith('/from-import')) {
+      return json(200, { entries: [{ entry: 'help.one.example', rules: [{
+        type: 'Wildcard', scope_target: '*.one.example', stored_as: '*.one.example', typed: '!help.one.example', effect: 'deny',
+      }] }] });
+    }
     if (url.includes('programs?')) return json(200, { data: url.endsWith('=1') ? fullPage : [program('example', 'Example Shop')] });
     return url.endsWith('handle=example')
       ? json(200, { relationships: { structured_scopes: { data: [
@@ -37,7 +42,7 @@ test('a name with a space is looked up in every page of the program list', async
   const skipped = within(screen.getByRole('region', { name: 'Not imported' }));
   expect(skipped.getByText('shop*.example.com')).toBeInTheDocument();
   expect(skipped.getByText('help.one.example')).toBeInTheDocument();
-  expect(screen.getByText(/still covered by a wildcard target below/)).toBeInTheDocument();
+  expect(skipped.getByText(/The rule !help\.one\.example on \*\.one\.example keeps scans away\./)).toBeInTheDocument();
 });
 
 test('a limit or a fault of HackerOne is not shown as a wrong key', async () => {

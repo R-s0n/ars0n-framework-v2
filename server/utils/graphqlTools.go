@@ -44,7 +44,7 @@ var graphqlCopOptions = map[string]VectorOptionMeta{
 		Placeholder: "{\"Authorization\": \"Bearer token\"}", Help: "As JSON. Sent with every request."},
 	"proxy":    {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-x", Placeholder: "http://127.0.0.1:8080", Help: "Use an address the graphql-cop container can reach."},
 	"force":    {Kind: "bool", Group: "Request", Label: "Scan even if GraphQL is not found", Flag: "-f", Placeholder: "off"},
-	"wordlist": {Kind: "path", Group: "Request", Label: "List of GraphQL paths", Flag: "-w", Help: "A file inside the graphql-cop container. Used if a URL has no path."},
+	"wordlist": {Kind: "path", Group: "Request", Label: "List of GraphQL paths", Flag: "-w", Placeholder: "/app/wordlists/...", Help: "Used if a URL has no path. " + wordlistFolderHelp},
 }
 
 var graphqlCopOwned = map[string]string{
@@ -67,7 +67,7 @@ var graphqlCopOwned = map[string]string{
 var clairvoyanceOptions = map[string]VectorOptionMeta{
 	"endpoints": {Kind: "csv", Group: "Endpoints", Label: "GraphQL URLs",
 		Placeholder: "https://example.com/graphql", Help: "One per line. Only these URLs are tested."},
-	"wordlist":   {Kind: "path", Group: "Scan", Label: "Word list", Flag: "-w", Placeholder: "the built-in list", Help: "A file inside the clairvoyance container. Only fields with a name on this list can be found."},
+	"wordlist":   {Kind: "path", Group: "Scan", Label: "Word list", Flag: "-w", Placeholder: "the built-in list", Help: "Only fields with a name on this list can be found. " + wordlistFolderHelp},
 	"document":   {Kind: "string", Group: "Scan", Label: "First query", Flag: "-d", Placeholder: "query { FUZZ }", Help: "FUZZ marks the place for the words."},
 	"concurrent": {Kind: "int", Group: "Scan", Label: "Requests at the same time", Flag: "-c"},
 	"profile":    {Kind: "enum", Group: "Scan", Label: "Speed", Flag: "-p", Choices: []string{"slow", "fast"}, Help: "Slow is safer for a server that limits requests."},
@@ -78,7 +78,7 @@ var clairvoyanceOptions = map[string]VectorOptionMeta{
 	"proxy": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-x", Placeholder: "http://127.0.0.1:8080",
 		Help: "Use an address the clairvoyance container can reach."},
 	"noSSL":       {Kind: "bool", Group: "Request", Label: "Accept invalid certificates", Flag: "-k", Placeholder: "off"},
-	"inputSchema": {Kind: "path", Group: "Scan", Label: "Schema to add to", Flag: "-i", Help: "A file inside the clairvoyance container."},
+	"inputSchema": {Kind: "path", Group: "Scan", Label: "Schema to add to", Flag: "-i", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 	"verbose":     {Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "-v"},
 }
 
@@ -100,7 +100,7 @@ var graphw00fOptions = map[string]VectorOptionMeta{
 		Help: "Use an address the graphw00f container can reach."},
 	"timeout":    {Kind: "int", Group: "Request", Label: "Request timeout", Flag: "-T", Help: "In seconds."},
 	"noRedirect": {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "-r"},
-	"wordlist":   {Kind: "path", Group: "Scan", Label: "List of GraphQL paths", Flag: "-w", Help: "A file inside the graphw00f container. Used if \"Also look for other GraphQL URLs\" is on."},
+	"wordlist":   {Kind: "path", Group: "Scan", Label: "List of GraphQL paths", Flag: "-w", Placeholder: "/app/wordlists/...", Help: "Used if \"Also look for other GraphQL URLs\" is on. " + wordlistFolderHelp},
 	"alsoDetect": {Kind: "bool", Group: "Scan", Label: "Also look for other GraphQL URLs", Placeholder: "off",
 		Help: "Tries well-known GraphQL paths on the same host."},
 }
