@@ -3,7 +3,7 @@ import {
   LIVE_STATUS_KEYS,
   TERMINAL_STATUS_KEYS,
   isLiveStatus,
-  formatCount,
+  countOf,
 } from '../utils/formatters';
 import { TOOL_NAMES, toolName, jobLabel, defaultSectionLabelFor } from '../data/toolNames';
 import { sectionKeyForTool } from '../data/workflowCards';
@@ -220,7 +220,7 @@ export function createScanStore() {
     }
 
     const resultSummary = decorated.resultCount !== null && decorated.resultNoun
-      ? `${formatCount(decorated.resultCount)} ${decorated.resultNoun}`
+      ? countOf(decorated.resultCount, decorated.resultNoun)
       : null;
 
     const record = {

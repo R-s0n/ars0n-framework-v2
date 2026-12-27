@@ -64,7 +64,7 @@ export function toActivityJob(scan) {
 
   const resultSummary = scan.resultSummary || (
     typeof scan.resultCount === 'number' && scan.resultNoun
-      ? `${formatCount(scan.resultCount)} ${scan.resultNoun}`
+      ? countOf(scan.resultCount, scan.resultNoun)
       : null
   );
 
