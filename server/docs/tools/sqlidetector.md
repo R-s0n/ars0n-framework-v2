@@ -28,7 +28,7 @@ summary: Error-based SQL injection, flagged from database errors.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Headers (`-H`) | Name: value | string | Sent with every request. The values are not tested. |
 | Proxy (`-p`) | http://127.0.0.1:8080 | string | Use an address the SQLiDetector container can reach. |

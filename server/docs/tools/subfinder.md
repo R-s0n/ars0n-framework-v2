@@ -28,7 +28,7 @@ summary: Passive subdomain enumeration from 40+ sources.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Keep only subdomains that resolve (`-nW`) | Off. Every name a source reports is kept. | On or off | Looks up each name in DNS and drops the ones without an answer. Use it when the sources return many old names. Warning: The scan takes longer, and names are lost when DNS is slow or blocked. The live web server step already sorts out dead names. |
 | Use all sources (`-all`) | Off. The default sources are used. | On or off | Adds the slow sources that are normally left out. Warning: Raise the total time limit at the same time. Otherwise the slow sources use it up and you can get fewer results than before. |

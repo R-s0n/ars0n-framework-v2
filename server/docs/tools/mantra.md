@@ -28,7 +28,7 @@ summary: API keys and credentials hardcoded in JavaScript and HTML.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Cookies (`-c`) | name=value | string | Sent with every request. |
 | Detailed output (`-d`) | Tool default | On or off | Passed to tool runner. |

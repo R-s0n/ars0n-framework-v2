@@ -27,7 +27,7 @@ summary: Historical domains and DNS for the company's names.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Report an empty result as an error | On. | On or off | Turn it off if SecurityTrails really has no domains for this company, so that the scan counts as successful. Warning: With it off, an empty scan replaces the domains of the scan before it when you consolidate. |
 | Field to search | whois_organization, the organization in the domain's WHOIS record. | whois_organization, whois_email, keyword, tld, apex_domain | WHOIS records often hide the organization. Try keyword to find the company name in the domain itself. Warning: keyword can also match other companies. |

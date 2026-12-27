@@ -28,7 +28,7 @@ summary: Public buckets and apps on AWS, Azure and Google Cloud.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | AWS access key ID (`--aws-access-key`) | No key. S3 is checked without signing in. | string | Add a key and its secret when S3 limits requests from your address and bucket names are skipped. Warning: Stored with this target's settings and visible to anyone who can open them. Use a key without any permissions. |
 | AWS account ID (`--aws-account-id`) | None. SQS queues are not checked. | string | The 12 digit account number that is needed to look for SQS queues. |

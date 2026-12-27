@@ -28,7 +28,7 @@ summary: Web cache deception and cache poisoning.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Cookies (`-c`) | name=value; name2=value2 | string | Sent with every request. |
 | Requests at the same time (`-t`) | 10 | int | A lower value also makes the scan pause longer between requests. |

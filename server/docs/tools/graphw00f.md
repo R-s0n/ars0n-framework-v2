@@ -28,7 +28,7 @@ summary: Which GraphQL engine runs behind an endpoint.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Also look for other GraphQL URLs | off | On or off | Tries well-known GraphQL paths on the same host. |
 | GraphQL URLs | https://example.com/graphql | csv | One per line. Only these URLs are tested. |

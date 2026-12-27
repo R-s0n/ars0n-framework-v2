@@ -28,7 +28,7 @@ summary: Subdomains and secrets found in JavaScript files.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Keep cloud addresses | Off. | On or off | Adds the cloud storage and cloud service addresses found in pages and scripts to the scan output. |
 | Keep secrets found on GitHub | Off. | On or off | Adds the keys and tokens found on GitHub to the scan output. Needs the GitHub search to be on. |

@@ -27,7 +27,7 @@ summary: Domains from Shodan host and certificate data.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Extra searches | None. | list | Adds your own Shodan searches, such as ssl.cert.subject.CN:"example.com" or net:192.0.2.0/24. Warning: Every page of every search uses one query credit of your monthly allowance. |
 | Searches to run | All four. | ssl.cert.subject.O, http.title, http.html, org | ssl.cert.subject.O is the most precise, because the name comes from a certificate. org finds the owner of the network, which can be a hosting company. http.title and http.html search page text and match many unrelated sites. Warning: Every page of every search uses one query credit. |

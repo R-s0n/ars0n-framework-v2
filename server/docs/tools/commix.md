@@ -28,7 +28,7 @@ summary: OS command injection detection and exploitation.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Stop at these status codes (`--abort-code`) | 401,403 | string | 401,403 |
 | Other shell to use (`--alter-shell`) | Python | string | Python |

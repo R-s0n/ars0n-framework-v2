@@ -28,7 +28,7 @@ summary: Brute-force subdomains with a wordlist and fast resolvers.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Names per batch (`-batch-size`) | 500000. | 1000 to 5e+06 | Lower it if the container runs out of memory with a large wordlist. Higher values are a little faster. |
 | DNS lookups at the same time (`-t`) | The ShuffleDNS limit from Settings, 10000 by default. The run that uses the CeWL wordlist always starts from 10000. | 1 to 50000 | Lower it when your connection or the resolvers cannot keep up. A value here wins over the one in Settings. Warning: This is the number of open lookups, not queries per second. A very small number such as 10 makes the scan take many hours. |

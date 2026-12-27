@@ -28,7 +28,7 @@ summary: 4xx bypasses through protocols, methods and malformed requests.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Allow state-changing requests | off | On or off | Lets this tool send POST, PUT, PATCH and DELETE requests. They can create, change and delete data in the application. Turn it on only if you have permission for that. |
 | Basic login | Tool default | On or off | Tries common user names and passwords. This can lock accounts. |

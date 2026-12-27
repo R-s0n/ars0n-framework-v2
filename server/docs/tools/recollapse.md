@@ -28,7 +28,7 @@ summary: SSRF from webhook URL payloads on every parameter.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Also insert letters and digits (`-an`) | off | On or off | off |
 | Encoding of the payloads (`-e`) | 1 | 1, 2, 3, 4 | 1 URL encoding, 2 Unicode, 3 none, 4 double URL encoding. |

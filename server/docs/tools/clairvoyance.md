@@ -28,7 +28,7 @@ summary: GraphQL schema, even when introspection is off.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Longer pause after each error (`-b`) | Tool default | int | The pause is multiplied by this number. |
 | Requests at the same time (`-c`) | Tool default | int | Passed to tool runner. |

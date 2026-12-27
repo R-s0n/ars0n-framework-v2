@@ -28,7 +28,7 @@ summary: Port scans and file reads through a confirmed SSRF.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Domain for a zone transfer (`--ldomain`) | Tool default | string | Used only by the module axfr. |
 | Level (`--level`) | 1 | int | 1 to 5. A higher level scans more addresses. |

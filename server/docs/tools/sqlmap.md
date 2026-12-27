@@ -28,7 +28,7 @@ summary: SQL injection detection and database takeover.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Stop at these status codes (`--abort-code`) | 401,403 | string | 401,403 |
 | Stop when results are empty (`--abort-on-empty`) | Tool default | On or off | Passed to tool runner. |

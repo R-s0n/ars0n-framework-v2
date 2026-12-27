@@ -28,7 +28,7 @@ summary: URLs, endpoints and linked assets crawled from the target's sites.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Timeout per host (minutes) | `20` | 1 to 240 | Applies to each host separately. |
 | Rate limit (req/s) | `0` | 0 to 500 | Zero uses the rate of the target, then the one from Settings. |

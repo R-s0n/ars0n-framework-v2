@@ -27,7 +27,7 @@ summary: Every URL the Wayback Machine knows for the scoped hosts.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Include subdomains of each host | `Off` | On or off | Queries Wayback Machine across all subdomains. |
 | Timeout per host (minutes) | `10` | 1 to 60 | Maximum runtime per host. |

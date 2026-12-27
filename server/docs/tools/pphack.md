@@ -28,7 +28,7 @@ summary: Client-side prototype pollution.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Pages at the same time (`-c`) | 50 | int | 50 |
 | Try to use each finding (`-e`) | off | On or off | Also runs a harmless script on the page to prove what the finding allows. |

@@ -28,7 +28,7 @@ summary: Parameter analysis and XSS scanning.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Analyze external JavaScript files (`--analyze-external-js`) | off | On or off | Also checks linked script files for DOM XSS. Costs one request for each file. |
 | Blind callback URL (`-b`) | none | string | Your callback address for blind XSS, such as an XSS Hunter URL. Without it no blind payload is sent. |

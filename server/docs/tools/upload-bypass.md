@@ -28,7 +28,7 @@ summary: File upload restriction bypasses from a saved request.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Follow redirects (`--allow_redirects`) | Tool default | On or off | Passed to tool runner. |
 | Extension the target accepts (`-A`) | found automatically | string | found automatically |

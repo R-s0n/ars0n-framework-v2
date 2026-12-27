@@ -28,7 +28,7 @@ summary: GraphQL misconfigurations such as introspection and batching.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Many aliases in one query | Tool default | On or off | Puts load on the server: one query with 101 aliases. |
 | Many queries in one request | Tool default | On or off | Puts load on the server. |

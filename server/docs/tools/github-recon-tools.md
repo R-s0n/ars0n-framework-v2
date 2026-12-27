@@ -28,7 +28,7 @@ summary: Domains mentioned in the organization's public repositories.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Collect every domain in matching files (`-a`) | Off. Only domains that contain the company name are kept. | On or off | Finds related brands and domains with a different name. Use it together with a list of domains to leave out. Warning: Also returns many domains that belong to others, such as CDNs and package registries. Check the list before you scan it. |
 | Domains to leave out | Nothing is left out. | list | Domains that end with one of these entries are not stored. Add names such as github.com that show up in every search. |

@@ -28,7 +28,7 @@ summary: Finds live web servers, with status and title.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Global rate limit (Settings, Rate limits) | `150` | 1 to 500 | Requests per second. |
 <!-- /generated -->

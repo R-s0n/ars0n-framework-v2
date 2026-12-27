@@ -28,7 +28,7 @@ summary: DOM XSS in a headless Chromium.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Cookies (`-c`) | name=value; name2=value2, or JSON, or a readable file path | string | Sent with every page. JSON or the path of a file inside the container also works. |
 | Skip the stored XSS check (`-S`) | off | On or off | off |

@@ -28,7 +28,7 @@ summary: Template injection on the server and in the browser.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Cookies (`-c`) | name=value | string | Sent with every request, together with the session of this target. |
 | Test for client-side injection (`--csti`) | off | On or off | Opens the page in a browser to find injection into AngularJS and similar templates. The scan takes longer. |
