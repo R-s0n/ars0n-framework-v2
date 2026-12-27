@@ -26,7 +26,7 @@ import (
 // elimination over config changes, to recover a string that was already in the database.
 //
 // So this file is one uniform read over every discovery scan table: the same response shape whatever
-// the tool, the exact command, and stdout and stderr verbatim. It mirrors GetVectorTrace in
+// the tool, the command with its credentials masked, and stdout and stderr verbatim. It mirrors GetVectorTrace in
 // vectorAPI.go deliberately, including the reason that handler exists: this is what you read when a
 // scan reported something you do not believe, and it is worth exactly as much as it is verbatim.
 //

@@ -208,7 +208,7 @@ func companySettingsPreamble(tool CompanyTool, scopeTargetID string, settings ma
 		"tool both write. With nothing stored this scan is unchanged.\n",
 		companySettingsTable(tool.Key), scopeTargetID)
 	for _, key := range keys {
-		fmt.Fprintf(&b, "  %s = %v\n", key, settings[key])
+		fmt.Fprintf(&b, "  %s = %s\n", key, maskedSetting(key, settings[key]))
 	}
 	if len(notes) > 0 {
 		b.WriteString("Notes:\n")
