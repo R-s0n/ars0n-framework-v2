@@ -12,7 +12,7 @@ export const AUTO_SCAN_STATE_WORDS = {
 };
 
 /** The steps of one Auto scan section with their state, for the Overview panel and the history. */
-export default function AutoScanSubsteps({ steps }) {
+export default function AutoScanSubsteps({ steps, waitingWord = 'Queued' }) {
   return (
     <ol className="af-autoscan-substeps">
       {steps.map((step, sIdx) => (
@@ -31,7 +31,7 @@ export default function AutoScanSubsteps({ steps }) {
               {AUTO_SCAN_STEP_TOOL[step.key] || step.label || step.key}
             </span>
             <span className="af-autoscan-step-meta">
-              {step.skipText || step.failText || AUTO_SCAN_STATE_WORDS[step.state] || 'Queued'}
+              {step.skipText || step.failText || AUTO_SCAN_STATE_WORDS[step.state] || waitingWord}
             </span>
           </div>
         </li>
