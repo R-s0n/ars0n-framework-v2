@@ -55,13 +55,13 @@ On startup, `api` checks `schema_migrations` and applies any newer SQL migration
 ## Check that it worked
 
 1. Run `node scripts/doctor.mjs` and confirm all core checks pass.
-2. Sign in to Ars0n Framework and check your targets, scan results, and **Settings > API keys** (if keys decrypt without errors, the Master KEK matches).
+2. Sign in to Ars0n Framework and check your targets, scan results, and **Settings > API keys** (if no page shows a notice about secrets that cannot be read, the Master KEK matches).
 3. Inspect `docker logs ars0n-framework-v2-api-1 --tail 50` to verify zero decryption or migration errors.
 
 ## If something goes wrong
 
 - **`pg_restore` reports role errors for `ars0n_app` or `ars0n_mcp_ro`:** Run `docker compose up -d db-init` first so both roles exist, then re-run `pg_restore`.
-- **Saved API keys or TOTP codes fail to decrypt after restore:** The `ARS0N_MASTER_KEY` (or `/app/temp/.ars0n_master_key`) does not match the key used when the backup was taken. Put the original key in `.env` as `ARS0N_MASTER_KEY` and run `docker compose up -d`.
+- **Saved API keys or TOTP codes fail to decrypt after restore:** The `ARS0N_MASTER_KEY` (or `/app/temp/.ars0n_master_key`) does not match the key used when the backup was taken. Put the original key in `.env` as `ARS0N_MASTER_KEY` and run `docker compose up -d`. If you do not have it any more, see [How secrets are stored](../security/how-secrets-are-stored.md).
 - **Restoring onto an older version:** Check out the matching git tag before starting `api` so the code matches the restored schema. See [Go back to an older version](./go-back-to-an-older-version.md).
 
 ## Related pages

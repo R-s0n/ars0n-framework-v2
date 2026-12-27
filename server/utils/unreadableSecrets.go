@@ -131,8 +131,7 @@ func HandleEncryptionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	unreadable, err := UnreadableSecrets(r.Context())
 	if err != nil {
-		log.Printf("[SECURITY] Failed to check the saved secrets: %v", err)
-		WriteError(w, http.StatusInternalServerError, "db_error", "Could not check the saved secrets. Try again.")
+		WriteDatabaseError(w, err, "Could not check the saved secrets. Try again.")
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]interface{}{
