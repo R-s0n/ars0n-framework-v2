@@ -15,6 +15,7 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
 
   const [mode, setMode] = useState('raw');
   const [raw, setRaw] = useState('');
+  const [scheme, setScheme] = useState('');
   const [method, setMethod] = useState('GET');
   const [url, setUrl] = useState('');
   const [insertionPoint, setInsertionPoint] = useState('');
@@ -39,7 +40,7 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
     try {
       const body =
         mode === 'raw'
-          ? { raw_request: raw, insertion_point: insertionPoint, notes }
+          ? { raw_request: raw, scheme, insertion_point: insertionPoint, notes }
           : {
               method,
               url,
@@ -140,6 +141,17 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
             <div className="af-a5-hint mt-1">
               The Host header sets the host. Query string, body, and cookies are parsed for parameter names.
             </div>
+            <Form.Label htmlFor="af-aav-scheme" className="af-a5-muted mb-1 mt-2">Send it over</Form.Label>
+            <Form.Select
+              id="af-aav-scheme"
+              size="sm"
+              value={scheme}
+              onChange={(e) => setScheme(e.target.value)}
+            >
+              <option value="">Same as the target</option>
+              <option value="https">https</option>
+              <option value="http">http</option>
+            </Form.Select>
           </div>
         ) : (
           <div className="af-a5-stack">
