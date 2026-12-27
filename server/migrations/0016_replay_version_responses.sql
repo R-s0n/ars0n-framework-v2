@@ -1,4 +1,4 @@
--- 0019_replay_version_responses.sql: the last response a saved request version got, so opening the
+-- 0016_replay_version_responses.sql: the last response a saved request version got, so opening the
 -- version again shows what the target answered.
 
 ALTER TABLE replay_request_versions

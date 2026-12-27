@@ -121,11 +121,11 @@ func TestTokenScopeIsDomain(t *testing.T) {
 func TestScopeRoutingMatchesRegistrableDomain(t *testing.T) {
 	cases := map[string]bool{ // scope -> is it a registrable domain
 		"fabrikam.example":                 true,
-		"acme.test":                  true,
+		"acme.test":                        true,
 		"mobile.prod-one.fabrikam.example": false,
 		"api.fabrikam.example":             false,
-		"example.co.uk":              true,
-		"app.example.co.uk":          false,
+		"example.co.uk":                    true,
+		"app.example.co.uk":                false,
 	}
 	for scope, wantDomain := range cases {
 		got := scope == RegistrableDomain(scope)

@@ -1,4 +1,4 @@
--- 0026_session_checks.sql
+-- 0021_session_checks.sql
 
 -- The last address where a check saw the target answer this session differently from no session. When
 -- that same address stops telling them apart, the session is over.

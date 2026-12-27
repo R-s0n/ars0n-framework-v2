@@ -432,7 +432,7 @@ func DeleteSessionKeeper(ctx context.Context, id string) error {
 // keeper's own account (session_tokens.keeper_name = keeperName) so that two keepers for one target (A
 // and B for a cross-account IDOR) never seed each other's Cognito/session cookies into the same profile,
 // which would collide on LastAuthUser and mint the wrong identity. A keeper with NO cookies of its own
-// falls back to the target's UNTAGGED cookies (keeper_name = ''), which keeps the single-account case
+// falls back to the target's UNTAGGED cookies (keeper_name = ”), which keeps the single-account case
 // working without any tagging ceremony; once an account's cookies are tagged (via "adopt" or a tagged
 // capture) that keeper stops touching the untagged pool. The one ambiguous case the operator must avoid
 // is leaving TWO accounts' cookies untagged at once; the adopt flow is the one-click fix.
@@ -492,7 +492,7 @@ func keeperSeedDomain(cookieDomain string, scopes []string, keeperName, targetHo
 
 // AdoptKeeperCookies claims the target's currently-UNTAGGED active-or-not cookie tokens for this keeper's
 // account (sets keeper_name = the keeper's name). It is the one-click way to say "the session I just
-// captured belongs to this account", and it is multi-account-safe because it only ever moves keeper_name=''
+// captured belongs to this account", and it is multi-account-safe because it only ever moves keeper_name=”
 // rows: it can never steal cookies already tagged for another account. The recommended multi-account flow
 // is: capture account A's session, create keeper A, adopt; then capture B, create keeper B, adopt. Returns
 // how many rows it just claimed and how many cookies the account owns in total.

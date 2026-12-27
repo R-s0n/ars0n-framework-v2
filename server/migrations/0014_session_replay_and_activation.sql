@@ -1,4 +1,4 @@
--- 0017_session_replay_and_activation.sql
+-- 0014_session_replay_and_activation.sql
 
 -- Where each auth flow step was recorded, for example http://app.example.com:8080. A raw request names
 -- a host and port but not http or https, so a replay had to guess. Empty means it was typed by hand.

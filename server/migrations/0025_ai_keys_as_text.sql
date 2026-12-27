@@ -1,4 +1,4 @@
--- 0035_ai_keys_as_text.sql: an encrypted value is not JSON, so no AI provider key could be saved.
+-- 0025_ai_keys_as_text.sql: an encrypted value is not JSON, so no AI provider key could be saved.
 
 ALTER TABLE ai_api_keys
   ALTER COLUMN key_values TYPE TEXT

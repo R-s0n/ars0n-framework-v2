@@ -1,4 +1,4 @@
--- 0018_mcp_reads_its_settings.sql
+-- 0015_mcp_reads_its_settings.sql
 -- Lets the read-only MCP role read its own settings and the endpoint scan runs. Neither table holds a
 -- secret. docker/db/provision-roles.sh grants the same two on every start after this one.
 

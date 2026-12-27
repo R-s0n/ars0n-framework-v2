@@ -590,10 +590,10 @@ func RequestIssuingScansRunning(scopeTargetID string) []string {
 		// guard was watching a runner that can no longer start while the live ffuf sent thousands of
 		// requests beside whatever else the operator kicked off, which is the one thing it exists to
 		// prevent.
-		"fuzz_runs":                    "FFUF",
-		"katana_url_scans":             "Katana",
-		"gospider_url_scans":           "GoSpider",
-		"linkfinder_url_scans":         "LinkFinder",
+		"fuzz_runs":            "FFUF",
+		"katana_url_scans":     "Katana",
+		"gospider_url_scans":   "GoSpider",
+		"linkfinder_url_scans": "LinkFinder",
 		// gau and waybackurls query archives off-target, but their processURLGroup pass then HEADs every
 		// discovered URL AT THE TARGET (bounded now, but still real target traffic that must not run
 		// beside a vector scan). Their omission is why an endpoint scan started beside a live gau run.
@@ -610,17 +610,17 @@ func RequestIssuingScansRunning(scopeTargetID string) []string {
 		"vector_reflection_runs":       "Reflection Probe",
 		"flow_detection_runs":          "Flow Detection",
 		// Wildcard & Company active request-issuing runners so pace budgets also respect them.
-		"httpx_scans":                  "HTTPX",
-		"metadata_scans":               "MetaData",
-		"company_metadata_scans":       "Company MetaData",
-		"nuclei_screenshots":           "Nuclei Screenshot",
-		"gospider_scans":               "GoSpider",
-		"subdomainizer_scans":          "Subdomainizer",
-		"cewl_scans":                   "CeWL",
-		"shuffledns_scans":             "ShuffleDNS",
-		"shufflednscustom_scans":       "ShuffleDNS Custom",
-		"ip_port_scans":                "IP/Port Scan",
-		"katana_company_scans":         "Katana Company",
+		"httpx_scans":            "HTTPX",
+		"metadata_scans":         "MetaData",
+		"company_metadata_scans": "Company MetaData",
+		"nuclei_screenshots":     "Nuclei Screenshot",
+		"gospider_scans":         "GoSpider",
+		"subdomainizer_scans":    "Subdomainizer",
+		"cewl_scans":             "CeWL",
+		"shuffledns_scans":       "ShuffleDNS",
+		"shufflednscustom_scans": "ShuffleDNS Custom",
+		"ip_port_scans":          "IP/Port Scan",
+		"katana_company_scans":   "Katana Company",
 	}
 
 	var running []string

@@ -1468,17 +1468,17 @@ type cstiSummary struct {
 	unproven             []cstiProbeRead
 	truncated            bool
 	// The request each oracle fired on, so that a pointer can show it.
-	browserOrdinal       uint64
-	httpOrdinal          uint64
-	attributedOrdinal    uint64
-	browserHit           bool
-	browserProduct       string
-	browserRan           bool
-	controlRan           bool
-	controlDirty         bool
-	suppressedOnly       bool
-	outsideOnly          bool
-	resolvedMount        bool
+	browserOrdinal    uint64
+	httpOrdinal       uint64
+	attributedOrdinal uint64
+	browserHit        bool
+	browserProduct    string
+	browserRan        bool
+	controlRan        bool
+	controlDirty      bool
+	suppressedOnly    bool
+	outsideOnly       bool
+	resolvedMount     bool
 	// speculativeCompiled is a compiled landing of a delimiter pair the corpus never named, and
 	// speculativeProbe is the first probe that produced one.
 	speculativeCompiled bool

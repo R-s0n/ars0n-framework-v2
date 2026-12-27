@@ -63,7 +63,7 @@ func TestARunsSettingsAreListedWithoutTheirCredentials(t *testing.T) {
 func TestTheMigrationMasksCommandsAlreadyStored(t *testing.T) {
 	ctx := triageTestDB(t)
 	target := urlFlowTarget(t, ctx, "https://app.example.test")
-	sql, err := os.ReadFile("../migrations/0027_mask_stored_commands.sql")
+	sql, err := os.ReadFile("../migrations/0022_mask_stored_commands.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

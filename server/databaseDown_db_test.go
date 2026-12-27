@@ -122,7 +122,7 @@ func TestAnOutageIsNotCalledNoAccess(t *testing.T) {
 	r := newBodyAccessRouter("/subfinder/run", "/scopetarget/{id}/activate")
 	start := stopDatabase(t)
 	for path, body := range map[string]string{
-		"/subfinder/run": `{"scope_target_id":"` + f.ownID + `"}`,
+		"/subfinder/run":                        `{"scope_target_id":"` + f.ownID + `"}`,
 		"/scopetarget/" + f.ownID + "/activate": `{}`,
 	} {
 		wantDatabaseDown(t, path, postAs(r, f.outsider, path, body))

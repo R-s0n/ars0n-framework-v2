@@ -1,4 +1,4 @@
--- 0027_mask_stored_commands.sql
+-- 0022_mask_stored_commands.sql
 -- Takes headers, cookies and tokens out of the commands that earlier scans stored. New scans mask them
 -- before the row is written. A stored command is one line of text, so a value is taken to end at the next
 -- flag, at a web address or at the end of the line.

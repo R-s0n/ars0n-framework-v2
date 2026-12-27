@@ -122,7 +122,7 @@ func TestPagesWithoutAScreenshotAreTriedOnceMoreAlone(t *testing.T) {
 
 func TestSavedScreenshotSettingsStayValid(t *testing.T) {
 	ctx := wildcardTestDB(t)
-	migration, err := os.ReadFile("../migrations/0022_screenshot_pages.sql")
+	migration, err := os.ReadFile("../migrations/0018_screenshot_pages.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

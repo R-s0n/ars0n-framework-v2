@@ -1,4 +1,4 @@
--- 0022_screenshot_pages.sql: the screenshot tool no longer has a "Hosts per batch" setting, because it
+-- 0018_screenshot_pages.sql: the screenshot tool no longer has a "Hosts per batch" setting, because it
 -- did nothing, and its pages at once stop at 20. A saved value outside that could not be saved again.
 
 UPDATE wildcard_tool_settings

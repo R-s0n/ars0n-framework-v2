@@ -1,4 +1,4 @@
--- 0030_scope_rule_paths.sql
+-- 0024_scope_rule_paths.sql
 
 -- A scope rule can be limited to one path and what is below it. The kind 'any' stands for every host of
 -- the target, for rules such as !/logout.

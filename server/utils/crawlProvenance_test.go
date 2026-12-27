@@ -65,13 +65,13 @@ func TestNormalizeScopeHost(t *testing.T) {
 	cases := map[string]string{
 		"mercury-dev-api.contoso.example":          "mercury-dev-api.contoso.example",
 		"MERCURY-DEV-API.CONTOSO.EXAMPLE":          "mercury-dev-api.contoso.example",
-		"  web.fabrikam-pay.example  ":               "web.fabrikam-pay.example",
+		"  web.fabrikam-pay.example  ":             "web.fabrikam-pay.example",
 		"*.contoso.example":                        "contoso.example",
 		"https://dev-partner-auth.contoso.example": "dev-partner-auth.contoso.example",
-		"https://api.dev.fabrikam.example/a/b":   "api.dev.fabrikam.example",
-		"api.dev.fabrikam.example:8443":          "api.dev.fabrikam.example",
-		"api.dev.fabrikam.example/":              "api.dev.fabrikam.example",
-		"api.dev.fabrikam.example.":              "api.dev.fabrikam.example",
+		"https://api.dev.fabrikam.example/a/b":     "api.dev.fabrikam.example",
+		"api.dev.fabrikam.example:8443":            "api.dev.fabrikam.example",
+		"api.dev.fabrikam.example/":                "api.dev.fabrikam.example",
+		"api.dev.fabrikam.example.":                "api.dev.fabrikam.example",
 
 		// Nothing that is not a host.
 		"":          "",
