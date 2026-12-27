@@ -1408,6 +1408,8 @@ type nosqlEvidenceSet struct {
 	// degraded and drifted each cap every arm at an unknown.
 	degraded bool
 	drifted  bool
+	// refused is why the runner did not send a probe this class asked for.
+	refused map[triage.ProbeID]string
 }
 
 // Classify. One row per arm per slot, always six rows, never fewer.
@@ -1458,7 +1460,7 @@ func (nosqlClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict {
 				"Nothing here is a measurement, and not a measurement is never a clean", nil)
 	}
 
-	ev := nosqlEvidenceSet{slot: ctx.Slot, el: el, seen: seen}
+	ev := nosqlEvidenceSet{slot: ctx.Slot, el: el, seen: seen, refused: ctx.Refused}
 	if ctx.Route.Resolved() {
 		ev.baseline, ev.haveBase = ctx.Route.Obs(), true
 		ev.baseCard = nosqlCards(ev.baseline)
@@ -1571,6 +1573,9 @@ func nosqlControlState(ev nosqlEvidenceSet) (blocked, junkSensitive bool) {
 // when it may not. Three separate failures, three separate reasons, none of them clean.
 func (ev nosqlEvidenceSet) usable(id triage.ProbeID) (nosqlSeen, string) {
 	s, ok := ev.seen[id]
+	if why := ev.refused[id]; !ok && why != "" {
+		return s, "probe_not_sent (" + string(id) + "): " + why + ". Nothing is known about what it would have found"
+	}
 	if !ok {
 		// WHOSE SILENCE IS IT. This class planned the probe and got nothing back, and whatever
 		// the cause is, it is not a measurement of the endpoint. Saying only "no observation
@@ -2320,6 +2325,10 @@ func nosqlArmESVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 		}
 	}
 
+	if why := ev.refused["NSQ-E3"]; !ok3 && why != "" {
+		return nosqlCD(v, "probe_not_sent (NSQ-E3): "+why+". Without this control a silent NSQ-E2 "+
+			"does not mean the quote was handled")
+	}
 	if !ok3 {
 		return nosqlCD(v, "probe_not_observed (NSQ-E3): the break probe came back and its repair "+
 			"control did not, so there is nothing to show that a silent NSQ-E2 means the quote was "+
@@ -2527,10 +2536,12 @@ func nosqlClaimNotReady(ev nosqlEvidenceSet, c nosqlCleanClaim) string {
 			"cannot say which response was missing. The oracle was never in a position to answer and its " +
 			"silence is the ABSENCE of a measurement rather than the result of one"
 	}
-	var missing, refused, unproven, held []string
+	var missing, refused, unproven, held, notSent []string
 	for _, id := range c.Reads {
 		s, ok := ev.seen[id]
 		switch {
+		case !ok && ev.refused[id] != "":
+			notSent = append(notSent, string(id)+" ("+ev.refused[id]+")")
 		case !ok:
 			missing = append(missing, string(id))
 		case !s.obs.Delivered():
@@ -2542,6 +2553,9 @@ func nosqlClaimNotReady(ev nosqlEvidenceSet, c nosqlCleanClaim) string {
 		}
 	}
 	out := head
+	if len(notSent) > 0 {
+		out += "these were not sent: " + strings.Join(notSent, ", ") + ". "
+	}
 	if len(missing) > 0 {
 		out += "no observation reached this class for " + strings.Join(missing, ", ") +
 			", and it cannot see from here whether the request was never issued, cut by a per-slot cap, " +

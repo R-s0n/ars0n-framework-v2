@@ -583,12 +583,12 @@ func sstiProbeTable() []sstiRow {
 		},
 
 		// -- confirmation battery -------------------------------------------------------------
-		{id: sstiCF1, logical: "${" + sstiConfA + "-" + sstiConfB + "}", points: std, encoders: sstiStdEncoders(), tier: triage.TierFull,
+		{id: sstiCF1, logical: "${" + sstiConfA + "-" + sstiConfB + "}", points: std, encoders: sstiStdEncoders(), tier: triage.TierReduced,
 			variant: map[string]string{sstiVariantExpected: sstiConfExpected},
 			notes:   "F1 confirmation: fresh marker, fresh operands, operator changed from * to -. Re-sending the first probe confirms a cache"},
-		{id: sstiCF2, logical: "{{" + sstiConfA + "-" + sstiConfB + "}}", points: std, encoders: sstiStdEncoders(), tier: triage.TierFull,
+		{id: sstiCF2, logical: "{{" + sstiConfA + "-" + sstiConfB + "}}", points: std, encoders: sstiStdEncoders(), tier: triage.TierReduced,
 			variant: map[string]string{sstiVariantExpected: sstiConfExpected}, notes: "F2 confirmation"},
-		{id: sstiCF3, logical: "<%=" + sstiConfA + "-" + sstiConfB + "%>", points: std, encoders: sstiAngleEncoders(), tier: triage.TierFull,
+		{id: sstiCF3, logical: "<%=" + sstiConfA + "-" + sstiConfB + "%>", points: std, encoders: sstiAngleEncoders(), tier: triage.TierReduced,
 			variant: map[string]string{sstiVariantExpected: sstiConfExpected}, notes: "F3 confirmation"},
 		{id: sstiCF4, logical: "#{" + sstiConfA + "-" + sstiConfB + "}", points: std, encoders: sstiStdEncoders(), tier: triage.TierFull,
 			variant: map[string]string{sstiVariantExpected: sstiConfExpected}, notes: "F4 confirmation"},
@@ -945,9 +945,21 @@ func sstiBlindArmEarned(sc sstiScorecard) bool {
 // oracle left that can answer, so it is the last thing that should be cut.
 func sstiPlanBatteries(ctx triage.PlanCtx) []triage.ProbeRequest {
 	sc := sstiScore(triage.ClassifyCtx{PlanCtx: ctx})
+	reqs := sstiRequests(ctx, sstiRound1Order(ctx.Slot.Kind, sstiFamilies(ctx), sstiUniformBlock(ctx), sstiBlindArmEarned(sc)))
+	// A hit is only a finding once round 2 has confirmed it, so this round leaves room for that.
+	if room := ctx.Budget.RemainingPerSlot - sstiConfirmRoom; room > 0 && len(reqs) > room {
+		reqs = reqs[:room]
+	}
+	return reqs
+}
+
+// sstiConfirmRoom is the most confirmation probes one hit asks for.
+const sstiConfirmRoom = 2
+
+func sstiFamilies(ctx triage.PlanCtx) []triage.ProbeID {
 	fam := []triage.ProbeID{sstiF1, sstiF2, sstiF3, sstiF4, sstiF5, sstiF6, sstiF7, sstiF8, sstiF9, sstiF10, sstiF10w, sstiF11}
 	sstiOrderByStack(ctx, fam)
-	return sstiRequests(ctx, sstiRound1Order(ctx.Slot.Kind, fam, sstiUniformBlock(ctx), sstiBlindArmEarned(sc)))
+	return fam
 }
 
 // sstiRound1Order is round 1's probe order as a pure function of the four things that decide it.
@@ -990,6 +1002,10 @@ func sstiPlanEscalation(ctx triage.PlanCtx) []triage.ProbeRequest {
 		return sstiRequests(ctx, sstiBlindArmOrder())
 	}
 	var want []triage.ProbeID
+	if sc.computeFamily == "" && sc.consumeFamily == "" {
+		// Nothing to confirm, so what round 1 left out to keep that room goes first.
+		want = sstiRound1Order(ctx.Slot.Kind, sstiFamilies(ctx), false, sstiBlindArmEarned(sc))
+	}
 
 	// (a) a computation hit earns its confirmation, the four controls, and step A of identification.
 	if sc.computeFamily != "" {
@@ -1179,7 +1195,7 @@ func sstiRequests(ctx triage.PlanCtx, want []triage.ProbeID) []triage.ProbeReque
 			break
 		}
 		row, ok := specs[id]
-		if !ok || sent[id] {
+		if !ok || sent[id] || ctx.Refused[id] != "" {
 			continue
 		}
 		if !sstiPointsInclude(row.points, ctx.Slot.Kind) {
@@ -2658,10 +2674,15 @@ func sstiBlindGateSentence(sc sstiScorecard) string {
 	}
 }
 
+// sstiArmHeldBack opens the gate sentence when the runner itself said why it did not send the arm.
+const sstiArmHeldBack = "held these probes back: "
+
 // sstiBlindAbsenceCause turns that gate decision into the half-sentence the "never sent" row
 // carries, and REFUSES TO ASSERT when it was not told.
 func sstiBlindAbsenceCause(gate string) string {
 	switch {
+	case strings.HasPrefix(gate, sstiArmHeldBack):
+		return "The runner " + gate
 	case gate == "":
 		return "This class cannot see from here which of four causes applies: it never asked for the probe, " +
 			"the run's tier is below this probe's, the per-slot probe cap bit before the request left, or the " +
@@ -2824,6 +2845,8 @@ type sstiEnv struct {
 	// field must never do is let a struct default become an assertion about why a probe is
 	// missing. sstiBlindGateSentence is the only thing that writes it.
 	armGate string
+	// armRefused is the runner's own reason for not sending the blind arm, when it has one.
+	armRefused string
 }
 
 func sstiEnvFrom(ctx triage.ClassifyCtx) sstiEnv {
@@ -2836,6 +2859,7 @@ func sstiEnvFrom(ctx triage.ClassifyCtx) sstiEnv {
 		stable:          ctx.Baseline.Samples > 0 && ctx.Baseline.Stable && !ctx.Baseline.Degraded,
 		degraded:        ctx.Baseline.Degraded,
 		percentRelevant: sstiPercentRelevant(ctx.Slot.Kind),
+		armRefused:      ctx.Refused[sstiBN1],
 	}
 }
 
@@ -2889,6 +2913,9 @@ func sstiCompose(slot triage.SlotKey, sc sstiScorecard, ords []uint64,
 	// line the arm's "never sent" row offers a menu of runner causes on every slot where THIS
 	// CLASS is the reason the probe is absent, which was all 28 cleans of the run that prompted it.
 	env.armGate = sstiBlindGateSentence(sc)
+	if env.armRefused != "" {
+		env.armGate = sstiArmHeldBack + env.armRefused
+	}
 	blind := sstiBlindArm(sc.answered, env)
 	ann["blind_arm"] = blind.Why
 	ann["blind_arm_gate"] = env.armGate
@@ -3495,6 +3522,8 @@ func sstiUntested(ctx triage.ClassifyCtx, sc sstiScorecard) ([]triage.ProbeSkip,
 				strconv.Itoa(ctx.Slot.Constraints.FieldLimit)+", so the engines this family alone reaches were not tested here")
 		case !sstiCookieDeliverable(r, ctx.Slot):
 			gap(r.id, "cookie_space: this payload carries a SPACE, which is not a cookie-octet, and this class's own decode probe did not prove the slot percent-decodes")
+		case ctx.Refused[r.id] != "":
+			gap(r.id, ctx.Refused[r.id])
 		case sstiIsNegativeControl(r.id) && sstiControlsEarned(sc):
 			// EARNED AND ABSENT IS A BUDGET GAP, AND THE OLD SENTENCE WOULD HAVE BEEN FALSE HERE.
 			// These five are now requested on any reflecting slot where nothing fired, so "only
