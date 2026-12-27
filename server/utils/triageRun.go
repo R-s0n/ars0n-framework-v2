@@ -3412,7 +3412,9 @@ func triageStopWords(rule, who string) string {
 	return who + " could not be tested any further (" + rule + ")"
 }
 
-func (rr *triageRunner) limitReached() bool { return rr.requestLimit > 0 && rr.requests >= rr.requestLimit }
+func (rr *triageRunner) limitReached() bool {
+	return rr.requestLimit > 0 && rr.requests >= rr.requestLimit
+}
 
 func (rr *triageRunner) limitWords() string {
 	return fmt.Sprintf("this target allows %d requests in one run, and they were sent.", rr.requestLimit)
