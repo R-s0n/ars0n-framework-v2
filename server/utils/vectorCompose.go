@@ -64,6 +64,8 @@ type VectorInput struct {
 	// Section is the settings that belong to the whole section rather than to one tool, which for the
 	// open redirect and SSRF section is the webhook pair.
 	Section map[string]any
+	// TokenPlace is what stood in front of the token jwt_tool is given. See vectorRow.
+	TokenPlace string
 	// Token marks this vector in this scan. It is what turns "the webhook was called" into "the
 	// webhook was called BY THIS VECTOR", so a callback names the parameter that produced it.
 	Token string

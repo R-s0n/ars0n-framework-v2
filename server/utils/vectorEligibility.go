@@ -404,6 +404,10 @@ type vectorRow struct {
 	Signals     []string
 	EvidenceURL string
 	RawRequest  string
+	// TokenPlace is what stood in front of a found token, such as "Cookie: session=" or
+	// "Authorization: Bearer ". SentTo is where jwt_tool sends its forgeries. Only token rows have them.
+	TokenPlace string
+	SentTo     string
 	// Fragment is the client-side route or anchor, without its leading hash. Only a fragment vector
 	// carries one, and without it a browser-driven tool would be pointed at the page rather than at
 	// the view the payload has to be read in.
@@ -458,6 +462,7 @@ func (v vectorRow) toInput() VectorInput {
 		Parameters:     v.Parameters,
 		EvidenceURL:    v.EvidenceURL,
 		Fragment:       v.Fragment,
+		TokenPlace:     v.TokenPlace,
 
 		ResponseContentType: v.ResponseContentType,
 

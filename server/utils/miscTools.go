@@ -177,6 +177,7 @@ func init() {
 			ScanUnit:        "token",
 			Compose:         ComposeJWTTool,
 			Parse:           parseJWTToolOutput,
+			Incomplete:      jwtToolIncomplete,
 			Timeout:         30 * time.Minute,
 			Limitation: "The tokens are found automatically wherever this target's captured traffic " +
 				"carries one, and deduplicated by token: the same token on forty endpoints is one " +
@@ -199,6 +200,7 @@ func init() {
 			ScanUnit:        "URL",
 			Compose:         ComposePphack,
 			Parse:           parsePphackOutput,
+			Incomplete:      pphackIncomplete,
 			// Measured on ginandjuice.shop/blog, which pphack reports as VULN from the command line:
 			// 3 hits in 6 identical runs. Whether the page's own scripts have loaded and merged the
 			// payload by the time it looks is a race, so one run is a coin flip and 24 vectors came

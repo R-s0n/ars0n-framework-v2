@@ -162,6 +162,7 @@ func TestNoControlNamesAParameterCommixReadsAsAnHTTPHeader(t *testing.T) {
 func TestEveryControlAimsAtAnEndpointTheOracleActuallyServes(t *testing.T) {
 	served := map[string]bool{
 		"/xss": true, "/sqli": true, "/redirect": true, "/lfi": true, "/cmdi": true, "/ssti": true,
+		"/pp/client": true,
 	}
 	for toolKey, spec := range vectorCanaries {
 		if !served[spec.Path] {
@@ -192,7 +193,7 @@ func TestTheControlURLReachesTheComposedCommandLine(t *testing.T) {
 	// oversight: nuclei-dast is driven from a raw request file rather than a URL, and SQLiDetector
 	// takes -f with a list of URLs written into its container, so neither command line carries one.
 	for _, toolKey := range []string{"commix", "sstimap", "tinja", "domdig", "dalfox", "xssfuzz",
-		"sqlmap", "ghauri", "lfimap"} {
+		"sqlmap", "ghauri", "lfimap", "pphack"} {
 		spec, ok := vectorCanaryFor(toolKey)
 		if !ok {
 			t.Errorf("no control defined for %s", toolKey)
