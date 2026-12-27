@@ -2,6 +2,17 @@ import React, { useMemo, useState } from 'react';
 import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout, MasterDetail, PanelHead } from '../components/ui';
 
+/** The words of a company name as they can stand in a domain: no spaces, signs or accents. */
+function domainWords(name) {
+  return name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .split(/[\s-]+/)
+    .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean);
+}
+
 export default function GoogleDorkingModal({
   show,
   handleClose,
@@ -18,33 +29,34 @@ export default function GoogleDorkingModal({
   const [patternFilter, setPatternFilter] = useState('');
 
   const dorkPatterns = useMemo(() => {
-    const safeName = companyName || '';
-    const words = safeName.split(' ').filter(Boolean);
-    const abbr = words.map((w) => w[0]).join('').toLowerCase();
-    const firstWord = words[0] || safeName;
-    const lastWord = words.length ? words[words.length - 1] : safeName;
+    const safeName = (companyName || '').trim();
+    const words = domainWords(safeName);
+    const joined = words.join('');
+    const spellings = [...new Set([joined, words.join('-')])];
+    // A domain is searched in both spellings, such as examplegroup.com and example-group.com.
+    const either = (term) => spellings.map(term).join(' OR ');
     return [
       {
         category: 'Direct Domain Patterns',
         patterns: [
-          { name: 'Primary .com', query: `"${safeName}.com"` },
-          { name: 'Primary .net', query: `"${safeName}.net"` },
-          { name: 'Primary .org', query: `"${safeName}.org"` },
-          { name: 'Primary .app', query: `"${safeName}.app"` },
-          { name: 'Primary .io', query: `"${safeName}.io"` },
-          { name: 'Primary .co', query: `"${safeName}.co"` },
-          { name: 'Primary .us', query: `"${safeName}.us"` },
-          { name: 'Primary .biz', query: `"${safeName}.biz"` },
+          { name: 'Primary .com', query: either((n) => `"${n}.com"`) },
+          { name: 'Primary .net', query: either((n) => `"${n}.net"`) },
+          { name: 'Primary .org', query: either((n) => `"${n}.org"`) },
+          { name: 'Primary .app', query: either((n) => `"${n}.app"`) },
+          { name: 'Primary .io', query: either((n) => `"${n}.io"`) },
+          { name: 'Primary .co', query: either((n) => `"${n}.co"`) },
+          { name: 'Primary .us', query: either((n) => `"${n}.us"`) },
+          { name: 'Primary .biz', query: either((n) => `"${n}.biz"`) },
         ],
       },
       {
         category: 'Subdomain Discovery',
         patterns: [
-          { name: 'All .com subdomains', query: `site:*.${safeName}.com` },
-          { name: 'All .net subdomains', query: `site:*.${safeName}.net` },
-          { name: 'All .org subdomains', query: `site:*.${safeName}.org` },
-          { name: 'All .app subdomains', query: `site:*.${safeName}.app` },
-          { name: 'All .io subdomains', query: `site:*.${safeName}.io` },
+          { name: 'All .com subdomains', query: either((n) => `site:*.${n}.com`) },
+          { name: 'All .net subdomains', query: either((n) => `site:*.${n}.net`) },
+          { name: 'All .org subdomains', query: either((n) => `site:*.${n}.org`) },
+          { name: 'All .app subdomains', query: either((n) => `site:*.${n}.app`) },
+          { name: 'All .io subdomains', query: either((n) => `site:*.${n}.io`) },
         ],
       },
       {
@@ -52,12 +64,12 @@ export default function GoogleDorkingModal({
         patterns: [
           { name: 'Company + domain', query: `"${safeName}" "domain" ".com"` },
           { name: 'Company + website', query: `"${safeName}" "website" ".com"` },
-          { name: 'Company in URL', query: `"${safeName}" inurl:${safeName}` },
-          { name: 'Company plural', query: `"${safeName}s.com"` },
-          { name: "Company with 'the'", query: `"the${safeName}.com"` },
-          { name: "Company with 'my'", query: `"my${safeName}.com"` },
-          { name: "Company with 'get'", query: `"get${safeName}.com"` },
-          { name: "Company with 'go'", query: `"go${safeName}.com"` },
+          { name: 'Company in URL', query: `"${safeName}" (${either((n) => `inurl:${n}`)})` },
+          { name: 'Company plural', query: `"${joined}s.com"` },
+          { name: "Company with 'the'", query: `"the${joined}.com"` },
+          { name: "Company with 'my'", query: `"my${joined}.com"` },
+          { name: "Company with 'get'", query: `"get${joined}.com"` },
+          { name: "Company with 'go'", query: `"go${joined}.com"` },
         ],
       },
       {
@@ -96,12 +108,12 @@ export default function GoogleDorkingModal({
       {
         category: 'Brand Variations',
         patterns: [
-          { name: 'No spaces', query: `"${safeName.replace(/\s+/g, '')}.com"` },
-          { name: 'With dashes', query: `"${safeName.replace(/\s+/g, '-')}.com"` },
-          { name: 'With underscores', query: `"${safeName.replace(/\s+/g, '_')}.com"` },
-          { name: 'Abbreviated', query: `"${abbr}.com"` },
-          { name: 'First word only', query: `"${firstWord}.com"` },
-          { name: 'Last word only', query: `"${lastWord}.com"` },
+          { name: 'No spaces', query: `"${joined}.com"` },
+          { name: 'With dashes', query: `"${words.join('-')}.com"` },
+          { name: 'With underscores', query: `inurl:${words.join('_')}` },
+          { name: 'Abbreviated', query: `"${words.map((w) => w[0]).join('')}.com"` },
+          { name: 'First word only', query: `"${words[0] || ''}.com"` },
+          { name: 'Last word only', query: `"${words.at(-1) || ''}.com"` },
         ],
       },
       {
@@ -126,10 +138,10 @@ export default function GoogleDorkingModal({
       {
         category: 'Social & Email Discovery',
         patterns: [
-          { name: 'Email domains', query: `"@${safeName}.com"` },
-          { name: 'Contact emails', query: `"contact@${safeName}"` },
-          { name: 'Info emails', query: `"info@${safeName}"` },
-          { name: 'Support emails', query: `"support@${safeName}"` },
+          { name: 'Email domains', query: either((n) => `"@${n}.com"`) },
+          { name: 'Contact emails', query: either((n) => `"contact@${n}"`) },
+          { name: 'Info emails', query: either((n) => `"info@${n}"`) },
+          { name: 'Support emails', query: either((n) => `"support@${n}"`) },
           { name: 'Social media links', query: `"${safeName}" "follow us" site:*.com` },
           { name: 'LinkedIn company', query: `"${safeName}" site:linkedin.com` },
         ],
