@@ -295,6 +295,43 @@ func TestKnowledgeSearchRanksInstructionFirst(t *testing.T) {
 	}
 }
 
+// Several words are looked for one by one, on the line or in its heading. The whole text as one
+// substring used to answer 0 for "ssrf metadata" in a corpus full of both.
+func TestKnowledgeSearchFindsSeveralWords(t *testing.T) {
+	installTestKnowledgeBase(t)
+
+	lines := func(query string) []string {
+		_, body := getKnowledge(t, SearchKnowledgeBase, "/knowledge-base/search?max=200&q="+url.QueryEscape(query))
+		hits, _ := body["hits"].([]any)
+		var out []string
+		for _, h := range hits {
+			hit, _ := h.(map[string]any)
+			line, _ := hit["line"].(string)
+			out = append(out, line)
+		}
+		return out
+	}
+
+	// Both words on the line, in another order.
+	if got := lines("idor session"); len(got) != 1 || !strings.Contains(got[0], "another account's session") {
+		t.Errorf("idor session found %q, want the one methodology line with both words", got)
+	}
+	// One word on the line and the other in its heading.
+	if got := lines("authorization swap"); len(got) != 1 || !strings.Contains(got[0], "Swap ids") {
+		t.Errorf("authorization swap found %q, want the checklist line under Authorization", got)
+	}
+	if got := lines("idor nosuchword"); len(got) != 0 {
+		t.Errorf("a word that is nowhere still matched %d lines", len(got))
+	}
+
+	// The exact phrase comes first, even when the other line is a heading higher up.
+	SetKnowledgeBaseFS(fstest.MapFS{"methodology/tokens.md": &fstest.MapFile{Data: []byte(
+		"# None of this is about a jwt\n\nAsk for a jwt none signature.\n")}})
+	if got := lines("jwt none"); len(got) != 2 || !strings.HasPrefix(got[0], "Ask for") {
+		t.Errorf("jwt none found %q, want both lines with the exact phrase first", got)
+	}
+}
+
 // max is caller supplied and the caller is usually an agent paying for every line.
 func TestKnowledgeSearchHonoursHardMax(t *testing.T) {
 	installTestKnowledgeBase(t)
