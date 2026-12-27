@@ -35,8 +35,10 @@ function sslStatusLabel(sslValue) {
       return { text: 'Self-signed', tone: 'is-warning' };
     case 'mismatched':
       return { text: 'Mismatched', tone: 'is-warning' };
-    default:
+    case 'no_ssl':
       return { text: 'No SSL', tone: '' };
+    default:
+      return null;
   }
 }
 
@@ -134,7 +136,7 @@ export default function AddWildcardTargetsModal({
           addedDomains.has(domain) || existingWildcardSet.has(domain.toLowerCase());
         const isAdding = addingDomains.has(domain);
         const domainStatus = isExisting ? 'added' : isAdding ? 'adding' : 'available';
-        const sslValue = getSSLStatusValue(inv?.ssl);
+        const sslValue = inv ? getSSLStatusValue(inv.ssl) : 'not_checked';
         const httpCode = inv?.http?.status_code || null;
         const companyMatchVal =
           inv?.company_match === true
@@ -196,6 +198,7 @@ export default function AddWildcardTargetsModal({
           { value: 'self_signed', label: 'Self-signed' },
           { value: 'mismatched', label: 'Mismatched' },
           { value: 'no_ssl', label: 'No SSL' },
+          { value: 'not_checked', label: 'Not checked' },
         ],
       },
       {
@@ -273,6 +276,7 @@ export default function AddWildcardTargetsModal({
         label: 'SSL status',
         render: (r) => {
           const badge = sslStatusLabel(r.sslValue);
+          if (!badge) return <span className="af-cell-muted">-</span>;
           const tip = r.ssl
             ? `Issuer: ${r.ssl.issuer || 'Unknown'} \u00b7 Expires: ${new Date(r.ssl.expiration).toLocaleDateString()}`
             : undefined;

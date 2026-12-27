@@ -529,10 +529,8 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
       for (let i = 0; i < converted.length; i += 1) {
         const step = converted[i];
         const order = i + 1;
-        const interaction =
-          step.interaction && step.interaction.kind && step.interaction.kind !== 'none'
-            ? step.interaction
-            : { kind: 'none' };
+        // Left out until somebody answers. Kind "none" is an answer: this step needs nothing.
+        const interaction = step.interaction || undefined;
         if (step.id) {
           const res = await fetch(`/api/auth-flows/steps/${step.id}`, {
             method: 'PUT',
@@ -908,9 +906,9 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
                       ))}
 
                       <div className="af-a5-stack">
-                        {step.suggested && !isOn && (
+                        {step.suggested && !step.interaction && (
                           <div className="af-a5-inline af-a5-hint">
-                            <span>This step looks like it submits a code.</span>
+                            <span>This step looks like it submits a code. Refresh does not run on its own until you answer.</span>
                             <Button
                               tier="link"
                               size="sm"
@@ -919,6 +917,13 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
                               }
                             >
                               Mark as needs a code on refresh
+                            </Button>
+                            <Button
+                              tier="link"
+                              size="sm"
+                              onClick={() => updateStep(step.key, { interaction: { kind: 'none' } })}
+                            >
+                              It needs no new code
                             </Button>
                           </div>
                         )}
@@ -929,7 +934,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
                           label="This step needs me (a code, an approval, or a magic link) on refresh"
                           checked={isOn}
                           onChange={(e) =>
-                            updateStep(step.key, { interaction: e.target.checked ? buildInteraction('otp', {}) : null })
+                            updateStep(step.key, { interaction: e.target.checked ? buildInteraction('otp', {}) : { kind: 'none' } })
                           }
                         />
                         {isOn && (

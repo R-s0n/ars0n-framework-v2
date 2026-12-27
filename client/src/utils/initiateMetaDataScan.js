@@ -7,20 +7,13 @@ const initiateMetaDataScan = async (
   setMetaDataScans,
   setMostRecentMetaDataScanStatus,
   setMostRecentMetaDataScan,
-  autoScanSessionId,
-  config = null
+  autoScanSessionId
 ) => {
   if (!activeTarget) return;
 
   try {
     const body = { scope_target_id: activeTarget.id };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    if (config) {
-      body.config = {
-        url_ids: config.urls,
-        steps: config.steps
-      };
-    }
     const response = await targetFetch(
       `/api/metadata/run`,
       {

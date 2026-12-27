@@ -858,7 +858,7 @@ export default function SettingsModal({
                 <>
                   <PanelHead
                     title="Rate limits"
-                    lead="Balance scan speed against target rate limits and WAF blocks."
+                    lead="Lower a value when a target blocks you. A rate set in the tool itself wins over these, and so does the rate of a target."
                   />
                   {panelFeedback['rate-limits'] && (
                     <Callout tone={panelFeedback['rate-limits'].tone} compact>
@@ -888,7 +888,7 @@ export default function SettingsModal({
                             }
                           />
                           <span className="af-tabular" style={{ textAlign: 'right' }}>
-                            {formatCount(Number(val))}
+                            {Number(val) === 0 ? 'No limit' : formatCount(Number(val))}
                           </span>
                         </div>
                       );
@@ -913,7 +913,7 @@ export default function SettingsModal({
                 <>
                   <PanelHead
                     title="Custom HTTP"
-                    lead="User-Agent and custom header sent by HTTP-capable tools (httpx, GoSpider, Nuclei, CeWL)."
+                    lead="The User-Agent and header sent with every request to your targets. The help page lists the few tools that cannot send them."
                   />
                   {panelFeedback['custom-http'] && (
                     <Callout tone={panelFeedback['custom-http'].tone} compact>

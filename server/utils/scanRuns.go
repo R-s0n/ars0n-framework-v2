@@ -154,7 +154,7 @@ func BeginScanRun(kind, runID string) (context.Context, func()) {
 	scanRunsMu.Lock()
 	e := scanRuns[runID]
 	if e == nil {
-		ctx, cancel := context.WithCancelCause(context.Background())
+		ctx, cancel := context.WithCancelCause(withRunTargetHTTP(context.Background(), kind, runID))
 		e = &scanRunEntry{
 			kind:      kind,
 			runID:     runID,

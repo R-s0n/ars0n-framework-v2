@@ -818,11 +818,14 @@ export default function RefreshSessionModal({
                               Flow: {t.auth_flow_name || (t.refresh_flow_id ? 'refresh flow' : 'linked')}
                             </span>
                             {flowClass[refreshFlowOf(t)] && flowClass[refreshFlowOf(t)].kind !== 'replay' && (
-                              <span className="af-a5-tag is-warning" title={flowClass[refreshFlowOf(t)].note}>
-                                {flowClass[refreshFlowOf(t)].kind === 'browser_only'
-                                  ? 'browser-only'
-                                  : 'needs a code on refresh'}
-                              </span>
+                              <>
+                                <span className="af-a5-tag is-warning">
+                                  {flowClass[refreshFlowOf(t)].kind === 'browser_only'
+                                    ? 'browser-only'
+                                    : 'needs your input'}
+                                </span>
+                                <span className="af-a5-hint">{flowClass[refreshFlowOf(t)].note}</span>
+                              </>
                             )}
                             {flowClass[refreshFlowOf(t)] && flowClass[refreshFlowOf(t)].kind === 'replay' && (
                               <Form.Check

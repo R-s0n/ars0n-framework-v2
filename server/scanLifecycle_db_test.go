@@ -121,9 +121,9 @@ func TestStartupSweepClosesOldIPPortScanStatuses(t *testing.T) {
 	}
 }
 
-// A target without its own config starts from the newest one of another Wildcard target. That copy
-// must not carry the other target's session or proxy, nor come from a target the caller cannot open.
-func TestScanConfigFallbackCarriesNoSecretsAndNoRestrictedTarget(t *testing.T) {
+// A target without its own config starts with the defaults. It once took the newest config of another
+// Wildcard target, so a first run probed that target's ports and nothing said so.
+func TestANewTargetStartsWithTheDefaults(t *testing.T) {
 	ctx := openToolScanTestDB(t)
 	owner, member := uuid.New().String(), uuid.New().String()
 	for _, id := range []string{owner, member} {
@@ -164,21 +164,15 @@ func TestScanConfigFallbackCarriesNoSecretsAndNoRestrictedTarget(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
-	for _, tc := range []struct {
-		who, id, role, mark string
-	}{
-		{"member", member, "member", "shared"},
-		{"owner", owner, "member", "restricted"},
-		{"admin", owner, "admin", "restricted"},
+	for _, tc := range []struct{ who, id, role string }{
+		{"member", member, "member"},
+		{"owner", owner, "member"},
+		{"admin", owner, "admin"},
 	} {
 		user := &utils.AuthUser{ID: tc.id, Role: tc.role, AuthMethod: "session"}
 		for _, path := range []string{"/httpx-config/" + fresh, "/nuclei-config/" + fresh} {
-			body := get(user, path)
-			if strings.Contains(body, "SECRET") {
-				t.Fatalf("%s gets another target's headers, proxy or interactsh settings from %s: %s", tc.who, path, body)
-			}
-			if !strings.Contains(body, `"mark":"`+tc.mark+`"`) || !strings.Contains(body, ":7") {
-				t.Fatalf("%s got %s from %s, want the other settings of the %s target", tc.who, body, path, tc.mark)
+			if body := get(user, path); strings.Contains(body, "SECRET") || strings.Contains(body, "mark") || strings.Contains(body, ":7") {
+				t.Fatalf("%s gets another target's settings from %s: %s", tc.who, path, body)
 			}
 		}
 		// The target's own config keeps everything.
