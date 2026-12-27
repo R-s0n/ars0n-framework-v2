@@ -65,6 +65,9 @@ type ManualCrawlCapture struct {
 	DurationMs            int           `json:"duration_ms"`
 	RequestBodyTruncated  bool          `json:"request_body_truncated"`
 	ResponseBodyTruncated bool          `json:"response_body_truncated"`
+	// Whether the row holds a body. A listing asked for without bodies says so here.
+	HasPostData     bool `json:"has_post_data,omitempty"`
+	HasResponseBody bool `json:"has_response_body,omitempty"`
 
 	// Content-addressed response body. A rendered-media response (image, video, audio, font) has
 	// no text form, so its bytes live in manual_crawl_body_blobs keyed by this digest and the row
@@ -1448,32 +1451,7 @@ func GetManualCrawlCaptures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `
-		SELECT id, session_id, scope_target_id, url, endpoint, method, status_code,
-		       headers, response_headers, post_data, response_body, get_params, post_params,
-		       body_type, tab_id, timestamp, mime_type, sources, graphql_operation, resource_type,
-		       initiator, redirect_chain, error, duration_ms, request_body_truncated,
-		       response_body_truncated, COALESCE(is_direct, false),
-		       COALESCE(response_body_sha256, ''), COALESCE(response_body_bytes, 0),
-		       COALESCE(response_body_capped, false), COALESCE(response_body_blob_missing, false),
-		       COALESCE(storage_altered, false), COALESCE(storage_altered_fields, '{}'),
-		       COALESCE(storage_altered_bytes, 0), COALESCE(storage_originals, '{}'::jsonb)
-		FROM manual_crawl_captures
-		WHERE session_id = $1
-		ORDER BY timestamp ASC
-	`
-
-	rows, err := dbPool.Query(context.Background(), query, sessionID)
-	if err != nil {
-		log.Printf("[MANUAL-CRAWL] Error querying captures: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal_error", "Failed to query captures")
-		return
-	}
-	defer rows.Close()
-
-	captures := scanManualCrawlCaptures(rows)
-	attachBlobBodies(captures, includeMediaBodies(r))
-	json.NewEncoder(w).Encode(captures)
+	writeCaptureListing(w, r, "session_id", sessionID)
 }
 
 // GetManualCrawlCapturesForTarget returns every capture for a scope target in one call. The results
@@ -1492,9 +1470,31 @@ func GetManualCrawlCapturesForTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `
+	writeCaptureListing(w, r, "scope_target_id", scopeTargetID)
+}
+
+// writeCaptureListing answers with the captures of one session or one target, oldest first.
+//
+// ?bodies=false leaves the request and response bodies out, because a long crawl holds more than a
+// hundred megabytes of them. ?capture=<id> then fetches the one row somebody opened.
+func writeCaptureListing(w http.ResponseWriter, r *http.Request, column, id string) {
+	withBodies := r.URL.Query().Get("bodies") != "false"
+	bodyColumns := "post_data, response_body"
+	if !withBodies {
+		bodyColumns = "CASE WHEN post_data <> '' THEN '1' END, CASE WHEN response_body <> '' THEN '1' END"
+	}
+	where, args := column+" = $1", []interface{}{id}
+	if capture := r.URL.Query().Get("capture"); capture != "" {
+		if _, err := uuid.Parse(capture); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_capture", "capture must be the id of a captured request")
+			return
+		}
+		where, args = where+" AND id = $2", append(args, capture)
+	}
+
+	rows, err := dbPool.Query(context.Background(), `
 		SELECT id, session_id, scope_target_id, url, endpoint, method, status_code,
-		       headers, response_headers, post_data, response_body, get_params, post_params,
+		       headers, response_headers, `+bodyColumns+`, get_params, post_params,
 		       body_type, tab_id, timestamp, mime_type, sources, graphql_operation, resource_type,
 		       initiator, redirect_chain, error, duration_ms, request_body_truncated,
 		       response_body_truncated, COALESCE(is_direct, false),
@@ -1503,20 +1503,24 @@ func GetManualCrawlCapturesForTarget(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(storage_altered, false), COALESCE(storage_altered_fields, '{}'),
 		       COALESCE(storage_altered_bytes, 0), COALESCE(storage_originals, '{}'::jsonb)
 		FROM manual_crawl_captures
-		WHERE scope_target_id = $1
-		ORDER BY timestamp ASC
-	`
-
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
+		WHERE `+where+`
+		ORDER BY timestamp ASC`, args...)
 	if err != nil {
-		log.Printf("[MANUAL-CRAWL] Error querying captures for target: %v", err)
+		log.Printf("[MANUAL-CRAWL] Error querying captures: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", "Failed to query captures")
 		return
 	}
 	defer rows.Close()
 
 	captures := scanManualCrawlCaptures(rows)
-	attachBlobBodies(captures, includeMediaBodies(r))
+	for i := range captures {
+		c := &captures[i]
+		c.HasPostData, c.HasResponseBody = c.PostData != "", c.ResponseBody != ""
+		if !withBodies {
+			c.PostData, c.ResponseBody = "", ""
+		}
+	}
+	attachBlobBodies(captures, withBodies && includeMediaBodies(r))
 	json.NewEncoder(w).Encode(captures)
 }
 

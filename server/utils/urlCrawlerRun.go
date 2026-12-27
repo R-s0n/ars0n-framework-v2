@@ -66,7 +66,7 @@ func resolveCrawlAuth(scopeTargetID, host string, useSavedSession bool) crawlAut
 		return crawlAuth{Withheld: reason}
 	}
 
-	out := crawlAuth{Cookie: material.Cookies, Source: material.Source}
+	out := crawlAuth{Cookie: material.Cookies, Source: authMaterialSource(material)}
 	for name, value := range material.Headers {
 		if strings.TrimSpace(name) == "" {
 			continue

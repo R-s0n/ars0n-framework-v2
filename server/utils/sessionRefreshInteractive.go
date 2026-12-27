@@ -769,21 +769,8 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		vars[name] = value
 	}
 
-	// Seed the {{token:NAME}} namespace from the STORED session tokens, so a refresh flow can carry the
-	// stored refresh secret (and the current credential) into its token request. This is the one thing a
-	// one-step OAuth refresh flow needs that a login flow does not: the refresh_token to spend. Seeded
-	// fresh on every execution (including a resume) because it is derived from the current stored rows.
-	// A missing value is left UNSET so {{token:refresh_token}} stays unresolved and prepareStepRequest
-	// refuses the step rather than sending an empty secret.
-	if strings.TrimSpace(token.TokenValue) != "" {
-		vars[tokenVarKeyPrefix+"credential"] = token.TokenValue
-		vars[tokenVarKeyPrefix+"access_token"] = token.TokenValue
-	}
-	if token.RefreshTokenID != "" {
-		if rt, err := loadSessionToken(token.RefreshTokenID); err == nil && strings.TrimSpace(rt.TokenValue) != "" {
-			vars[tokenVarKeyPrefix+"refresh_token"] = rt.TokenValue
-		}
-	}
+	// Read fresh on every execution, a resume included, because the stored rows may have changed.
+	seedStoredTokenVars(vars, token)
 
 	failed := 0
 	succeeded := 0
@@ -842,7 +829,7 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 			continue
 		}
 
-		effBase := resolveBaseURL(request, baseURL)
+		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
 		errStr := ""
 		if sendErr != nil {
@@ -880,23 +867,20 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		return
 	}
 
-	// OAuth refresh grant: if the flow's final response is a token endpoint response, mint the new access
-	// token onto the anchor AND write the ROTATED refresh token back onto the linked refresh row. Without
-	// the writeback the stored refresh token goes stale after one refresh and the NEXT refresh fails,
-	// which is the single biggest correctness risk of a refresh-token flow. Tried before the generic
-	// single-value extraction because a token response carries more than one value to store.
-	if detail, wroteRefresh, ok := writebackRefreshResponse(token, bodies); ok {
-		if names := refreshCompanionCookies(token.ScopeTargetID, run.TokenID, setCookies); len(names) > 0 {
-			detail += fmt.Sprintf(" Also refreshed the companion value(s) %s.", strings.Join(names, ", "))
-		}
-		finishRefreshRunOutcome(run, token, "refreshed", true, detail,
-			map[string]interface{}{"source": "oauth token endpoint response", "rotated_refresh": wroteRefresh,
-				"auth_flow_id": run.AuthFlowID}, nil)
-		return
+	loginFailure := replayLoginFailure(run.AuthFlowID)
+	grant, isGrant := lastTokenResponse(bodies)
+	rotation, rotated := "", false
+	if isGrant {
+		rotation, rotated = storeRotatedRefreshToken(token, grant)
 	}
 
 	value, expires, source := extractRefreshedTokenValue(token, setCookies, bodies)
 	if value == "" {
+		if loginFailure != "" {
+			finishRefreshRunOutcome(run, token, "login_failed", false,
+				joinSentences("The login did not work, so the stored value was kept.", loginFailure, rotation), nil, nil)
+			return
+		}
 		finishRefreshRunOutcome(run, token, "no_token_found", false, fmt.Sprintf(
 			"The flow replayed, but no new value for %s turned up in the responses. Check the flow's "+
 				"steps still succeed, and that the credential really is issued as a Set-Cookie or in a "+
@@ -905,9 +889,28 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		return
 	}
 
+	// An access token from a token endpoint is proof of a login by itself. Any other value is tested
+	// against the target before it may replace the stored one.
+	evidence := map[string]interface{}{"source": source, "auth_flow_id": run.AuthFlowID}
+	if isGrant {
+		evidence["rotated_refresh"] = rotated
+	}
+	unconfirmed := ""
+	if source != sourceTokenEndpoint || loginFailure != "" {
+		reason, confirmed := refusesRefreshedValue(token, value, expires, loginFailure)
+		if reason != "" {
+			finishRefreshRunOutcome(run, token, "login_failed", false,
+				joinSentences("The login did not work, so the stored value was kept.", reason, rotation), evidence, nil)
+			return
+		}
+		if !confirmed && value != token.TokenValue {
+			unconfirmed = "It could not be confirmed that the new value is signed in, so check it before a long scan."
+		}
+	}
+
 	tag, err := dbPool.Exec(context.Background(), `
 		UPDATE session_tokens
-		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(),
+		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(), keeper_harvested = FALSE,
 		    last_validation_status = '', last_validation_detail = '', updated_at = NOW()
 		WHERE id = $3`, value, DeriveSessionTokenExpiry(value, expires), run.TokenID)
 	if err != nil {
@@ -921,84 +924,15 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		return
 	}
 
-	detail := fmt.Sprintf("Replayed the linked auth flow and took a new value for %s from %s.",
-		sessionTokenIdentity(token), source)
+	companions := ""
 	if names := refreshCompanionCookies(token.ScopeTargetID, run.TokenID, setCookies); len(names) > 0 {
-		detail += fmt.Sprintf(" Also refreshed the companion value(s) %s from the same response.",
+		companions = fmt.Sprintf("Also refreshed the companion value(s) %s from the same response.",
 			strings.Join(names, ", "))
 	}
-	finishRefreshRunOutcome(run, token, "refreshed", true, detail,
-		map[string]interface{}{"source": source, "auth_flow_id": run.AuthFlowID}, nil)
-}
-
-// writebackRefreshResponse applies an OAuth token endpoint response to the stored rows: the new
-// access_token onto the anchor, and the ROTATED refresh_token onto the anchor's linked refresh row.
-// Returns ok=false when the flow's responses hold no token endpoint response with an access_token, so the
-// caller falls through to the generic single-value extraction (a cookie-session refresh flow).
-//
-// The rotation write is the point: many issuers return a fresh refresh_token on every refresh and
-// invalidate the old one, so storing only the access token would break the next refresh.
-func writebackRefreshResponse(token SessionToken, bodies []string) (detail string, wroteRefresh bool, ok bool) {
-	// The LAST token response wins: a flow may touch the token endpoint more than once, and the freshest
-	// is the one whose values are live.
-	var parsed OAuthTokenResponse
-	found := false
-	for _, body := range bodies {
-		if p, isToken := ParseOAuthTokenResponse(body); isToken && p.HasAccessToken && strings.TrimSpace(p.AccessToken) != "" {
-			parsed = p
-			found = true
-		}
-	}
-	if !found {
-		return "", false, false
-	}
-
-	now := time.Now().UTC()
-	aExp := DeriveSessionTokenExpiry(parsed.AccessToken, ttlToExpiry(now, parsed.ExpiresIn, parsed.ExpiresInKnown))
-	tag, err := dbPool.Exec(context.Background(), `
-		UPDATE session_tokens
-		SET token_value = $1, expires_at = $2, last_refreshed_at = NOW(),
-		    last_validation_status = '', last_validation_detail = '', updated_at = NOW()
-		WHERE id = $3`, parsed.AccessToken, aExp, token.ID)
-	if err != nil {
-		return "", false, false
-	}
-	// pgx returns a nil error for a 0-row UPDATE, so a nil error is NOT proof the row was written. If the
-	// anchor no longer exists (deleted between load and here), nothing was stored: do not claim success,
-	// fall through so the caller reports honestly rather than a phantom refresh.
-	if tag.RowsAffected() == 0 {
-		log.Printf("[SESSION-REFRESH] token endpoint response minted a value but the anchor row %s was gone, nothing stored", token.ID)
-		return "", false, false
-	}
-
-	detail = fmt.Sprintf("Replayed the refresh flow and minted a new access token for %s.",
-		sessionTokenIdentity(token))
-
-	// Rotation: write the fresh refresh_token back onto the linked refresh row so the next refresh uses
-	// it, not the spent one. Only when the response carried one AND this token is linked to a refresh row.
-	if parsed.HasRefreshToken && strings.TrimSpace(parsed.RefreshToken) != "" && token.RefreshTokenID != "" {
-		rExp := DeriveSessionTokenExpiry(parsed.RefreshToken, ttlToExpiry(now, parsed.RefreshTTL, parsed.RefreshTTLKnown))
-		rTag, rErr := dbPool.Exec(context.Background(), `
-			UPDATE session_tokens
-			SET token_value = $1, expires_at = $2, updated_at = NOW()
-			WHERE id = $3 AND token_role = 'refresh'`, parsed.RefreshToken, rExp, token.RefreshTokenID)
-		// A nil error with 0 rows means the linked refresh row is gone or no longer a refresh row, so the
-		// rotated secret was NOT stored. Claiming rotation there is a false success: the next refresh
-		// would spend the now-invalidated old token. Warn honestly instead so the operator knows the next
-		// refresh may fail (the CURRENT refresh still succeeded, the access token was minted).
-		if rErr != nil || rTag.RowsAffected() == 0 {
-			if rErr != nil {
-				log.Printf("[SESSION-REFRESH] minted a new access token but could not store the rotated refresh token for %s: %v", token.ID, rErr)
-			} else {
-				log.Printf("[SESSION-REFRESH] minted a new access token but the linked refresh row %s is missing or not a refresh row, so the rotated refresh token was not stored", token.RefreshTokenID)
-			}
-			detail += " WARNING: the issuer rotated the refresh token but it could not be stored (the linked refresh row is missing or no longer a refresh row), so the next refresh may fail; re-link or re-capture the refresh token."
-		} else {
-			wroteRefresh = true
-			detail += " Rotated the stored refresh token."
-		}
-	}
-	return detail, wroteRefresh, true
+	finishRefreshRunOutcome(run, token, "refreshed", true, joinSentences(
+		fmt.Sprintf("Replayed the linked auth flow and took a new value for %s from %s.",
+			sessionTokenIdentity(token), source),
+		rotation, companions, unconfirmed), evidence, nil)
 }
 
 func finishRefreshRunFailed(run *SessionRefreshRun, detail string) {
