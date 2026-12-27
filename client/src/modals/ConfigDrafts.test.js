@@ -21,78 +21,74 @@ const saveButton = () => screen.getByRole('button', { name: /^Save/ });
 
 describe('metadata settings', () => {
   const URLS = [{ id: 1, url: 'https://one.a.test' }, { id: 2, url: 'https://two.a.test' }];
-  const view = (extra) => <ConfigureMetaDataModal show handleClose={() => {}} onSaveConfig={() => {}} {...extra} />;
-
-  test('selects every URL when the list arrives after the dialog opened', async () => {
-    const onSaveConfig = vi.fn();
-    const { rerender } = render(view({ targetURLs: [], onSaveConfig }));
-    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (0 URLs)'));
-    rerender(view({ targetURLs: URLS, onSaveConfig }));
-    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
-    expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ urls: [1, 2] })));
-  });
-
-  test('keeps a step that was changed before the list arrived', async () => {
-    const onSaveConfig = vi.fn();
-    const { rerender } = render(view({ targetURLs: [], onSaveConfig }));
-    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (0 URLs)'));
-    fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
-    fireEvent.click(screen.getByLabelText('Katana crawl for endpoints'));
-    rerender(view({ targetURLs: URLS, onSaveConfig }));
-    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(onSaveConfig).toHaveBeenCalled());
-    expect(onSaveConfig.mock.calls[0][0]).toMatchObject({ urls: [1, 2], steps: { katana: true } });
-  });
-
-  test('keeps a stored selection', async () => {
-    const currentConfig = { urls: [2], steps: {} };
-    const { rerender } = render(view({ targetURLs: [], currentConfig }));
-    rerender(view({ targetURLs: URLS, currentConfig }));
-    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (1 URL)'));
-  });
-});
-
-describe('metadata settings on the server', () => {
-  const URLS = [{ id: 1, url: 'https://one.a.test' }];
   const view = (extra) => (
     <ConfigureMetaDataModal show handleClose={() => {}} activeTarget={A} targetURLs={URLS} {...extra} />
   );
   const katana = () => screen.findByLabelText('Katana crawl for endpoints');
   const openOptions = () => fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  const saved = () => screen.findByText(/^Saved\./);
+  let stored;
 
-  test('the steps saved for a target are shown again after a reload', async () => {
-    const stored = {};
+  beforeEach(() => {
+    stored = {};
     global.fetch = vi.fn(async (url, init) => {
       if (init?.method === 'POST') Object.assign(stored, JSON.parse(init.body).settings);
       return answer({ settings: stored });
     });
+  });
+
+  test('selects every URL when the list arrives after the dialog opened', async () => {
+    const { rerender } = render(view({ targetURLs: [] }));
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (0 URLs)'));
+    rerender(view());
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
+    expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
+  });
+
+  test('keeps a step that was changed before the list arrived', async () => {
+    stored = { skipUrls: ['https://one.a.test'] };
+    const { rerender } = render(view({ targetURLs: [] }));
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (0 URLs)'));
+    openOptions();
+    fireEvent.click(await katana());
+    rerender(view());
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (1 URL)'));
+    fireEvent.click(saveButton());
+    await saved();
+    expect(stored).toMatchObject({ runKatana: true, skipUrls: ['https://one.a.test'] });
+  });
+
+  test('what was saved for a target is shown again after a reload', async () => {
+    stored = { skipUrls: ['https://offline.a.test'] };
     const { unmount } = render(view());
-    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /select/i }).at(-1));
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (1 URL)'));
     openOptions();
     fireEvent.click(await katana());
     fireEvent.click(saveButton());
-    expect(await screen.findByText(/^Saved\./)).toBeInTheDocument();
+    await saved();
     expect(posts()[0][0]).toBe('/api/wildcard-tools/a/metadata/settings');
-    expect(stored).toEqual({ runScreenshots: true, runKatana: true, runFfuf: false, runTech: true, runSSL: true });
+    // A URL that is not in the list now stays left out.
+    expect(stored).toEqual({
+      runScreenshots: true, runKatana: true, runFfuf: false, runTech: true, runSSL: true,
+      skipUrls: ['https://offline.a.test', 'https://two.a.test'],
+    });
     unmount();
 
-    render(view());
-    await waitFor(() => expect(saveButton()).toBeEnabled());
+    // httpx has found a new web server since.
+    render(view({ targetURLs: [...URLS, { id: 3, url: 'https://three.a.test' }] }));
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
     openOptions();
     expect(await katana()).toBeChecked();
   });
 
   test('a refused save is shown as an error', async () => {
     global.fetch = vi.fn(async (url, init) => answer({ settings: {} }, init?.method === 'POST' ? 500 : 200));
-    const onSaveConfig = vi.fn();
-    render(view({ onSaveConfig }));
+    render(view());
     await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
     expect(await screen.findByText('Could not save the metadata settings.')).toBeInTheDocument();
-    expect(onSaveConfig).not.toHaveBeenCalled();
   });
 });
 

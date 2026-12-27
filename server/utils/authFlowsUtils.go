@@ -538,7 +538,7 @@ func ReplayAuthFlow(w http.ResponseWriter, r *http.Request) {
 	// One shared cookie jar across the whole flow, so Set-Cookie from earlier steps
 	// is sent on later steps (session/token carry-over).
 	jar, _ := cookiejar.New(nil)
-	outcomes := replayFlowSteps(steps, baseURL, jar)
+	outcomes := replayFlowSteps(steps, flowScopeTargetID(flowID), baseURL, jar)
 
 	updated, _ := getStepsByFlow(flowID)
 	// The replay-time detail is not persisted, so fold it back onto the rows being returned:
@@ -598,7 +598,7 @@ type stepReplayOutcome struct {
 // A step whose placeholder has no value is NOT sent. It records why, and the loop continues rather
 // than aborting: every step still gets a row, each failure lands on the step it belongs to, and no
 // stale response is left behind looking like a success.
-func replayFlowSteps(steps []AuthFlowStep, baseURL string, jar http.CookieJar) map[string]stepReplayOutcome {
+func replayFlowSteps(steps []AuthFlowStep, scopeTargetID, baseURL string, jar http.CookieJar) map[string]stepReplayOutcome {
 	outcomes := make(map[string]stepReplayOutcome, len(steps))
 	vars := map[string]string{}
 
@@ -616,7 +616,7 @@ func replayFlowSteps(steps []AuthFlowStep, baseURL string, jar http.CookieJar) m
 
 		// Resolved from the SUBSTITUTED text: a placeholder can sit in the Host header.
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+		status, headers, body, _, ms, sendErr := sendRawRequestFor(scopeTargetID, request, effBase, jar)
 
 		captured, outcomeList := runAuthFlowExtractions(step.Extractions, headers, body)
 		for name, value := range captured {
@@ -683,7 +683,7 @@ func replayStepByID(stepID string) error {
 	// Recomputed from the substituted text: a placeholder can sit in the Host header.
 	effBase = resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 
-	status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+	status, headers, body, _, ms, sendErr := sendRawRequestFor(flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
@@ -1172,4 +1172,14 @@ func getFlowBaseURL(flowID string) (string, error) {
 		}
 	}
 	return baseURL, err
+}
+
+// flowScopeTargetID is the target a flow belongs to, or "" when the flow is gone.
+func flowScopeTargetID(flowID string) string {
+	var id string
+	if err := dbPool.QueryRow(context.Background(),
+		`SELECT scope_target_id::text FROM auth_flows WHERE id = $1`, flowID).Scan(&id); err != nil {
+		log.Printf("[ERROR] Failed to read the target of auth flow %s: %v", flowID, err)
+	}
+	return id
 }

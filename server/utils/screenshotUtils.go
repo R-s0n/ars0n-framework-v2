@@ -124,28 +124,19 @@ var nucleiScreenshotBaseArity = map[string]int{
 // values below now travel as separate process arguments instead of being interpolated into a
 // `bash -c` command. The default command is pinned by TestNucleiScreenshotDefaultCommand. -c and -bs
 // are left out because they do nothing here: the pages open at once are -hbs alone, as measured.
-func buildNucleiScreenshotCommand(customUserAgent, customHeader string,
-	tool WildcardTool, settings map[string]any) ([]string, []string) {
-	return buildNucleiScreenshotCommandWithList("/urls.txt", customUserAgent, customHeader, tool, settings)
+func buildNucleiScreenshotCommand(tool WildcardTool, settings map[string]any) ([]string, []string) {
+	return buildNucleiScreenshotCommandWithList("/urls.txt", tool, settings)
 }
 
-func buildNucleiScreenshotCommandWithList(listPath, customUserAgent, customHeader string,
-	tool WildcardTool, settings map[string]any) ([]string, []string) {
+func buildNucleiScreenshotCommandWithList(listPath string, tool WildcardTool, settings map[string]any) ([]string, []string) {
 
 	base := []string{
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
 		"-list", listPath,
 		"-headless",
-		"-hbs", strconv.Itoa(defaultScreenshotPages),
-		"-rl", "150",
+		"-hbs", strconv.Itoa(screenshotPages()),
 		"-timeout", "10",
 		"-retries", "1",
-	}
-	if customHeader != "" {
-		base = append(base, "-H", customHeader)
-	}
-	if customUserAgent != "" {
-		base = append(base, "-H", "User-Agent: "+customUserAgent)
 	}
 
 	overlay := wildcardOverlay{
@@ -173,11 +164,6 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	if ScanStopped(ctx, "nuclei_screenshot", scanID) {
 		return
 	}
-
-	// Get custom HTTP settings
-	customUserAgent, customHeader := GetCustomHTTPSettings()
-	log.Printf("[DEBUG] Custom User Agent: %s", customUserAgent)
-	log.Printf("[DEBUG] Custom Header: %s", customHeader)
 
 	// Get scope target ID and latest httpx results
 	var scopeTargetID string
@@ -238,7 +224,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 			len(screenshotSettings), scopeTargetID)
 	}
 
-	argv, settingNotes := buildNucleiScreenshotCommandWithList(urlsPath, customUserAgent, customHeader, screenshotTool, screenshotSettings)
+	argv, settingNotes := buildNucleiScreenshotCommandWithList(urlsPath, screenshotTool, screenshotSettings)
 	shots := newNucleiScreenshotRun(scanID)
 	defer shots.cleanup(ctx)
 	argv = append(argv, shots.templateArgs()...)

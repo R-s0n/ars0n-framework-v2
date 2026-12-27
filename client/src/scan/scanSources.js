@@ -346,7 +346,7 @@ export function buildScanSources(app = {}) {
       rows: app.httpxScans,
       statusOverride: app.mostRecentHttpxScanStatus,
       isScanning: Boolean(app.isHttpxScanning),
-      resultCount: app.mostRecentHttpxScan ? getHttpxResultsCount(app.mostRecentHttpxScan) : null,
+      ...runCounts(app.mostRecentHttpxScan, app.httpxScans, (run) => (run ? getHttpxResultsCount(run) : null)),
       resultNoun: 'live web servers',
       openResults: app.handleOpenHttpxResultsModal,
     });

@@ -55,6 +55,14 @@ RUN git init -q /root/nuclei-templates \
     && git -C /root/nuclei-templates checkout -q --detach FETCH_HEAD \
     && test "$(git -C /root/nuclei-templates rev-parse HEAD)" = "$NUCLEI_TEMPLATES_COMMIT" \
     && rm -rf /root/nuclei-templates/.git /root/nuclei-templates/.github
+# The screenshot template puts its own User-Agent on every request, also over one given with -H. As a
+# variable it can be replaced with -V agent=..., so screenshots carry the User-Agent of the target's settings.
+RUN cd /root/nuclei-templates/headless \
+    && sed -i 's#^          value: "\(Mozilla/5.0 .*\)"$#          value: "{{agent}}"\n\1#' screenshot.yaml \
+    && agent=$(grep '^Mozilla/5.0 ' screenshot.yaml) && sed -i '/^Mozilla\/5.0 /d' screenshot.yaml \
+    && sed -i "s#^  dir: \"screenshots\"\$#&\n  agent: \"$agent\"#" screenshot.yaml \
+    && grep -q '^  agent: "Mozilla/5.0 ' screenshot.yaml \
+    && grep -q '^          value: "{{agent}}"$' screenshot.yaml
 
 # Shared Debian trixie + Chromium base (deduplicates ~350 MB Chromium across katana/nuclei/pphack/tinja
 # and already runs trixie-security upgrades, emSign CA checks, chromium-policy.json, and google-chrome symlink).

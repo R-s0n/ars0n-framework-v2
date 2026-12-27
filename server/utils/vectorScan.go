@@ -164,6 +164,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 	// vector. That is deliberate and is the only reason this control is worth anything: the defects it
 	// exists to catch have lived in the option table, in argv construction, in a settings value and in
 	// the API's NULL handling, none of which a liveness check on the binary would have touched.
+	recordTargetHTTPNotes(ctx, scanID, scopeTargetID, tool, settings)
 	canary := runCanaryControl(ctx, scanID, scopeTargetID, tool, settings, sectionSettings,
 		targetHeaderWords, targetParamWords, len(order))
 
@@ -534,7 +535,8 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 	// cancellation and session loss, because it is the same class of statement: this run does not
 	// count for those vectors.
 	if advice := BudgetRateAdvice(advisedRPS, advisedLimit, advisedWindow); advice != "" {
-		if _, dbErr := dbPool.Exec(ctx, `UPDATE vector_scans SET rate_advice = $2 WHERE id = $1`,
+		if _, dbErr := dbPool.Exec(ctx, `UPDATE vector_scans
+			SET rate_advice = CONCAT_WS(' ', NULLIF(rate_advice, ''), $2::text) WHERE id = $1`,
 			scanID, advice); dbErr != nil {
 			log.Printf("[VECTOR] recording rate advice: %v", dbErr)
 		}
@@ -971,6 +973,12 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	input.Section = sectionSettings
 	input.Token = vectorToken(scanID, vector.ID)
 	input.ScopeTargetID = scopeTargetID
+	if !vector.IsCanary {
+		var err error
+		if input, settings, _, err = applyVectorTargetHTTP(tool, input, settings); err != nil {
+			return nil, nil, fmt.Errorf("UNTESTED: %w", err)
+		}
+	}
 	// SSRFmap escalates to the cloud metadata readers when the finding that unlocked it proved a
 	// server-side FETCH rather than only an open redirect. Read per vector here (the composer is kept
 	// database-free); a false result -- no fetch signal, an open-redirect-only vector, or an
@@ -1140,6 +1148,11 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		var output []byte
 		var err error
 		var timedOut bool
+		if tool.Key == "wcvs" {
+			if args, err = writeWCVSLists(ctx, tool.Container, args, path); err != nil {
+				return all, warnings, fmt.Errorf("UNTESTED: %w", err)
+			}
+		}
 		for start := 1; ; start++ {
 			// Read again here, because a retry or a second run can be many minutes after the last check.
 			if !vector.IsCanary {

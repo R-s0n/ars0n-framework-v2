@@ -5,6 +5,7 @@ import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
 import { countNucleiSeverities, getHttpxResultsCount } from '../../utils/scanMetrics';
+import { resultRun } from '../../scan/resultRun';
 import { countLines, gauSubdomainCount } from '../sections/metricHelpers';
 
 function WildcardScanCard({
@@ -178,7 +179,7 @@ function WildcardConsolidateRoundCard({ round, ws }) {
 
   const consolidatedCount = ws.consolidatedCount || 0;
   const hasSubdomains = (ws.consolidatedSubdomains?.length || 0) > 0;
-  const liveCount = getHttpxResultsCount(ws.mostRecentHttpxScan);
+  const liveCount = getHttpxResultsCount(resultRun(ws.mostRecentHttpxScan, ws.httpxScans));
 
   const steps = [
     {
@@ -377,8 +378,7 @@ export function WildcardDecisionPointBody({ ws }) {
   const metaScan = useScanState('metadata');
 
   const hasHttpx =
-    Boolean(ws.mostRecentHttpxScan) &&
-    ws.mostRecentHttpxScan.status === 'success' &&
+    resultRun(ws.mostRecentHttpxScan, ws.httpxScans)?.status === 'success' &&
     Array.isArray(ws.httpxScans) &&
     ws.httpxScans.length > 0;
 
