@@ -60,6 +60,6 @@ Return on investment should be measured not just by the number of additional dom
 
 - [SecurityTrails API Documentation](https://docs.securitytrails.com/): Comprehensive API documentation for SecurityTrails DNS and domain intelligence services
 - [Shodan Search Guide](https://help.shodan.io/the-basics/search-query-fundamentals): Guide to effectively using Shodan for infrastructure and device discovery
-- [Censys Search Guide](https://support.censys.io/hc/en-us/sections/360013076551-Search-Guide): Documentation for using Censys internet scanning and certificate data
+- [Censys Search Guide](https://docs.censys.com/docs/censys-query-language): Documentation for using Censys internet scanning and certificate data
 - [GitHub Advanced Search](https://docs.github.com/en/search-github/searching-on-github/searching-code): Advanced search techniques for finding organizational information in public repositories
 - [OSINT Tools Comparison](https://osintframework.com/): Comprehensive comparison of free and premium OSINT tools for intelligence gathering

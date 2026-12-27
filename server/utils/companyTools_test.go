@@ -315,7 +315,7 @@ func TestCompanyBlacklistedFlagsAreOwned(t *testing.T) {
 		"amass_enum_company": {"-silent", "-exclude", "-include", "-demo", "-nocolor", "-d", "-passive", "-json"},
 		// minify and facets both return HTTP 200 with nothing the parser can read.
 		"shodan_company": {"minify=true", "facets=", "query string percent-encoding"},
-		"censys_company": {"query string percent-encoding", "per_page above 100"},
+		"censys_company": {"quotes around the company name", "page_size above 100"},
 		"ctl_company":    {"output=json", "url.QueryEscape on the company name", "space and comma rejection"},
 	}
 	for toolKey, flags := range mustOwn {
@@ -852,10 +852,13 @@ func TestCompanyInertOptionsAreReported(t *testing.T) {
 		t.Errorf("with headless on nothing should be inert, got %v", inert)
 	}
 
-	// Censys pacing is inert until pagination exists.
-	censys := mustCompanyTool(t, "censys_company")
-	if inert := CompanyInertOptions(censys, map[string]any{"rateLimitPerSecond": float64(1)}); len(inert) == 0 {
-		t.Error("rateLimitPerSecond must be inert without maxPages: it would throttle a single request")
+	// The keyed tools read several pages by default, so these two work on their own.
+	censys, securityTrails := mustCompanyTool(t, "censys_company"), mustCompanyTool(t, "securitytrails_company")
+	if inert := CompanyInertOptions(censys, map[string]any{"rateLimitPerSecond": float64(1)}); len(inert) != 0 {
+		t.Errorf("rateLimitPerSecond must work without maxPages, got %v", inert)
+	}
+	if inert := CompanyInertOptions(securityTrails, map[string]any{"maxPages": float64(9)}); len(inert) != 0 {
+		t.Errorf("maxPages must work on its own, got %v", inert)
 	}
 }
 

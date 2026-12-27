@@ -93,16 +93,12 @@ const setApiKeySchema = z.object({
   tool_name: z.string().describe('Tool the key is for (e.g. "SecurityTrails", "Shodan", "GitHub", "Censys")'),
   api_key_name: z.string().describe('A label for this key (unique per tool)'),
   api_key: z.string().describe('The API key value'),
-  app_id: z.string().optional().describe('App ID - only for providers like Censys that use ID/secret pairs'),
-  app_secret: z.string().optional().describe('App Secret - only for providers like Censys'),
+  organization_id: z.string().optional().describe('Organization ID. Censys needs it with a personal access token, and only gives one to paid plans.'),
 });
 
 async function setApiKey(params) {
-  const keyValues = {
-    api_key: params.api_key,
-    app_id: params.app_id || '',
-    app_secret: params.app_secret || '',
-  };
+  const keyValues = { api_key: params.api_key };
+  if (params.organization_id) keyValues.organization_id = params.organization_id;
   const existing = (await apiGet('/api/api-keys').catch(() => [])) || [];
   const match = existing.find(
     (k) => k.tool_name === params.tool_name && k.api_key_name === params.api_key_name

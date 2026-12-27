@@ -3,7 +3,7 @@ import {
   AppModal,
   DataTable,
   EmptyState,
-  ErrorBanner,
+  RunErrorNote,
   RunHistorySheet,
   OlderRunNote,
   StatusPill,
@@ -29,14 +29,6 @@ export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
     () => [{ key: 'domain', label: 'Domain', type: 'host' }],
     []
   );
-
-  const friendlyError = scan?.error
-    ? scan.error.includes('rate limit') || scan.error.includes('429')
-      ? 'Shodan API rate limit exceeded. Try again later or check your Shodan plan.'
-      : scan.error.includes('API key')
-        ? 'Shodan API key issue detected. Verify your API key in Settings.'
-        : scan.error
-    : null;
 
   const leadParts = [];
   if (scan?.company_name) leadParts.push(scan.company_name);
@@ -80,7 +72,7 @@ export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
             </div>
           </div>
 
-          {friendlyError && <ErrorBanner error={friendlyError} />}
+          <RunErrorNote run={scan} />
 
           <DataTable
             tableId="shodan-company-domains"

@@ -434,8 +434,8 @@ module.exports = {
     tool: 'Stores or updates a recon-tool key (SecurityTrails, Shodan, GitHub, Censys), idempotent ' +
       'on tool_name plus api_key_name. Several Company discovery tools do nothing at all without ' +
       'one.',
-    lies: 'A missing key does not make its tool fail loudly: the scan completes and reports nothing ' +
-      'found, which reads as a small attack surface rather than as an unconfigured tool.',
+    lies: 'A saved key is not a tested key. The service only answers when the scan runs, and the scan ' +
+      'then ends as an error if the key is wrong or its plan does not allow the search.',
     next: 'get_settings, then run_scan',
     derived: true,
   },
