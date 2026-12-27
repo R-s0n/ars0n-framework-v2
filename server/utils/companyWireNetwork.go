@@ -78,9 +78,7 @@ func amassIntelCompanyCommandArgs(companyName string, tool CompanyTool, settings
 	args, notes := overlay.apply(base)
 
 	if companyBoolSetting(settings, "whoisMode", true) && companySettingIsSet(settings, "whoisMode") {
-		notes = append(notes, "whoisMode is on, but --help pairs -whois with -d and this runner passes no -d and "+
-			"no -df, so there are no provided domains for reverse whois to act on. Do not read a result here "+
-			"as evidence that reverse whois ran.")
+		notes = append(notes, "Reverse WHOIS has no effect in a search by company name.")
 	}
 	return args, notes
 }
@@ -137,9 +135,7 @@ func metabigorCompanyCommandArgs(tool CompanyTool, settings map[string]any) ([]s
 	safe := make([]string, 0, len(args))
 	for _, token := range args {
 		if !metabigorShellSafeToken.MatchString(token) {
-			notes = append(notes, "A composed argument was DROPPED because it is not safe to splice into the "+
-				"shell command this runner builds: "+strconv.Quote(token)+". metabigor is invoked through "+
-				"`sh -c`, so only plain flags and values may reach it.")
+			notes = append(notes, "The value "+strconv.Quote(token)+" was left out, because it contains characters that are not allowed.")
 			continue
 		}
 		safe = append(safe, token)
@@ -267,16 +263,14 @@ func applyIPPortScanSettings(tool CompanyTool, settings map[string]any) ipPortSc
 	// Defence 2: name every default discovery port the operator removed. This is the gate; a port
 	// dropped from it turns hosts that only answer there into rows that never existed.
 	if lost := missingPorts(base.HostDiscoveryPorts, plan.HostDiscoveryPorts); len(lost) > 0 {
-		plan.Notes = append(plan.Notes, "hostDiscoveryPorts no longer contains "+joinPorts(lost)+
-			", which the scanner probed by default. isHostAlive returns true on the FIRST port that "+
-			"answers, so any address whose only open port is one of those is now recorded as dead, never "+
-			"port scanned, and never written to discovered_live_ips. The scan will still report success.")
+		plan.Notes = append(plan.Notes, "The ports that show a host is alive no longer include "+joinPorts(lost)+
+			". Hosts that only answer there are not found.")
 	}
 
 	// Defence 3: the mismatch between the two lists, computed by the same function the save endpoint
 	// uses so the screen and the scan record can never disagree about it.
-	for key, advisory := range CompanyAdvisories(tool, settings) {
-		plan.Notes = append(plan.Notes, key+": "+advisory)
+	for _, advisory := range CompanyAdvisories(tool, settings) {
+		plan.Notes = append(plan.Notes, advisory)
 	}
 
 	plan.Configured = true

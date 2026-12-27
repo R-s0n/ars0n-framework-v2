@@ -72,8 +72,7 @@ func companyRunnerSettings(scopeTargetID, toolKey string) (CompanyTool, map[stri
 	tool, ok := CompanyToolByKey(toolKey)
 	if !ok {
 		return CompanyTool{}, map[string]any{}, []string{
-			"No Company workflow tool called " + toolKey + ", so no stored configuration was applied and " +
-				"the hardcoded behaviour was used."}
+			"There is no Company tool called " + toolKey + ", so its settings were not used."}
 	}
 	if strings.TrimSpace(scopeTargetID) == "" || dbPool == nil {
 		return tool, map[string]any{}, nil
@@ -109,23 +108,22 @@ func companySafeSettings(tool CompanyTool, stored map[string]any) (map[string]an
 	for _, key := range keys {
 		value := stored[key]
 		if why, owned := tool.OwnedFlags[key]; owned {
-			notes = append(notes, key+" was NOT applied: the framework sets it. "+why)
+			notes = append(notes, key+" was left out, because the framework sets it. "+why)
 			continue
 		}
 		meta, known := tool.Options[key]
 		if !known {
-			notes = append(notes, "Nothing reads "+key+" for "+tool.Name+" any more, so it was NOT applied. "+
-				"It was stored before the option vocabulary changed.")
+			notes = append(notes, key+" was left out, because "+tool.Name+" no longer has this setting.")
 			continue
 		}
 		if meta.Flag != "" {
 			if why, owned := tool.OwnedFlags[meta.Flag]; owned {
-				notes = append(notes, key+" was NOT applied: "+meta.Flag+" is set by the framework. "+why)
+				notes = append(notes, key+" was left out, because the framework sets "+meta.Flag+". "+why)
 				continue
 			}
 		}
 		if problem := validateWildcardValue(key, meta, value); problem != "" {
-			notes = append(notes, key+" was NOT applied, because its stored value is no longer acceptable: "+problem)
+			notes = append(notes, key+" was left out, because its value is no longer accepted: "+problem)
 			continue
 		}
 		safe[key] = value
@@ -144,7 +142,7 @@ func companySafeSettings(tool CompanyTool, stored map[string]any) (map[string]an
 	sort.Strings(inertKeys)
 	for _, key := range inertKeys {
 		delete(safe, key)
-		notes = append(notes, inert[key]+" It was NOT applied.")
+		notes = append(notes, inert[key]+" It was left out.")
 	}
 
 	return safe, notes
@@ -204,9 +202,7 @@ func companySettingsPreamble(tool CompanyTool, scopeTargetID string, settings ma
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== Company settings applied to %s ===\n", tool.Name)
-	fmt.Fprintf(&b, "Source: %s for scope target %s, the same store the Settings screen and the MCP company "+
-		"tool both write. With nothing stored this scan is unchanged.\n",
-		companySettingsTable(tool.Key), scopeTargetID)
+	fmt.Fprintf(&b, "Settings of scope target %s, from the settings window or the AI assistant.\n", scopeTargetID)
 	for _, key := range keys {
 		fmt.Fprintf(&b, "  %s = %v\n", key, settings[key])
 	}
@@ -353,21 +349,20 @@ func companyPortListSetting(settings map[string]any, key string, fallback []int)
 	}
 	items, listy := listSetting(value)
 	if !listy {
-		return fallback, []string{key + " is not a list, so the hardcoded port list was used."}
+		return fallback, []string{key + " is not a list, so the default ports were used."}
 	}
 	var ports []int
 	var notes []string
 	for _, item := range items {
 		n, err := strconv.Atoi(strings.TrimSpace(item))
 		if err != nil || n < 1 || n > 65535 {
-			notes = append(notes, key+" entry "+item+" is not a TCP port between 1 and 65535 and was dropped.")
+			notes = append(notes, key+" contains "+item+", which is not a port from 1 to 65535. It was left out.")
 			continue
 		}
 		ports = append(ports, n)
 	}
 	if len(ports) == 0 {
-		return fallback, append(notes, key+" ended up empty, so the hardcoded port list was used. An empty "+
-			"list would make the scan report success having probed nothing.")
+		return fallback, append(notes, key+" contains no valid port, so the default ports were used.")
 	}
 	return ports, notes
 }

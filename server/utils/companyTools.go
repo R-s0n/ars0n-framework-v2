@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"math"
 	"net"
 	"sort"
 	"strconv"
@@ -202,33 +203,24 @@ func CompanyAdvisories(tool CompanyTool, settings map[string]any) map[string]str
 			}
 		}
 		if len(unreachable) > 0 {
-			out["webPorts"] = "Ports " + strings.Join(unreachable, ", ") + " are scanned in detail but are " +
-				"NOT in hostDiscoveryPorts, so a host that listens only on one of them is recorded as DEAD " +
-				"before the port scan ever runs. Measured: this is already true at the defaults for 8080, " +
-				"8443 and 3000. Add them to hostDiscoveryPorts, or accept that widening webPorts did not " +
-				"widen coverage."
+			out["webPorts"] = "Some of these ports are not on the list of ports that show a host is alive, so a host that only " +
+				"answers there is not found: " + shortPortList(unreachable) + "."
 		}
 	case "katana_company":
 		// -rd 1 and -rl 10 are both on the command line today and the delay dominates, so the effective
 		// rate is about 1/s and raising rateLimit alone changes nothing an operator can see.
 		if delay, ok := numericSetting(settings["delay"]); ok && delay > 0 {
 			effective := 1 / delay
-			out["rateLimit"] = "delay is " + stringifySetting(settings["delay"]) + "s between requests, so the " +
-				"effective rate is about " + strconv.FormatFloat(effective, 'g', 3, 64) + " req/s NO MATTER what " +
-				"rateLimit says. The runner ships -rd 1 with -rl 10 today for exactly this reason: raising " +
-				"rateLimit on its own will not speed the crawl up."
+			out["rateLimit"] = "The pause between requests keeps the crawl at about " + strconv.FormatFloat(effective, 'g', 3, 64) +
+				" per second, whatever the rate limit is. Set the pause to 0 to let the rate limit decide."
 		}
 		if truthySetting(settings["headless"]) && strings.TrimSpace(stringifySetting(settings["systemChromePath"])) == "" {
-			out["headless"] = "headless without systemChromePath leaves the browser to rod. The pinned image " +
-				"pre-seeds rod's cache with a link to Debian chromium, so nothing downloads; if that browser " +
-				"fails to start, rod DOWNLOADS an unverified Chromium at scan time (chromium-1321438 into " +
-				"/root/.cache/rod/browser). Set systemChromePath to make the browser explicit."
+			out["headless"] = "Katana picks the browser itself. Choose a browser below if the headless crawl does not start."
 		}
 		if depth, ok := numericSetting(settings["depth"]); ok && depth < 3 {
 			if kf := strings.TrimSpace(stringifySetting(settings["knownFiles"])); kf != "" {
-				out["knownFiles"] = "katana documents a minimum depth of 3 for known files, and depth is " +
-					stringifySetting(settings["depth"]) + ". robots.txt and sitemap.xml will not be crawled, and " +
-					"katana says so only in its help, never at run time."
+				out["knownFiles"] = "Known files need a crawl depth of at least 3, and the depth is " + stringifySetting(settings["depth"]) +
+					". robots.txt and sitemap.xml are not read."
 			}
 		}
 	case "cloud_enum":
@@ -236,33 +228,25 @@ func CompanyAdvisories(tool CompanyTool, settings map[string]any) map[string]str
 		access := strings.TrimSpace(stringifySetting(settings["awsAccessKey"]))
 		secret := strings.TrimSpace(stringifySetting(settings["awsSecretKey"]))
 		if access != "" && secret == "" {
-			out["awsAccessKey"] = "awsAccessKey does nothing without awsSecretKey. Neither half works alone."
+			out["awsAccessKey"] = "The AWS access key ID only works together with the secret access key."
 		}
 		if secret != "" && access == "" {
-			out["awsSecretKey"] = "awsSecretKey does nothing without awsAccessKey. Neither half works alone."
+			out["awsSecretKey"] = "The AWS secret access key only works together with the access key ID."
 		}
 		if truthySetting(settings["quickScan"]) {
-			out["quickScan"] = "MEASURED: with -qs the banner reads 'Mutations: NONE! (Using quickscan)'. A " +
-				"quickscan that finds nothing is NOT the same claim as a full scan that finds nothing, and the " +
-				"stored scan row records neither, so the two results are indistinguishable afterwards."
+			out["quickScan"] = "A quick scan checks your keywords only. If it finds nothing, run a full scan before you rule out cloud assets."
 		}
 	case "github_recon":
 		if truthySetting(settings["allDomains"]) {
 			if _, set := settings["excludeDomainSuffixes"]; !set {
-				out["allDomains"] = "-a lifts the domain filter entirely, so every URL in every file that " +
-					"mentioned the company becomes a candidate company root domain: CDNs, package registries, " +
-					"documentation sites. Measured, even the default output already yields github.com and " +
-					"docs.github.com through the framework's own post-filter. Set excludeDomainSuffixes before " +
-					"turning this on."
+				out["allDomains"] = "This also returns domains that belong to others, such as github.com. Add those to the list of domains to leave out."
 			}
 		}
 	case "amass_enum_company":
 		// -timeout is PER DOMAIN and the runner loops over every selected domain with no aggregate cap.
 		if mins, ok := numericSetting(settings["timeoutMinutes"]); ok && mins > 0 {
-			out["timeoutMinutes"] = "This is PER DOMAIN. ExecuteAmassEnumCompanyScan loops over every selected " +
-				"domain sequentially with no aggregate deadline, so ten selected domains is up to " +
-				strconv.FormatFloat(mins*10/60, 'g', 3, 64) + " hours. The runner hardcodes 300 minutes today, " +
-				"which is five hours per domain, while the modal estimates one minute per domain."
+			out["timeoutMinutes"] = "The time limit applies to each selected domain. Ten domains can take up to " +
+				strconv.FormatFloat(math.Min(mins, 30)*10/60, 'g', 3, 64) + " hours."
 		}
 	case "shodan_company":
 		if pages, ok := numericSetting(settings["maxPages"]); ok && pages > 1 {
@@ -270,17 +254,12 @@ func CompanyAdvisories(tool CompanyTool, settings map[string]any) map[string]str
 			if items, ok := listSetting(settings["enabledQueries"]); ok && len(items) > 0 {
 				queries = len(items)
 			}
-			out["maxPages"] = "Each page of each query is a separate billable Shodan query credit, and credits " +
-				"are a monthly allowance rather than a rate. " + strconv.Itoa(queries) + " queries x " +
-				stringifySetting(settings["maxPages"]) + " pages is " +
-				strconv.Itoa(queries*int(pages)) + " credits per company scan. Exhausting the allowance returns " +
-				"429, which the runner treats as a reason to stop early and still record success."
+			out["maxPages"] = "This scan can use up to " + strconv.Itoa(queries*int(pages)) + " query credits of your monthly allowance."
 		}
 	case "censys_company":
 		if _, ok := settings["perPage"]; ok {
 			if _, paged := settings["maxPages"]; !paged {
-				out["perPage"] = "Only one page is ever fetched, so lowering perPage can only reduce coverage. " +
-					"It becomes useful when maxPages is set; on its own its only possible effect is harm."
+				out["perPage"] = "Only one page is read, so fewer results for each page means that the scan finds less. Read more pages, or leave this empty."
 			}
 		}
 	}
@@ -325,24 +304,19 @@ func companyUnsafeValues(tool CompanyTool, settings map[string]any) []string {
 			}
 			if isLoopbackHost(host) {
 				problems = append(problems, key+" may not contain "+item+
-					": a loopback resolver inside the tool's container answers nothing. Measured elsewhere in "+
-					"this framework, that produces 0 results with exit 0 and an empty stderr, which the runner "+
-					"stores as a completed scan. Use a real resolver address.")
+					", because no DNS server runs inside the tool's container. Use the address of a real DNS server.")
 				continue
 			}
 			// dnsx and katana both document -r as "file or comma separated", so a PATH is accepted and
 			// then silently produces nothing when the file does not exist inside the container.
 			if strings.Contains(item, "/") || strings.HasSuffix(strings.ToLower(item), ".txt") {
-				problems = append(problems, key+" may not be a file path ("+item+
-					"): the path would resolve inside the tool's container and the framework copies nothing in. "+
-					"MEASURED on dnsx: a nonexistent -r file exits 0 with zero bytes of stdout and no error, and "+
-					"the domain is stored as successfully scanned with no DNS records. Give resolver addresses.")
+				problems = append(problems, key+" may not contain the file name "+item+
+					". Enter the addresses of the DNS servers instead.")
 				continue
 			}
 			if net.ParseIP(host) == nil {
 				problems = append(problems, key+" may not contain "+item+
-					": it is not an IP address or IP:port. A hostname here is not resolvable by the resolver "+
-					"pool it is meant to replace.")
+					". Enter an IP address, with a port if needed, such as 192.0.2.53:53.")
 			}
 		}
 	}
@@ -352,9 +326,8 @@ func companyUnsafeValues(tool CompanyTool, settings map[string]any) []string {
 	if tool.Key == "katana_company" {
 		if raw, ok := settings["proxy"]; ok {
 			if host := proxyHostOf(stringifySetting(raw)); isLoopbackHost(host) {
-				problems = append(problems, "proxy may not point at loopback: 127.0.0.1 means the KATANA "+
-					"CONTAINER, not your host, so nothing is listening there. Use the host's LAN address or "+
-					"host.docker.internal.")
+				problems = append(problems, "proxy may not point to this computer as 127.0.0.1 or localhost, because "+
+					"the tool runs in its own container. Use host.docker.internal or the address of the computer in your network.")
 			}
 		}
 	}
@@ -372,9 +345,7 @@ func companyUnsafeValues(tool CompanyTool, settings map[string]any) []string {
 				n, err := strconv.Atoi(strings.TrimSpace(item))
 				if err != nil || n < 1 || n > 65535 {
 					problems = append(problems, key+" may not contain "+item+
-						": every entry must be a TCP port between 1 and 65535. This list is a Go slice inside the "+
-						"scanner rather than a command line, so a bad entry is not a parse error, it is a port "+
-						"that is silently never dialled.")
+						". Every entry must be a port from 1 to 65535.")
 				}
 			}
 		}
@@ -387,8 +358,7 @@ func companyUnsafeValues(tool CompanyTool, settings map[string]any) []string {
 			items, _ := listSetting(raw)
 			for _, item := range items {
 				if !strings.Contains(item, ":") {
-					problems = append(problems, "headers entry "+item+
-						" has no colon. katana takes 'Name: value'; an entry without one is not a header.")
+					problems = append(problems, "headers must have the form Name: value, and "+item+" has no colon.")
 				}
 			}
 		}
@@ -400,9 +370,7 @@ func companyUnsafeValues(tool CompanyTool, settings map[string]any) []string {
 		if raw, ok := settings["awsAccountId"]; ok {
 			id := strings.TrimSpace(stringifySetting(raw))
 			if id != "" && (len(id) != 12 || strings.TrimLeft(id, "0123456789") != "") {
-				problems = append(problems, "awsAccountId must be exactly 12 digits. cloud_enum's help states "+
-					"'AWS account ID for SQS queue enumeration (12-digit number)', and with a wrong value the sqs "+
-					"service runs, produces nothing, and the scan still reports success.")
+				problems = append(problems, "awsAccountId must be exactly 12 digits.")
 			}
 		}
 	}
@@ -442,6 +410,14 @@ func portList(raw any, fallback []int) []int {
 		}
 	}
 	return out
+}
+
+// shortPortList names the first five ports and counts the rest.
+func shortPortList(ports []string) string {
+	if len(ports) <= 5 {
+		return strings.Join(ports, ", ")
+	}
+	return strings.Join(ports[:5], ", ") + " and " + strconv.Itoa(len(ports)-5) + " more"
 }
 
 func portSet(raw any, fallback []int) map[int]bool {

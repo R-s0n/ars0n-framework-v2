@@ -330,9 +330,8 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	// Off by default. The token was checked above, but the script also prints nothing and exits 0 when
 	// GitHub limits its searches, which looks like a company without anything on GitHub.
 	if plan.FailOnZeroDomains && len(domains) == 0 {
-		errorMsg := fmt.Sprintf("GitHub Recon extracted zero domains from %d bytes of stdout. "+
-			"failOnZeroDomains is on, so it is recorded as an error. GitHub may have limited the searches: "+
-			"wait a few minutes and run the scan again.", len(stdoutStr))
+		errorMsg := fmt.Sprintf("GitHub Recon found no domain in %d bytes of output. GitHub may have limited the searches. "+
+			"Wait a few minutes and run the scan again.", len(stdoutStr))
 		UpdateGitHubReconScanStatus(scanID, "error", "", stdoutStr, errorMsg, storedCommand, time.Since(startTime).String())
 		return
 	}
