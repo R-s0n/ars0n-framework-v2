@@ -49,10 +49,8 @@ func runREcollapseProbe(ctx context.Context, v VectorInput, settings map[string]
 	// The framework's own structural forms are NOT a consolation prize. They are built from the
 	// webhook inside ProbeSSRFVector, which is never reached from here.
 	if len(mutations) == 0 {
-		return nil, nil, fmt.Errorf("UNTESTED: REcollapse produced no mutations carrying the token " +
-			"placeholder, so nothing was sent and this vector's result is unknown rather than clean. " +
-			"Check the Listening Webhook URL on the Webhook tab, and check the REcollapse trace for a " +
-			"rejected argument")
+		return nil, nil, fmt.Errorf("REcollapse created no payloads, so this vector was not " +
+			"tested. Check the webhook URL in its settings")
 	}
 
 	result := ProbeSSRFVector(ctx, v, mutations, settings)
@@ -60,19 +58,18 @@ func runREcollapseProbe(ctx context.Context, v VectorInput, settings map[string]
 
 	if result.Untested != "" {
 		// Findings already proved are kept: they happened, whatever stopped the run afterwards.
-		return result.Findings, warnings, fmt.Errorf("UNTESTED: %s", result.Untested)
+		return result.Findings, warnings, fmt.Errorf("%s", result.Untested)
 	}
 
 	// Reported even when nothing was found, because "0 findings" and "0 findings from 3,411 requests"
 	// are different claims and only the second one is evidence.
 	if result.Sent > 0 && len(result.Findings) == 0 {
-		summary := "Sent " + itoa(result.Sent) + " payloads and nothing answered in band."
+		summary := "Sent " + itoa(result.Sent) + " payloads. No page showed a result."
 		if result.Failed > 0 {
-			summary += " " + itoa(result.Failed) + " of them failed at the transport layer, which is " +
-				"ordinary for payloads aimed at unroutable addresses but is worth reading if the number " +
-				"is most of them."
+			summary += " " + itoa(result.Failed) + " of them failed, which is normal for " +
+				"addresses that do not exist."
 		}
-		summary += " Any blind callback is decided at the end of the scan, when the results URL is read."
+		summary += " Callbacks are checked at the end of the scan."
 		warnings = append(warnings, summary)
 	}
 	return result.Findings, warnings, nil
