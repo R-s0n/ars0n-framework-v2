@@ -36,7 +36,7 @@ chmod 600 .env
 ```
 
 > [!WARNING]
-> **Store a separate offline copy of `ARS0N_MASTER_KEY`.** All encrypted API keys, TOTP secrets, and saved session tokens in PostgreSQL depend on this key. You can also mount it as a read-only secret file at `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`).
+> **Store a separate offline copy of `ARS0N_MASTER_KEY`.** The API keys, TOTP secrets and session keeper passwords in PostgreSQL cannot be read without it. You can also mount it as a read-only secret file at `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`).
 
 ### 2. Fix `./wordlists` ownership for the non-root `api` user
 

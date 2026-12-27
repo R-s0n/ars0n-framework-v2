@@ -973,7 +973,6 @@ function App() {
   // leaveTarget() stops the polls of a target that is closed, and a new poll of a card replaces the old one.
   useEffect(() => cancelAllScanPolls, []);
 
-  const [metaDataScanConfigs, setMetaDataScanConfigs] = useState({});
   const [companyMetaDataScans, setCompanyMetaDataScans] = useState([]);
   const [mostRecentCompanyMetaDataScanStatus, setMostRecentCompanyMetaDataScanStatus] = useState(null);
   const [mostRecentCompanyMetaDataScan, setMostRecentCompanyMetaDataScan] = useState(null);
@@ -1318,15 +1317,6 @@ function App() {
   };
   
   const handleCloseConfigureMetaDataModal = () => setShowConfigureMetaDataModal(false);
-  
-  const handleSaveMetaDataConfig = (config) => {
-    if (!activeTarget) return;
-    // The window stores the steps on the server, where the run reads them.
-    setMetaDataScanConfigs(prev => ({
-      ...prev,
-      [activeTarget.id]: { urls: config.urls }
-    }));
-  };
   
   const refreshApiKeys = async () => {
     try {
@@ -4039,16 +4029,13 @@ function App() {
 
     console.log('[DEBUG] Starting new metadata scan...');
 
-    const config = activeTarget ? metaDataScanConfigs[activeTarget.id] : null;
     return initiateMetaDataScan(
       activeTarget,
       monitorMetaDataScanStatus,
       setIsMetaDataScanning,
       setMetaDataScans,
       setMostRecentMetaDataScanStatus,
-      setMostRecentMetaDataScan,
-      null,
-      config
+      setMostRecentMetaDataScan
     );
   };
 
@@ -8577,8 +8564,6 @@ function App() {
           targetURLs={configureMetaDataQuery.data}
           loading={configureMetaDataQuery.isLoading}
           error={configureMetaDataQuery.isLoadingError ? configureMetaDataQuery.error : null}
-          onSaveConfig={handleSaveMetaDataConfig}
-          currentConfig={activeTarget ? metaDataScanConfigs[activeTarget.id] : null}
         />
       </Suspense>
       <Suspense fallback={<div />}>

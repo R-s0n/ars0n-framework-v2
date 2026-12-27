@@ -2,6 +2,7 @@ package utils
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,12 +32,12 @@ func TestStepInteractionValidation(t *testing.T) {
 }
 
 func TestStepInteractionNormalize(t *testing.T) {
-	// none -> {}
+	// nil -> {}, and none is kept as an answer
 	if j, problem := normalizeStepInteractionJSON(nil); problem != "" || string(j) != "{}" {
 		t.Fatalf("nil should normalise to {} with no problem, got %q / %q", j, problem)
 	}
-	if j, problem := normalizeStepInteractionJSON(&StepInteraction{Kind: "none"}); problem != "" || string(j) != "{}" {
-		t.Fatalf("none should normalise to {}, got %q / %q", j, problem)
+	if j, problem := normalizeStepInteractionJSON(&StepInteraction{Kind: "none"}); problem != "" || string(j) != `{"kind":"none"}` {
+		t.Fatalf("none should be kept, got %q / %q", j, problem)
 	}
 	// input with no input_kind defaults to text
 	j, problem := normalizeStepInteractionJSON(&StepInteraction{Kind: "input", VarName: "mfa_code", Prompt: "Enter"})
@@ -112,6 +113,33 @@ func TestClassifyFlowRefreshability(t *testing.T) {
 	}
 	if kind, _, _ := ClassifyFlowRefreshability(plain); kind != "replay" {
 		t.Fatalf("plain flow should be replay, got %s", kind)
+	}
+	// A step that sends a one-time code needs an answer before anything counts as automatic. The answer
+	// "this step needs nothing" is one, and so is a code that is filled in on every run.
+	asked := append([]AuthFlowStep{}, plain...)
+	asked = append(asked, AuthFlowStep{StepOrder: 3, RawRequest: "POST /mfa HTTP/1.1\r\nHost: app.test\r\n\r\notp=123456"})
+	if kind, note, _ := ClassifyFlowRefreshability(asked); kind != "interactive" || !strings.Contains(note, "Step 3") {
+		t.Fatalf("an old one-time code was called %s: %s", kind, note)
+	}
+	asked[2].Interaction = &StepInteraction{Kind: "none"}
+	if kind, _, _ := ClassifyFlowRefreshability(asked); kind != "replay" {
+		t.Fatalf("a dismissed question still makes the flow %s", kind)
+	}
+	asked[2].Interaction, asked[2].RawRequest = nil, "POST /mfa HTTP/1.1\r\nHost: app.test\r\n\r\notp={{af:code}}"
+	if kind, _, _ := ClassifyFlowRefreshability(asked); kind != "replay" {
+		t.Fatalf("a filled-in code makes the flow %s", kind)
+	}
+	// The code a sign-in provider returns in the address is not typed by anybody, and neither is a country.
+	for request, want := range map[string]string{
+		"GET /callback?code=4%2F0AVMBsJh1vXQ9d8f&state=xyz HTTP/1.1\r\nHost: app.test\r\n\r\n":                   "replay",
+		"POST /profile HTTP/1.1\r\nHost: app.test\r\n\r\ncountry-code=US&zip_code=10001":                         "replay",
+		"POST /verify HTTP/1.1\r\nHost: app.test\r\n\r\ncode=483920":                                             "interactive",
+		"POST /verify HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\n\r\n{\"code\":\"483920\"}": "interactive",
+	} {
+		step := append([]AuthFlowStep{}, plain...)
+		if kind, note, _ := ClassifyFlowRefreshability(append(step, AuthFlowStep{StepOrder: 3, RawRequest: request})); kind != want {
+			t.Errorf("%q is %s, want %s: %s", request, kind, want, note)
+		}
 	}
 	// An MFA input step makes it interactive.
 	mfa := append([]AuthFlowStep{}, plain...)
@@ -223,9 +251,9 @@ func TestExtractRefreshedTokenValue(t *testing.T) {
 func TestAutoRefreshDue(t *testing.T) {
 	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
 	past := now.Add(-time.Hour)
-	soon := now.Add(2 * time.Minute)  // inside the 5-minute lead window
-	later := now.Add(2 * time.Hour)   // well outside it
-	refreshed := now.Add(-time.Hour)  // a prior successful hand refresh
+	soon := now.Add(2 * time.Minute) // inside the 5-minute lead window
+	later := now.Add(2 * time.Hour)  // well outside it
+	refreshed := now.Add(-time.Hour) // a prior successful hand refresh
 
 	// The fully eligible baseline: opted in, active, linked flow, proven refresh, replay flow, near expiry.
 	base := SessionToken{
@@ -257,6 +285,15 @@ func TestAutoRefreshDue(t *testing.T) {
 		}, flowRefreshReplay, true},
 		{"no expiry, no verdict", func(t *SessionToken) { t.ExpiresAt = nil }, flowRefreshReplay, false},
 		{"already lapsed", func(t *SessionToken) { t.ExpiresAt = &past }, flowRefreshReplay, true},
+		// A four minute session is renewed at half of its life and not the moment it was renewed.
+		{"short life, just renewed", func(t *SessionToken) {
+			at, until := now.Add(-time.Minute), now.Add(3*time.Minute)
+			t.LastRefreshedAt, t.ExpiresAt = &at, &until
+		}, flowRefreshReplay, false},
+		{"short life, half over", func(t *SessionToken) {
+			at, until := now.Add(-2*time.Minute), now.Add(2*time.Minute)
+			t.LastRefreshedAt, t.ExpiresAt = &at, &until
+		}, flowRefreshReplay, true},
 	}
 	for _, c := range cases {
 		tok := base

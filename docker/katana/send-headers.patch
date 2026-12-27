@@ -1,0 +1,220 @@
+diff --git a/pkg/engine/common/base.go b/pkg/engine/common/base.go
+index b6da330..7537939 100644
+--- a/pkg/engine/common/base.go
++++ b/pkg/engine/common/base.go
+@@ -73,7 +73,7 @@ func NewShared(options *types.CrawlerOptions) (*Shared, error) {
+ 		if err != nil {
+ 			return nil, errkit.Wrap(err, "could not create http client")
+ 		}
+-		shared.KnownFiles = files.New(httpclient, options.Options.KnownFiles)
++		shared.KnownFiles = files.New(httpclient, options.Options.KnownFiles, shared.Headers)
+ 	}
+ 
+ 	// create an empty cookie jar, this is used to store cookies during the crawl
+diff --git a/pkg/engine/headless/browser/browser.go b/pkg/engine/headless/browser/browser.go
+index 1e98f9c..c12e19f 100644
+--- a/pkg/engine/headless/browser/browser.go
++++ b/pkg/engine/headless/browser/browser.go
+@@ -59,6 +59,7 @@ type LauncherOptions struct {
+ 	UserDataDir         string            // User-provided chrome data directory to preserve sessions
+ 	ChromeUser          *user.User        // optional chrome user to use
+ 	UserArguments       map[string]string // user-supplied Chrome flags via -headless-options
++	Headers             map[string]string // headers given with -H, sent to hosts in scope
+ 
+ 	ScopeValidator  ScopeValidator
+ 	RequestCallback func(*output.Result)
+@@ -493,14 +494,19 @@ func backoffCountSleeper(initInterval, maxInterval time.Duration, maxAttempts in
+ }
+ 
+ func (b *BrowserPage) handlePageDialogBoxes() error {
+-	err := proto.FetchEnable{
+-		Patterns: []*proto.FetchRequestPattern{
+-			{
+-				URLPattern:   "*",
+-				RequestStage: proto.FetchRequestStageResponse,
+-			},
++	patterns := []*proto.FetchRequestPattern{
++		{
++			URLPattern:   "*",
++			RequestStage: proto.FetchRequestStageResponse,
+ 		},
+-	}.Call(b.Page)
++	}
++	if len(b.launcher.opts.Headers) > 0 {
++		patterns = append(patterns, &proto.FetchRequestPattern{
++			URLPattern:   "*",
++			RequestStage: proto.FetchRequestStageRequest,
++		})
++	}
++	err := proto.FetchEnable{Patterns: patterns}.Call(b.Page)
+ 	if err != nil {
+ 		return errors.Wrap(err, "could not enable fetch domain")
+ 	}
+@@ -529,6 +535,13 @@ func (b *BrowserPage) handlePageDialogBoxes() error {
+ 				}
+ 			}
+ 
++			if e.ResponseStatusCode == nil && e.ResponseErrorReason == "" {
++				if err := b.launcher.continueWithHeaders(b.Page, e); err != nil {
++					slog.Warn("continueWithHeaders failed", "error", err)
++				}
++				return
++			}
++
+ 			if e.ResponseStatusCode == nil || e.ResponseErrorReason != "" || (*e.ResponseStatusCode >= 301 && *e.ResponseStatusCode <= 308) {
+ 				if err := fetchContinueRequest(b.Page, e); err != nil {
+ 					slog.Warn("fetchContinueRequest failed", "error", err)
+@@ -592,6 +605,26 @@ func (b *BrowserPage) handlePageDialogBoxes() error {
+ 	return nil
+ }
+ 
++// continueWithHeaders lets a request go out. One to a host in scope gets the headers given with -H; the
++// other hosts a page loads from do not, because those headers may carry a session.
++func (l *Launcher) continueWithHeaders(page *rod.Page, e *proto.FetchRequestPaused) error {
++	if len(l.opts.Headers) == 0 || (l.opts.ScopeValidator != nil && !l.opts.ScopeValidator(e.Request.URL)) {
++		return fetchContinueRequest(page, e)
++	}
++	headers := http.Header{}
++	for k, v := range e.Request.Headers {
++		headers.Set(k, v.Str())
++	}
++	for k, v := range l.opts.Headers {
++		headers.Set(k, v)
++	}
++	entries := make([]*proto.FetchHeaderEntry, 0, len(headers))
++	for k := range headers {
++		entries = append(entries, &proto.FetchHeaderEntry{Name: k, Value: headers.Get(k)})
++	}
++	return proto.FetchContinueRequest{RequestID: e.RequestID, Headers: entries}.Call(page)
++}
++
+ func fetchContinueRequest(page *rod.Page, e *proto.FetchRequestPaused) error {
+ 	return proto.FetchContinueRequest{
+ 		RequestID: e.RequestID,
+diff --git a/pkg/engine/headless/crawler/crawler.go b/pkg/engine/headless/crawler/crawler.go
+index d0bdf11..673eebf 100644
+--- a/pkg/engine/headless/crawler/crawler.go
++++ b/pkg/engine/headless/crawler/crawler.go
+@@ -75,6 +75,7 @@ type Options struct {
+ 	ChromeUser      *user.User
+ 	CaptchaHandler  *captcha.Handler
+ 	UserArguments   map[string]string
++	Headers         map[string]string
+ 
+ 	AuthUsername  string
+ 	AuthPassword  string
+@@ -130,6 +131,7 @@ func New(opts Options) (*Crawler, error) {
+ 		UserDataDir:         opts.UserDataDir,
+ 		Proxy:               opts.Proxy,
+ 		UserArguments:       opts.UserArguments,
++		Headers:             opts.Headers,
+ 	})
+ 	if err != nil {
+ 		return nil, err
+diff --git a/pkg/engine/headless/headless.go b/pkg/engine/headless/headless.go
+index d67af3f..bafd72a 100644
+--- a/pkg/engine/headless/headless.go
++++ b/pkg/engine/headless/headless.go
+@@ -190,6 +190,7 @@ func (h *Headless) Crawl(URL string) error {
+ 		UserArguments:       h.options.Options.ParseHeadlessOptionalArguments(),
+ 		DitClassifier:       h.options.DitClassifier,
+ 		Hooks:               h.hooks,
++		Headers:             h.options.Options.ParseCustomHeaders(),
+ 	}
+ 
+ 	if creds := h.options.Options.AuthCredentials; creds != "" {
+diff --git a/pkg/engine/parser/files/request.go b/pkg/engine/parser/files/request.go
+index cf70490..9b71613 100644
+--- a/pkg/engine/parser/files/request.go
++++ b/pkg/engine/parser/files/request.go
+@@ -2,6 +2,7 @@ package files
+ 
+ import (
+ 	"context"
++	"strings"
+ 
+ 	"github.com/projectdiscovery/katana/pkg/navigation"
+ 	"github.com/projectdiscovery/retryablehttp-go"
+@@ -9,27 +10,37 @@ import (
+ 
+ type visitFunc func(ctx context.Context, URL string) ([]*navigation.Request, error)
+ 
++// addHeaders sends the headers given with -H on robots.txt and sitemap.xml too.
++func addHeaders(req *retryablehttp.Request, headers map[string]string) {
++	for k, v := range headers {
++		req.Header.Set(k, v)
++		if strings.EqualFold(k, "Host") {
++			req.Host = v
++		}
++	}
++}
++
+ type KnownFiles struct {
+ 	parsers    []visitFunc
+ 	httpclient *retryablehttp.Client
+ }
+ 
+ // New returns a new known files parser instance
+-func New(httpclient *retryablehttp.Client, files string) *KnownFiles {
++func New(httpclient *retryablehttp.Client, files string, headers map[string]string) *KnownFiles {
+ 	parser := &KnownFiles{
+ 		httpclient: httpclient,
+ 	}
+ 	switch files {
+ 	case "robotstxt":
+-		crawler := &robotsTxtCrawler{httpclient: httpclient}
++		crawler := &robotsTxtCrawler{httpclient: httpclient, headers: headers}
+ 		parser.parsers = append(parser.parsers, crawler.Visit)
+ 	case "sitemapxml":
+-		crawler := &sitemapXmlCrawler{httpclient: httpclient}
++		crawler := &sitemapXmlCrawler{httpclient: httpclient, headers: headers}
+ 		parser.parsers = append(parser.parsers, crawler.Visit)
+ 	default:
+-		crawler := &robotsTxtCrawler{httpclient: httpclient}
++		crawler := &robotsTxtCrawler{httpclient: httpclient, headers: headers}
+ 		parser.parsers = append(parser.parsers, crawler.Visit)
+-		another := &sitemapXmlCrawler{httpclient: httpclient}
++		another := &sitemapXmlCrawler{httpclient: httpclient, headers: headers}
+ 		parser.parsers = append(parser.parsers, another.Visit)
+ 	}
+ 	return parser
+diff --git a/pkg/engine/parser/files/robotstxt.go b/pkg/engine/parser/files/robotstxt.go
+index 7286ce9..238af8d 100644
+--- a/pkg/engine/parser/files/robotstxt.go
++++ b/pkg/engine/parser/files/robotstxt.go
+@@ -17,6 +17,7 @@ import (
+ 
+ type robotsTxtCrawler struct {
+ 	httpclient *retryablehttp.Client
++	headers    map[string]string
+ }
+ 
+ // Visit visits the provided URL with file crawlers
+@@ -28,6 +29,7 @@ func (r *robotsTxtCrawler) Visit(ctx context.Context, URL string) ([]*navigation
+ 		return nil, errkit.Wrap(err, "robotscrawler: could not create request")
+ 	}
+ 	req.Header.Set("User-Agent", utils.WebUserAgent())
++	addHeaders(req, r.headers)
+ 
+ 	resp, err := r.httpclient.Do(req)
+ 	if err != nil {
+diff --git a/pkg/engine/parser/files/sitemapxml.go b/pkg/engine/parser/files/sitemapxml.go
+index 9e9802e..932a53f 100644
+--- a/pkg/engine/parser/files/sitemapxml.go
++++ b/pkg/engine/parser/files/sitemapxml.go
+@@ -17,6 +17,7 @@ import (
+ 
+ type sitemapXmlCrawler struct {
+ 	httpclient *retryablehttp.Client
++	headers    map[string]string
+ }
+ 
+ // Visit visits the provided URL with file crawlers
+@@ -28,6 +29,7 @@ func (r *sitemapXmlCrawler) Visit(ctx context.Context, URL string) (navigationRe
+ 		return nil, errkit.Wrap(err, "sitemapcrawler: could not create request")
+ 	}
+ 	req.Header.Set("User-Agent", utils.WebUserAgent())
++	addHeaders(req, r.headers)
+ 
+ 	resp, err := r.httpclient.Do(req)
+ 	if err != nil {

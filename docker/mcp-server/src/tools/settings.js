@@ -8,9 +8,8 @@ const { apiGet, apiPost, apiPut, apiDelete } = require('../api');
 // but there is no tool to modify it.
 
 const RATE_LIMIT_KEYS = [
-  'amass_rate_limit', 'httpx_rate_limit', 'subfinder_rate_limit', 'gau_rate_limit',
-  'sublist3r_rate_limit', 'ctl_rate_limit', 'shuffledns_rate_limit', 'cewl_rate_limit',
-  'gospider_rate_limit', 'subdomainizer_rate_limit', 'nuclei_screenshot_rate_limit',
+  'amass_rate_limit', 'subfinder_rate_limit', 'shuffledns_rate_limit', 'httpx_rate_limit',
+  'katana_rate_limit', 'nuclei_rate_limit', 'nuclei_screenshot_rate_limit', 'ffuf_rate_limit',
 ];
 
 // Show only the last 4 characters of a secret (mirrors the Go API's masking).
@@ -64,16 +63,13 @@ async function getSettings() {
 // row (omitted fields reset to defaults), so we read the current settings and merge before POSTing.
 const updateSettingsSchema = z.object({
   amass_rate_limit: z.number().int().min(1).optional(),
-  httpx_rate_limit: z.number().int().min(1).optional(),
-  subfinder_rate_limit: z.number().int().min(1).optional(),
-  gau_rate_limit: z.number().int().min(1).optional(),
-  sublist3r_rate_limit: z.number().int().min(1).optional(),
-  ctl_rate_limit: z.number().int().min(1).optional(),
+  subfinder_rate_limit: z.number().int().min(0).optional(),
   shuffledns_rate_limit: z.number().int().min(1).optional(),
-  cewl_rate_limit: z.number().int().min(1).optional(),
-  gospider_rate_limit: z.number().int().min(1).optional(),
-  subdomainizer_rate_limit: z.number().int().min(1).optional(),
-  nuclei_screenshot_rate_limit: z.number().int().min(1).optional(),
+  httpx_rate_limit: z.number().int().min(1).optional(),
+  katana_rate_limit: z.number().int().min(1).optional(),
+  nuclei_rate_limit: z.number().int().min(1).optional(),
+  nuclei_screenshot_rate_limit: z.number().int().min(1).max(20).optional(),
+  ffuf_rate_limit: z.number().int().min(0).optional(),
   custom_user_agent: z.string().optional(),
   custom_header: z.string().optional(),
   burp_proxy_ip: z.string().optional(),

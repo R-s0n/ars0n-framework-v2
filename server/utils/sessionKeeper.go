@@ -268,7 +268,7 @@ func CreateSessionKeeper(ctx context.Context, scopeTargetID, name, targetURL str
 	}
 	targetURL = strings.TrimSpace(targetURL)
 	if targetURL == "" {
-		_, _, targetURL = ScopeTargetBase(scopeTargetID)
+		_, targetURL = targetBaseURL(ctx, scopeTargetID)
 	}
 	if cadenceSeconds < keeperMinCadence {
 		cadenceSeconds = keeperDefaultCad
@@ -542,13 +542,23 @@ func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, erro
 
 	headers := map[string]string{}
 	maxRPS := float64(engagementMaxRPSCeiling)
-	if cfg, err := ResolveEngagementConfig(k.ScopeTargetID); err == nil {
-		for hn, hv := range cfg.HeaderMap() {
-			headers[hn] = hv
-		}
-		if cfg.MaxRPS > 0 && cfg.MaxRPS <= engagementMaxRPSCeiling {
-			maxRPS = cfg.MaxRPS
-		}
+	target, err := LoadTargetHTTP(k.ScopeTargetID)
+	if err != nil {
+		return keeperDesired{}, err
+	}
+	if target.HeaderName != "" {
+		headers[target.HeaderName] = target.HeaderValue
+	}
+	if target.UserAgent != "" {
+		// In lower case, as the browser names its own, so that this one replaces it.
+		headers["user-agent"] = target.UserAgent
+	}
+	cfg, err := ResolveEngagementConfig(k.ScopeTargetID)
+	if err != nil {
+		return keeperDesired{}, targetHTTPError(err)
+	}
+	if cfg.MaxRPS > 0 && cfg.MaxRPS <= engagementMaxRPSCeiling {
+		maxRPS = cfg.MaxRPS
 	}
 
 	cad := k.CadenceSeconds
