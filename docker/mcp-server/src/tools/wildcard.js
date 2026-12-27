@@ -212,12 +212,14 @@ async function populateBurp(params) {
 
   let urls = params.urls || [];
   let source = 'caller';
+  let reason;
   if (!urls.length && params.target_id) {
     const resolved = await liveUrlsForTarget(params.target_id);
     urls = resolved.urls;
     source = resolved.source;
+    reason = resolved.reason;
   }
-  if (!urls.length) return { error: 'Nothing to send: give urls[] or a target_id with live web servers' };
+  if (!urls.length) return { error: reason || 'Nothing to send: give urls[] or a target_id with live web servers' };
 
   const cap = params.max_urls && params.max_urls > 0 ? params.max_urls : 200;
   const sending = urls.slice(0, cap);
@@ -263,10 +265,14 @@ async function populateBurp(params) {
 // Picking one and hoping is how a tool returns nothing and looks like the target has no surface.
 async function liveUrlsForTarget(targetId) {
   const httpx = await query(
-    `SELECT result FROM httpx_scans
-     WHERE scope_target_id = $1 AND status = 'success' AND COALESCE(result,'') <> ''
+    `SELECT COALESCE(result,'') AS result FROM httpx_scans
+     WHERE scope_target_id = $1 AND status IN ('success', 'completed')
      ORDER BY created_at DESC LIMIT 1`, [targetId]);
   if (httpx.rows.length) {
+    // An older run is no substitute for a last run that found nothing: its servers stopped answering.
+    if (!httpx.rows[0].result.trim()) {
+      return { urls: [], source: 'httpx_scan', reason: 'The last httpx run found no live web servers. Run httpx again, or give urls[].' };
+    }
     const urls = [];
     for (const line of String(httpx.rows[0].result).split('\n')) {
       const t = line.trim();
@@ -280,7 +286,7 @@ async function liveUrlsForTarget(targetId) {
   }
 
   const tu = await query(
-    'SELECT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL ORDER BY url',
+    'SELECT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL AND no_longer_live IS NOT TRUE ORDER BY url',
     [targetId]);
   if (tu.rows.length) return { urls: tu.rows.map((r) => r.url), source: 'target_urls' };
 

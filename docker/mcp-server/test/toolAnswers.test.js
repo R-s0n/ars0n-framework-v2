@@ -235,6 +235,32 @@ test('the config tool only offers settings the server stores', async () => {
   }
 });
 
+test('Burp gets the servers of the last httpx run, and no older ones when it found nothing', async () => {
+  const stored = { result: '{"url":"https://a.example.com:443"}\n' };
+  rowsFor = (sql) => {
+    if (sql.includes('FROM httpx_scans')) return [stored];
+    return sql.includes('FROM target_urls') ? [{ url: 'https://old.example.com' }] : [];
+  };
+  api = { POST: {} };
+  const found = await wildcard.populateBurp({ action: 'urls', ...target });
+  assert.deepEqual([found.sent, found.source], [1, 'httpx_scan']);
+  assert.deepEqual(sent[0].body, { urls: ['https://a.example.com:443'] });
+  assert.match(queries[0].sql, /status IN \('success', 'completed'\)/);
+
+  sent.length = 0;
+  stored.result = '';
+  const none = await wildcard.populateBurp({ action: 'urls', ...target });
+  assert.match(none.error, /^The last httpx run found no live web servers\./);
+  assert.equal(sent.length, 0);
+});
+
+test('the Nuclei settings say whether anyone saved them', async () => {
+  api = { GET: { targets: [], templates: ['cves'], created_at: null } };
+  assert.equal((await configs.manageToolConfig({ action: 'get', tool: 'nuclei', ...target })).stored, false);
+  api = { GET: { targets: [], templates: ['cves'], created_at: '2026-01-02T03:04:05Z' } };
+  assert.equal((await configs.manageToolConfig({ action: 'get', tool: 'nuclei', ...target })).stored, true);
+});
+
 test('build_wordlist asks for a list that exists and says it is not saved', async () => {
   api = { POST: (path) => (path.endsWith('/brute') ? { message: 'admin\napi\n' } : new Error('wrong type')) };
   const out = await company.enrichCompanyAssets({ action: 'build_wordlist', ...target });
