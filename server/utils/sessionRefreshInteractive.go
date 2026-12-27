@@ -226,7 +226,11 @@ func normalizeStepInteractionJSON(si *StepInteraction) ([]byte, string) {
 // reStepCodeParam matches the request-side name of a one-time code, so a step that submits one can be
 // suggested as needing input without the operator having to know it. Matched against get/post
 // parameter names in the raw request.
-var reStepCodeParam = regexp.MustCompile(`(?i)\b(otp|totp|mfa|twofa|2fa|one[_-]?time|passcode|verification[_-]?code|auth[_-]?code|security[_-]?code|code)\b`)
+var reStepCodeParam = regexp.MustCompile(`(?i)\b(otp|totp|mfa|twofa|2fa|one[_-]?time|passcode|verification[_-]?code|auth[_-]?code|security[_-]?code)\b`)
+
+// A field named just "code" is a one-time code only when its value looks like one a person types. The
+// same name carries the long code that a sign-in provider puts in the address it sends the browser to.
+var reTypedCode = regexp.MustCompile(`^(\d{3}[ -]?\d{3}|\d{4,10}|[A-Z0-9]{4,10})$`)
 
 // DetectStepInteraction suggests an interaction for a step that looks like it submits a user-supplied
 // code, so the UI can offer to set it. Conservative: it only fires on a request whose body or query
@@ -241,9 +245,9 @@ func DetectStepInteraction(step AuthFlowStep) *StepInteraction {
 		haystack += "\n" + raw[:i] // include the request line (carries the query string)
 	}
 	// name=value or "name": patterns
-	for _, m := range regexp.MustCompile(`(?i)["&?]?([A-Za-z0-9_.-]{2,40})\s*["]?\s*[:=]\s*"?(\{\{af:)?`).FindAllStringSubmatch(haystack, -1) {
+	for _, m := range regexp.MustCompile(`(?i)["&?]?([A-Za-z0-9_.-]{2,40})\s*["]?\s*[:=]\s*"?(\{\{af:)?([^&"\s,}]*)`).FindAllStringSubmatch(haystack, -1) {
 		// A placeholder is filled in on every run, so no old code is sent.
-		if name := m[1]; m[2] == "" && reStepCodeParam.MatchString(name) {
+		if m[2] == "" && (reStepCodeParam.MatchString(m[1]) || strings.EqualFold(m[1], "code") && reTypedCode.MatchString(m[3])) {
 			return &StepInteraction{
 				Kind:      "input",
 				VarName:   "mfa_code",

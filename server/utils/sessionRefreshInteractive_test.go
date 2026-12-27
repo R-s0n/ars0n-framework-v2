@@ -129,6 +129,18 @@ func TestClassifyFlowRefreshability(t *testing.T) {
 	if kind, _, _ := ClassifyFlowRefreshability(asked); kind != "replay" {
 		t.Fatalf("a filled-in code makes the flow %s", kind)
 	}
+	// The code a sign-in provider returns in the address is not typed by anybody, and neither is a country.
+	for request, want := range map[string]string{
+		"GET /callback?code=4%2F0AVMBsJh1vXQ9d8f&state=xyz HTTP/1.1\r\nHost: app.test\r\n\r\n":                   "replay",
+		"POST /profile HTTP/1.1\r\nHost: app.test\r\n\r\ncountry-code=US&zip_code=10001":                         "replay",
+		"POST /verify HTTP/1.1\r\nHost: app.test\r\n\r\ncode=483920":                                             "interactive",
+		"POST /verify HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\n\r\n{\"code\":\"483920\"}": "interactive",
+	} {
+		step := append([]AuthFlowStep{}, plain...)
+		if kind, note, _ := ClassifyFlowRefreshability(append(step, AuthFlowStep{StepOrder: 3, RawRequest: request})); kind != want {
+			t.Errorf("%q is %s, want %s: %s", request, kind, want, note)
+		}
+	}
 	// An MFA input step makes it interactive.
 	mfa := append([]AuthFlowStep{}, plain...)
 	mfa = append(mfa, AuthFlowStep{StepOrder: 3, RawRequest: "POST /mfa HTTP/1.1\r\nHost: app.test\r\n\r\notp=x", Interaction: &StepInteraction{Kind: "input", VarName: "mfa_code", Prompt: "code"}})
@@ -239,9 +251,9 @@ func TestExtractRefreshedTokenValue(t *testing.T) {
 func TestAutoRefreshDue(t *testing.T) {
 	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
 	past := now.Add(-time.Hour)
-	soon := now.Add(2 * time.Minute)  // inside the 5-minute lead window
-	later := now.Add(2 * time.Hour)   // well outside it
-	refreshed := now.Add(-time.Hour)  // a prior successful hand refresh
+	soon := now.Add(2 * time.Minute) // inside the 5-minute lead window
+	later := now.Add(2 * time.Hour)  // well outside it
+	refreshed := now.Add(-time.Hour) // a prior successful hand refresh
 
 	// The fully eligible baseline: opted in, active, linked flow, proven refresh, replay flow, near expiry.
 	base := SessionToken{
