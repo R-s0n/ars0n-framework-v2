@@ -229,7 +229,7 @@ func TestFuzzOptionKeysMatchWhatTheComposerReads(t *testing.T) {
 		// unsupported precisely so nothing emits them.
 		switch key {
 		case "noiseGuard", "captureEvidence", "useSessionTokens",
-			"extensions", "recursion", "recursionDepth", "recursionStrategy", "dirsearchMode",
+			"followRedirects", "extensions", "recursion", "recursionDepth", "recursionStrategy", "dirsearchMode",
 			"inputCmd", "inputNum", "inputShell":
 			continue
 		}

@@ -1218,10 +1218,11 @@ func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 	scope := LoadScanScope(scopeTargetID)
 
 	executeCrawlerScan(ctx, "katana_url", "katana", "katana_url_scans", scanID, targetURL, scopeTargetID,
-		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL,
-		func(seedURL string, t ScanHostTarget, auth crawlAuth) []string {
-			hostCfg, scopeArgs := confineKatana(cfg, seedURL, auth, scope)
-			return append(buildKatanaCommand(seedURL, hostCfg, auth), scopeArgs...)
+		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL, cfg.Headers, "",
+		func(seedURL string, t ScanHostTarget, auth *crawlAuth) []string {
+			hostCfg, scopeArgs := confineKatana(cfg, seedURL, *auth, scope)
+			hostCfg.Headers = auth.TypedHeaders
+			return append(buildKatanaCommand(seedURL, hostCfg, *auth), scopeArgs...)
 		},
 		UpdateKatanaURLScanStatus)
 }
@@ -1697,7 +1698,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 
 	var (
 		cleanURLs   []string
-		lastCmd     []string
+		lastCmd     string
 		failures    int
 		firstStderr string
 		// LinkFinder runs once per input, so the stdout column has to be the transcript of the whole
@@ -1713,11 +1714,12 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 	// Asked once per host, and only for that host: a cookie captured on the target is not one a script
 	// on another domain may be sent.
 	cookieFor := map[string]string{}
+	saved := LoadScopedAuthContext(scopeTargetID)
 	cookie := func(inputURL string) string {
-		if strings.TrimSpace(cfg.Cookies) != "" {
+		host := extractDomain(inputURL)
+		if strings.TrimSpace(cfg.Cookies) != "" && TypedCredentialsGoTo(targetDomain, host) {
 			return cfg.Cookies
 		}
-		host := extractDomain(inputURL)
 		if _, asked := cookieFor[host]; !asked {
 			cookieFor[host] = resolveCrawlAuth(scopeTargetID, host, cfg.UseFFUFAuth).Cookie
 		}
@@ -1734,7 +1736,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		}
 		ReportScanProgress(ctx, "linkfinder_url", scanID, i, len(inputs), "Input", in.url)
 		dockerCmd := buildLinkFinderCommand(in, cfg, cookie(in.url))
-		lastCmd = dockerCmd
+		lastCmd = saved.MaskedCommand(dockerCmd, "-c")
 
 		// The container fetches over the network, so a hung asset must not hold the scan open.
 		inCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -1747,7 +1749,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		stopWatch()
 		cancel()
 
-		fmt.Fprintf(&transcript, "$ %s\n%s%s\n", strings.Join(dockerCmd, " "), stdout.String(), stderr.String())
+		fmt.Fprintf(&transcript, "$ %s\n%s%s\n", lastCmd, stdout.String(), stderr.String())
 
 		if ScanStopped(ctx, "linkfinder_url", scanID) {
 			cleanURLs = append(cleanURLs, parseLinkFinderOutput(completeLines(stdout.String()), in.url, scanURL, cfg)...)
@@ -1824,7 +1826,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 	// of the scan and names whichever file happened to be last. An operator reading it to reproduce
 	// the run would re-run one arbitrary bundle, get a handful of endpoints instead of hundreds, and
 	// reasonably conclude the count was fabricated. Record what actually happened.
-	provenance := strings.Join(lastCmd, " ")
+	provenance := lastCmd
 	if len(inputs) > 1 {
 		provenance = fmt.Sprintf("%s   [run once per input over %d inputs, source=%s, %d failed]",
 			provenance, len(inputs), cfg.InputSource, failures)
@@ -2737,8 +2739,8 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 	scope := LoadScanScope(scopeTargetID)
 
 	executeCrawlerScan(ctx, "gospider_url", "gospider", "gospider_url_scans", scanID, targetURL, scopeTargetID,
-		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL,
-		func(seedURL string, t ScanHostTarget, auth crawlAuth) []string {
+		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL, cfg.Headers, cfg.Cookie,
+		func(seedURL string, t ScanHostTarget, auth *crawlAuth) []string {
 			hostCfg := cfg
 			if !t.IsDirect {
 				// --whitelist and --whitelist-domain were written against the scope target's own
@@ -2748,7 +2750,9 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 				hostCfg.Whitelist = ""
 				hostCfg.WhitelistDomain = ""
 			}
-			return buildGoSpiderCommand(seedURL, confineGoSpider(hostCfg, seedURL, auth, scope), auth)
+			hostCfg = confineGoSpider(hostCfg, seedURL, auth, scope)
+			hostCfg.Headers, hostCfg.Cookie = auth.TypedHeaders, auth.TypedCookie
+			return buildGoSpiderCommand(seedURL, hostCfg, *auth)
 		},
 		UpdateGoSpiderURLScanStatus)
 }

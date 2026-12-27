@@ -32,7 +32,7 @@ const PLACE_FIELDS = [
   { key: 'verify', label: 'Verify hits', type: 'bool' },
   { key: 'reflectedOnly', label: 'Reflected only', type: 'bool', help: 'Disables page comparison, x8 primary detector.' },
   { key: 'strict', label: 'Strict', type: 'bool', help: 'Only report parameters that changed a different part of the page.' },
-  { key: 'followRedirects', label: 'Follow redirects', type: 'bool' },
+  { key: 'followRedirects', label: 'Follow redirects', type: 'bool', help: 'Tests a GET address that redirects on the page it leads to, when that is in scope and on the same host.' },
 ];
 
 const SHARED_ONLY_FIELDS = [
@@ -415,7 +415,8 @@ export const X8ConfigModal = ({ show, handleClose, activeTarget }) => {
                 <div className="d-flex flex-column gap-2">
                   <div className="af-option-help">
                     Sent with every pass as <code className="af-mono">-H</code>. Pass session cookies
-                    in a header named <code className="af-mono">Cookie</code>.
+                    in a header named <code className="af-mono">Cookie</code>. They go only to the
+                    target's own host and its subdomains.
                   </div>
                   {headerRows.map((row, i) => (
                     <div key={i} className="d-flex gap-2 align-items-center">

@@ -360,7 +360,9 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 	// how hard to hit body routes, not two.
 	config = config.ForVerb(g.Verb)
 	// After the per-verb settings, which can replace the headers.
-	config.Headers = ParamAuthHeaders(auth, g.Host, config.Headers)
+	typed, typedNote := ParamTypedHeaders(scopeTargetID, g.Host, config.Headers)
+	config.Headers = ParamAuthHeaders(auth, g.Host, typed)
+	res.Detail = typedNote
 
 	safeLabel := safeGroupLabel(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/arjun_urls_%s_%s.txt", scanID, safeLabel)
@@ -381,7 +383,7 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 	}
 
 	args := buildArjunArgs(config, g.Mode, urlsFile, outputFile)
-	cmdStr := "docker exec ars0n-framework-v2-arjun-1 arjun " + strings.Join(args, " ")
+	cmdStr := "docker exec ars0n-framework-v2-arjun-1 arjun " + auth.MaskedCommand(args)
 
 	runCtx, cancel := context.WithTimeout(ctx, arjunGroupTimeout)
 	defer cancel()
