@@ -3666,9 +3666,9 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[ERROR] Failed to populate Burpsuite: %v", err)
 		w.WriteHeader(http.StatusBadGateway)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":  "error",
-			"error":   err.Error(),
-			"result":  result,
+			"status":       "error",
+			"error":        err.Error(),
+			"result":       result,
 			"out_of_scope": leftOut,
 		})
 		return
@@ -3683,8 +3683,8 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		"attempted": result.Attempted,
 
 		"out_of_scope": leftOut,
-		"truncated": result.Truncated,
-		"errors":    result.Errors,
+		"truncated":    result.Truncated,
+		"errors":       result.Errors,
 	})
 }
 

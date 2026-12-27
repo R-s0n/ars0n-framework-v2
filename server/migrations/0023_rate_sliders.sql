@@ -1,4 +1,4 @@
--- 0028_rate_sliders.sql
+-- 0023_rate_sliders.sql
 -- Sliders for Nuclei, Katana and FFUF in Settings > Rate limits.
 ALTER TABLE user_settings
     ADD COLUMN IF NOT EXISTS nuclei_rate_limit INTEGER NOT NULL DEFAULT 150,

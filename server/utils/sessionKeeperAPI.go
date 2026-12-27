@@ -99,7 +99,7 @@ func DeleteSessionKeeperHandler(w http.ResponseWriter, r *http.Request) {
 
 // AdoptKeeperCookiesHandler: POST /session-keepers/{id}/adopt-cookies
 // Claims the target's currently-untagged cookie tokens for this keeper's account so the keeper seeds
-// exactly them. Idempotent and multi-account-safe (only touches keeper_name='' rows).
+// exactly them. Idempotent and multi-account-safe (only touches keeper_name=” rows).
 func AdoptKeeperCookiesHandler(w http.ResponseWriter, r *http.Request) {
 	id := mux.Vars(r)["id"]
 	if _, err := uuid.Parse(id); err != nil {
@@ -117,7 +117,9 @@ func AdoptKeeperCookiesHandler(w http.ResponseWriter, r *http.Request) {
 
 // SetSessionKeeperLoginConfigHandler: PUT /session-keepers/{id}/login-config
 // Body (any subset): { "login_url": "...", "fill_sequence": [{selector,action,value_ref,literal}],
-//   "success_probe": {kind,value}, "auto_login_enabled": bool }
+//
+//	"success_probe": {kind,value}, "auto_login_enabled": bool }
+//
 // This is the NON-secret half of auto-login. Enabling is validated LOUDLY here (validate, do not warn):
 // the login host must be in scope (the keeper refuses to navigate off its egress allowlist) and the
 // fill sequence + stored credentials must be present. The response returns the keeper via

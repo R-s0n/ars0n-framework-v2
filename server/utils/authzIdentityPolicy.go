@@ -247,9 +247,9 @@ func CreateAuthzIdentityPattern(w http.ResponseWriter, r *http.Request) {
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 
 	var payload struct {
-		Name               string              `json:"name"`
-		Category           string              `json:"category"`
-		Description        string              `json:"description"`
+		Name               string          `json:"name"`
+		Category           string          `json:"category"`
+		Description        string          `json:"description"`
 		RawRequest         string          `json:"raw_request"`
 		ResponseStatus     *int            `json:"response_status"`
 		ResponseHeaders    json.RawMessage `json:"response_headers"`
@@ -327,10 +327,10 @@ func UpdateAuthzIdentityPattern(w http.ResponseWriter, r *http.Request) {
 	// as a populated row carrying a status and no body, which is worse than an empty section
 	// because it looks finished.
 	var payload struct {
-		Name               *string              `json:"name"`
-		Category           *string              `json:"category"`
-		Description        *string              `json:"description"`
-		RawRequest         *string              `json:"raw_request"`
+		Name               *string         `json:"name"`
+		Category           *string         `json:"category"`
+		Description        *string         `json:"description"`
+		RawRequest         *string         `json:"raw_request"`
 		ResponseStatus     *int            `json:"response_status"`
 		ResponseHeaders    json.RawMessage `json:"response_headers"`
 		ResponseBody       *string         `json:"response_body"`

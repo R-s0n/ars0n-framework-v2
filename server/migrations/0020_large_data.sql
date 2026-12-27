@@ -1,4 +1,4 @@
--- 0025_large_data.sql: the indexes that keep deleting and consolidating fast on large targets, and
+-- 0020_large_data.sql: the indexes that keep deleting and consolidating fast on large targets, and
 -- Wildcard names in lower case.
 
 -- PostgreSQL makes no index for a foreign key. Without one, deleting a parent row reads the whole

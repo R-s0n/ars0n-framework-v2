@@ -804,17 +804,17 @@ func TestRecaptureShouldRefreshCookie(t *testing.T) {
 		name string
 		want bool
 	}{
-		{"__Host-app_session", true},  // already tracked (case-insensitive)
-		{"__HOST-APP_SESSION", true},  // tracked, different case
-		{"cf_clearance", true},        // companion (Cloudflare)
-		{"__cf_bm", true},             // companion (Cloudflare bot manager)
+		{"__Host-app_session", true},        // already tracked (case-insensitive)
+		{"__HOST-APP_SESSION", true},        // tracked, different case
+		{"cf_clearance", true},              // companion (Cloudflare)
+		{"__cf_bm", true},                   // companion (Cloudflare bot manager)
 		{"__Host-psifi.x-csrf-token", true}, // companion (CSRF)
-		{"awsalb", true},              // companion (load balancer)
-		{"_ga", false},                // analytics
-		{"_twpid", false},             // tracking
-		{"__stripe_mid", false},       // third-party
-		{"OptanonConsent", false},     // consent
-		{"hubspotutk", false},         // marketing
+		{"awsalb", true},                    // companion (load balancer)
+		{"_ga", false},                      // analytics
+		{"_twpid", false},                   // tracking
+		{"__stripe_mid", false},             // third-party
+		{"OptanonConsent", false},           // consent
+		{"hubspotutk", false},               // marketing
 	}
 	for _, c := range cases {
 		if got := recaptureShouldRefreshCookie(c.name, tracked); got != c.want {

@@ -140,15 +140,16 @@ const goalFindingsShown = 10
 // that applies to every class. Trivially extensible: add a block of axes with a new VulnClass value
 // (e.g. "xss", "sqli", "idor") and they are picked up by RequiredAxes automatically. Every axis maps
 // to a confirmed run table and its confirmed terminal-success literal:
-//   vector_scans.status='completed'  arjun_scans/x8_scans.status='success'  fuzz_runs.status='success'
-//   nuclei_scans.status='success'    endpoint_scan_runs.status='success'
+//
+//	vector_scans.status='completed'  arjun_scans/x8_scans.status='success'  fuzz_runs.status='success'
+//	nuclei_scans.status='success'    endpoint_scan_runs.status='success'
 func huntAxisCatalog() []HuntAxis {
 	axes := []HuntAxis{
 		// ---- the '*' BASELINE: applies to every class ------------------------------------------------
 		{
 			Key: "content_discovery", VulnClass: "*",
-			Label:      "Content discovery at the web root (FUZZ in the path)",
-			LaunchHint: `manage_fuzz action:"run" on a flow with purpose content-discovery and FUZZ in the PATH at the web root`,
+			Label:           "Content discovery at the web root (FUZZ in the path)",
+			LaunchHint:      `manage_fuzz action:"run" on a flow with purpose content-discovery and FUZZ in the PATH at the web root`,
 			CompletionProbe: "A fuzz_runs row with status='success' on a fuzz_flows row whose purpose='content-discovery' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -162,8 +163,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "param_enum", VulnClass: "*",
-			Label:      "Hidden parameter enumeration (arjun or x8)",
-			LaunchHint: `run_scan tool:"arjun" (and/or run_scan tool:"x8")`,
+			Label:           "Hidden parameter enumeration (arjun or x8)",
+			LaunchHint:      `run_scan tool:"arjun" (and/or run_scan tool:"x8")`,
 			CompletionProbe: "An arjun_scans OR x8_scans row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -178,15 +179,15 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "vector_scan", VulnClass: "*",
-			Label:      "At least one vector scan completed for the goal's class",
-			LaunchHint: `manage_<class> action:"run" for the goal's class (e.g. manage_redirect, manage_sqli, manage_xss)`,
+			Label:           "At least one vector scan completed for the goal's class",
+			LaunchHint:      `manage_<class> action:"run" for the goal's class (e.g. manage_redirect, manage_sqli, manage_xss)`,
 			CompletionProbe: "An attack tool run of any category " + countedRunText,
 			probe:           vectorRunProbe(""),
 		},
 		{
 			Key: "nuclei", VulnClass: "*",
-			Label:      "Nuclei run (surface templates or DAST)",
-			LaunchHint: `run_scan tool:"nuclei" (surface), or manage_redirect action:"run" which runs nuclei-dast`,
+			Label:           "Nuclei run (surface templates or DAST)",
+			LaunchHint:      `run_scan tool:"nuclei" (surface), or manage_redirect action:"run" which runs nuclei-dast`,
 			CompletionProbe: "A nuclei_scans row with status='success' for this target, OR a nuclei-dast run " + countedRunText,
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -201,8 +202,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "deeper_crawl", VulnClass: "*",
-			Label:      "Deeper endpoint scan / crawl completed",
-			LaunchHint: `run_endpoint_scan to consolidate and scan endpoints, then re-run manage_fuzz content discovery recursively at deeper path depth`,
+			Label:           "Deeper endpoint scan / crawl completed",
+			LaunchHint:      `run_endpoint_scan to consolidate and scan endpoints, then re-run manage_fuzz content discovery recursively at deeper path depth`,
 			CompletionProbe: "An endpoint_scan_runs row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -216,8 +217,8 @@ func huntAxisCatalog() []HuntAxis {
 		// ---- ssrf: the richly seeded class ----------------------------------------------------------
 		{
 			Key: "content_discovery_ffuf_per_host", VulnClass: "ssrf",
-			Label:      "ffuf content discovery per host (SSRF reaches unlinked internal routes)",
-			LaunchHint: `manage_fuzz action:"run" on a content-discovery flow (FUZZ in path) against every in-scope host`,
+			Label:           "ffuf content discovery per host (SSRF reaches unlinked internal routes)",
+			LaunchHint:      `manage_fuzz action:"run" on a content-discovery flow (FUZZ in path) against every in-scope host`,
 			CompletionProbe: "Same signal as the baseline content_discovery axis: a fuzz_runs success on a content-discovery flow. One content discovery run satisfies both.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -231,8 +232,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "param_enum_arjun", VulnClass: "ssrf",
-			Label:      "Arjun hidden-parameter enumeration (SSRF hides in unlisted params)",
-			LaunchHint: `run_scan tool:"arjun"`,
+			Label:           "Arjun hidden-parameter enumeration (SSRF hides in unlisted params)",
+			LaunchHint:      `run_scan tool:"arjun"`,
 			CompletionProbe: "An arjun_scans row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -244,8 +245,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "param_enum_x8", VulnClass: "ssrf",
-			Label:      "x8 hidden-parameter enumeration across query/body/headers/cookies",
-			LaunchHint: `run_scan tool:"x8"`,
+			Label:           "x8 hidden-parameter enumeration across query/body/headers/cookies",
+			LaunchHint:      `run_scan tool:"x8"`,
 			CompletionProbe: "An x8_scans row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -257,22 +258,22 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "vector_scan_recollapse_full", VulnClass: "ssrf",
-			Label:      "REcollapse canary scan over the redirect-ssrf vectors",
-			LaunchHint: `manage_redirect action:"run" (the redirect-ssrf vector scan runs REcollapse with the canary prefix)`,
+			Label:           "REcollapse canary scan over the redirect-ssrf vectors",
+			LaunchHint:      `manage_redirect action:"run" (the redirect-ssrf vector scan runs REcollapse with the canary prefix)`,
 			CompletionProbe: "A REcollapse run " + countedRunText,
 			probe:           vectorRunProbe(` AND category = 'redirect-ssrf' AND tool = 'recollapse'`),
 		},
 		{
 			Key: "nuclei_dast_ssrf", VulnClass: "ssrf",
-			Label:      "Nuclei DAST over the redirect-ssrf vectors (the detector)",
-			LaunchHint: `manage_redirect action:"run" (the redirect-ssrf vector scan runs nuclei-dast)`,
+			Label:           "Nuclei DAST over the redirect-ssrf vectors (the detector)",
+			LaunchHint:      `manage_redirect action:"run" (the redirect-ssrf vector scan runs nuclei-dast)`,
 			CompletionProbe: "A nuclei-dast run " + countedRunText,
 			probe:           vectorRunProbe(` AND category = 'redirect-ssrf' AND tool = 'nuclei-dast'`),
 		},
 		{
 			Key: "per_url_param_ssrf_canary_fuzz", VulnClass: "ssrf",
-			Label:      "Per-URL parameter value fuzzing with an out-of-band SSRF canary",
-			LaunchHint: `manage_fuzz action:"run" on a value/param fuzz flow (purpose other than content-discovery); put an out-of-band SSRF canary in every fuzzed value`,
+			Label:           "Per-URL parameter value fuzzing with an out-of-band SSRF canary",
+			LaunchHint:      `manage_fuzz action:"run" on a value/param fuzz flow (purpose other than content-discovery); put an out-of-band SSRF canary in every fuzzed value`,
 			CompletionProbe: "A fuzz_runs row with status='success' on a fuzz_flows row whose purpose is NOT 'content-discovery' for this target (a value/parameter fuzzing pass).",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -286,8 +287,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "crawl_depth", VulnClass: "ssrf",
-			Label:      "Deeper endpoint scan / crawl completed (SSRF surface widens with depth)",
-			LaunchHint: `run_endpoint_scan, then re-run content discovery recursively at deeper path depth`,
+			Label:           "Deeper endpoint scan / crawl completed (SSRF surface widens with depth)",
+			LaunchHint:      `run_endpoint_scan, then re-run content discovery recursively at deeper path depth`,
 			CompletionProbe: "An endpoint_scan_runs row with status='success' for this target (same signal as baseline deeper_crawl).",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -299,8 +300,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "header_ssrf", VulnClass: "ssrf",
-			Label:      "Header-based SSRF exercised (X-Forwarded-For/-Host, Host, etc.)",
-			LaunchHint: `consolidate header insertion-point vectors then manage_redirect action:"run"; or manage_fuzz with X-Forwarded-For / X-Forwarded-Host / Host carrying an out-of-band canary`,
+			Label:           "Header-based SSRF exercised (X-Forwarded-For/-Host, Host, etc.)",
+			LaunchHint:      `consolidate header insertion-point vectors then manage_redirect action:"run"; or manage_fuzz with X-Forwarded-For / X-Forwarded-Host / Host carrying an out-of-band canary`,
 			CompletionProbe: "A redirect-ssrf run " + countedRunText + " At least one of the vectors it tested must be a header vector.",
 			probe: axisProbe{
 				completedSQL: `SELECT count(DISTINCT s.id), count(DISTINCT s.id) FILTER (WHERE sv.status = 'findings')
@@ -352,32 +353,32 @@ func goalCategory(class string) string {
 // class is left as its cleaned self and simply matches no class block, so only the '*' baseline
 // applies: a real floor, never an empty requirement.
 var vulnClassAliases = map[string]string{
-	"ssrf":                         "ssrf",
-	"redirect-ssrf":                "ssrf",
-	"open-redirect":                "ssrf",
-	"redirect":                     "ssrf",
-	"server-side-request-forgery":  "ssrf",
-	"xss":                          "xss",
-	"cross-site-scripting":         "xss",
-	"sqli":                         "sqli",
-	"sql-injection":                "sqli",
-	"idor":                         "idor",
-	"bola":                         "idor",
-	"auth-bypass":                  "access-bypass",
-	"access-bypass":                "access-bypass",
-	"authz":                        "access-bypass",
-	"access-control":               "access-bypass",
-	"command-injection":            "cmdi",
-	"rce":                          "cmdi",
-	"ssti":                         "cmdi",
-	"path-traversal":               "lfi",
-	"directory-traversal":          "lfi",
-	"local-file-inclusion":         "lfi",
-	"request-smuggling":            "smuggling",
-	"http-request-smuggling":       "smuggling",
-	"cache-poisoning":              "cache",
-	"web-cache-poisoning":          "cache",
-	"cache-deception":              "cache",
+	"ssrf":                        "ssrf",
+	"redirect-ssrf":               "ssrf",
+	"open-redirect":               "ssrf",
+	"redirect":                    "ssrf",
+	"server-side-request-forgery": "ssrf",
+	"xss":                         "xss",
+	"cross-site-scripting":        "xss",
+	"sqli":                        "sqli",
+	"sql-injection":               "sqli",
+	"idor":                        "idor",
+	"bola":                        "idor",
+	"auth-bypass":                 "access-bypass",
+	"access-bypass":               "access-bypass",
+	"authz":                       "access-bypass",
+	"access-control":              "access-bypass",
+	"command-injection":           "cmdi",
+	"rce":                         "cmdi",
+	"ssti":                        "cmdi",
+	"path-traversal":              "lfi",
+	"directory-traversal":         "lfi",
+	"local-file-inclusion":        "lfi",
+	"request-smuggling":           "smuggling",
+	"http-request-smuggling":      "smuggling",
+	"cache-poisoning":             "cache",
+	"web-cache-poisoning":         "cache",
+	"cache-deception":             "cache",
 }
 
 // normalizeVulnClass lowercases, trims and unifies separators, then applies the alias map.

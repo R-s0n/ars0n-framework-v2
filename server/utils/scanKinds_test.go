@@ -266,7 +266,7 @@ func TestScanKindRegistryIsComplete(t *testing.T) {
 		t.Fatal("could not find run_tables ARRAY in 0008_scan_activity.sql")
 	}
 	itemRe := regexp.MustCompile(`'([a-z0-9_]+)'`)
-	// Added later, with the same columns, trigger and indexes, by 0025_large_data.sql.
+	// Added later, with the same columns, trigger and indexes, by 0020_large_data.sql.
 	migTables := map[string]bool{"fqdn_investigation_runs": true}
 	for _, m := range itemRe.FindAllSubmatch(arrMatch[1], -1) {
 		tbl := string(m[1])

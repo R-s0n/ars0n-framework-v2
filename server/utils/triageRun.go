@@ -512,7 +512,7 @@ const triageStatusUntestedLimit = 100
 func triageRenewalRuntimeOf(raw []byte) map[string]any {
 	absent := map[string]any{
 		"recorded": false,
-		"summary": "This run has no record of session renewal, so it is not known if the session was renewed.",
+		"summary":  "This run has no record of session renewal, so it is not known if the session was renewed.",
 	}
 	if len(raw) == 0 {
 		return absent

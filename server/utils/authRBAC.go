@@ -297,9 +297,9 @@ type ChildTargetLookup struct {
 	IDColumn     string
 	TargetColumn string // defaults to "scope_target_id"
 	// Optional 2-hop join when the child table links to an intermediate parent carrying scope_target_id.
-	ParentTable  string
-	ParentFKCol  string
-	ParentIDCol  string
+	ParentTable string
+	ParentFKCol string
+	ParentIDCol string
 }
 
 // ResolveChildScopeTargetID looks up the owning scope_target_id for a child resource ID.

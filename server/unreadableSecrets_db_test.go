@@ -113,7 +113,9 @@ func TestAMissingKeyFileIsNotReplacedWhileSecretsNeedIt(t *testing.T) {
 	r := buildRouter()
 	admin, _, _ := addAccount(t, ctx, "admin")
 	name := "key-" + admin.ID
-	t.Cleanup(func() { _, _ = dbPool.Exec(context.Background(), `DELETE FROM api_keys WHERE api_key_name LIKE $1`, name+"%") })
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(context.Background(), `DELETE FROM api_keys WHERE api_key_name LIKE $1`, name+"%")
+	})
 	create := func(name string) (int, []byte) {
 		return asAdmin(t, r, admin, http.MethodPost, "/api/api-keys", `{"tool_name":"Shodan","api_key_name":"`+name+`","key_values":{"api_key":"first-1111"}}`)
 	}

@@ -1,4 +1,4 @@
--- 0020_one_running_attack_scan.sql: one run of an attack tool at a time on each target.
+-- 0017_one_running_attack_scan.sql: one run of an attack tool at a time on each target.
 -- The index decides which of two starts wins. No scan survives a restart of the api, so an older
 -- duplicate that is still marked running has nothing behind it and is closed first.
 
