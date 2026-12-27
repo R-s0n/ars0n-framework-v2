@@ -256,6 +256,36 @@ func TestTheRateOfTheTargetIsWritten(t *testing.T) {
 	}
 }
 
+// A rate that was typed may be higher than the one of the target, but not silently.
+func TestATypedRateAboveTheTargetIsTold(t *testing.T) {
+	for _, tc := range []struct {
+		tool, in string
+		told     bool
+	}{
+		{"katana", "-rl 150", true}, {"katana", "-rl 5", false}, {"katana", "", false},
+		{"katana", "-rlm 600", true}, {"katana", "-rlm 120", false},
+		{"nuclei", "-rl 10 -rld 10s", false}, {"nuclei", "-rl 100 -rld 10s", true},
+		{"ffuf", "-rate 0", false}, {"arjun", "--rate-limit 50", true},
+	} {
+		i := slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.container == tc.tool })
+		_, notes := httpTools[i].apply(strings.Fields(tc.in), TargetHTTP{MaxRPS: 5}, 0)
+		if told := len(notes) == 1 && strings.Contains(notes[0], "more than the 5 you set"); told != tc.told || len(notes) > 1 {
+			t.Errorf("%s %s: %v", tc.tool, tc.in, notes)
+		}
+	}
+	for _, tool := range httpTools {
+		if tool.limit == nil {
+			continue
+		}
+		for _, rps := range []float64{0.5, 1, 7.5} {
+			args, _ := tool.apply(nil, TargetHTTP{MaxRPS: rps}, 0)
+			if _, notes := tool.apply(args, TargetHTTP{MaxRPS: rps}, 0); len(notes) != 0 {
+				t.Errorf("%s at %v: its own rate was taken for a typed one: %v", tool.program, rps, notes)
+			}
+		}
+	}
+}
+
 func TestCeWLSaysWhatItCannotSend(t *testing.T) {
 	i := slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.container == "cewl" })
 	args, notes := httpTools[i].apply(nil, TargetHTTP{HeaderName: "X-Contact", HeaderValue: "https://example.com/me"}, 0)
