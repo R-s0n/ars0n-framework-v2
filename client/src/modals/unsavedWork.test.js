@@ -25,7 +25,7 @@ const ANSWERS = {
   '/api/session-tokens/target/t1': [{ id: 'k1', name: 'Admin', token_type: 'cookie', cookie_name: 'sid', token_value: 'abc', has_value: true }],
   '/api/session-keepers/target/t1': { keepers: [] },
   '/api/auth/status': { authenticated: true, user: { id: 'u1', role: 'admin' } },
-  '/api/user/settings': { gospider_rate_limit: 5 },
+  '/api/user/settings': { httpx_rate_limit: 150 },
   '/api/oob-webhook': { settings: { provider: '', listening_url: '', results_url: '' } },
   '/api/mcp-config': { enabled: true, max_results: 50 },
 };
@@ -55,7 +55,7 @@ const WINDOWS = [
   ['Manual auth flows', <ManualAuthFlowModal {...props} />, 'New flow', () => document.querySelector('.af-md-detail-pane textarea'), 'GET / HTTP/1.1'],
   ['Manage sessions', <ManageSessionsModal {...props} />, 'New token', () => document.querySelector('.af-md-detail-pane input'), 'Admin'],
   ['Discretionary access control', <DiscretionaryAccessModal {...props} />, null, () => screen.getByPlaceholderText('Board, document, project'), 'Workspace'],
-  ['Settings', <AuthProvider><SettingsModal {...props} /></AuthProvider>, null, 'GoSpider rate limit', '6'],
+  ['Settings', <AuthProvider><SettingsModal {...props} /></AuthProvider>, null, 'httpx rate limit', '160'],
   ['Add an attack vector', <AddAttackVectorModal {...props} />, null, () => document.querySelector('.af-modal-body textarea'), 'GET / HTTP/1.1'],
   ['Add API key', <AddApiKeyModal {...props} />, null, () => document.querySelector('.af-modal-body input[type="password"], .af-modal-body input:not([type="search"]):not([type="radio"])'), 'main'],
   ['Reverse whois lookup', <ReverseWhoisModal {...props} />, null, () => document.querySelector('.af-modal-body textarea, .af-modal-body input'), 'example.com'],
@@ -120,7 +120,7 @@ test('a saved token is not typed work any more', async () => {
 test('Settings saves what was changed in every panel, and shows the panel that could not be saved', async () => {
   onHide.mockClear();
   render(<AuthProvider><SettingsModal {...props} /></AuthProvider>);
-  fireEvent.change(await screen.findByLabelText('GoSpider rate limit'), { target: { value: '6' } });
+  fireEvent.change(await screen.findByLabelText('httpx rate limit'), { target: { value: '160' } });
   fireEvent.click(await button('MCP server'));
   fireEvent.click(screen.getAllByRole('checkbox')[0]);
   fireEvent.click(await button('Rate limits'));
