@@ -3,7 +3,9 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gorilla/mux"
@@ -33,6 +35,45 @@ func loadVectorSettings(ctx context.Context, scopeTargetID, toolKey string) map[
 	}
 	out := map[string]any{}
 	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+// typedCredentialSettings are the settings of a vector tool that hold a header or a cookie to send.
+var typedCredentialSettings = []string{"header", "headers", "extraHeaders", "cookie", "cookies",
+	"cookieFromRaw", "authType", "authCred"}
+
+// typedCredentialOption tells such a setting from a switch of the same name. The token tool is left out: it
+// sends its headers to the one address typed next to them.
+func typedCredentialOption(tool VectorTool, key string) (VectorOptionMeta, bool) {
+	meta, ok := tool.Options[key]
+	return meta, ok && meta.Kind != "bool" && tool.Key != "jwt-tool" && slices.Contains(typedCredentialSettings, key)
+}
+
+// vectorSettingsFor is a tool's settings as they may be used against host: without the typed headers and
+// cookies when it is not the target's own host, and then with a sentence that says so.
+func vectorSettingsFor(tool VectorTool, settings map[string]any, targetHost, host string) (map[string]any, string) {
+	if TypedCredentialsGoTo(targetHost, host) {
+		return settings, ""
+	}
+	out, note := maps.Clone(settings), ""
+	for _, key := range typedCredentialSettings {
+		if _, ok := typedCredentialOption(tool, key); ok && strings.TrimSpace(stringifySetting(settings[key])) != "" {
+			delete(out, key)
+			note = sentence(typedCredentialsNote(host))
+		}
+	}
+	return out, note
+}
+
+// vectorOptions is a tool's options as the settings form shows them.
+func vectorOptions(tool VectorTool) map[string]VectorOptionMeta {
+	out := maps.Clone(tool.Options)
+	for _, key := range typedCredentialSettings {
+		if meta, ok := typedCredentialOption(tool, key); ok {
+			meta.Help = strings.TrimSpace(meta.Help + " Sent only to the target's own host and its subdomains.")
+			out[key] = meta
+		}
+	}
 	return out
 }
 
@@ -67,7 +108,7 @@ func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 		"tool":        tool.Key,
 		"tool_name":   tool.Name,
 		"settings":    settings,
-		"options":     tool.Options,
+		"options":     vectorOptions(tool),
 		"groups":      tool.Groups,
 		"owned_flags": tool.OwnedFlags,
 		"eligibility": report,

@@ -243,7 +243,6 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
               {switchField('otherSource', 'Third-party sources (-a)')}
               {switchField('includeSubs', 'Include subdomains from third parties')}
               {switchField('includeOtherSource', 'Crawl third-party URLs too (-r)')}
-              {switchField('noRedirect', 'Disable redirects')}
             </>
           ),
         },

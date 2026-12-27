@@ -253,7 +253,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	pages := flagNumber(argv, nucleiScreenshotBaseArity, "-hbs", defaultScreenshotPages)
 	runCtx, runCancel := RunWithTimeLimit(ctx, screenshotTimeLimit(len(urls), pages))
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
-	log.Printf("[INFO] Prepared Nuclei command for scan ID %s: %s", scanID, cmd.String())
+	log.Printf("[INFO] Prepared Nuclei command for scan ID %s: %s", scanID, MaskedCommand(cmd.Args))
 
 	var stdout, stderr bytes.Buffer
 	stdoutWriter := &ScreenshotLogWriter{prefix: "[NUCLEI-SCREENSHOT]"}
@@ -282,7 +282,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 			"error",
 			stdout.String(),
 			fmt.Sprintf("Nuclei stopped: %s\n%s", nucleiFailureReason(err, stderr.String()), stderr.String()),
-			cmd.String(),
+			MaskedCommand(cmd.Args),
 			time.Since(startTime).String(),
 		)
 		return
@@ -298,11 +298,11 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	results, missing, err := shots.collect(ctx, scopeTargetID, urls)
 	if err != nil {
 		if isCancelled {
-			UpdateNucleiScreenshotScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), time.Since(startTime).String())
+			UpdateNucleiScreenshotScanStatus(scanID, "cancelled", "", stderr.String(), MaskedCommand(cmd.Args), time.Since(startTime).String())
 			return
 		}
 		log.Printf("[ERROR] Screenshots of scan %s: %v", scanID, err)
-		UpdateNucleiScreenshotScanStatus(scanID, "error", "", err.Error(), cmd.String(), time.Since(startTime).String())
+		UpdateNucleiScreenshotScanStatus(scanID, "error", "", err.Error(), MaskedCommand(cmd.Args), time.Since(startTime).String())
 		return
 	}
 
@@ -326,7 +326,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		finalStatus,
 		strings.Join(results, "\n"),
 		report,
-		cmd.String(),
+		MaskedCommand(cmd.Args),
 		time.Since(startTime).String(),
 	)
 }

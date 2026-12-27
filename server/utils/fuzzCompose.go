@@ -305,6 +305,10 @@ type RenderedFuzzStep struct {
 	Warnings    []string `json:"warnings"`
 	Errors      []string `json:"errors"`
 	Acknowledge bool     `json:"needs_acknowledgement"`
+
+	// Lists are the wordlists of a step that tries names for the host, as Args names them: only the values
+	// that are in scope. Whoever runs Args writes them first, with writeFuzzLists.
+	Lists map[string][]string `json:"-"`
 }
 
 // RenderFuzzStep produces the exact request bytes and argv for one step, plus every reason it
@@ -415,8 +419,11 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	credErrs, credWarnings := fuzzCredentialProblems(raw, time.Now())
 	out.Errors = append(out.Errors, credErrs...)
 	out.Warnings = append(out.Warnings, credWarnings...)
+	hostTokens := fuzzTokenRe.FindAllString(fuzzHostLine(step.RawRequest), -1)
 	if out.Host == "" {
 		out.Errors = append(out.Errors, "The request has no Host header, so there is nothing to send it to.")
+	} else if len(hostTokens) > 0 {
+		// Which host this is depends on the wordlist, so each of its values is checked below.
 	} else if scope != nil && !scope.AllowsURL(fuzzRequestURL(raw, step.Scheme)) {
 		out.Errors = append(out.Errors, fmt.Sprintf(
 			"%s is outside this scope target (%s). The Host line decides where the request actually "+
@@ -424,10 +431,10 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 			out.Host, scope.Describe()))
 	}
 
-	if v, ok := step.Options["followRedirects"].(bool); ok && v && scope.HasAuthoredRules() {
+	if v, ok := step.Options["followRedirects"].(bool); ok && v {
 		step.Options = effectiveFuzzOptions(step.Options, map[string]any{"followRedirects": false})
-		out.Warnings = append(out.Warnings, "Redirects are not followed on this target, because ffuf "+
-			"cannot check where one leads against your scope rules.")
+		out.Warnings = append(out.Warnings, "Redirects are not followed, because ffuf cannot check where "+
+			"one leads against the scope. A result shows the address it redirects to.")
 	}
 
 	// --- wordlists ------------------------------------------------------------------------------
@@ -482,6 +489,29 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 				"stopping. Every pairing after the shortest list runs out would be invented. Use "+
 				"equal length lists, or clusterbomb.")
 		}
+	}
+
+	// Every position has its wordlist here, or there would be an error by now.
+	if scope != nil && len(hostTokens) > 0 && len(out.Errors) == 0 {
+		paths := make([]string, len(wordlists))
+		for i, w := range wordlists {
+			paths[i] = w.path
+		}
+		checked, err := checkFuzzHosts(ctx, step, mode, active, hostTokens, paths, scope, reqFile)
+		if err != nil {
+			out.Errors = append(out.Errors, err.Error())
+		}
+		for i := range checked.paths {
+			if words, ok := checked.lists[checked.paths[i]]; ok {
+				wordlists[i].path, wordlists[i].length = checked.paths[i], int64(len(words))
+			}
+		}
+		if checked.refused > 0 {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%d of %d values in the wordlist name a host "+
+				"outside this scope target. They were left out, so no request goes there.",
+				checked.refused, checked.total))
+		}
+		out.Lists = checked.lists
 	}
 
 	out.Estimate = estimateFuzzRequests(mode, wordlists, len(active))
@@ -649,7 +679,7 @@ var FuzzOptionKeys = map[string]string{
 	"filterRegexp":     "-fr, regexp whose match discards a response.",
 	"filterMode":       "-fmode, how multiple filters combine. THE DEFAULT IS or, so filterStatus 403 together with filterSize 33 discards every 403 of any size AND every 33-byte response of any status. Set \"and\" when the thing you mean to exclude is one status-and-size signature rather than either half of it.",
 	"autocalibration":  "-ac, let ffuf measure the target's not-found response and filter it. PREFER AN EXPLICIT FILTER. Measured against ffuf 2.2.1 on a controlled target with six real files: without -ac all six were reported; with -ac one was silently filtered out (.env), and with -ac plus -ack naming this composer's keyword a different one was (api/v1/users). Autocalibration derives a filter from probe responses nobody sees, and on a step whose positions are named FUZZP01 rather than ffuf's default FUZZ it has nothing to substitute into unless -ack is sent, which the framework now sends for you. It also writes its probe string into the first result's input map. A filterStatus, filterSize or filterWords taken from a previous run is a number you can read, check and disagree with.",
-	"followRedirects":  "-r, follow redirects.",
+	"followRedirects":  "NOT SENT. ffuf's -r goes wherever a redirect points and cannot check it against the scope, so a step reports the redirect and the address it leads to instead. Add a step for that address to test it.",
 	"extensions":       "NOT SUPPORTED HERE, and setting it is refused rather than ignored. ffuf applies -e to its FUZZ keyword only, and this composer names positions FUZZP01 upward, so measured against ffuf 2.2.1 the extensions were silently dropped and three words produced three requests instead of nine. Put the variants in the wordlist itself, e.g. main.js and main.js.map as separate entries.",
 	"recursion":        "NOT SUPPORTED HERE, and setting it is refused rather than ignored. ffuf requires \"the URL (-u) must end with FUZZ keyword\" for recursion and this composer sends a raw request file, so ffuf prints that error and exits 0. Add a second step against the directory you found instead.",
 	"recursionDepth":   "NOT SUPPORTED HERE, see recursion.",
@@ -771,12 +801,11 @@ var FuzzOptionMetas = map[string]FuzzOptionMeta{
 	"filterMode": {Kind: "enum", Group: "Filters", Label: "Combine with", Flag: "-fmode",
 		Choices: []string{"or", "and"}, Placeholder: "or"},
 
-	"followRedirects": {Kind: "bool", Group: "Behaviour", Label: "Follow redirects", Flag: "-r"},
-	"ignoreComments":  {Kind: "bool", Group: "Behaviour", Label: "Ignore # comments", Flag: "-ic"},
-	"rawURI":          {Kind: "bool", Group: "Behaviour", Label: "Send the URI unencoded", Flag: "-raw"},
-	"ignoreBody":      {Kind: "bool", Group: "Behaviour", Label: "Do not download the body", Flag: "-ignore-body"},
-	"scrapers":        {Kind: "string", Group: "Behaviour", Label: "Scraper groups", Flag: "-scrapers", Placeholder: "all"},
-	"scraperFile":     {Kind: "string", Group: "Behaviour", Label: "Scraper file", Flag: "-scraperfile", Placeholder: "path in the ffuf container"},
+	"ignoreComments": {Kind: "bool", Group: "Behaviour", Label: "Ignore # comments", Flag: "-ic"},
+	"rawURI":         {Kind: "bool", Group: "Behaviour", Label: "Send the URI unencoded", Flag: "-raw"},
+	"ignoreBody":     {Kind: "bool", Group: "Behaviour", Label: "Do not download the body", Flag: "-ignore-body"},
+	"scrapers":       {Kind: "string", Group: "Behaviour", Label: "Scraper groups", Flag: "-scrapers", Placeholder: "all"},
+	"scraperFile":    {Kind: "string", Group: "Behaviour", Label: "Scraper file", Flag: "-scraperfile", Placeholder: "path in the ffuf container"},
 
 	"autocalibration":         {Kind: "bool", Group: "Calibration", Label: "Autocalibration", Flag: "-ac"},
 	"autocalibrationPerHost":  {Kind: "bool", Group: "Calibration", Label: "Calibrate per host", Flag: "-ach"},
@@ -791,6 +820,7 @@ var FuzzOptionMetas = map[string]FuzzOptionMeta{
 	"useSessionTokens": {Kind: "bool", Group: "Framework", Label: "Use current session tokens", Placeholder: "off"},
 	"noiseGuard":       {Kind: "bool", Group: "Framework", Label: "Noise guard", Placeholder: "on"},
 
+	"followRedirects":   {Kind: "unsupported", Group: "Refused", Label: "Follow redirects", Flag: "-r"},
 	"extensions":        {Kind: "unsupported", Group: "Refused", Label: "Extensions", Flag: "-e"},
 	"recursion":         {Kind: "unsupported", Group: "Refused", Label: "Recursion", Flag: "-recursion"},
 	"recursionDepth":    {Kind: "unsupported", Group: "Refused", Label: "Recursion depth", Flag: "-recursion-depth"},
@@ -880,9 +910,6 @@ func fuzfOptionArgs(opts map[string]any, acKeyword string) []string {
 		if acKeyword != "" {
 			args = append(args, "-ack", acKeyword)
 		}
-	}
-	if v, ok := opts["followRedirects"].(bool); ok && v {
-		args = append(args, "-r")
 	}
 	// -e and -recursion are deliberately NOT emitted. Both were added here on the assumption that a
 	// missing flag was the only thing standing between an operator and a file hunt, and both were then
