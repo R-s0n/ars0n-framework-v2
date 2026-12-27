@@ -90,7 +90,11 @@ func (r redirectsOf) settings(settings map[string]any) map[string]any {
 // stayOnHost is the shared step of all attack tools that keeps their redirects on the host of the vector. It
 // returns the settings to use and the arguments for docker exec.
 func stayOnHost(ctx context.Context, scopeTargetID string, tool VectorTool, v VectorInput, settings map[string]any, folder string) (map[string]any, []string, error) {
-	how, scope := toolRedirects[tool.Key], LoadScanScope(scopeTargetID)
+	how := toolRedirects[tool.Key]
+	if !how.ask && !how.python {
+		return how.settings(settings), nil, nil
+	}
+	scope := LoadScanScope(scopeTargetID)
 	method := strings.ToUpper(strings.TrimSpace(v.Method))
 	if how.ask && (method == "" || method == "GET") {
 		address := v.TargetURL()
@@ -100,7 +104,7 @@ func stayOnHost(ctx context.Context, scopeTargetID string, tool VectorTool, v Ve
 		}
 	}
 	if !how.python {
-		return how.settings(settings), nil, nil
+		return settings, nil, nil
 	}
 	args, err := pythonScopeGuard(ctx, scope, tool.Container, folder, false)
 	if err != nil {
