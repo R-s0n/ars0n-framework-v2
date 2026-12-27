@@ -499,8 +499,8 @@ func routeNotFoundReason(ctx context.Context, client *ScanClient, auth *ScopedAu
 		}
 		method, status = own, answer.Status
 	}
-	return fmt.Sprintf("UNTESTED: %s %s answered %d, so the payloads went to a page that does not "+
-		"exist. Check the path of this vector and run it again.", method, target, status)
+	return fmt.Sprintf("Not tested: %s %s answered %d, so this page does not exist. Check the path of "+
+		"this vector and run it again.", method, target, status)
 }
 
 func routeNotFound(status int) bool {
