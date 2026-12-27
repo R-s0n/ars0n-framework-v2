@@ -35,6 +35,12 @@ powershell -ExecutionPolicy Bypass -File update.ps1
 
 The same command works for ready-made images, for a build from source and for a server. If you still have Beta 0.1, follow [Upgrade from the beta](./upgrade-from-the-beta.md) instead.
 
+## Stay on one version
+
+- The update script always goes to the newest version, betas included. Do not run it if you want to stay where you are.
+- Ready-made images come from the tag `latest`, which is also always the newest version, betas included. So `docker compose pull` alone can bring you images of a newer version. To prevent that, put `ARS0N_IMAGE_TAG=<version>` in `.env`, for example `ARS0N_IMAGE_TAG=v2.0.0-beta.1`.
+- Take that line out again before you update. The script stops and tells you if you forget.
+
 ## What the script does
 
 1. Looks for the newest version, betas included. If you already have it, the script stops here. It never goes back to an older version.
