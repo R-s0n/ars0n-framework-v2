@@ -95,7 +95,7 @@ func TestProbeRefusesCredentialAndEdgeParametersWithAReason(t *testing.T) {
 	if len(params) != 0 {
 		t.Error("a vector whose every parameter is a credential must be refused")
 	}
-	if !strings.Contains(why, "logs the scan out") {
+	if !strings.Contains(why, "keep the session alive") {
 		t.Errorf("the refusal must say why it would be counterproductive: %q", why)
 	}
 
@@ -515,7 +515,7 @@ func TestNoMutationsIsAnErrorNotAWarning(t *testing.T) {
 		t.Fatal("no mutations means nothing was sent, which must be an error so the vector is " +
 			"recorded UNTESTED rather than clean")
 	}
-	if !strings.Contains(err.Error(), "UNTESTED") {
+	if !strings.Contains(err.Error(), "was not tested") {
 		t.Errorf("the reason must say the vector was not tested: %v", err)
 	}
 

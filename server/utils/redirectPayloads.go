@@ -221,17 +221,16 @@ func CheckWebhookResultsSince(ctx context.Context, settings map[string]any, toke
 	}
 	if resp.StatusCode >= 300 {
 		if resp.StatusCode < 400 {
-			return nil, fmt.Errorf("the results URL answered %d and redirected to %q instead of "+
-				"returning the received requests. That is an authentication redirect: the inbox is "+
-				"private. Set the results auth header (for example, Api-Key: <token>) or configure "+
-				"your provider key in Settings -> OOB & Webhooks. Nothing was read, so this is NOT "+
-				"evidence that no callback arrived",
+			return nil, fmt.Errorf("the page with the received requests answered %d and redirected to %q, so "+
+				"the inbox is private. Set the header for reading the results, for example "+
+				"\"Api-Key: your-key\". It is in "+webhookSettingPlaces+". It is not known if a "+
+				"request arrived",
 				resp.StatusCode, resp.Header.Get("Location"))
 		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, fmt.Errorf("the results URL answered %d (unauthorized/forbidden). Verify your API key or auth header scopes in Settings -> OOB & Webhooks", resp.StatusCode)
+			return nil, fmt.Errorf("the page with the received requests answered %d, so access was refused. Check the API key or header in "+webhookSettingPlaces, resp.StatusCode)
 		}
-		return nil, fmt.Errorf("the results URL answered %d, so it could not be read", resp.StatusCode)
+		return nil, fmt.Errorf("the page with the received requests answered %d, so it could not be read", resp.StatusCode)
 	}
 
 	if len(tokens) == 0 {
