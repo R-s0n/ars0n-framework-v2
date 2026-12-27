@@ -56,7 +56,7 @@ describe('Explore attack surface', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send to Burp' }));
     await waitFor(() => {
       const call = global.fetch.mock.calls.find(([u]) => String(u).endsWith('/burpsuite/populate'));
-      expect(JSON.parse(call[1].body)).toEqual({ urls: ['https://dev.example'] });
+      expect(JSON.parse(call[1].body)).toEqual({ urls: ['https://dev.example'], scope_target_id: 't1' });
     });
   });
 

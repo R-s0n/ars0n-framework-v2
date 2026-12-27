@@ -251,7 +251,7 @@ async function populateBurp(params) {
   // time. Every call 400d and the tool reported sent: 0, failed: N for a perfectly good list.
   const results = { sent: 0, failed: 0, errors: [] };
   try {
-    const res = await apiPost('/burpsuite/populate', { urls: sending });
+    const res = await apiPost('/burpsuite/populate', { urls: sending, scope_target_id: params.target_id });
     results.sent = res?.succeeded ?? sending.length;
     results.failed = res?.failed ?? 0;
     results.errors = res?.errors || [];

@@ -277,6 +277,16 @@ func composeNucleiWildcardArgs(tool WildcardTool, settings map[string]any, args 
 	return out, notes
 }
 
+// nucleiWithoutRedirectFlags takes out the settings that follow redirects, also to another host.
+func nucleiWithoutRedirectFlags(args []string) []string {
+	for _, flag := range []string{"-fr", "-fhr"} {
+		for at := wildcardFlagIndex(args, nucleiWildcardBaseArity, flag); at >= 0; at = wildcardFlagIndex(args, nucleiWildcardBaseArity, flag) {
+			args = slices.Delete(slices.Clone(args), at, at+1)
+		}
+	}
+	return args
+}
+
 // nucleiUnsignedJSTemplateNote returns a note when an uploaded template is one nuclei v3.11 will not
 // run: a javascript-protocol template (a top-level `javascript:` key) without the `# digest:`
 // signature line `nuclei -sign` appends. That refusal is the secure default and stays on. What it
@@ -314,6 +324,13 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		return "", ErrCancelledByOperator
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	targets, leftOut := scope.Keep(targets)
+	if len(targets) == 0 {
+		return "", nothingInScope{scope}
+	}
+	defer NoteLeftOut("nuclei", scanID, leftOut)
+
 	log.Printf("[DEBUG] Starting Nuclei scan with %d targets", len(targets))
 	log.Printf("[DEBUG] Targets: %v", targets)
 	log.Printf("[DEBUG] Templates: %v", templates)
@@ -337,6 +354,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	// path fix already applied to ffuf.
 	scanToken := "nuclei_" + uuid.New().String()
 	containerTargets := "/tmp/" + scanToken + ".txt"
+	containerSkipped := "/tmp/" + scanToken + "-skip.txt"
 	containerOutput := func(pass int) string { return fmt.Sprintf("/tmp/%s_%d.jsonl", scanToken, pass) }
 	containerCustomDir := "/tmp/custom_templates_" + scanToken
 
@@ -344,7 +362,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
 		defer cleanCancel()
 		_ = exec.CommandContext(cleanCtx, "docker", "exec", nucleiContainer, "rm", "-rf",
-			containerTargets, containerOutput(0), containerOutput(1), containerOutput(2), containerCustomDir).Run()
+			containerTargets, containerOutput(0), containerOutput(1), containerOutput(2), containerSkipped, containerCustomDir).Run()
 	}()
 
 	// The container's /tmp is in memory. "docker cp" writes under it, where Nuclei cannot see the file, and
@@ -375,12 +393,8 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	args = append(args, "-bs", fmt.Sprintf("%d", bulkSize))
 	args = append(args, "-mhe", fmt.Sprintf("%d", maxHostError))
 
-	if getBoolConfig(advancedConfig, "follow_redirects", false) {
-		args = append(args, "-fr")
-	}
-	if getBoolConfig(advancedConfig, "follow_host_redirects", false) {
-		args = append(args, "-fhr")
-	}
+	// follow_redirects and follow_host_redirects are not read: nucleiScopeArgs always follows redirects on
+	// the same host, and never to another one, which Nuclei cannot check against the scope.
 
 	maxRedirects := int(getFloatConfig(advancedConfig, "max_redirects", 10))
 	if maxRedirects != 10 {
@@ -424,6 +438,11 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		args = append(args, "-ldp")
 	}
 
+	scopeArgs, outOfScope, err := nucleiScopeArgs(ctx, scope, scopeTargetID, targets, containerSkipped)
+	if err != nil {
+		return nucleiCommand, err
+	}
+
 	choice := nucleiChoice{categories: templates, severities: severities, excludeIDs: excludeIDs,
 		excludeTags: excludeTags, ownDir: containerCustomDir, config: advancedConfig}
 	if len(templateIDs) > 0 {
@@ -435,6 +454,19 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		if choice.picked, missing = pickNucleiTemplates(all, templateIDs); len(missing) > 0 {
 			templateNotes = append(templateNotes, "These picked templates did not run, because this version of Nuclei "+
 				"does not have them or needs a special option for them: "+strings.Join(missing, ", ")+".")
+		}
+		// Nuclei runs what is named with -it also when -et leaves it out.
+		var denied []string
+		choice.picked = slices.DeleteFunc(choice.picked, func(template NucleiTemplate) bool {
+			if !slices.Contains(outOfScope, nucleiTemplateRoot+template.Path) {
+				return false
+			}
+			denied = append(denied, template.ID)
+			return true
+		})
+		if len(denied) > 0 {
+			templateNotes = append(templateNotes, "These picked templates did not run, because they request a path that is out of scope: "+
+				strings.Join(denied, ", ")+".")
 		}
 	}
 	if len(uploadedTemplates) > 0 && len(templates) > 0 && !slices.Contains(templates, "custom") {
@@ -463,6 +495,10 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 					templateNotes = append(templateNotes, note)
 					continue
 				}
+				if nucleiTemplateOutOfScope(scope, targets, content) {
+					templateNotes = append(templateNotes, name+" did not run, because it requests a path that is out of scope.")
+					continue
+				}
 
 				templateCtx, templateCancel := scanHousekeepingCtx(ctx)
 				if err := writeContainerFile(templateCtx, nucleiContainer,
@@ -485,6 +521,9 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	passes := choice.passes()
 	if len(passes) == 0 {
 		return nucleiCommand, fmt.Errorf("Nuclei had no templates to run. Choose some in the Nuclei settings. %s", strings.Join(templateNotes, " "))
+	}
+	if len(outOfScope) > 0 && choice.categoryArgs() != nil {
+		templateNotes = append(templateNotes, "The templates of the categories that request a path out of scope did not run.")
 	}
 
 	// The time limit is for the whole scan.
@@ -516,6 +555,15 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		}
 		passArgs, pagesNote := limitHeadlessPages(passArgs)
 		note(pagesNote)
+		passArgs = append(nucleiWithoutRedirectFlags(passArgs), scopeArgs...)
+		if wildcardFlagIndex(passArgs, nucleiWildcardBaseArity, "-dr") >= 0 {
+			// Nuclei does not start with both.
+			passArgs = nucleiWithoutRedirectFlags(passArgs)
+		}
+		needsBrowser := wildcardFlagIndex(passArgs, nucleiWildcardBaseArity, "-headless") >= 0
+		if needsBrowser {
+			passArgs = append(passArgs, nucleiBrowserScopeArgs(scope)...)
+		}
 		argv, httpNotes, _ := targetHTTPCommand(ctx, append([]string{"docker", "exec", "-i", nucleiContainer, "nuclei"}, passArgs...))
 		for _, text := range httpNotes {
 			note(text)
@@ -525,7 +573,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		commands = append(commands, command)
 		nucleiCommand = strings.Join(commands, "\n")
 
-		run, err := runNucleiPass(ctx, scanID, argv, wildcardFlagIndex(passArgs, nucleiWildcardBaseArity, "-headless") >= 0, timeLeft)
+		run, err := runNucleiPass(ctx, scanID, argv, needsBrowser, timeLeft)
 		timeLeft -= run.took
 		if err != nil && !run.stopped {
 			log.Printf("[ERROR] Nuclei command failed: %v", err)

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -248,6 +249,7 @@ func wildcardSettingIsSet(settings map[string]any, key string) bool {
 type hostRuns struct {
 	total  int      // hosts the tool was started for
 	worked int      // hosts whose output was read, whole or in part
+	left   int      // hosts it was not started for, because they are out of scope
 	cut    []string // hosts stopped by the 300 second limit on the command line
 	failed []string // hosts that failed for another reason, with the reason
 }
@@ -292,6 +294,9 @@ func (h *hostRuns) summary() string {
 	}
 	if len(h.failed) > 0 {
 		parts = append(parts, fmt.Sprintf("%d of %d web servers failed: %s.", len(h.failed), h.total, list(h.failed)))
+	}
+	if h.left > 0 {
+		parts = append(parts, LeftOutOfScope(h.left))
 	}
 	return strings.Join(parts, " ")
 }
@@ -366,6 +371,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 	var commands []string
 	var hosts hostRuns
 	settingsRecorded := false
+	scope := LoadScanScope(gospiderScopeTargetID)
 
 	for _, urlLine := range urls {
 		if urlLine == "" {
@@ -387,6 +393,10 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			continue
 		}
 
+		if !scope.AllowsURL(httpxResult.URL) {
+			hosts.left++
+			continue
+		}
 		log.Printf("[INFO] Running GoSpider against URL: %s", httpxResult.URL)
 		scanStartTime := time.Now()
 
@@ -400,6 +410,10 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			settingsRecorded = true
 		}
 		urlCtx, urlCancel := context.WithTimeout(ctx, 10*time.Minute)
+		if start, _ := crawlStart(urlCtx, httpxResult.URL, scope, func(string) crawlAuth { return crawlAuth{} }); start != "" {
+			argv[slices.Index(argv, "-s")+1] = start
+			argv = goSpiderScopeArgs(argv, start, scope)
+		}
 		cmd, stopWatch := NewTaggedDockerCommand(urlCtx, scanID, argv)
 
 		commands = append(commands, MaskedCommand(cmd.Args))
@@ -964,6 +978,13 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 	var commands []string
 	var hosts hostRuns
 	settingsRecorded := false
+	scope := LoadScanScope(subdomainizerScopeTargetID)
+	// It reads the scripts of a page wherever they are, so it is told what is denied.
+	scopeArgs, scopeErr := pythonScopeGuard(ctx, scope, "ars0n-framework-v2-subdomainizer-1", mount+"/scope", true)
+	if scopeErr != nil {
+		updateSubdomainizerScanStatus(scanID, "error", "", scopeErr.Error(), "", time.Since(startTime).String(), "")
+		return
+	}
 
 	for _, urlLine := range urls {
 		if urlLine == "" {
@@ -985,6 +1006,10 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			continue
 		}
 
+		if !scope.AllowsURL(httpxResult.URL) {
+			hosts.left++
+			continue
+		}
 		log.Printf("[INFO] Running Subdomainizer against URL: %s", httpxResult.URL)
 
 		argv, settingNotes := buildSubdomainizerWildcardCommand(mount, httpxResult.URL, subdomainizerTool, subdomainizerSettings)
@@ -1003,7 +1028,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			settingsRecorded = true
 		}
 		subCtx, subCancel := context.WithTimeout(ctx, 10*time.Minute)
-		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, argv)
+		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, withExecArgs(argv, scopeArgs))
 
 		commands = append(commands, MaskedCommand(cmd.Args))
 		log.Printf("[INFO] Executing command: %s", MaskedCommand(cmd.Args))

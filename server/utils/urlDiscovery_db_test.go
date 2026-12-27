@@ -290,6 +290,10 @@ func TestScopeSQLAgreesWithGoOnRealRules(t *testing.T) {
 		"underscore":       {[]ScopeRule{rule(EffectAllow, KindSubdomains, "o_o.example.test", 0, ""), rule(EffectAllow, KindHost, "o_o.example.test", 0, "")}, true},
 		"deny only":        {[]ScopeRule{rule(EffectDeny, KindHost, "app.example.test", 0, "")}, true},
 		"one port":         {[]ScopeRule{rule(EffectAllow, KindHost, "app.example.test", 8443, "")}, false},
+		// A host query cannot see a path, so it keeps the host and the address is checked later.
+		"denied path":  {scopeRulesFor(t, "!/logout", "!app.example.test/admin"), true},
+		"allowed path": {scopeRulesFor(t, "app.example.test/shop"), false},
+		"two levels":   {atLevel(1, scopeRulesFor(t, "example.test", "!admin.example.test")), true},
 	}
 	for name, sc := range scopes {
 		s := newScanScope("app.example.test", nil, sc.rules)
@@ -298,12 +302,20 @@ func TestScopeSQLAgreesWithGoOnRealRules(t *testing.T) {
 			if err := dbPool.QueryRow(ctx, `SELECT `+s.InScopeHostSQL("h")+` FROM (SELECT $1::text AS h) q`, h).Scan(&inSQL); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			inGo := s.AllowsURL("https://"+h+"/") || s.AllowsURL("https://"+h+":8443/")
+			inGo := s.AllowsURL("https://"+h+"/") || s.AllowsURL("https://"+h+":8443/") || s.AllowsURL("https://"+h+"/shop")
 			if (inGo && !inSQL) || (sc.exact && inGo != inSQL) {
 				t.Errorf("%s: %s is %v in SQL and %v in Go", name, h, inSQL, inGo)
 			}
 		}
 	}
+}
+
+// atLevel makes the rules those of a target above.
+func atLevel(level int, rules []ScopeRule) []ScopeRule {
+	for i := range rules {
+		rules[i].Level = level
+	}
+	return rules
 }
 
 func seedDiscovered(t *testing.T, ctx context.Context, targetID string, urls ...string) {

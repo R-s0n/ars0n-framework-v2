@@ -1951,6 +1951,7 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 	// be refused, and the operator would see a flow that works by hand and not on a refresh.
 	vars := map[string]string{}
 	seedStoredTokenVars(vars, token)
+	scope := LoadScanScope(token.ScopeTargetID)
 
 	for _, step := range steps {
 		request, _, refusal := prepareStepRequest(step.RawRequest, vars)
@@ -1967,7 +1968,7 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 		}
 
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, _, ms, sendErr := sendStoredRequest(token.ScopeTargetID, request, effBase, jar)
+		status, headers, body, ms, sendErr := sendInScope(scope, token.ScopeTargetID, request, effBase, jar)
 
 		errStr := ""
 		if sendErr != nil {

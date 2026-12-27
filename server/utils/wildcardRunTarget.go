@@ -123,5 +123,8 @@ func noLiveServersReason(err error) string {
 	if errors.Is(err, ErrLastHttpxFoundNothing) {
 		return "The last httpx run found no live web servers. Run httpx again, or check its ports and filters."
 	}
+	if errors.Is(err, errNothingInScope) {
+		return err.Error()
+	}
 	return fmt.Sprintf("Could not read the httpx results: %v", err)
 }

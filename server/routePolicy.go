@@ -139,6 +139,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 
 	// --- Authenticated read-only catalogs, reference metadata & target listing ---
 	"/scopetarget/add":           {Kind: PolicyAuth},
+	"/scope-rules/from-import":   {Kind: PolicyAuth},
 	"/scopetarget/read":          {Kind: PolicyAuth, ExtScope: "targets:read"},
 	"/workflows":                 {Kind: PolicyAuth},
 	"/workflows/{id}":            {Kind: PolicyAuth},
@@ -172,7 +173,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/manual-crawl/sessions/all": {Kind: PolicyAuth, ExtScope: "crawl:write"},
 	"/manual-crawl/cleanup":      {Kind: PolicyAuth, ExtScope: "crawl:write"},
 	"/api/auto-scan/sessions":    {Kind: PolicyAuth},
-	"/scope-rules/preview":       {Kind: PolicyAuth, ExtScope: "scope_rules:read"},
+	"/scope-rules/preview":       {Kind: PolicyTargetBody, TargetOptional: true, ExtScope: "scope_rules:read"},
 
 	// --- Scope Target ID in path parameter ---
 	"/scopetarget/delete/{id}":                        {Kind: PolicyTargetParam, ParamName: "id", Write: true},

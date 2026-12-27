@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -155,6 +156,49 @@ func buildNucleiScreenshotCommandWithList(listPath string, tool WildcardTool, se
 	return argv, notes
 }
 
+// tryAgain opens the pages without an image once more, one at a time, because a page that did not load
+// beside others often loads alone. argv is the command of the first run and listPath its list of pages.
+func (s nucleiScreenshotRun) tryAgain(ctx context.Context, scanID, scopeTargetID string, argv []string, listPath string, missing []string) (results, stillMissing []string) {
+	if len(missing) == 0 || ctx.Err() != nil {
+		return nil, missing
+	}
+	again := nucleiScreenshotRun{id: s.id + "-again"}
+	defer again.cleanup(ctx)
+	writeCtx, writeCancel := scanHousekeepingCtx(ctx)
+	err := writeContainerFile(writeCtx, nucleiContainer, listPath, strings.Join(missing, "\n")+"\n")
+	writeCancel()
+	if err != nil {
+		log.Printf("[WARN] The pages without a screenshot could not be tried again: %v", err)
+		return nil, missing
+	}
+	argv = slices.Clone(argv)
+	for i, arg := range argv {
+		if i > 0 && argv[i-1] == "-hbs" {
+			argv[i] = "1"
+		} else if arg == s.templateArgs()[1] {
+			argv[i] = again.templateArgs()[1]
+		}
+	}
+	log.Printf("[INFO] Scan %s tries %d pages without a screenshot again", scanID, len(missing))
+	limit := screenshotTimeLimit(len(missing), 1)
+	if limit > maxScreenshotRetryTime {
+		limit = maxScreenshotRetryTime
+	}
+	runCtx, runCancel := RunWithTimeLimit(ctx, limit)
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
+	out, err := cmd.CombinedOutput()
+	stopWatch()
+	if err != nil {
+		log.Printf("[WARN] The second try for screenshots of scan %s ended early: %v %s", scanID, err, nucleiFailureReason(err, string(out)))
+	}
+	results, stillMissing, err = again.collect(ctx, scopeTargetID, missing)
+	if err != nil {
+		return nil, missing
+	}
+	return results, stillMissing
+}
+
 // ExecuteAndParseNucleiScreenshotScan runs the Nuclei screenshot scan and processes its results
 func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	log.Printf("[INFO] Starting Nuclei screenshot scan execution for scan ID: %s", scanID)
@@ -177,12 +221,14 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	}
 
 	// Get latest httpx results
-	urls, err := LatestLiveWebServers(context.Background(), scopeTargetID)
+	urls, leftOut, err := LiveWebServersInScope(context.Background(), scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
 		UpdateNucleiScreenshotScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 		return
 	}
+
+	defer NoteLeftOut("nuclei_screenshot", scanID, leftOut)
 
 	log.Printf("[INFO] Processed %d URLs for scan ID: %s", len(urls), scanID)
 
@@ -228,6 +274,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	shots := newNucleiScreenshotRun(scanID)
 	defer shots.cleanup(ctx)
 	argv = append(argv, shots.templateArgs()...)
+	argv = append(argv, nucleiBrowserScopeArgs(LoadScanScope(scopeTargetID))...)
 	for _, note := range settingNotes {
 		log.Printf("[INFO] Nuclei screenshot settings: %s", note)
 	}
