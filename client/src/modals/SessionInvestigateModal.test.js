@@ -705,7 +705,7 @@ test('FAILFIRST B2: a source that could not be consulted looks different from an
   expect(panel).not.toBeNull();
   expect(panel.getAttribute('data-wire-known')).toBe('false');
   expect(panel.textContent).toContain('no database handle');
-  expect(panel.textContent).not.toMatch(/\b0 credential\(s\) would go out\b/);
+  expect(panel.textContent).not.toMatch(/\b0 credentials would be sent\b/);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -835,9 +835,9 @@ test('a consulted source with no count says UNKNOWN in a sentence that cannot be
   const panel = document.querySelector('[data-testid="wire-reading"]');
   expect(panel.getAttribute('data-wire-known')).toBe('true');
   expect(document.querySelector('[data-testid="wire-on-wire"]').textContent.trim()).toBe(TTL_UNKNOWN);
-  // "UNKNOWN credential(s) would go out" would read as credentials nobody recognises.
+  // "UNKNOWN credentials would be sent" would read as credentials nobody recognises.
   expect(panel.textContent).toContain('UNKNOWN is how many credentials would go out to');
-  expect(panel.textContent).not.toContain('UNKNOWN credential(s) would go out');
+  expect(panel.textContent).not.toContain('UNKNOWN credentials would be sent');
 });
 
 // ------------------------------------------------------------------------------------------------

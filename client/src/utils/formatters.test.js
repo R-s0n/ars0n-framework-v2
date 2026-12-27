@@ -258,6 +258,7 @@ describe('UI Formatters', () => {
     expect(countOf(1, 'live web servers')).toBe('1 live web server');
     expect(countOf(1, 'servers profiled')).toBe('1 server profiled');
     expect(countOf(1, 'entries')).toBe('1 entry');
+    expect(countOf(1, 'cookies')).toBe('1 cookie');
     expect(countOf(0, 'findings')).toBe('0 findings');
     expect(countOf(1204, 'endpoints')).toBe('1,204 endpoints');
   });

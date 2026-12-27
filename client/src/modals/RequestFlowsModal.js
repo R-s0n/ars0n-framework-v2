@@ -2099,7 +2099,7 @@ export const RequestFlowsModal = ({
         return;
       }
       setPromoteNotice(
-        `Built "${built.name}" with ${Number(built.step_count || (data.steps || []).length) || 0} step(s). `
+        `Built "${built.name}" with ${countOf(Number(built.step_count || (data.steps || []).length) || 0, 'steps')}. `
         + 'Open Request Flow Builder to add conditions and branches to it. This view has no way to '
         + 'open the builder for you.'
       );
@@ -2736,9 +2736,9 @@ export const RequestFlowsModal = ({
       disabled={builtReplaying || builtLoading || !selectedFlowId}
       onClick={replayBuiltFlow}
       title={builtPlan.known
-        ? `Sends ${builtPlan.willSend} live request(s)`
+        ? `Sends ${countOf(builtPlan.willSend, 'live requests')}`
           + `${builtPlan.hosts.length ? ` to ${builtPlan.hosts.join(', ')}` : ''}`
-          + `${builtPlan.skipped ? `, and skips ${builtPlan.skipped} step(s) the plan below lists` : ''}.`
+          + `${builtPlan.skipped ? `, and skips ${countOf(builtPlan.skipped, 'steps')}, see the plan below` : ''}.`
         : 'Runs this flow against the target. The plan could not be read, so the number of requests '
           + 'is not known before the click.'}
     >
@@ -3836,9 +3836,9 @@ export const RequestFlowsModal = ({
                 disabled={builtReplaying || builtLoading}
                 onClick={replayBuiltFlow}
                 title={builtPlan.known
-                  ? `Sends ${builtPlan.willSend} live request(s)`
+                  ? `Sends ${countOf(builtPlan.willSend, 'live requests')}`
                     + `${builtPlan.hosts.length ? ` to ${builtPlan.hosts.join(', ')}` : ''}`
-                    + `${builtPlan.skipped ? `, skipping ${builtPlan.skipped} step(s)` : ''}.`
+                    + `${builtPlan.skipped ? `, skipping ${countOf(builtPlan.skipped, 'steps')}` : ''}.`
                     + ' The run records a trace, and that trace is this flow\'s map.'
                   : 'Runs this built flow through the builder\'s replay, following its steps\' conditions.'}
               >

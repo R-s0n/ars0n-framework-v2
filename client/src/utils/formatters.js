@@ -152,7 +152,7 @@ export function formatCount(value, { empty = '-' } = {}) {
  */
 export function nounFor(count, noun) {
   if (Number(count) !== 1) return noun;
-  return String(noun).replace(/(\w*[^s\s])s(?!.*[^s\s]s\b)\b/, '$1').replace(/ie\b/, 'y');
+  return String(noun).replace(/(\w*[^s\s])s(?!.*[^s\s]s\b)\b/, '$1').replace(/(?<!cook)ie\b/, 'y');
 }
 
 /** A count with its noun, such as "1 live web server" or "1,204 endpoints". */

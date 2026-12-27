@@ -86,7 +86,7 @@ describe('an attack run that proves nothing', () => {
       ? reply({ eligibility: { eligible: 3, total: 3 }, scan: NOTHING })
       : reply({ scan_id: 'r1', findings: [], skipped: [], untested: [], scan: NOTHING })));
     render(<VectorToolResultsModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
-    await waitFor(() => expect(screen.getByText(/Zero findings here says nothing about the target/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/No findings here does not mean the target is safe/)).toBeInTheDocument());
     expect(screen.queryByText(/finished every vector it was given/)).not.toBeInTheDocument();
     expect(screen.getByText('0 / 3')).toBeInTheDocument();
     expect(pill()).toHaveTextContent('Nothing tested');

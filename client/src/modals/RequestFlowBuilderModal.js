@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { AppModal, InlineConfirm, confirmDialog } from '../components/ui';
+import { countOf, nounFor } from '../utils/formatters';
 
 // Request Flow Builder: the operator assembles a flow by hand.
 //
@@ -1956,7 +1957,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
             open
             tone="danger"
             title={`Delete "${pendingDeleteFlow.name}"?`}
-            body={`This deletes the flow and its ${pendingDeleteFlow.step_count} step(s). This cannot be undone.`}
+            body={`This deletes the flow and its ${countOf(pendingDeleteFlow.step_count, 'steps')}. This cannot be undone.`}
             confirmLabel="Delete flow"
             pending={busy === 'delete-flow'}
             onCancel={() => setPendingDeleteFlow(null)}
@@ -3387,7 +3388,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
              style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-info-surface)' }}>
           <i className="bi bi-eye me-2 mt-1" />
           <div className="flex-grow-1">
-            Dry run: <strong>{dryRun.request_count}</strong> request(s) would be sent
+            Dry run: <strong>{dryRun.request_count}</strong> {nounFor(dryRun.request_count, 'requests')} would be sent
             {Array.isArray(dryRun.hosts) && dryRun.hosts.length > 0 && <> to {dryRun.hosts.join(', ')}</>}
             , <strong>{dryRun.skipped_count}</strong> would not.
             {dryRun.scope_boundary && (
@@ -3464,7 +3465,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
 
         {/* What the button will do, spelled out next to it rather than discovered afterwards. */}
         <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-          sends <strong className="text-light">{sendSummary.willSend}</strong> of {steps.length} step(s)
+          sends <strong className="text-light">{sendSummary.willSend}</strong> of {countOf(steps.length, 'steps')}
           {sendSummary.skipped > 0 && <span className="ms-1">· {sendSummary.skipped} skipped</span>}
           {sendSummary.hosts.length > 0 && <span className="ms-1">· {sendSummary.hosts.join(', ')}</span>}
         </span>
@@ -3483,16 +3484,16 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {variableModel.brokenSteps > 0 && (
           <span className="text-warning" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-exclamation-triangle me-1" />
-            {variableModel.brokenSteps} step(s) reference a value nothing earlier captures. Those steps
-            are refused rather than sent with the placeholder in them.
+            {countOf(variableModel.brokenSteps, 'steps')} will not be sent, because an earlier step
+            has to capture a value first.
           </span>
         )}
 
         {conditionModel.errorSteps > 0 && (
           <span className="text-danger" style={{ fontSize: 'var(--font-size-12)' }}>
             <i className="bi bi-x-octagon me-1" />
-            {conditionModel.errorSteps} step(s) have a condition that is not finished: a goto with no
-            target, or a test with nothing to compare against.
+            {countOf(conditionModel.errorSteps, 'steps')} with an unfinished condition. Choose the step to
+            go to, or enter the value to compare with.
           </span>
         )}
 

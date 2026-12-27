@@ -1330,7 +1330,7 @@ export const InvestigateSettings = ({
                               }}
                               title={c.unreachable[p]}
                             >
-                              {p} never
+                              not in {p}
                             </span>
                           ))}
                         </span>

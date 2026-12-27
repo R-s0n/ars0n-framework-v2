@@ -33,7 +33,7 @@ import { resultRun } from './scan/resultRun';
 import { ToolPreferencesProvider, useToolPreferencesState } from './scan/useToolPreferences.js';
 import { workflowForTargetType } from './data/targetTypes.js';
 import { apiPost, notifyScanError } from './utils/apiClient.js';
-import { formatCount } from './utils/formatters';
+import { countOf, formatCount } from './utils/formatters';
 import ThreatFlowLinks, { linkWriteAction } from './components/ThreatFlowLinks.js';
 import ThreatNotes from './components/ThreatNotes.js';
 import { cloudDomainList } from './utils/amassCloudDomains.js';
@@ -2820,7 +2820,7 @@ function App() {
             maxPage = programs.length >= 100 ? 5 : 1;
           }
           discoveredMaxPage = true;
-          addSlowburnLog(setSlowburnProgress, `Discovered ${maxPage} page(s) of programs`, 'info');
+          addSlowburnLog(setSlowburnProgress, `Found ${countOf(maxPage, 'pages')} of programs`, 'info');
         }
 
         if (programs.length === 0) {
@@ -2878,7 +2878,7 @@ function App() {
           continue;
         }
 
-        addSlowburnLog(setSlowburnProgress, `Found ${wildcardScopes.length} wildcard target(s) for ${handle}`, 'success');
+        addSlowburnLog(setSlowburnProgress, `Found ${countOf(wildcardScopes.length, 'wildcard targets')} for ${handle}`, 'success');
         programsScanned++;
         setSlowburnProgress(prev => prev ? { ...prev, programsScanned } : null);
 
@@ -5165,7 +5165,7 @@ function App() {
     if (started.blocked && started.blocked.length > 0) {
       const covered = `${started.steps} of ${started.steps + started.blocked.length}`;
       notify(`Covering ${covered} steps`,
-        `${started.blocked.length} step(s) will not run:\n\n${started.blocked.join('\n\n')}`,
+        `${countOf(started.blocked.length, 'steps')} will not run:\n\n${started.blocked.join('\n\n')}`,
         'warning');
     }
 
@@ -6105,7 +6105,7 @@ function App() {
       }
       await loadAttackVectorCounts();
       notify('Attack vectors consolidated', data.summary
-        || `${data.total ?? 0} unique vectors across ${data.hosts ?? 0} host(s).`);
+        || `${countOf(data.total ?? 0, 'unique vectors')} on ${countOf(data.hosts ?? 0, 'hosts')}.`);
     } catch (err) {
       notify('Consolidation failed', err.message, 'warning');
     } finally {
