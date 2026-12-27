@@ -84,11 +84,25 @@ type TriagePacing struct {
 	Concurrency       int     `json:"concurrency"`
 	PerSlotProbes     int     `json:"per_slot_probes"`
 	PerRunProbes      int     `json:"per_run_probes"`
-	MutatingAllowance int     `json:"mutating_allowance"`
 	BrowserAllowance  int     `json:"browser_allowance"`
-	// RespectTargetBudget makes the runner read the target's own X-Ratelimit headers and pace to
-	// them. See vectorRateLimit.go: the measured estate publishes 200 per 60 seconds per endpoint.
+	// AllowWrites lets the run send requests that may change data on the target. DELETE has a switch
+	// of its own, because what it removes cannot be put back.
+	AllowWrites  bool `json:"allow_writes"`
+	AllowDeletes bool `json:"allow_deletes"`
+	// RespectTargetBudget lowers the rate to the one the Routing and WAF probe measured, if there is one.
 	RespectTargetBudget bool `json:"respect_target_budget"`
+}
+
+// UnmarshalJSON fills in the one switch that is on by default. A document without it would otherwise
+// read as switched off.
+func (p *TriagePacing) UnmarshalJSON(raw []byte) error {
+	type plain TriagePacing
+	v := plain{RespectTargetBudget: TriageSettingsDefaults().Pacing.RespectTargetBudget}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	*p = TriagePacing(v)
+	return nil
 }
 
 // TriageOOB is the out-of-band collaborator. Mode empty means none, and the classes that need one
@@ -134,7 +148,7 @@ type TriageCustomPayload struct {
 	Encoder   string          `json:"encoder"`  // "" lets the slot kind's default encoder resolve
 	Tier      string          `json:"tier"`
 	Risk      string          `json:"risk"`
-	MarkerPos string          `json:"marker_pos"` // prefix (default) | suffix | inline
+	MarkerPos string          `json:"marker_pos"` // prefix | suffix | inline | none; empty is prefix for reflect, else none
 	Detection TriageDetection `json:"detection"`
 	Enabled   bool            `json:"enabled"`
 	Notes     string          `json:"notes"`
@@ -373,11 +387,11 @@ func TriageSettingsDefaults() TriageInvestigateSettings {
 		Tier:    string(triage.TierReduced),
 		Classes: map[string]TriageClassSetting{},
 		Pacing: TriagePacing{
-			RequestsPerSecond:   3.33,
-			Concurrency:         2,
-			PerSlotProbes:       24,
-			PerRunProbes:        4000,
-			MutatingAllowance:   0,
+			RequestsPerSecond: 3.33,
+			Concurrency:       2,
+			PerSlotProbes:     24,
+			PerRunProbes:      4000,
+
 			BrowserAllowance:    0,
 			RespectTargetBudget: true,
 		},
@@ -468,6 +482,9 @@ func NormaliseTriageSettings(in TriageInvestigateSettings) (TriageInvestigateSet
 
 	if strings.TrimSpace(out.Tier) == "" {
 		out.Tier = def.Tier
+	}
+	if out.Pacing == (TriagePacing{}) {
+		out.Pacing = def.Pacing
 	}
 	if out.Pacing.RequestsPerSecond == 0 {
 		out.Pacing.RequestsPerSecond = def.Pacing.RequestsPerSecond
@@ -761,9 +778,7 @@ func triageValidatePacing(v *TriageSettingsValidation, p TriagePacing) {
 		v.err("pacing.per_run_probes", "budget_not_positive",
 			"Enter a number above 0. With 0 nothing is tested.")
 	}
-	if p.MutatingAllowance < 0 {
-		v.err("pacing.mutating_allowance", "allowance_negative", "This cannot be negative.")
-	}
+
 	if p.BrowserAllowance < 0 {
 		v.err("pacing.browser_allowance", "allowance_negative", "This cannot be negative.")
 	}
@@ -774,8 +789,8 @@ func triageValidatePacing(v *TriageSettingsValidation, p TriagePacing) {
 	}
 	if !p.RespectTargetBudget {
 		v.warn("pacing.respect_target_budget", "target_budget_ignored",
-			"The run does not slow down when the target limits requests. Refused requests can then look "+
-				"like clean results.")
+			"The run keeps the rate above, also when the WAF probe measured that this target allows less. "+
+				"Requests that the target then refuses are listed as not tested.")
 	}
 }
 
@@ -1193,20 +1208,8 @@ func triageValidateDetection(add func(f, code, msg string), d TriageDetection) {
 // and the save-time check said yes to all of them.
 const TriageMarkerPosNone = "none"
 
-// triageMarkerOmitted reports whether this payload goes out bare. It is deliberately the same
-// question triageCustomMarkerOmitted asks on the send path, in the same two spellings, because a
-// payload validated as marked and sent bare (or the reverse) is the drift this whole pass exists
-// to remove.
-func triageMarkerOmitted(pos string) bool {
-	switch strings.ToLower(strings.TrimSpace(pos)) {
-	case TriageMarkerPosNone, "omitted":
-		return true
-	}
-	return false
-}
-
 func triageValidateMarkerPos(add func(f, code, msg string), p TriageCustomPayload) {
-	if triageMarkerOmitted(p.MarkerPos) {
+	if triageCustomMarkerOmitted(p) {
 		// A bare payload cannot be attributed by reflection: there is no token to look for. Every
 		// other oracle still works, so this refuses the one combination that could not be judged
 		// rather than refusing the position.
@@ -1349,7 +1352,7 @@ func triageCheckDelivery(add, warn func(f, code, msg string), p TriageCustomPayl
 				Reason:       string(enc.Reason),
 				Detail:       enc.Detail,
 			}
-			if row.Proven && !row.MarkerOnWire && !triageMarkerOmitted(p.MarkerPos) {
+			if row.Proven && !row.MarkerOnWire && !triageCustomMarkerOmitted(p) {
 				// THE MARKER WAS ASKED FOR AND WILL NOT BE THERE. The renderer dropped it to keep
 				// the payload deliverable, which is the right trade and is invisible from the
 				// modal. Say it out loud: a probe with no marker on the wire cannot be attributed,
@@ -1441,7 +1444,7 @@ func triageDeliveryWhere(k triage.SlotKind, media string) string {
 // value" said about bytes the operator can see ARE a JSON value is the kind of message that gets
 // reported as a bug in the checker.
 func triageMarkerBlame(p TriageCustomPayload) string {
-	if triageMarkerOmitted(p.MarkerPos) {
+	if triageCustomMarkerOmitted(p) {
 		return ""
 	}
 	return fmt.Sprintf(
@@ -2436,11 +2439,17 @@ func GetTriageSettings(w http.ResponseWriter, r *http.Request) {
 	// minute fifteen of a run that nobody is watching.
 	gate := TriageRenewalGateFor(ctx, scopeTargetID, settings.Pacing)
 	validation := ValidateTriageSettingsWithRenewal(settings, gate)
+	writes, deletes, err := triageWriteInputs(ctx, scopeTargetID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "vectors_unreadable", err.Error())
+		return
+	}
 
 	json.NewEncoder(w).Encode(map[string]any{
 		"scope_target_id": scopeTargetID,
 		"tool":            TriageSettingsTool,
 		"settings":        settings,
+		"write_inputs":    map[string]int{"writes": writes, "deletes": deletes},
 		"defaults":        TriageSettingsDefaults(),
 		"vocabulary":      TriageSettingsVocabulary(),
 		"validation":      validation,

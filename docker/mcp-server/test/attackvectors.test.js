@@ -129,6 +129,29 @@ maybe('the schema offers no probe scope knob, because the API cannot scope a pro
   }
 });
 
+// The saved settings may allow writes for a person's own runs, so the call has to say it both ways.
+maybe('a run started by an assistant changes data only when the call names the switch', async () => {
+  const sent = [];
+  const realFetch = global.fetch;
+  global.fetch = async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return { ok: true, status: 200, headers: new Map(), json: async () => ({}), text: async () => '{}' };
+  };
+  try {
+    const run = { action: 'probe_reflection', target_id: '00000000-0000-0000-0000-000000000000' };
+    await tools.manageAttackVectors(run);
+    await tools.manageAttackVectors({ ...run, allow_writes: true });
+    await tools.manageAttackVectors({ ...run, allow_deletes: true });
+  } finally {
+    global.fetch = realFetch;
+  }
+  assert.deepStrictEqual(sent, [
+    { allow_writes: false, allow_deletes: false },
+    { allow_writes: true, allow_deletes: false },
+    { allow_writes: false, allow_deletes: true },
+  ]);
+});
+
 // The same fact stated where a caller will actually meet it. The probe_reflection note is attached
 // to every start, so it is the one place a caller learns the run covers everything.
 maybe('the probe_reflection note says a run cannot be narrowed', () => {

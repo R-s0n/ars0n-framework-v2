@@ -150,8 +150,8 @@ var ctlCompanyOptions = map[string]CompanyOptionMeta{
 var securityTrailsCompanyGroups = []string{"Query", "Pagination & Volume", "Reliability", "Result Handling"}
 
 var securityTrailsCompanyOwned = map[string]string{
-	"whois_organization= parameter value":            "Set from the scope target.",
-	"url.QueryEscape on the company name":            "The company name is always encoded, so names with spaces and symbols work.",
+	"the filter in the request body":                 "Set from the scope target and the field to search.",
+	"JSON encoding of the company name":              "The company name is always encoded, so names with spaces and symbols work.",
 	"APIKEY header":                                  "The key comes from Settings, under API keys.",
 	"Accept: application/json":                       "Fixed, because the framework reads this format.",
 	"https://api.securitytrails.com/v1/domains/list": "Fixed, because the framework reads the answer of this address.",
@@ -163,9 +163,9 @@ var securityTrailsCompanyOptions = map[string]CompanyOptionMeta{
 	"requestMethod": {
 		Kind: "enum", Group: "Query", Label: "Request method",
 		Choices: []string{"GET", "POST"}, Provenance: "unverified",
-		Placeholder: "GET.",
-		Why:         "Change it to POST if the results do not match the company.",
-	},
+
+		Why:    "SecurityTrails only documents POST for this search, so the scan always uses it.",
+		Hidden: true},
 	"filterField": {
 		Kind: "enum", Group: "Query", Label: "Field to search",
 		Choices: []string{"whois_organization", "whois_email", "keyword", "tld", "apex_domain"}, Provenance: "unverified",
@@ -181,16 +181,15 @@ var securityTrailsCompanyOptions = map[string]CompanyOptionMeta{
 		Hidden:      true},
 	"fetchAllPages": {
 		Kind: "bool", Group: "Pagination & Volume", Label: "Read more than one page",
-		Provenance:  "runner",
-		Placeholder: "Off. Only the first page is read.",
-		Why:         "Turn it on for a company with many domains, and set the highest number of pages below.",
-		Danger:      "Every page uses one query of your monthly allowance.",
-	},
+		Provenance: "runner",
+
+		Why:    "The scan reads as many pages as the number of pages allows.",
+		Hidden: true},
 	"maxPages": {
-		Kind: "int", Group: "Pagination & Volume", Label: "Most pages to read",
-		Provenance: "unverified", Min: cfNum(1), Max: cfNum(200), RequiresKey: "fetchAllPages",
-		Placeholder: "1.",
-		Why:         "Only used when reading more than one page is on. Raise it until all domains are covered.",
+		Kind: "int", Group: "Pagination & Volume", Label: "Pages to read",
+		Provenance: "unverified", Min: cfNum(1), Max: cfNum(200),
+		Placeholder: "5. A page holds up to 100 domains.",
+		Why:         "Raise it for a large company, or lower it to save queries. The scan says when there is more to read.",
 		Danger:      "Every page uses one query of your monthly allowance.",
 	},
 	"requestTimeoutSeconds": {
@@ -221,9 +220,9 @@ var securityTrailsCompanyOptions = map[string]CompanyOptionMeta{
 	"failOnZeroRecords": {
 		Kind: "bool", Group: "Result Handling", Label: "Report an empty result as an error",
 		Provenance:  "unverified",
-		Placeholder: "Off.",
-		Why:         "Shows the scan as failed when it finds no domain, so that you notice it.",
-		Danger:      "A small company can really have no results. The scan then shows as failed although nothing went wrong.",
+		Placeholder: "On.",
+		Why:         "Turn it off if SecurityTrails really has no domains for this company, so that the scan counts as successful.",
+		Danger:      "With it off, an empty scan replaces the domains of the scan before it when you consolidate.",
 	},
 	"minResultsWarnThreshold": {
 		Kind: "int", Group: "Result Handling", Label: "Warn below this number of domains",
