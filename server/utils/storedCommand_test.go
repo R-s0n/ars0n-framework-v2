@@ -138,7 +138,7 @@ func TestTheRunnersUseTheMaskAndTheHostRule(t *testing.T) {
 		"arjunUtils.go":              {"auth.MaskedCommand(argv)", "ParamTypedHeaders("},
 		"x8Utils.go":                 {"auth.MaskedCommand(argv)", "ParamTypedHeaders("},
 		"vectorScan.go":              {"credentials.MaskedCommand(execArgs", "vectorSettingsFor(tool, settings, targetHost, vector.Domain)"},
-		"nucleiUtils.go":             {"MaskedCommand(dockerArgs)"},
+		"nucleiUtils.go":             {"MaskedCommand(argv)"},
 		"companyDomainStore.go":      {"MaskedCommand(cmd.Args)"},
 		"liveWebServers.go":          {"MaskedCommand(cmd.Args)"},
 		"screenshotUtils.go":         {"MaskedCommand(cmd.Args)"},
