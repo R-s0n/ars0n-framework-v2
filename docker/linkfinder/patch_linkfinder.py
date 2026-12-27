@@ -2,7 +2,8 @@
 
 Upstream refuses a target with a self-signed or expired certificate, which test systems usually have. It
 also follows a redirect to any host and sends the cookie along, and it drops the last slash of an address,
-which on some servers is a different page.
+which on some servers is a different page. It has no option for headers, and many bug bounty programs ask
+for one.
 """
 
 import sys
@@ -29,6 +30,16 @@ def open_same_host(request, timeout, context):
 
 def send_request(url):
 ''', 1),
+    ("    q.add_header('Cookie', args.cookies)\n", """    q.add_header('Cookie', args.cookies)
+    for header in args.header:
+        name, _, value = header.partition(":")
+        q.add_header(name.strip(), value.strip())
+""", 1),
+    ("""    default_timeout = 10
+""", """    parser.add_argument("-H", "--header", help="Add a header, as 'Name: value'. Can be given more than once",
+                        action="append", default=[])
+    default_timeout = 10
+""", 1),
     ("from string import Template\n", '''from string import Template
 from urllib.error import HTTPError
 from urllib.parse import urlparse
