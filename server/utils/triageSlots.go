@@ -59,6 +59,8 @@ type triageVectorRow struct {
 	Parameters []string
 	RawRequest []byte
 	MediaType  triage.MediaType
+	// Invented holds the body parameters whose value in RawRequest is a default nobody observed.
+	Invented map[string]string
 }
 
 // SlotsFor is the ONLY function that reads attack_vectors.parameters.
@@ -104,6 +106,13 @@ func SlotsFor(row triageVectorRow, ev triage.SlotEvidence) ([]triage.Slot, []tri
 		slots, notes = triageQuerySlots(row, names)
 	case triage.KindBody:
 		slots, notes = triageBodySlots(row, names)
+		for i := range slots {
+			for name := range row.Invented {
+				if slots[i].FieldPath == "/"+name || slots[i].FieldPath == "/"+triageJSONPointerEscape(name) {
+					slots[i].ValueOrigin, slots[i].Origin = triage.ValueSynthesized, triage.SlotInferred
+				}
+			}
+		}
 	case triage.KindHeader:
 		slots, notes = triageHeaderSlots(row, names)
 	case triage.KindCookie:

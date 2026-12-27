@@ -30,25 +30,7 @@ func (v VectorInput) withQueryCredentials(rawURL string) string {
 func setQueryText(rawURL, name, value string) string {
 	rest, fragment, hasFragment := strings.Cut(rawURL, "#")
 	base, query, _ := strings.Cut(rest, "?")
-	pair := url.QueryEscape(name) + "=" + value
-
-	var pairs []string
-	placed := false
-	for _, existing := range strings.Split(query, "&") {
-		if existing == "" {
-			continue
-		}
-		key, _, _ := strings.Cut(existing, "=")
-		if decoded, err := url.QueryUnescape(key); err != nil || decoded != name {
-			pairs = append(pairs, existing)
-		} else if !placed {
-			pairs, placed = append(pairs, pair), true
-		}
-	}
-	if !placed {
-		pairs = append(pairs, pair)
-	}
-	out := base + "?" + strings.Join(pairs, "&")
+	out := base + "?" + formWithText(query, name, value)
 	if hasFragment {
 		out += "#" + fragment
 	}

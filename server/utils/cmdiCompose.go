@@ -564,19 +564,6 @@ func sstimapTargetURL(v VectorInput) string {
 	return v.markPathSegment("*", true)
 }
 
-// cmdiBodyFor returns the body to send, building one from the vector's parameter names when no body
-// was recorded. Without it the tool is handed an empty body and tests nothing.
-func cmdiBodyFor(v VectorInput) string {
-	if strings.TrimSpace(v.Body) != "" || strings.Contains(strings.ToLower(v.ContentType), "json") {
-		return vectorBodyFor(v)
-	}
-	var pairs []string
-	for _, name := range v.Parameters {
-		pairs = append(pairs, name+"="+v.valueFor(name))
-	}
-	return strings.Join(pairs, "&")
-}
-
 // levelBelow reports whether a stored level setting is absent or lower than the one a vector needs.
 // The operator's own higher level is never lowered.
 func levelBelow(stored any, need int) bool {

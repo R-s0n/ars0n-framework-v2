@@ -278,30 +278,20 @@ func buildSSRFProbe(ctx context.Context, v VectorInput, param, payload string,
 		// as the same parse error and the vector reads as not injectable. Declare what is actually
 		// on the wire instead.
 		if strings.Contains(strings.ToLower(contentType), "multipart/") {
-			contentType = "application/x-www-form-urlencoded"
+			contentType, v.Body = "application/x-www-form-urlencoded", ""
 		}
+		v.ContentType = contentType
+		text := vectorBodyFor(v)
 		if strings.Contains(strings.ToLower(contentType), "json") {
-			fields := make([]string, 0, len(v.Parameters))
-			for _, name := range v.Parameters {
-				value := v.valueFor(name)
-				if name == param {
-					value = payload
-				}
-				fields = append(fields, strconv.Quote(name)+":"+strconv.Quote(value))
+			var ok bool
+			if text, ok = jsonWithValue(text, param, payload); !ok {
+				return nil, fmt.Errorf("the recorded body has no field %q", param)
 			}
-			body = strings.NewReader("{" + strings.Join(fields, ",") + "}")
 		} else {
 			// Same reasoning as the query string: the payload goes on the wire as REcollapse wrote it.
-			var pairs []string
-			for _, name := range v.Parameters {
-				if name == param {
-					continue
-				}
-				pairs = append(pairs, url.QueryEscape(name)+"="+url.QueryEscape(v.valueFor(name)))
-			}
-			pairs = append(pairs, url.QueryEscape(param)+"="+payload)
-			body = strings.NewReader(strings.Join(pairs, "&"))
+			text = formWithText(text, param, payload)
 		}
+		body = strings.NewReader(text)
 		if method == "GET" {
 			// A body vector recorded without a verb is a POST. Sending the body on a GET is a request
 			// most servers answer from a branch that never reads it.
