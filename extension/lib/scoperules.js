@@ -24,6 +24,8 @@
 //   *.example.com          subdomains only, NOT the apex (subdomains)
 //   =api.example.com       that exact host only          (host)
 //   =app.example.com:8443  that host on that port only
+//   app.example.com/shop   only this path and everything below it, on any of the forms above
+//   !/logout               that path on every host of the target (deny only)
 //   ~jivo                  any host containing "jivo"    (contains)
 //   ~jivo within acme.io   contains, bounded to a subtree
 //   re:PATTERN             full-match regex              (regex)
@@ -33,7 +35,7 @@
 // wildcard both mean, and it is the narrower reading, so an operator who guesses wrong is under-
 // scoped rather than over-scoped. The apex is one keystroke away: drop the `*.`.
 
-export const RULE_KINDS = ['host', 'subtree', 'subdomains', 'contains', 'regex'];
+export const RULE_KINDS = ['host', 'subtree', 'subdomains', 'contains', 'regex', 'any'];
 // `auth` is the third effect: capture-but-never-scan. A host matched by an auth rule is RECORDED (so
 // the session it mints can be refreshed) and is reachable by the refresh path, but it is never put in
 // scan scope and never receives attack traffic. It is the pattern-based twin of the per-host
@@ -55,7 +57,8 @@ const REGEX_MAX_REPEAT = 64;
 
 /* ------------------------------------------------------------------ step A: normalise */
 
-// Turns a URL or an authority into the {host, port} pair every decision is made about.
+// Turns a URL or an authority into the {host, port, path} every decision is made about. The path is ''
+// for a host alone.
 //
 // Returns null for anything it cannot make sense of. null is a DENY, never an "unknown" and never
 // an "allow": a subject we cannot name is a subject we cannot authorize.
@@ -66,6 +69,7 @@ export function normalizeAuthority(input, schemeHint) {
 
   let scheme = String(schemeHint || '').toLowerCase().replace(/:$/, '');
   let authority = raw;
+  let path = '';
 
   // A1. Split a full URL into scheme + authority without using URL(), which is lenient in ways
   // that differ from Go's net/url and would put the two evaluators out of step.
@@ -76,7 +80,11 @@ export function normalizeAuthority(input, schemeHint) {
     authority = raw.slice(schemeSplit + 3);
     // Everything from the first path, query or fragment separator onward is not the authority.
     const end = authority.search(/[/?#]/);
-    if (end !== -1) authority = authority.slice(0, end);
+    path = '/';
+    if (end !== -1) {
+      path = normalizePath(untilQuery(authority.slice(end)));
+      authority = authority.slice(0, end);
+    }
   }
   if (!authority) return null;
 
@@ -146,7 +154,53 @@ export function normalizeAuthority(input, schemeHint) {
     port = 80;
   }
 
-  return { host, port, isIP };
+  return { host, port, isIP, path };
+}
+
+function untilQuery(address) {
+  const end = address.search(/[?#]/);
+  return end === -1 ? address : address.slice(0, end);
+}
+
+// Makes every spelling of a path one path, so a rule about /logout also holds for //logout, /%6Cogout,
+// /a/../logout, /logout;x=1 and /logout/.
+export function normalizePath(input) {
+  let path = String(input);
+  for (;;) {
+    const decoded = decodePath(path);
+    if (decoded === path) break;
+    path = decoded;
+  }
+  const kept = [];
+  for (const part of path.split('/')) {
+    const segment = part.split(';')[0];
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') kept.pop();
+    else kept.push(segment);
+  }
+  return '/' + kept.join('/');
+}
+
+// Undoes one round of percent encoding, byte by byte like the Go side. What a rule cannot be typed with
+// (a space, ?, # and everything that is not ASCII) stays encoded, in one spelling.
+function decodePath(path) {
+  const bytes = new TextEncoder().encode(path);
+  const hex = (i) => i < bytes.length && /[0-9a-fA-F]/.test(String.fromCharCode(bytes[i]));
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    let c = bytes[i];
+    if (c === 0x25 && hex(i + 1) && hex(i + 2)) {
+      // %25 is an encoded percent sign, so %2541 is %41. Read here and not in the next round, or a long
+      // chain of them takes a round each.
+      while (bytes[i + 1] === 0x32 && bytes[i + 2] === 0x35 && hex(i + 3) && hex(i + 4)) i += 2;
+      c = parseInt(String.fromCharCode(bytes[i + 1], bytes[i + 2]), 16);
+      i += 2;
+    }
+    if (c === 0x5c) out += '/';
+    else if (c > 0x20 && c < 0x7f && c !== 0x3f && c !== 0x23) out += String.fromCharCode(c);
+    else out += '%' + c.toString(16).toUpperCase().padStart(2, '0');
+  }
+  return out;
 }
 
 export function isValidHostname(host) {
@@ -280,16 +334,61 @@ export function parseRule(line) {
   if (rest.startsWith('*.')) {
     return hostShaped(effect, 'subdomains', rest.slice(2));
   }
+  if (rest.startsWith('/') && !rest.startsWith('//')) {
+    return hostShaped(effect, 'any', rest);
+  }
   // Bare host. Unchanged meaning: this host and every subdomain of it.
   return hostShaped(effect, 'subtree', rest);
+}
+
+// Cuts a typed host, address or URL into its authority and its path. The path is empty for a whole host,
+// which is also what a URL that ends in a slash means.
+function splitRuleAddress(typed) {
+  let text = typed;
+  if (/^[0-9.]+\/[0-9]{1,2}$/.test(text)) {
+    return {
+      error: 'an address range cannot be a rule; add the addresses one by one, such as ='
+        + text.slice(0, text.indexOf('/')),
+    };
+  }
+  const scheme = text.indexOf('://');
+  if (scheme > 0) text = text.slice(scheme + 3);
+  if (text.startsWith('//')) text = text.slice(2);
+  const end = text.search(/[/?#]/);
+  if (end === -1) return { authority: text, path: '' };
+
+  const authority = text.slice(0, end);
+  let path = untilQuery(text.slice(end));
+  const query = text.slice(end + path.length).replace(/^[?#/]+|[?#/]+$/g, '');
+  if (path.endsWith('/*')) path = path.slice(0, -2);
+  if (path.includes('*')) {
+    return { error: 'a path cannot contain "*"; a rule already covers everything below its path' };
+  }
+  path = normalizePath(path);
+  if (path !== '/') return { authority, path };
+  if (query) {
+    return { error: 'a rule cannot look at what comes after "?" or "#"; add a path, or only the host' };
+  }
+  return { authority, path: '' };
 }
 
 function hostShaped(effect, kind, text) {
   const trimmed = String(text).trim();
   if (!trimmed) return { error: 'missing host' };
 
-  // Reuse the subject normaliser so a rule value and a subject can never be normalised differently.
-  const parsed = normalizeAuthority(trimmed);
+  const address = splitRuleAddress(trimmed);
+  if (address.error) return address;
+  if (kind === 'any') {
+    if (effect !== 'deny') {
+      return { error: `a path alone can only be denied; put a host in front of it, such as app.example.com${trimmed}` };
+    }
+    if (!address.path) return { error: 'this would deny every address; add a path, such as !/logout' };
+    return finish({ effect, kind, value: '*', path: address.path });
+  }
+
+  // Reuse the subject normaliser so a rule value and a subject can never be normalised differently. Only a
+  // port that was typed counts: https:// in front of a host does not mean port 443 only.
+  const parsed = normalizeAuthority(address.authority);
   if (!parsed) return { error: `"${trimmed}" is not a valid host` };
 
   if (parsed.isIP && kind !== 'host') {
@@ -304,6 +403,8 @@ function hostShaped(effect, kind, text) {
     port: parsed.port || null,
     isIP: parsed.isIP,
     within: null,
+    // An auth rule only says which host may keep a session alive, and that is always a whole host.
+    path: effect === 'auth' ? '' : address.path,
   });
 }
 
@@ -315,6 +416,7 @@ function finish(rule) {
     port: rule.port || null,
     within: rule.within || null,
     isIP: !!rule.isIP,
+    path: rule.path || '',
   };
   out.blast = classifyBlast(out);
   return out;
@@ -448,6 +550,9 @@ export function ruleMatches(rule, subject) {
 
   if (rule.within && !withinDomain(subject.host, rule.within)) return false;
 
+  if (rule.path && !pathMatches(rule, subject.path)) return false;
+  if (rule.kind === 'any') return true;
+
   // B5. An address is never subjected to label arithmetic, and a name never matches an address
   // rule. This makes the "10.0.0.18 becomes 0.18" class structurally impossible.
   if (subject.isIP && rule.kind !== 'host') return false;
@@ -461,6 +566,17 @@ export function ruleMatches(rule, subject) {
     case 'regex':      return compileRegex(rule).test(subject.host);
     default:           return false;
   }
+}
+
+// Like a port, a path nobody named satisfies no rule: a deny of /logout says nothing about the host, and
+// an allow of /shop does not open the rest of it. A deny ignores upper and lower case because many servers
+// do too. An allow does not, so it never covers more than was typed.
+function pathMatches(rule, subjectPath) {
+  if (!subjectPath) return false;
+  const deny = rule.effect === 'deny';
+  const want = deny ? rule.path.toLowerCase() : rule.path;
+  const got = deny ? subjectPath.toLowerCase() : subjectPath;
+  return got === want || got.startsWith(want + '/');
 }
 
 const regexCache = new Map();
@@ -494,6 +610,10 @@ function pick(matching) {
       if (rule.value.length > best.value.length) best = rule;
       continue;
     }
+    if ((rule.path || '').length !== (best.path || '').length) {
+      if ((rule.path || '').length > (best.path || '').length) best = rule;
+      continue;
+    }
     if (String(rule.id || '') < String(best.id || '')) best = rule;
   }
   return best;
@@ -501,6 +621,12 @@ function pick(matching) {
 
 // The whole decision. `observed` is the set of "host:port" authorities this target's own crawl has
 // already recorded, admitted only when admitObserved is on.
+//
+// `boundary` answers for a host when the target has no allow rule of its own, so a target with only deny
+// rules keeps the hosts it had, less what the rules deny.
+//
+// A parent target's rules (level 1 and up) count too. Its denies count everywhere, and when it has allow
+// rules, one of them has to match as well: an allow rule on a target never opens what its parent keeps shut.
 export function decide(rules, subject, options) {
   const opts = options || {};
   if (!subject) return { allowed: false, rule: null, reason: 'unnormalisable', auth: false };
@@ -517,10 +643,19 @@ export function decide(rules, subject, options) {
   const auths = active.filter((r) => r.effect === 'auth' && ruleMatches(r, subject));
   const authMatched = auths.length > 0;
 
-  const allows = active.filter((r) => r.effect === 'allow' && ruleMatches(r, subject));
-  if (allows.length) return { allowed: true, rule: pick(allows), reason: 'rule_allow', auth: authMatched };
+  const allowRules = active.filter((r) => r.effect === 'allow');
+  const allows = allowRules.filter((r) => ruleMatches(r, subject));
+  const level = (r) => r.level || 0;
+  const parentsAllow = allowRules.every((r) => level(r) === 0
+    || allows.some((a) => level(a) === level(r)));
+  const hasOwnAllows = allowRules.some((r) => level(r) === 0);
+  const inBoundary = !hasOwnAllows && !!opts.boundary && opts.boundary(subject.host);
+  if (parentsAllow && (inBoundary || allows.some((r) => level(r) === 0))) {
+    const reason = inBoundary ? 'target_boundary' : 'rule_allow';
+    return { allowed: true, rule: pick(allows), reason, auth: authMatched };
+  }
 
-  if (opts.admitObserved && opts.observed) {
+  if (opts.admitObserved && opts.observed && parentsAllow) {
     const key = subject.host + ':' + (subject.port || 0);
     const seen = opts.observed instanceof Set
       ? opts.observed.has(key) || opts.observed.has(subject.host)
@@ -547,7 +682,8 @@ export function urlInScope(url, rules, options) {
 // thing an operator misreads at 2am. Every surface renders a sentence instead, from here.
 export function renderRule(rule) {
   if (!rule) return '';
-  const verb = rule.effect === 'deny' ? 'DENY' : rule.effect === 'auth' ? 'AUTH' : 'Allow';
+  const verb = (rule.effect === 'deny' ? 'DENY' : rule.effect === 'auth' ? 'AUTH' : 'Allow')
+    + (rule.path ? ` ${rule.path} and everything below it on` : '');
   const note = rule.effect === 'auth' ? ' (recorded for session refresh, never scanned)' : '';
   const port = rule.port ? ` on port ${rule.port} only` : '';
   const within = rule.within ? ` under ${rule.within}` : '';
@@ -569,6 +705,9 @@ export function renderRule(rule) {
     case 'regex':
       base = `${verb} any host${within} matching /${rule.value}/`;
       break;
+    case 'any':
+      base = `${verb} every host of this target`;
+      break;
     default:
       base = `${verb} ${rule.value}`;
   }
@@ -581,6 +720,7 @@ export function reciprocalSuggestion(rule) {
   // An auth rule has no natural narrower/wider twin to offer: it is already the "capture, never scan"
   // classification, and the apex/subdomain reciprocals would only confuse what it does.
   if (rule && rule.effect === 'auth') return null;
+  if (rule && rule.path) return null;
   if (!rule || rule.effect === 'deny') {
     if (rule && rule.effect === 'deny' && rule.kind === 'subtree') {
       return { label: 'deny only this host, not the subtree', text: '!=' + rule.value };
@@ -606,10 +746,12 @@ export function canonicalText(rule) {
   const prefix = rule.effect === 'deny' ? '!' : rule.effect === 'auth' ? '@' : '';
   const within = rule.within ? ` within ${rule.within}` : '';
   const port = rule.port ? ':' + rule.port : '';
+  const path = rule.path || '';
   switch (rule.kind) {
-    case 'host':       return `${prefix}=${rule.value}${port}`;
-    case 'subtree':    return `${prefix}${rule.value}${port}`;
-    case 'subdomains': return `${prefix}*.${rule.value}${port}`;
+    case 'host':       return `${prefix}=${rule.value}${port}${path}`;
+    case 'subtree':    return `${prefix}${rule.value}${port}${path}`;
+    case 'subdomains': return `${prefix}*.${rule.value}${port}${path}`;
+    case 'any':        return `${prefix}${path}`;
     case 'contains':   return `${prefix}~${rule.value}${within}`;
     case 'regex':      return `${prefix}re:${rule.value}${within}`;
     default:           return `${prefix}${rule.value}`;

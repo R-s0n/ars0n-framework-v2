@@ -194,6 +194,9 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 		updateIPPortScanCommand(scanID, ipPortScanPlanSummary(plan), plan.Notes)
 	}
 
+	plan.Scope = LoadScanScope(scopeTargetID)
+	plan.ShutOut = addressesOfDeniedNames(scanCtx, scopeTargetID, plan.Scope)
+
 	// Update scan with total ranges
 	updateIPPortScanProgress(scanID, "running", len(networkRanges), 0, 0, 0, 0)
 	ReportScanProgress(scanCtx, "ip_port_scan", scanID, 0, len(networkRanges), "Finding live IPs", "")
@@ -315,10 +318,18 @@ func mergeHostDiscoveryPorts(discoveryPorts, candidateWebPorts []int) []int {
 	return out
 }
 
+func (p ipPortScanPlan) portsInScope(ip string, ports []int) []int {
+	kept, _ := KeepInScope(p.Scope, ports, func(port int) string {
+		return "https://" + net.JoinHostPort(ip, strconv.Itoa(port)) + "/"
+	})
+	return kept
+}
+
 // Discover live IPs using a bounded worker pool and concurrent per-host TCP connect probes.
 func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []ConsolidatedNetworkRange, plan ipPortScanPlan) ([]string, error) {
 	log.Printf("[IP-PORT-SCAN] [INFO] Starting IP discovery for %d network ranges", len(networkRanges))
 
+	loadOwnServiceAddrs()
 	config := plan.Config
 	probePorts := mergeHostDiscoveryPorts(plan.HostDiscoveryPorts, plan.WebPorts)
 
@@ -327,6 +338,7 @@ func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []Consoli
 		cidr string
 	}
 	var jobs []ipJob
+	leftOut := 0
 
 	for rangeIdx, networkRange := range networkRanges {
 		log.Printf("[IP-PORT-SCAN] [DEBUG] Processing network range %d/%d: %s", rangeIdx+1, len(networkRanges), networkRange.CIDRBlock)
@@ -346,11 +358,19 @@ func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []Consoli
 		}
 
 		for _, ip := range ips {
+			if plan.ShutOut[ip] || len(plan.portsInScope(ip, probePorts)) == 0 {
+				leftOut++
+				continue
+			}
 			jobs = append(jobs, ipJob{ip: ip, cidr: networkRange.CIDRBlock})
 		}
 	}
+	NoteLeftOut("ip_port_scan", scanID, leftOut)
 
 	if len(jobs) == 0 {
+		if leftOut > 0 {
+			return nil, nothingInScope{plan.Scope}
+		}
 		return nil, nil
 	}
 
@@ -375,7 +395,7 @@ func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []Consoli
 				if ctx.Err() != nil {
 					return
 				}
-				if isHostAlive(ctx, job.ip, probePorts, config.HostProbeTimeout) {
+				if isHostAlive(ctx, job.ip, plan.portsInScope(job.ip, probePorts), config.HostProbeTimeout) {
 					mu.Lock()
 					allLiveIPs = append(allLiveIPs, job.ip)
 					mu.Unlock()
@@ -418,7 +438,7 @@ func isHostAlive(ctx context.Context, ip string, discoveryPorts []int, timeout t
 	probeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	dialer := &net.Dialer{Timeout: timeout}
+	dial := TargetEgressDialContext(&net.Dialer{Timeout: timeout})
 	found := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 
@@ -427,7 +447,7 @@ func isHostAlive(ctx context.Context, ip string, discoveryPorts []int, timeout t
 		go func(p int) {
 			defer wg.Done()
 			address := net.JoinHostPort(ip, strconv.Itoa(p))
-			conn, err := dialer.DialContext(probeCtx, "tcp", address)
+			conn, err := dial(probeCtx, "tcp", address)
 			if err == nil {
 				_ = conn.Close()
 				select {
@@ -519,6 +539,7 @@ func discoverLiveWebServers(ctx context.Context, scanID string, liveIPs []string
 
 	config := plan.Config
 	transport := &http.Transport{
+		DialContext: TargetEgressDialContext(nil),
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true,
 		},
@@ -529,8 +550,9 @@ func discoverLiveWebServers(ctx context.Context, scanID string, liveIPs []string
 	defer transport.CloseIdleConnections()
 
 	httpClient := &http.Client{
-		Timeout:   config.WebServiceTimeout,
-		Transport: transport,
+		Timeout:       config.WebServiceTimeout,
+		Transport:     transport,
+		CheckRedirect: plan.Scope.FollowInScope(10),
 	}
 
 	workers := config.MaxConcurrentPorts
@@ -554,7 +576,7 @@ func discoverLiveWebServers(ctx context.Context, scanID string, liveIPs []string
 				if ctx.Err() != nil {
 					return
 				}
-				openPorts := scanTCPPorts(ctx, ipAddr, plan.WebPorts, config.PortScanTimeout)
+				openPorts := scanTCPPorts(ctx, ipAddr, plan.portsInScope(ipAddr, plan.WebPorts), config.PortScanTimeout)
 				for _, port := range openPorts {
 					if ctx.Err() != nil {
 						return
@@ -608,7 +630,7 @@ func scanTCPPorts(ctx context.Context, ip string, ports []int, timeout time.Dura
 	}
 	close(portCh)
 
-	dialer := &net.Dialer{Timeout: timeout}
+	dial := TargetEgressDialContext(&net.Dialer{Timeout: timeout})
 	var openPorts []int
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -622,7 +644,7 @@ func scanTCPPorts(ctx context.Context, ip string, ports []int, timeout time.Dura
 					return
 				}
 				address := net.JoinHostPort(ip, strconv.Itoa(p))
-				conn, err := dialer.DialContext(ctx, "tcp", address)
+				conn, err := dial(ctx, "tcp", address)
 				if err == nil {
 					_ = conn.Close()
 					mu.Lock()
@@ -651,6 +673,7 @@ func protocolsForPort(port int) []string {
 // Check if an open port is running a web service (standalone wrapper for tests/direct callers).
 func checkForWebService(scanID, ipAddr string, port int, timeout time.Duration) *LiveWebServer {
 	tr := &http.Transport{
+		DialContext:     TargetEgressDialContext(nil),
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
 	defer tr.CloseIdleConnections()
@@ -666,14 +689,18 @@ func checkForWebServiceWithClient(ctx context.Context, client *http.Client, scan
 	for _, protocol := range protocolsForPort(port) {
 		targetURL := fmt.Sprintf("%s://%s:%d", protocol, ipAddr, port)
 
-		startTime := time.Now()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			continue
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+		if err := labelRequest(ctx, req); err != nil {
+			log.Printf("[ERROR] %v", err)
+			return nil
+		}
+		startTime := time.Now()
 
-		resp, err := DoFollowing(client, req)
+		resp, err := DoFollowing(paceRedirects(ctx, client), req)
 		responseTime := float64(time.Since(startTime).Nanoseconds()) / 1e6
 		if err != nil {
 			continue
@@ -833,7 +860,7 @@ func updateIPPortScanCommand(scanID, summary string, notes []string) {
 
 func updateIPPortScanStatus(scanID, status, errorMessage string) {
 	query := `UPDATE ip_port_scans SET status = $1, error_message = $2 WHERE scan_id = $3` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, errorMessage, scanID)
+	_, err := SaveScanRow(query, status, errorMessage, scanID)
 	if err != nil {
 		log.Printf("[IP-PORT-SCAN] [ERROR] Failed to update scan status: %v", err)
 	}

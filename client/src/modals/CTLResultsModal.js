@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, DataTable, OlderRunNote, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const CTLResultsModal = ({
@@ -30,7 +30,7 @@ export const CTLResultsModal = ({
 
   const leadParts = ['Subdomain scraping'];
   if (ctlResults?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(ctlResults.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(ctlResults.created_at)}`);
   }
 
   return (
@@ -45,6 +45,7 @@ export const CTLResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={ctlResults} />
       <DataTable
         tableId="ctl-results"
         noun={{ one: 'subdomain', many: 'subdomains' }}

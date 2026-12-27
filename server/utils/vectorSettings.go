@@ -3,7 +3,9 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gorilla/mux"
@@ -36,6 +38,45 @@ func loadVectorSettings(ctx context.Context, scopeTargetID, toolKey string) map[
 	return out
 }
 
+// typedCredentialSettings are the settings of a vector tool that hold a header or a cookie to send.
+var typedCredentialSettings = []string{"header", "headers", "extraHeaders", "cookie", "cookies",
+	"cookieFromRaw", "authType", "authCred"}
+
+// typedCredentialOption tells such a setting from a switch of the same name. The token tool is left out: it
+// sends its headers to the one address typed next to them.
+func typedCredentialOption(tool VectorTool, key string) (VectorOptionMeta, bool) {
+	meta, ok := tool.Options[key]
+	return meta, ok && meta.Kind != "bool" && tool.Key != "jwt-tool" && slices.Contains(typedCredentialSettings, key)
+}
+
+// vectorSettingsFor is a tool's settings as they may be used against host: without the typed headers and
+// cookies when it is not the target's own host, and then with a sentence that says so.
+func vectorSettingsFor(tool VectorTool, settings map[string]any, targetHost, host string) (map[string]any, string) {
+	if TypedCredentialsGoTo(targetHost, host) {
+		return settings, ""
+	}
+	out, note := maps.Clone(settings), ""
+	for _, key := range typedCredentialSettings {
+		if _, ok := typedCredentialOption(tool, key); ok && strings.TrimSpace(stringifySetting(settings[key])) != "" {
+			delete(out, key)
+			note = sentence(typedCredentialsNote(host))
+		}
+	}
+	return out, note
+}
+
+// vectorOptions is a tool's options as the settings form shows them.
+func vectorOptions(tool VectorTool) map[string]VectorOptionMeta {
+	out := maps.Clone(tool.Options)
+	for _, key := range typedCredentialSettings {
+		if meta, ok := typedCredentialOption(tool, key); ok {
+			meta.Help = strings.TrimSpace(meta.Help + " Sent only to the target's own host and its subdomains.")
+			out[key] = meta
+		}
+	}
+	return out
+}
+
 // GetVectorSettings answers GET /xss/{scope_target_id}/{tool}/settings.
 func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -44,7 +85,7 @@ func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 
 	tool, ok := VectorToolByKey(toolKey)
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No XSS tool called "+toolKey+".")
+		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No attack tool is named "+toolKey+".")
 		return
 	}
 	ctx := context.Background()
@@ -67,13 +108,11 @@ func GetVectorSettings(w http.ResponseWriter, r *http.Request) {
 		"tool":        tool.Key,
 		"tool_name":   tool.Name,
 		"settings":    settings,
-		"options":     tool.Options,
+		"options":     vectorOptions(tool),
 		"groups":      tool.Groups,
 		"owned_flags": tool.OwnedFlags,
 		"eligibility": report,
-		"note": "These are the same settings manage_xss reads and writes, in the same store, so a " +
-			"change here is visible there and the other way round. An empty field means the tool's " +
-			"own default, which the placeholder describes.",
+		"note":        "The assistant tools use the same settings. An empty field means the default of the tool.",
 	}
 	if len(sectionKeysFor(tool)) > 0 {
 		out["global_webhook"] = loadGlobalOOBWebhookPublicSummary(ctx)
@@ -97,7 +136,7 @@ func SaveVectorSettings(w http.ResponseWriter, r *http.Request) {
 
 	tool, ok := VectorToolByKey(toolKey)
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No XSS tool called "+toolKey+".")
+		writeJSONError(w, http.StatusNotFound, "unknown_tool", "No attack tool is named "+toolKey+".")
 		return
 	}
 
@@ -171,8 +210,7 @@ func SaveVectorSettings(w http.ResponseWriter, r *http.Request) {
 	// reads changes nothing and silence would imply otherwise.
 	if unknown := UnrecognisedVectorOptions(tool, merged); len(unknown) > 0 {
 		out["unrecognised"] = unknown
-		out["warning"] = "Stored, but nothing reads " + strings.Join(unknown, ", ") +
-			". Check the key against the option reference; a misspelled option changes nothing."
+		out["warning"] = "These settings do not exist and have no effect: " + strings.Join(unknown, ", ") + "."
 	}
 
 	// The consequential warning. These settings do not fail, they narrow the scan to nothing and
@@ -182,13 +220,12 @@ func SaveVectorSettings(w http.ResponseWriter, r *http.Request) {
 		var notes []string
 		for point, keys := range blinded {
 			if point == "all" {
-				notes = append(notes, joinAnd(keys)+" stops this tool reporting anything at all")
+				notes = append(notes, joinAnd(vectorOptionLabels(tool, keys))+" stops this tool from testing anything")
 				continue
 			}
-			notes = append(notes, joinAnd(keys)+" makes every "+point+" vector untestable")
+			notes = append(notes, joinAnd(vectorOptionLabels(tool, keys))+" leaves out "+vectorPointWords(point))
 		}
-		out["blinded_warning"] = "Saved. Note that " + joinAnd(notes) +
-			". Those vectors will be reported as skipped rather than clean."
+		out["blinded_warning"] = "Saved. " + strings.Join(notes, ". ") + "."
 	}
 
 	json.NewEncoder(w).Encode(out)
@@ -203,7 +240,7 @@ func refusedVectorFlags(tool VectorTool, settings map[string]any) []string {
 			continue
 		}
 		if why, owned := tool.OwnedFlags[meta.Flag]; owned {
-			refused = append(refused, meta.Flag+" is set by the framework: "+why)
+			refused = append(refused, meta.Label+" cannot be changed here. "+why)
 		}
 	}
 	return refused

@@ -374,7 +374,7 @@ func HandleDeleteCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := dbPool.Exec(ctx, `DELETE FROM custom_workflows WHERE id = $1`, id); err != nil {
+	if err := deleteCustomWorkflow(ctx, id); err != nil {
 		log.Printf("[WORKFLOWS] delete %s failed: %v", id, err)
 		http.Error(w, "Failed to delete workflow", http.StatusInternalServerError)
 		return
@@ -383,6 +383,31 @@ func HandleDeleteCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{"deleted": true, "id": id})
+}
+
+// deleteCustomWorkflow removes a workflow and takes it out of the child steps of the others. A step
+// that names no workflow uses the default one.
+func deleteCustomWorkflow(ctx context.Context, id string) error {
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `
+		UPDATE custom_workflows cw
+		   SET steps = (SELECT jsonb_agg(CASE WHEN LOWER(e.step->>'workflow_id') = LOWER($1::text)
+		                                      THEN e.step - 'workflow_id' ELSE e.step END ORDER BY e.n)
+		                  FROM jsonb_array_elements(cw.steps) WITH ORDINALITY AS e(step, n)),
+		       updated_at = NOW()
+		 WHERE jsonb_typeof(cw.steps) = 'array'
+		   AND EXISTS (SELECT 1 FROM jsonb_array_elements(cw.steps) AS s(step)
+		                WHERE LOWER(s.step->>'workflow_id') = LOWER($1::text))`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM custom_workflows WHERE id = $1::uuid`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // HandleSetScopeTargetWorkflow handles PUT /scopetarget/{id}/workflow.

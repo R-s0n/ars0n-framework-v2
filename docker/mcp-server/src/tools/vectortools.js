@@ -1,5 +1,7 @@
 const { z } = require('zod');
 const { apiGet, apiPost } = require('../api');
+const { shapeResults } = require('../utils/vectorResults');
+const { DETAIL_LEVELS, detailDescription } = require('../utils/detail');
 
 // The XSS scanners: what each one can actually reach, how it is configured, and what a run found.
 //
@@ -59,44 +61,37 @@ const SECTION_TARGET_ACTIONS = {
 const BASE_ACTIONS = ['eligibility', 'option_reference', 'settings', 'save_settings',
   'section_settings', 'save_section_settings', 'run', 'status', 'results', 'triage'];
 
-const buildSchema = (tools, extraActions = []) => z.object({
+// Named only on the sections that have them.
+const TARGET_ACTION_HELP = {
+  candidate_endpoints: 'every endpoint known for this target, optionally filtered by search.',
+  denied_endpoints: 'the endpoints that already answered 401 or 403, with a by_status summary.',
+  known_endpoints: 'endpoints another tool marked as GraphQL but this one did not.',
+  git_endpoints: 'the directories where a .git or .svn was already found.',
+  upload_candidates: 'the requests marked as file uploads, which are what Upload_Bypass takes.',
+  found_jwts: 'every JSON Web Token found in captured traffic, once per token.',
+};
+
+const buildSchema = (tools, extraActions = [], sectionNote = '') => z.object({
   action: z.enum([...BASE_ACTIONS, ...extraActions]).describe(
-    'eligibility: how many of this target\'s attack vectors each tool can actually test, which ' +
-    'insertion points it can reach, and which settings are currently blinding it. START HERE, ' +
-    'because two of the three tools cover only query parameters and report clean for everything ' +
-    'else. ' +
-    'option_reference: every setting a tool honours, with its flag, type and what the tool does ' +
-    'when it is not set. This is the server\'s own vocabulary, so it never drifts from what a scan ' +
-    'reads. ' +
+    'eligibility: START HERE. How many of this target\'s attack vectors each tool can test, which ' +
+    'insertion points it can reach, and which settings are blinding it. ' +
+    'option_reference: every setting a tool honours, with its flag, type and what happens without it. ' +
     'settings: the stored settings for one tool on this target. ' +
-    'save_settings: MERGE settings into the store. Send a key as null to remove it. Pass ' +
-    'replace: true to make the payload authoritative. Refused if it names a flag the runner owns. ' +
-    'section_settings: the settings that belong to the SECTION rather than to any one tool, which ' +
+    'save_settings: MERGE settings into the store. Send a key as null to remove it. Refused if it ' +
+    'names a flag the runner owns. ' +
+    'section_settings, save_section_settings: the same for the settings of the whole SECTION, which ' +
     'is where the out-of-band webhook pair lives. A tool that requires one reports every vector as ' +
-    'skipped until it is set, so check here first when eligibility is 0 of everything. ' +
-    'save_section_settings: MERGE into that section store. In manage_redirect this is the SSRF ' +
-    'webhook, and REcollapse is the only tool that needs it: it needs BOTH listeningWebhookURL ' +
-    '(where the target calls out to) and resultsWebhookURL (what the runner reads the hits back ' +
-    'from), and one without the other counts as unconfigured. Nuclei DAST is NOT gated on it and ' +
-    'runs stock upstream templates that never see it. The same three keys are also readable and ' +
-    'writable through settings and save_settings with tool "recollapse", which is where the UI puts ' +
-    'them; both routes reach the same store, so use whichever is convenient. ' +
+    `skipped until it is set. ${sectionNote}` +
     'run: scan every eligible attack vector with one tool, one vector at a time. ' +
-    'status: how a run is going, including which vector of how many. ' +
-    'results: the findings AND the vectors that were never sent, with the reason for each. ' +
-    'triage: mark one finding new, interesting or dismissed. ' +
-    'THE TARGET LIST ACTIONS, on the sections that have them: these read the same candidate lists ' +
-    'the UI Targets tab offers, and are how you find out what to put in a tool\'s "endpoints" ' +
-    'setting before calling save_settings. ' +
-    'candidate_endpoints: every endpoint known for this target, optionally filtered by search. ' +
-    'denied_endpoints: the endpoints that already answered 401 or 403, which are the interesting ' +
-    'ones for a bypass, with a by_status summary. ' +
-    'known_endpoints: endpoints marked as GraphQL by another tool but not this one, so you can see ' +
-    'what a tool is about to skip. ' +
-    'git_endpoints: where a .git or .svn was already found, converted from the file that matched ' +
-    'to the containing directory the tools need, and deduplicated. ' +
-    'upload_candidates: the requests marked as file uploads, which are what Upload_Bypass takes. ' +
-    'found_jwts: every JSON Web Token found in captured traffic, deduplicated by token.'),
+    'status: how a run is going, including which vector of how many. verdict says what a finished run '
+    + 'proves: clean (every vector sent was tested), unverified (some were not) or nothing_tested, with '
+    + 'the reason in verdict_reason. Only clean with zero findings is a clean result. ' +
+    'results: the findings AND the vectors that were never sent, with the reason. ' +
+    'triage: mark one finding new, interesting or dismissed.' +
+    (extraActions.length > 0
+      ? ' What the UI Targets tab offers, for a tool\'s "endpoints" setting: '
+        + extraActions.map((a) => `${a}: ${TARGET_ACTION_HELP[a]}`).join(' ')
+      : '')),
   search: z.string().optional().describe(
     'candidate_endpoints only: filter the candidate list, matched by the API as ?q=.'),
   target_id: z.string().optional().describe('Scope target id. Defaults to the active target.'),
@@ -106,16 +101,20 @@ const buildSchema = (tools, extraActions = []) => z.object({
   // calls is three chances to start two of them and forget the third, which afterwards looks
   // exactly like a tool that found nothing.
   tools: z.array(z.enum(tools)).optional().describe(
-    'run, status and results only: act on several scanners in one call, e.g. all three XSS tools. '
-    + 'They are started in the order given, each over its OWN selection and its own eligibility, so '
-    + 'read the per-tool eligible count in the reply rather than assuming they cover the same '
-    + 'vectors. Ignored by the settings actions, which are per tool by nature.'),
+    'run, status and results only: act on several scanners in one call. Each covers its OWN '
+    + 'selection and eligibility, so read the per-tool eligible count in the reply.'),
   settings: z.record(z.any()).optional().describe(
     'Settings to store, keyed by the option keys option_reference lists. A null value removes a key.'),
   replace: z.boolean().optional().describe(
     'Make the settings payload authoritative rather than merging it into what is stored.'),
-  finding_id: z.string().optional().describe('Finding to triage.'),
+  finding_id: z.string().optional().describe(
+    'triage: the finding to mark. results: return only this finding, with everything stored about it.'),
   triage: z.enum(['new', 'interesting', 'dismissed']).optional(),
+  max_results: z.number().optional().describe('results: maximum findings per tool (default 50, max 1000).'),
+  offset: z.number().optional().describe('results: skip this many findings, to read the next page.'),
+  detail: z.enum(DETAIL_LEVELS).optional().describe(detailDescription(
+    'one short row per finding, the explanation once per kind, and counts for the rest.',
+    'the stored rows: requests, responses, reproduction steps, traces and skipped vectors. Large.')),
 });
 
 
@@ -125,6 +124,23 @@ async function resolveTargetId(params) {
   const targets = await apiGet('/scopetarget/read');
   const active = (Array.isArray(targets) ? targets : []).find((t) => t.active);
   return active ? active.id : null;
+}
+
+// The API turns a start down when there is nothing to test or when this tool already runs on the
+// target. Neither is a failure: the first says what is missing, the second which run to follow.
+async function startScan(url) {
+  try {
+    return await apiPost(url, {});
+  } catch (error) {
+    const body = String(error && error.message).match(/failed \(4\d\d\): (\{[\s\S]*\})\s*$/);
+    let refusal = {};
+    try { refusal = JSON.parse(body[1]); } catch { /* not one of these two */ }
+    if (refusal.error === 'nothing_to_test') return { started: false, skipped: refusal.message };
+    if (refusal.error === 'scan_running') {
+      return { started: false, already_running: refusal.scan_id, message: refusal.message };
+    }
+    throw error;
+  }
 }
 
 async function manageVectorTools(category, tools, params) {
@@ -173,14 +189,15 @@ async function manageVectorTools(category, tools, params) {
       const segment = MULTI_ACTIONS[params.action];
       const url = `/${category}/${targetId}/${tool}/${segment}`;
       try {
-        results[tool] = params.action === 'run' ? await apiPost(url, {}) : await apiGet(url);
+        const answer = params.action === 'run' ? await startScan(url) : await apiGet(url);
+        results[tool] = params.action === 'results' ? shapeResults(answer, params, tool) : answer;
       } catch (error) {
         // Recorded against the tool rather than thrown, so the reply says WHICH tool did not start.
         // A thrown error here would be read as "the run failed" for all of them.
         results[tool] = { error: String(error && error.message ? error.message : error) };
       }
     }
-    const failed = Object.entries(results).filter(([, r]) => r && r.error).map(([t]) => t);
+    const failed = Object.entries(results).filter(([, r]) => r && (r.error || r.skipped)).map(([t]) => t);
     return {
       tools: many,
       action: params.action,
@@ -190,7 +207,7 @@ async function manageVectorTools(category, tools, params) {
         ? 'Each tool runs over its own selection and its own eligibility, so the three coverage '
           + 'numbers are three different numbers. Poll with action status and tools, and read '
           + 'eligible per tool before reporting what was covered. A tool listed in not_started '
-          + 'never ran and has no results, which is not the same as finding nothing.'
+          + 'never ran, for the reason in its reply, which is not the same as finding nothing.'
         : 'One reply per tool. Compare them rather than merging them: a tool that cannot reach an '
           + 'insertion point reports nothing about it, and that silence looks identical to clean.',
     };
@@ -217,15 +234,17 @@ async function manageVectorTools(category, tools, params) {
     case 'eligibility': {
       const wanted = params.tool ? [params.tool] : tools;
       const reports = await Promise.all(
-        wanted.map((tool) => apiGet(`/${category}/${targetId}/${tool}/status`).catch(() => null)),
+        wanted.map((tool) => apiGet(`/${category}/${targetId}/${tool}/status`)
+          .catch((err) => ({ tool, unreadable: err.message }))),
       );
       return {
-        tools: reports.filter(Boolean).map((r) => ({
+        tools: reports.map((r) => (r.unreadable ? { tool: r.tool, error: r.unreadable } : {
           tool: r.tool,
           eligible: r.eligibility?.eligible ?? 0,
           total: r.eligibility?.total ?? 0,
           can_reach: r.eligibility?.reachable || [],
           cannot_reach: r.eligibility?.unreachable || [],
+          nothing_to_test: r.eligibility?.nothing_to_test,
           skipped_by_insertion_point: r.eligibility?.skipped_by_point || {},
           blinded_by_current_settings: r.eligibility?.blinded || {},
           limitation: r.eligibility?.limitation || undefined,
@@ -267,7 +286,7 @@ async function manageVectorTools(category, tools, params) {
       // of the webhook pair would silently delete the other half.
       let merged = params.settings;
       if (params.replace !== true) {
-        const current = await apiGet(`/${category}/${targetId}/section-settings`).catch(() => null);
+        const current = await apiGet(`/${category}/${targetId}/section-settings`);
         merged = { ...((current && current.settings) || {}), ...params.settings };
       }
       for (const [key, value] of Object.entries(merged)) {
@@ -278,7 +297,7 @@ async function manageVectorTools(category, tools, params) {
 
     case 'run': {
       if (!params.tool) return { error: 'tool is required for run.' };
-      return apiPost(`/${category}/${targetId}/${params.tool}/scan`, {});
+      return startScan(`/${category}/${targetId}/${params.tool}/scan`);
     }
 
     case 'status': {
@@ -289,13 +308,7 @@ async function manageVectorTools(category, tools, params) {
     case 'results': {
       if (!params.tool) return { error: 'tool is required for results.' };
       const data = await apiGet(`/${category}/${targetId}/${params.tool}/results`);
-      return {
-        ...data,
-        note: data.skipped && data.skipped.length
-          ? `${data.skipped.length} attack vectors were never sent to ${params.tool}. They are `
-            + 'unknown, not clean. Each carries the reason in skipped[].reason.'
-          : undefined,
-      };
+      return shapeResults(data, params, params.tool);
     }
 
     case 'triage': {
@@ -330,7 +343,9 @@ const manageXSSSchema = buildSchema(XSS_TOOLS);
 const manageSQLiSchema = buildSchema(SQLI_TOOLS);
 const manageCacheSchema = buildSchema(CACHE_TOOLS);
 const manageCmdiSchema = buildSchema(CMDI_TOOLS);
-const manageRedirectSchema = buildSchema(REDIRECT_TOOLS);
+const manageRedirectSchema = buildSchema(REDIRECT_TOOLS, [],
+  'Here that is the SSRF webhook, which only REcollapse needs: both listeningWebhookURL and ' +
+  'resultsWebhookURL, also reachable through settings with tool "recollapse". ');
 const manageLfiSchema = buildSchema(LFI_TOOLS);
 const manageSmugglingSchema = buildSchema(SMUGGLING_TOOLS);
 const manageBypassSchema = buildSchema(BYPASS_TOOLS, ['candidate_endpoints', 'denied_endpoints']);

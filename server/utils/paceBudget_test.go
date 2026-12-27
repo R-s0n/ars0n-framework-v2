@@ -16,7 +16,7 @@ func feed(b *HostBudget, host string, n int, ms int64) {
 	}
 }
 
-// The exact production failure. mobile.prod-one.countr.one is a CDN-fronted SPA: GET / is a static
+// The exact production failure. mobile.prod-one.fabrikam.example is a CDN-fronted SPA: GET / is a static
 // shell at 20ms, real endpoints do work and answer at ~145ms. The old ladder read that as a 7x
 // collapse and aborted after 67 requests, leaving 2238 of 2282 endpoints unjudged.
 func TestFastHomePageDoesNotAbortAHealthyTarget(t *testing.T) {
@@ -281,5 +281,48 @@ func TestReachedResponseResetsTheBlockStreak(t *testing.T) {
 	}
 	if b.HostBlocked("h.example.com") {
 		t.Fatal("a reached response between block runs must reset the streak")
+	}
+}
+
+// One page in trouble is set aside and the others go on. The same trouble on two pages ends the run.
+func TestTroubleOnOnePageDoesNotEndTheRun(t *testing.T) {
+	const host, slow, fast = "target.test", "GET target.test/report", "GET target.test/item"
+	start := func() *HostBudget {
+		b := NewHostBudget()
+		b.Acquire(host, 5, 4, "triage")
+		for i := 0; i < pacingWindow; i++ {
+			b.ObservePage(host, fast, 5, 200, 5, false)
+		}
+		return b
+	}
+
+	b := start()
+	for i := 0; i < 4*pacingWindow; i++ {
+		b.ObservePage(host, slow, 3000, 200, 1000+int64(i%50)*100, false)
+	}
+	if b.Aborted() != "" || b.PageSetAside(host, slow) != "" || len(b.Events()) > 2 {
+		t.Errorf("a page that always takes 3 seconds was treated as trouble: %+v", b.Events())
+	}
+
+	for rule, observe := range map[string]func(b *HostBudget, page string){
+		"target_degraded":    func(b *HostBudget, page string) { b.ObservePage(host, page, 20, 200, 4000, false) },
+		"rate_limited":       func(b *HostBudget, page string) { b.ObservePage(host, page, 20, 429, 5, false) },
+		"transport_collapse": func(b *HostBudget, page string) { b.ObservePage(host, page, 20, 0, 5, true) },
+	} {
+		b := start()
+		for i := 0; i < 4*pacingWindow && b.PageSetAside(host, slow) == ""; i++ {
+			observe(b, slow)
+		}
+		if b.PageSetAside(host, slow) != rule || b.PageSetAside(host, fast) != "" || b.Aborted() != "" {
+			t.Errorf("%s: set aside %q, aborted %q, want only the slow page set aside", rule, b.PageSetAside(host, slow), b.Aborted())
+		}
+
+		b = start()
+		for i := 0; i < 4*pacingWindow && b.Aborted() == ""; i++ {
+			observe(b, []string{slow, fast}[i%2])
+		}
+		if b.Aborted() != rule {
+			t.Errorf("%s on every page: aborted %q, want %q", rule, b.Aborted(), rule)
+		}
 	}
 }

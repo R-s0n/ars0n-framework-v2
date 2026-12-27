@@ -29,10 +29,11 @@ RUN apt-get update \
 # Chromium does not use the system CA store for TLS: it verifies against its own built-in Chrome Root
 # Store, and Chromium 156 still trusts emSign ECC Root CA - G3 (upstream dropped it in a later
 # root-store version, which Chrome normally receives through the component updater that
-# chromedriver's --disable-background-networking turns off). validate.py sets no acceptInsecureCerts,
-# so this store decides what -V will load. This managed policy distrusts that root's key, the same
-# removal upstream made. Keep it byte-identical to docker/session-keeper/chromium-policy.json; it
-# can be removed once Debian's chromium ships Chrome Root Store v43 or later.
+# chromedriver's --disable-background-networking turns off). This managed policy distrusts that root's
+# key, the same removal upstream made. The browser of -V loads a page with any certificate, as xssFuzz
+# does (see patch.py), so here it only keeps the browser the same as in the other images. Keep it
+# byte-identical to docker/session-keeper/chromium-policy.json; it can be removed once Debian's
+# chromium ships Chrome Root Store v43 or later.
 COPY chromium-policy.json /etc/chromium/policies/managed/ars0n-distrust-emsign-g3.json
 
 # Selenium Manager (a native binary inside the selenium wheel) would otherwise download a browser
@@ -51,6 +52,14 @@ RUN git init -q . \
     && git checkout -q --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "$XSSFUZZ_COMMIT" \
     && python /app/xssFuzz.py --help > /dev/null
+# See patch.py for what is changed and why. The browser then has to see one alert, and one page without.
+COPY patch.py /opt/lock/
+RUN python /opt/lock/patch.py \
+    && mkdir /opt/check && export TMPDIR=/opt/check \
+    && cd /app && python -c "from validate import validate_js_alert as check; \
+assert check('data:text/html,<script>alert(1)</script>')['success']; \
+assert not check('data:text/html,<p>1</p>')['success']" \
+    && rm -rf /opt/check
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
 # trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping

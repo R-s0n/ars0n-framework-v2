@@ -103,6 +103,7 @@ export const ReplayRequestsModal = ({
   // What the pane is being asked to load. Null means "nothing handed over": the operator opens the
   // modal and picks from the sitemap themselves.
   const [pending, setPending] = useState(null);
+  const [unsaved, setUnsaved] = useState(false);
   const rearmRef = useRef(null);
   const lastTargetRef = useRef(targetId);
 
@@ -159,6 +160,7 @@ export const ReplayRequestsModal = ({
       surface="workspace"
       bodyFlush
       title="Replay requests"
+      dirty={Boolean(targetId) && unsaved}
       lead={activeTarget?.scope_target || ''}
     >
       <div className="af-a6-body">
@@ -167,7 +169,7 @@ export const ReplayRequestsModal = ({
             <EmptyState
               icon="bi-arrow-repeat"
               title="No target selected"
-              body="Pick a scope target first so the repeater knows which crawl corpus and host to target."
+              body="Pick a scope target first. Its captured requests are then listed here."
             />
           </div>
         ) : (
@@ -175,6 +177,7 @@ export const ReplayRequestsModal = ({
             activeTarget={activeTarget}
             loadCaptureId={pending && pending.kind === 'capture' ? pending.captureId : null}
             loadRawRequest={pending && pending.kind === 'raw' ? pending : null}
+            onUnsavedChange={setUnsaved}
           />
         )}
       </div>

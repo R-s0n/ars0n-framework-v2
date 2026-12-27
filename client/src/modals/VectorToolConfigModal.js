@@ -9,49 +9,24 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
+import ReflectionTag from '../components/ReflectionTag';
+import { insertionPointLabel } from '../workspace/shared/threatHelpers';
 import GraphQLEndpointHelper, { appendEndpoints } from './GraphQLEndpointHelper';
 import {
-  reflectionBadge,
   vectorReflectionStatus,
   byReflectionInterest,
   isReflecting,
   gradeCounts,
   REFLECTION_FILTERS,
   matchesReflectionFilter,
-  GRADE_WHY,
 } from '../data/reflectionGrades';
+import { formatCount } from '../utils/formatters';
 
-const POINT_LABEL = {
-  query: 'query',
-  body: 'body',
-  header: 'header',
-  cookie: 'cookie',
-  path: 'path',
-  fragment: 'fragment',
-};
-
-const ReflectionBadge = ({ vector }) => {
-  const b = reflectionBadge(vector);
-  return (
-    <span
-      title={b.why}
-      style={{
-        display: 'inline-block',
-        flexShrink: 0,
-        fontSize: 'var(--font-size-12)',
-        lineHeight: 1.4,
-        padding: '0 var(--space-2)',
-        borderRadius: 'var(--radius-sm)',
-        border: `1px solid ${b.border}`,
-        background: b.background,
-        color: b.color,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {b.label}
-    </span>
-  );
-};
+// A hidden option has no effect. It is shown only when a value is stored, so it can be cleared.
+function isOptionShown(option, value) {
+  if (!option?.hidden) return true;
+  return value !== undefined && value !== null && value !== '' && value !== false;
+}
 
 /**
  * Vector selector rendered on PickerTable (BUILD-SPEC 3.9.8 / 3.15.1 row 139).
@@ -312,19 +287,23 @@ export const VectorSelector = ({
   if (!data || !data.total) {
     const emptyName = toolName || tool;
     const scansVectors = !scanUnit || scanUnit === 'vector';
+    const onTarget = data?.target_vectors || 0;
     return (
       <Callout tone="info">
-        {scansVectors ? (
+        {data?.needs && onTarget > 0 ? (
+          <>
+            {onTarget === 1 ? 'The attack vector' : `None of the ${formatCount(onTarget)} attack vectors`} on
+            this target {onTarget === 1 ? 'does not fit' : 'fits'} {emptyName}. It needs {data.needs}.
+          </>
+        ) : scansVectors ? (
           <>
             No attack vectors yet for this target. Consolidate endpoints and build the attack vector
             table first, and every vector it produces will be selected for {emptyName} by default.
           </>
         ) : (
           <>
-            {emptyName} does not choose its targets from the attack vector table. It scans by{' '}
-            {scanUnit}, and builds that list itself, so there is nothing to pick here and
-            consolidating more endpoints will not add anything to this tab. What it will scan is
-            decided on its Options tab.
+            {emptyName} scans by {scanUnit} and builds that list itself, so there is nothing to pick
+            here. Choose what it scans on the Options tab.
           </>
         )}
       </Callout>
@@ -366,7 +345,7 @@ export const VectorSelector = ({
                 color: 'var(--text-secondary)',
               }}
             >
-              {POINT_LABEL[p] || p}
+              {insertionPointLabel(p)}
             </span>
           ))}
         </div>
@@ -374,15 +353,15 @@ export const VectorSelector = ({
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
           <span>
             {data.selected} of {data.total} selected
-            {switchedOff > 0 ? `, ${switchedOff} switched off here.` : '.'}
+            {switchedOff > 0 ? `, ${switchedOff} turned off.` : '.'}
           </span>{' '}
           {gap > 0 ? (
             <span style={{ color: 'var(--warning-text)' }}>
-              {gap} selected {gap === 1 ? 'vector' : 'vectors'} will not be sent by {name}. Each one
-              below says why.
+              {name} cannot test {gap} selected {gap === 1 ? 'vector' : 'vectors'}. The list says
+              why.
             </span>
           ) : (
-            <span>Every selected vector will be sent.</span>
+            <span>Every selected vector will be tested.</span>
           )}
         </div>
 
@@ -398,32 +377,25 @@ export const VectorSelector = ({
         >
           {reflection.probed === 0 ? (
             <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-              No reflection probe has run against these vectors. Every row below reads{' '}
-              <strong>Not Probed</strong>, which means unknown, not clean. Run{' '}
-              <strong>Probe</strong> on the Consolidate attack vectors card to fill this in, then
-              come back and aim {name} at what answered.
+              These vectors were not probed for reflection yet. Run <strong>Probe</strong> on the
+              Consolidate attack vectors card first to see which ones are worth testing with {name}.
             </div>
           ) : (
             <div
               className="d-flex align-items-center gap-3 flex-wrap"
               style={{ fontSize: 'var(--font-size-13)' }}
             >
-              <span style={{ color: 'var(--red-fg)', fontWeight: 600 }}>
-                {reflection.counts.xss_candidate_high} XSS High
+              <span style={{ color: reflection.counts.xss_candidate_high ? 'var(--warning-text)' : 'var(--text-secondary)' }}>
+                {reflection.counts.xss_candidate_high} XSS high
               </span>
-              <span style={{ color: 'var(--af-chain-text)' }}>
-                {reflection.counts.xss_candidate_chain ?? 0} Needs a Chain
-              </span>
-              <span style={{ color: 'var(--warning-text)' }}>
-                {reflection.counts.xss_candidate_low} XSS Low
-              </span>
+              <span>{reflection.counts.xss_candidate_chain ?? 0} need a chain</span>
+              <span>{reflection.counts.xss_candidate_low} XSS low</span>
               <span style={{ color: 'var(--text-secondary)' }}>
                 {reflection.counts.xss_candidate_none} no candidate
               </span>
               {reflection.blocked > 0 && (
                 <span
-                  style={{ color: 'var(--severity-high)' }}
-                  title="The target rejected the probe on these, so whether they reflect is unknown. A payload carrying an angle bracket is exactly what a WAF drops."
+                  title="The target refused the test request, so it is not known if these inputs come back."
                 >
                   {reflection.blocked} blocked by the target
                 </span>
@@ -455,7 +427,7 @@ export const VectorSelector = ({
               className="af-chip"
               aria-pressed={reflectionFirst}
               onClick={() => setReflectionFirst((v) => !v)}
-              title="Order the insertion points, and the rows inside them, by what the probe found. XSS High floats to the top."
+              title="Show the vectors that reflect first."
             >
               <span>Reflecting first</span>
             </button>
@@ -467,8 +439,8 @@ export const VectorSelector = ({
               onClick={selectOnlyReflecting}
               title={
                 reflection.reflectingIds.length === 0
-                  ? 'No vector on this tool reflected a canary raw, so this would deselect everything.'
-                  : `Deselects every vector, then selects the ${reflection.reflectingIds.length} that reflected a canary raw. ${GRADE_WHY.xss_candidate_low}`
+                  ? 'No vector reflected the probe.'
+                  : `Selects only the ${reflection.reflectingIds.length} vectors that reflected the probe.`
               }
             >
               Select only reflecting ({reflection.reflectingIds.length})
@@ -503,7 +475,7 @@ export const VectorSelector = ({
         onSelectionChange={(next) => applySelectionSet(next)}
         isRowSelectable={(v) =>
           isLockedByTool(v)
-            ? `${name} will not send this vector as configured, so a checkbox here would change nothing.`
+            ? `${name} cannot test this vector with these settings.`
             : true
         }
         renderLockedCheck={(v, reason) => (
@@ -544,7 +516,7 @@ export const VectorSelector = ({
                     color: pointIsUnreachable ? 'var(--text-secondary)' : 'var(--red-fg)',
                   }}
                 >
-                  {POINT_LABEL[point] || point}
+                  {insertionPointLabel(point)}
                 </span>
                 <span style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
                   {`${st.selected} of ${st.items.length} selected, ${st.eligible} will be scanned`}
@@ -561,7 +533,7 @@ export const VectorSelector = ({
                 )}
                 {pointIsUnreachable && (
                   <span style={{ fontSize: 'var(--font-size-13)', color: 'var(--warning-text)' }}>
-                    {name} cannot reach a {POINT_LABEL[point] || point} insertion point
+                    {name} cannot test {insertionPointLabel(point).toLowerCase()} vectors
                   </span>
                 )}
                 <span
@@ -625,7 +597,7 @@ export const VectorSelector = ({
                   {v.reflection_content_type &&
                     vectorReflectionStatus(v).startsWith('reflected_') && (
                       <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                        answered {v.reflection_content_type}
+                        Content type: {v.reflection_content_type}
                       </div>
                     )}
                 </div>
@@ -637,7 +609,7 @@ export const VectorSelector = ({
             label: 'Reflection',
             type: 'text',
             sortable: false,
-            render: (v) => <ReflectionBadge vector={v} />,
+            render: (v) => <ReflectionTag vector={v} />,
           },
           {
             key: 'status',
@@ -658,7 +630,7 @@ export const VectorSelector = ({
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    not sent
+                    Not tested
                   </span>
                 );
               }
@@ -674,13 +646,13 @@ export const VectorSelector = ({
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    switched off
+                    Off
                   </span>
                 );
               }
               return (
                 <span style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                  will send
+                  Will be tested
                 </span>
               );
             },
@@ -797,7 +769,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
       return { values: asText, defaults, selection: selSet };
     },
     countOptions: ({ values }) => {
-      const optionKeys = Object.keys(meta);
+      const optionKeys = Object.keys(meta).filter((k) => isOptionShown(meta[k], values?.[k]));
       let set = 0;
       optionKeys.forEach((k) => {
         const v = values?.[k];
@@ -920,7 +892,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
         if (touchedWebhook && data.webhook_configured === true) {
           message = 'Webhook saved. Both URLs are set, so REcollapse can run.';
         } else if (data.webhook_configured === false) {
-          message = 'Saved, but the webhook needs BOTH URLs before a callback can prove anything.';
+          message = 'Saved. The webhook needs both URLs before it can receive anything.';
           tone = 'warning';
         }
         if (onSaved) onSaved(message, tone);
@@ -951,7 +923,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
           type="switch"
           id={`xss-${toolKey}-${key}`}
           checked={val === true}
-          label={val === true ? 'on' : m.placeholder ? `default: ${m.placeholder}` : 'off'}
+          label={val === true ? 'On' : m.placeholder ? `Default: ${m.placeholder}` : 'Off'}
           onChange={(e) => draft.setValue(key, e.target.checked ? true : undefined)}
         />
       );
@@ -962,7 +934,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
           value={val ?? ''}
           onChange={(e) => draft.setValue(key, e.target.value || undefined)}
         >
-          <option value="">{m.placeholder ? `default: ${m.placeholder}` : 'not set'}</option>
+          <option value="">{m.placeholder ? `Default: ${m.placeholder}` : 'Not set'}</option>
           {(m.choices || []).map((c) => (
             <option key={c} value={c}>
               {c}
@@ -976,7 +948,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
           size="sm"
           as="textarea"
           rows={2}
-          placeholder={m.placeholder ? `${m.placeholder} (one per line)` : 'one per line'}
+          placeholder={m.placeholder ? `${m.placeholder} (one per line)` : 'One per line'}
           value={val ?? ''}
           onChange={(e) => draft.setValue(key, e.target.value)}
         />
@@ -987,7 +959,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
           size="sm"
           type={m.kind === 'int' || m.kind === 'float' ? 'number' : 'text'}
           step={m.kind === 'float' ? '0.1' : undefined}
-          placeholder={m.placeholder || 'not set'}
+          placeholder={m.placeholder || 'Not set'}
           value={val ?? ''}
           onChange={(e) => draft.setValue(key, e.target.value)}
         />
@@ -999,7 +971,6 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
         <div className="af-option-label-row">
           <span className="af-option-label">{m.label || key}</span>
           {m.flag && <code className="af-option-flag">{m.flag}</code>}
-          <code className="af-option-flag">{key}</code>
         </div>
         {control}
         {key === 'endpoints' && (
@@ -1026,7 +997,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
   const optionGroups = useMemo(() => {
     return groups.map((g) => {
       const keys = Object.keys(meta)
-        .filter((k) => meta[k]?.group === g)
+        .filter((k) => meta[k]?.group === g && isOptionShown(meta[k], draft.values?.[k]))
         .sort((a, b) => (meta[a].label || a).localeCompare(meta[b].label || b));
       const setInGroup = keys.filter(
         (k) => draft.values?.[k] !== undefined && draft.values?.[k] !== '' && draft.values?.[k] !== false
@@ -1042,18 +1013,18 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
                 <Callout tone={usingGlobalWebhook ? 'info' : 'neutral'} compact>
                   {usingGlobalWebhook ? (
                     <>
-                      <strong>Using global OOB webhook:</strong>{' '}
+                      <strong>Using the webhook from Settings:</strong>{' '}
                       <code>{globalWebhook.listening_url}</code>
                       {globalWebhook.provider ? ` (${globalWebhook.provider.replace('_', '.')})` : ''}.
-                      {' '}Leave these fields blank to keep using your global receiver from Settings &gt; OOB and webhooks, or enter URLs below to override for this target only.
+                      {' '}Leave the fields empty to keep it, or enter another webhook for this target only.
                     </>
                   ) : globalWebhook.configured ? (
                     <>
-                      <strong>Target override active.</strong> Clear the fields below to fall back to your global OOB webhook (<code>{globalWebhook.listening_url}</code>) configured in Settings &gt; OOB and webhooks.
+                      <strong>This target uses its own webhook.</strong> Clear the fields to use the one from Settings (<code>{globalWebhook.listening_url}</code>).
                     </>
                   ) : (
                     <>
-                      Configure a reusable webhook once in <strong>Settings &gt; OOB and webhooks</strong>, or enter a target-specific pair below.
+                      Set up one webhook for all targets in <strong>Settings &gt; OOB and webhooks</strong>, or enter one for this target below.
                     </>
                   )}
                 </Callout>
@@ -1096,7 +1067,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
                 color: 'var(--text-secondary)',
               }}
             >
-              {POINT_LABEL[p] || p}
+              {insertionPointLabel(p)}
             </span>
           ))}
         </div>
@@ -1109,11 +1080,11 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
           <Callout tone="warning" compact>
             {Object.entries(blinded).map(([point, keys]) => (
               <div key={point}>
-                {keys.join(' and ')}{' '}
+                {keys.map((k) => `"${meta[k]?.label || k}"`).join(' and ')}{' '}
                 {point === 'all'
-                  ? 'stops this tool sending payloads at all.'
-                  : `makes every ${point} vector untestable.`}
-                {' '}Those vectors are reported as skipped rather than clean.
+                  ? 'stops this tool from testing anything.'
+                  : `stops this tool from testing ${insertionPointLabel(point).toLowerCase()} vectors.`}
+                {' '}The results list them as skipped.
               </div>
             ))}
           </Callout>
@@ -1137,9 +1108,8 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
           {foundTokens.count} token{foundTokens.count === 1 ? '' : 's'} found in this target&apos;s captured traffic
         </div>
         <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-          Deduplicated by token: the same token on many endpoints is one thing to attack. Nothing
-          needs picking. Reading a token proves nothing, so set a target URL and a canary value on
-          the Request options to find out whether the server accepts a forgery.
+          All of them are tested. To check if the server accepts a changed token, set a URL and the
+          text that shows the token was accepted.
         </div>
         {(foundTokens.tokens || []).slice(0, 8).map((t, i) => (
           <div key={i} className="d-flex align-items-baseline gap-2 flex-wrap" style={{ fontSize: 'var(--font-size-12)' }}>
@@ -1151,7 +1121,7 @@ function VectorToolConfigModal({ show, handleClose, activeTarget, tool, category
                 color: t.alg && t.alg.toLowerCase() === 'none' ? 'var(--red-fg)' : 'var(--text-secondary)',
               }}
             >
-              {t.alg || 'unknown alg'}
+              {t.alg || 'unknown algorithm'}
             </span>
             <code className="af-mono" style={{ color: 'var(--text-secondary)', wordBreak: 'break-all' }}>
               {t.preview}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -414,8 +415,69 @@ func TestTheJunkControlVoidsTheErrorOracleRatherThanProducingAClean(t *testing.T
 	if sqlAnyClean(vs) {
 		t.Error("a junk-sensitive slot produced a clean")
 	}
-	if reqs := sqlNextRequests(sqlTestCtx().PlanCtx, ev); len(reqs) != 0 {
-		t.Errorf("the ladder kept going after the junk control fired: %v", reqs)
+	for _, req := range sqlNextRequests(sqlTestCtx().PlanCtx, ev) {
+		switch req.Spec {
+		case sqlA1, sqlA2, sqlA3, sqlA4, sqlA5:
+		default:
+			t.Errorf("the junk control fired and the ladder still sent %s, which only the void oracle can read", req.Spec)
+		}
+	}
+}
+
+// Letters after an unquoted number are always a syntax error, so on where id=<input> the junk control
+// always fires. The numeric pair needs neither the letters nor the error, and it settles the slot.
+func TestANumericInjectionIsConfirmedOnASlotWhereJunkErrors(t *testing.T) {
+	ctx := sqlTestCtx()
+	ctx.Slot.Value, ctx.Slot.ValueKind = "1", triage.ValueNumeric
+	row, none := sqlTestObs(`[{"id":1,"name":"chair"}]`), sqlTestObs(`[]`)
+	answers := map[triage.ProbeID]triage.Observation{sqlA4: row, sqlA5: none}
+
+	run := func(answers map[triage.ProbeID]triage.Observation) []triage.ClassVerdict {
+		probes := []sqlTestProbe{{id: sqlNC1, obs: sqlTestObs(sqlPGError())}}
+		for sent := 0; sent < 10; {
+			reqs := sqlNextRequests(ctx.PlanCtx, sqlTestEvidence(row, probes...))
+			if len(reqs) == 0 {
+				return sqlDecide(ctx, sqlTestEvidence(row, probes...), false)
+			}
+			for _, req := range reqs {
+				obs, ok := answers[req.Spec]
+				if !ok {
+					obs = sqlTestObs(sqlPGError())
+				}
+				probes = append(probes, sqlTestProbe{id: req.Spec, obs: obs})
+				sent++
+			}
+		}
+		t.Fatal("the ladder never ended")
+		return nil
+	}
+
+	vs := run(answers)
+	if len(vs) != 1 || vs[0].State != triage.StateFinding || vs[0].Oracle != "boolean_differential" {
+		t.Errorf("want one boolean finding, got %s", sqlReasons(vs))
+	}
+	// The same endpoint refusing every changed value is not injectable, and it is not clean either.
+	vs = run(nil)
+	if len(vs) != 1 || vs[0].State != triage.StateCannotDetermine || !strings.Contains(vs[0].Reason, "junk_sensitive") {
+		t.Errorf("want junk_sensitive, got %s", sqlReasons(vs))
+	}
+}
+
+// A run below the depth of a rung refuses every probe on it. The ladder has to go on to the next one.
+func TestTheLadderStepsOverProbesTheRunnerRefused(t *testing.T) {
+	ctx := sqlTestCtx()
+	ctx.Slot.Value, ctx.Slot.ValueKind = "1", triage.ValueNumeric
+	ctx.Refused = map[triage.ProbeID]string{sqlC5: "not sent", sqlC6: "not sent"}
+	ev := sqlTestEvidence(sqlTestObs("ok"), sqlTestProbe{id: sqlNC1, obs: sqlTestObs("none")},
+		sqlTestProbe{id: sqlDEC, obs: sqlTestObs("none")}, sqlTestProbe{id: sqlU1, obs: sqlTestObs("none")})
+	reqs := sqlNextRequests(ctx.PlanCtx, ev)
+	if len(reqs) == 0 || reqs[0].Spec != sqlA4 {
+		t.Errorf("want the numeric pair next, got %v", reqs)
+	}
+	for _, skip := range sqlUntested(sqlClassifier{}, ctx, ev) {
+		if skip.ProbeID == sqlC5 && skip.Reason != "not sent" {
+			t.Errorf("the reason the runner gave is lost: %q", skip.Reason)
+		}
 	}
 }
 
@@ -822,8 +884,17 @@ func TestDriftAndAUniformBlockEndTheSlotWithAStatement(t *testing.T) {
 	if bvs[0].State != triage.StateCannotDetermine || !strings.Contains(bvs[0].Reason, "blocked") {
 		t.Errorf("uniform block produced %s %q", bvs[0].State, bvs[0].Reason)
 	}
+	// The boolean pair is the one thing still sent: an application with a single error page for every
+	// broken statement looks like this too, and only the true arm getting through tells them apart.
+	reqs := sqlNextRequests(sqlTestCtx().PlanCtx, bev)
+	if len(reqs) != 2 || reqs[0].Spec != sqlA1 || reqs[1].Spec != sqlA2 {
+		t.Errorf("want only the boolean pair after a block, got %v", reqs)
+	}
+	bev = sqlTestEvidence(silent,
+		sqlTestProbe{id: sqlQ1, obs: block}, sqlTestProbe{id: sqlD1P, obs: block}, sqlTestProbe{id: sqlB1, obs: block},
+		sqlTestProbe{id: sqlA1, obs: block}, sqlTestProbe{id: sqlA2, obs: block})
 	if reqs := sqlNextRequests(sqlTestCtx().PlanCtx, bev); len(reqs) != 0 {
-		t.Errorf("the ladder kept spending requests into a block: %v", reqs)
+		t.Errorf("the pair was blocked too and the ladder kept going: %v", reqs)
 	}
 }
 
@@ -1093,20 +1164,32 @@ func TestTheValueShapeOrdersTheLadderAndNeverSuppressesIt(t *testing.T) {
 	}
 }
 
-// A cookie that does not percent-decode gets the whitespace-free forms, and the probes it cannot
-// carry are recorded as unreachable rather than quietly dropped.
-func TestACookieThatDoesNotDecodeGetsTheCommentFormAndSaysWhichProbesItCannotCarry(t *testing.T) {
+// A cookie gets the whitespace-free pair, and the probes it cannot carry are recorded rather than
+// quietly dropped.
+func TestACookieGetsTheCommentFormAndSaysWhichProbesItCannotCarry(t *testing.T) {
 	ctx := sqlTestCtx()
 	ctx.Slot.Kind = triage.KindCookie
 	ctx.Slot.Key = "cookie:theme"
 	ctx.Slot.Name = "theme"
-	ctx.Slot.Constraints.DecodeDepth = 0
+	if r := sqlSkipReason(sqlA1, ctx.PlanCtx); !strings.Contains(r, "SQL-A1w") {
+		t.Errorf("SQL-A1 on a cookie is skipped with %q, which does not name what goes out instead", r)
+	}
+	planned := false
+	for _, rung := range sqlLadderFor(ctx.Slot) {
+		planned = planned || slices.Contains(rung, sqlA1w) && slices.Contains(rung, sqlA2w)
+	}
+	if !planned {
+		t.Error("SQL-A1w and SQL-A2w are announced for a cookie and no rung sends them")
+	}
 
+	ev := &sqlEvidence{byProbe: map[triage.ProbeID][]sqlSeen{sqlA1w: {{}}}}
+	if r := sqlBooleanArmCleanReason(ev, ctx, 3); !strings.Contains(r, "Oracle or SQL Server") {
+		t.Errorf("a clean from the comment form does not name the engines it was never run with: %q", r)
+	}
+
+	ctx.Slot.Constraints.DecodeDepth = 0
 	if r := sqlSkipReason(sqlC3, ctx.PlanCtx); !strings.Contains(r, "decode_depth_0") {
 		t.Errorf("SQL-C3 on a non-decoding cookie is skipped with %q, want a decode_depth_0 reason: the space cannot be delivered", r)
-	}
-	if r := sqlSkipReason(sqlA1, ctx.PlanCtx); !strings.Contains(r, "decode_depth_0") {
-		t.Errorf("SQL-A1 on a non-decoding cookie is skipped with %q", r)
 	}
 	if r := sqlSkipReason(sqlA1w, ctx.PlanCtx); r != "" {
 		t.Errorf("the comment form was skipped on the one slot it exists for: %q", r)
@@ -1116,26 +1199,26 @@ func TestACookieThatDoesNotDecodeGetsTheCommentFormAndSaysWhichProbesItCannotCar
 	}
 }
 
-// The flow probe is never planned unless the operator budgeted a mutating request, and never on a
-// verb that deletes. It writes a value that persists, and that is the one thing the safety rule
-// refuses outright.
-func TestTheSecondOrderFlowProbeIsDeclinedUnlessTheOperatorBudgetedAWrite(t *testing.T) {
+// The flow probe is never planned unless the operator allowed writes, and never on a verb that
+// deletes. It writes a value that persists, and that is the one thing the safety rule refuses
+// outright.
+func TestTheSecondOrderFlowProbeIsDeclinedUnlessTheOperatorAllowedWrites(t *testing.T) {
 	cases := []struct {
 		name    string
 		method  string
-		mutting int
+		writes  bool
 		allowed bool
 	}{
-		{"a GET is never a write", "GET", 4, false},
-		{"a DELETE is refused even with budget", "DELETE", 4, false},
-		{"a POST with no mutating allowance is refused", "POST", 0, false},
-		{"a POST the operator budgeted is allowed", "POST", 4, true},
+		{"a GET is never a write", "GET", true, false},
+		{"a DELETE is refused even with writes on", "DELETE", true, false},
+		{"a POST with writes off is refused", "POST", false, false},
+		{"a POST with writes on is allowed", "POST", true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := sqlTestCtx()
 			ctx.Slot.Method = tc.method
-			ctx.Budget.RemainingMutating = tc.mutting
+			ctx.Budget.AllowWrites, ctx.Budget.AllowDeletes = tc.writes, true
 			if got := sqlFlowProbeAllowed(ctx.PlanCtx); got != tc.allowed {
 				t.Fatalf("allowed=%v want %v", got, tc.allowed)
 			}

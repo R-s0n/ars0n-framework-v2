@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,41 +77,50 @@ func TestRecordedRedirectTargetNeedsAStepURLToResolveAgainst(t *testing.T) {
 }
 
 func TestProbeTargetRefusesAPostButStillResolvesItsRedirect(t *testing.T) {
-	// The distinction that made the first attempt at this silently do nothing. rawRequestURL
-	// refuses a POST so validation never re-submits a login; the login POST is also the ONLY step
-	// that records the Location worth probing, so resolving needs a base the verb rule does not
-	// withhold.
-	login := "POST /login HTTP/1.1\r\nHost: ginandjuice.shop\r\n\r\ncsrf=x&username=carlos"
-
-	if got := rawRequestURL(login); got != "" {
+	// Validation must never re-submit a login, but the login POST is also the only step that records
+	// the redirect worth probing.
+	login := AuthFlowStep{RawRequest: "POST /login HTTP/1.1\r\nHost: ginandjuice.shop\r\n\r\ncsrf=x&username=carlos"}
+	if got := probeURLFromSteps([]AuthFlowStep{login}, "https://ginandjuice.shop"); got != "" {
 		t.Fatalf("a POST must never become a probe target, got %q", got)
 	}
-	if got := rawRequestBaseURL(login); got != "https://ginandjuice.shop/login" {
-		t.Fatalf("but it must still yield a base to resolve against, got %q", got)
-	}
-
-	headers, _ := json.Marshal(map[string][]string{"Location": {"/my-account"}})
-	if got := recordedRedirectTarget(headers, rawRequestBaseURL(login)); got != "https://ginandjuice.shop/my-account" {
+	login.ResponseHeaders = map[string][]string{"Location": {"/my-account"}}
+	if got := probeURLFromSteps([]AuthFlowStep{login}, "https://ginandjuice.shop"); got != "https://ginandjuice.shop/my-account" {
 		t.Fatalf("got %q", got)
 	}
 }
 
-func TestRawRequestURLStillAcceptsAGet(t *testing.T) {
-	get := "GET /my-account HTTP/1.1\r\nHost: app.test\r\n\r\n"
-	if got := rawRequestURL(get); got != "https://app.test/my-account" {
+// After a failed replay the last recorded redirect points at the login page, which answers the same
+// way for everyone. The recorded page behind the login is the one to ask.
+func TestTheLoginPageIsNeverTheTestPage(t *testing.T) {
+	steps := []AuthFlowStep{
+		{RawRequest: "GET /login HTTP/1.1\r\nHost: app.example.test\r\n\r\n"},
+		{RawRequest: "POST /login HTTP/1.1\r\nHost: app.example.test\r\n\r\nusername=a&password=b"},
+		{RawRequest: "GET /me HTTP/1.1\r\nHost: app.example.test\r\n\r\n",
+			ResponseHeaders: map[string][]string{"Location": {"/login"}}},
+	}
+	if got := probeURLFromSteps(steps, "https://app.example.test"); got != "https://app.example.test/me" {
+		t.Fatalf("got %q, want the page behind the login", got)
+	}
+	if got := probeURLFromSteps(steps[:2], "https://app.example.test"); got != "" {
+		t.Fatalf("a flow that only knows its login page has no test page, got %q", got)
+	}
+}
+
+// An http target on its own port is tested there, not on https.
+func TestTheTestPageKeepsTheTargetsSchemeAndPort(t *testing.T) {
+	get := AuthFlowStep{RawRequest: "GET /me HTTP/1.1\r\nHost: app.example.test:8080\r\n\r\n"}
+	if got := probeURLFromSteps([]AuthFlowStep{get}, "http://app.example.test:8080"); got != "http://app.example.test:8080/me" {
 		t.Fatalf("got %q", got)
 	}
-	// An absolute request line is passed through rather than rebuilt.
-	abs := "GET https://other.test/x HTTP/1.1\r\nHost: app.test\r\n\r\n"
-	if got := rawRequestURL(abs); got != "https://other.test/x" {
-		t.Fatalf("got %q", got)
+	bare := AuthFlowStep{RawRequest: "GET /me HTTP/1.1\r\nHost: app.example.test\r\n\r\n"}
+	if got := probeURLFromSteps([]AuthFlowStep{bare}, "http://app.example.test"); got != "http://app.example.test/me" {
+		t.Fatalf("an http target was tested on %q", got)
 	}
-	// A plain-http staging target keeps its scheme rather than being guessed into TLS.
-	plain := "GET /x HTTP/1.1\r\nHost: localhost:8080\r\n\r\n"
-	if got := rawRequestURL(plain); got != "http://localhost:8080/x" {
-		t.Fatalf("got %q", got)
+	bare.RecordedOrigin = "http://app.example.test"
+	if got := probeURLFromSteps([]AuthFlowStep{bare}, "https://app.example.test"); got != "http://app.example.test/me" {
+		t.Fatalf("a recorded http step was tested on %q", got)
 	}
-	if got := rawRequestURL("garbage"); got != "" {
+	if got := probeURLFromSteps([]AuthFlowStep{{RawRequest: "GET /my-account HTTP/1.1\r\nHost: app.test\r\n\r\n"}}, ""); got != "https://app.test/my-account" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -272,7 +282,7 @@ func makeTestJWT(t *testing.T, exp time.Time) string {
 // authRequiredProbeURL read a URL out of the CORPUS with no host filter.
 //
 // MEASURED on the engaged target: 5 distinct auth-required hosts, and ORDER BY url LIMIT 1 selects
-// api-wallet-alpacax.staging-v2.tradetalk.us, which that programme lists as OUT OF SCOPE. Two
+// api-wallet-partnerx.staging-v2.northwind.example, which that programme lists as OUT OF SCOPE. Two
 // requests per validation, and once the reflection probe began calling SessionStillHonoured every
 // 50 probes a single 1911-probe run could put 76 unscoped requests on an excluded host.
 //
@@ -582,15 +592,15 @@ func TestTheValidationEvidenceCarriesTheURLAsItWas(t *testing.T) {
 //
 // What is on the estate today, read out of the live database:
 //
-//	session_tokens.name  = "authx bearer, account A (rs0n.evolv3@gmail.com)"
+//	session_tokens.name  = "authx bearer, account A (researcher@example.com)"
 //	session_tokens.notes = "party party:d0a570f6-..., uid d4189418-5001-7019-d7ee-ce3897389622. ..."
 //
 // The operator typed both, to tell two accounts apart before activating one for a scan. A subject
 // id in a note is how they know WHICH account a credential is for, and a Cognito cookie name
 // carries the same subject id in the middle of it. All of it is served as stored.
 const (
-	r17LabelA = "authx bearer, account A (rs0n.evolv3@gmail.com)"
-	r17LabelB = "authx bearer, account B (hrichardson25b@gmail.com)"
+	r17LabelA = "authx bearer, account A (researcher@example.com)"
+	r17LabelB = "authx bearer, account B (researcher.b@example.com)"
 	r17SubA   = "d4887448-50b1-7015-03be-6b285cf9fb5e"
 	r17SubB   = "d4189418-5001-7019-d7ee-ce3897389622"
 	r17NotesA = "party party:b15b483a-3f0b-4896-8bb4-73ddfd0b4f27, uid " + r17SubA +
@@ -623,7 +633,7 @@ func r17EstateTokens() []SessionToken {
 // r17Identifying is every string in those rows that names the principal a credential is for.
 func r17Identifying() []string {
 	return []string{
-		"rs0n.evolv3@gmail.com", "hrichardson25b@gmail.com", r17SubA, r17SubB,
+		"researcher@example.com", "researcher.b@example.com", r17SubA, r17SubB,
 	}
 }
 
@@ -724,7 +734,7 @@ func TestAnEventWithNoEvidenceStillMarshalsAsNone(t *testing.T) {
 	// included, which is the whole reason the evidence is recorded.
 	raw, err = json.Marshal(sessionTokenEventView("ev-2", "validate", "honoured", "HTTP 200 vs 401",
 		map[string]interface{}{
-			"probe_url":          "https://api-wallet-alpacax.staging-v2.tradetalk.us/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08",
+			"probe_url":          "https://api-wallet-partnerx.staging-v2.northwind.example/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001",
 			"before_fingerprint": "e246a192",
 			"expired_by_clock":   true,
 		}, when))
@@ -733,7 +743,7 @@ func TestAnEventWithNoEvidenceStillMarshalsAsNone(t *testing.T) {
 	}
 	body := string(raw)
 	for _, want := range []string{
-		"edd0edb9-7562-4c9f-a5cb-5c70d5996c08", "api-wallet-alpacax.staging-v2.tradetalk.us",
+		"0acc0000-7562-4c9f-a5cb-000000000001", "api-wallet-partnerx.staging-v2.northwind.example",
 		"e246a192", "true",
 	} {
 		if !strings.Contains(body, want) {
@@ -794,17 +804,17 @@ func TestRecaptureShouldRefreshCookie(t *testing.T) {
 		name string
 		want bool
 	}{
-		{"__Host-app_session", true},  // already tracked (case-insensitive)
-		{"__HOST-APP_SESSION", true},  // tracked, different case
-		{"cf_clearance", true},        // companion (Cloudflare)
-		{"__cf_bm", true},             // companion (Cloudflare bot manager)
+		{"__Host-app_session", true},        // already tracked (case-insensitive)
+		{"__HOST-APP_SESSION", true},        // tracked, different case
+		{"cf_clearance", true},              // companion (Cloudflare)
+		{"__cf_bm", true},                   // companion (Cloudflare bot manager)
 		{"__Host-psifi.x-csrf-token", true}, // companion (CSRF)
-		{"awsalb", true},              // companion (load balancer)
-		{"_ga", false},                // analytics
-		{"_twpid", false},             // tracking
-		{"__stripe_mid", false},       // third-party
-		{"OptanonConsent", false},     // consent
-		{"hubspotutk", false},         // marketing
+		{"awsalb", true},                    // companion (load balancer)
+		{"_ga", false},                      // analytics
+		{"_twpid", false},                   // tracking
+		{"__stripe_mid", false},             // third-party
+		{"OptanonConsent", false},           // consent
+		{"hubspotutk", false},               // marketing
 	}
 	for _, c := range cases {
 		if got := recaptureShouldRefreshCookie(c.name, tracked); got != c.want {
@@ -896,5 +906,57 @@ func TestCredentialIsSendableExcludesRefresh(t *testing.T) {
 	cred := SessionToken{TokenRole: tokenRoleCredential, TokenType: tokenTypeBearer, TokenValue: "opaque-live-value", IsActive: true}
 	if ok, why := credentialIsSendable(cred, time.Now()); !ok {
 		t.Fatalf("a normal active credential must be sendable, got not sendable: %q", why)
+	}
+}
+
+// One token with exp in milliseconds gave a date after the year 9999, which JSON cannot hold, and the whole
+// list came back empty with a 200.
+func TestOneTokenWithAStrangeDateDoesNotEmptyTheList(t *testing.T) {
+	ctx := triageTestDB(t)
+	exp := time.Now().Add(time.Hour)
+	millis := wireJWT(map[string]interface{}{"alg": "HS256"}, map[string]interface{}{"exp": exp.UnixMilli()})
+	target, bad := sessionTokenProfileTestToken(t, ctx, SessionToken{Name: "millis", TokenType: "bearer", TokenValue: millis, IsActive: true})
+	if _, err := dbPool.Exec(ctx, `INSERT INTO session_tokens (scope_target_id, name, token_type, cookie_name, token_value, is_active)
+		VALUES ($1,'good','cookie','sid','abc',TRUE)`, target); err != nil {
+		t.Fatal(err)
+	}
+	list := func() []SessionToken {
+		t.Helper()
+		r := mux.NewRouter()
+		r.HandleFunc("/session-tokens/target/{scope_target_id}", GetSessionTokens)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/session-tokens/target/"+target, nil))
+		var tokens []SessionToken
+		if err := json.Unmarshal(w.Body.Bytes(), &tokens); err != nil || len(tokens) != 2 {
+			t.Fatalf("%d %v %q", w.Code, err, w.Body.String())
+		}
+		return tokens
+	}
+	list()
+	// What the version before stored.
+	if _, err := dbPool.Exec(ctx, `UPDATE session_tokens SET expires_at = '57573-01-01', measured_expires_at = '57573-01-01' WHERE id = $1`, bad); err != nil {
+		t.Fatal(err)
+	}
+	list()
+	token, err := loadSessionToken(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ProfileSessionToken(ctx, token); p.ExpiresAt.Unix() != exp.Unix() {
+		t.Errorf("milliseconds were read as %v, want %v", p.ExpiresAt, exp)
+	}
+
+	w := httptest.NewRecorder()
+	writeSessionTokenJSON(w, 200, map[string]any{"at": time.Unix(1754408107000, 0)})
+	if w.Code != 500 || w.Body.Len() == 0 {
+		t.Errorf("an answer that cannot be written is %d %q", w.Code, w.Body.String())
+	}
+	for _, seconds := range []float64{0, -1, 1e18, math.NaN(), math.Inf(1)} {
+		if at, ok := unixDate(seconds); ok {
+			t.Errorf("%v was read as the date %v", seconds, at)
+		}
+	}
+	if got := cookieExpiry(&http.Cookie{MaxAge: 99999999999}); got == nil || got.Before(time.Now()) {
+		t.Errorf("a very long Max-Age ended at %v", got)
 	}
 }

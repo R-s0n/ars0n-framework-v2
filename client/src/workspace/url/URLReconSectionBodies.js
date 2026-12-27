@@ -3,7 +3,7 @@ import { CardGrid, Callout, ToolCard } from '../../components/ui';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { useNow } from '../../scan/useNow';
-import { formatCount, formatElapsedClock, parseServerTime } from '../../utils/formatters';
+import { countOf, formatCount, formatElapsedClock, parseServerTime } from '../../utils/formatters';
 import { VECTOR_INSERTION_POINTS, insertionPointLabel } from '../shared/threatHelpers';
 
 function UrlScanCard({
@@ -225,7 +225,7 @@ export function URLRequestFlowsBody({ ws }) {
           .filter(Boolean)
           .join(', ')
       : undefined;
-  const bfSub = bfParts ? `${formatCount(bfParts.steps || 0)} steps` : undefined;
+  const bfSub = bfParts ? countOf(bfParts.steps || 0, 'steps') : undefined;
   const verSub = verParts ? `of ${formatCount(verParts.total || 0)} saved` : undefined;
 
   return (
@@ -346,9 +346,10 @@ export function URLAuthenticationBody({ ws }) {
                 },
               ]}
               actions={{
+                // With no tokens there is nothing to refresh, so the button goes where they are added.
                 primary: {
-                  label: 'Capture session',
-                  onClick: ws.handleOpenRefreshSessionModal,
+                  label: st.total > 0 ? 'Refresh sessions' : 'Capture session',
+                  onClick: st.total > 0 ? ws.handleOpenRefreshSessionModal : ws.handleOpenManageSessionsModal,
                   disabled: !ws.activeTarget,
                 },
                 views: [
@@ -395,7 +396,7 @@ export function URLAuthorizationBody({ ws }) {
     {
       key: 'client-identity-patterns',
       name: 'Client identity patterns',
-      meta: `${formatCount(c.patterns ?? 0)} patterns`,
+      meta: countOf(c.patterns ?? 0, 'patterns'),
       action: { label: 'Open', onClick: ws.handleOpenClientIdentityModal, disabled },
     },
     {
@@ -606,7 +607,7 @@ export function URLEndpointsBody({ ws }) {
       key: 'consolidate-endpoints',
       name: 'Consolidate',
       state: ws.isConsolidatingEndpoints ? 'current' : totalEndpoints > 0 ? 'done' : 'idle',
-      meta: `${formatCount(totalEndpoints)} endpoints`,
+      meta: countOf(totalEndpoints, 'endpoints'),
       action: {
         label: 'Consolidate',
         busy: Boolean(ws.isConsolidatingEndpoints),
@@ -842,7 +843,7 @@ export function URLAttackVectorsBody({ ws }) {
         : (ws.attackVectorCounts?.total ?? 0) > 0
           ? 'done'
           : 'idle',
-      meta: `${formatCount(ws.attackVectorCounts?.total ?? 0)} attack vectors`,
+      meta: countOf(ws.attackVectorCounts?.total ?? 0, 'attack vectors'),
       action: {
         label: 'Consolidate',
         busy: Boolean(ws.isConsolidatingAttackVectors),
@@ -896,7 +897,7 @@ export function URLAttackVectorsBody({ ws }) {
               cardKey="url/attack-vectors/pipeline"
               kind="pipeline"
               title="Consolidate attack vectors"
-              description="Merge discovered inputs into unique attack vectors, probe which ones reflect and rank them for scanning."
+              description="Merge the inputs that were found into attack vectors, then check which ones are worth a scan."
               metrics={metrics}
               steps={steps}
               actions={{

@@ -65,6 +65,8 @@ var errUseLastResponseIsAllowed = map[string]string{
 	// NoFollowClient. It is protected by LocationNeutralizingTransport instead, which is only
 	// sound because the prelude never reads Location.
 	"triageRun.go": "prelude client, protected by LocationNeutralizingTransport",
+	// FollowInScope, for the clients of followingSites. They stop where the scope ends.
+	"scopeTools.go": "scope limit inside CheckRedirect, not a no-follow client",
 }
 
 func TestNoConvertedSiteHasQuietlyReintroducedTheRedirectLoop(t *testing.T) {

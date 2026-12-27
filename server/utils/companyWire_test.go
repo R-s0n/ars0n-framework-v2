@@ -254,27 +254,23 @@ func TestCTLCompanyDefaultFilterMatchesTheOriginalPredicate(t *testing.T) {
 }
 
 // NOTHING-CHANGED: securitytrails_company
-func TestSecurityTrailsCompanyDefaultRequestIsUnchanged(t *testing.T) {
-	plan := securityTrailsCompanyPlanFor("Acme Widgets", nil)
+func TestSecurityTrailsCompanyDefaultRequest(t *testing.T) {
+	plan := securityTrailsCompanyPlanFor(`Acme "Widgets"`, nil)
 
-	want := "https://api.securitytrails.com/v1/domains/list?whois_organization=Acme+Widgets"
-	if got := securityTrailsRequestURL(plan, 1); got != want {
-		t.Errorf("the unconfigured SecurityTrails URL changed:\n got: %s\nwant: %s", got, want)
+	if got, want := securityTrailsRequestURL(plan, 1), "https://api.securitytrails.com/v1/domains/list"; got != want {
+		t.Errorf("the address of page 1 is %s, want %s", got, want)
 	}
-	if body := securityTrailsRequestBody(plan); body != "" {
-		t.Errorf("the unconfigured runner sends a GET with no body, got %q", body)
+	if got, want := securityTrailsRequestURL(plan, 2), "https://api.securitytrails.com/v1/domains/list?page=2"; got != want {
+		t.Errorf("the address of page 2 is %s, want %s", got, want)
 	}
-	if plan.Timeout != 60*time.Second {
-		t.Errorf("the unconfigured SecurityTrails client timeout changed: %s", plan.Timeout)
+	if got, want := securityTrailsRequestBody(plan), `{"filter":{"whois_organization":"Acme \"Widgets\""}}`; got != want {
+		t.Errorf("the filter is %s, want %s", got, want)
 	}
-	if plan.Retries != 0 {
-		t.Error("the unconfigured runner does not retry")
+	if plan.Timeout != 60*time.Second || plan.Retries != 0 || plan.MaxPages != 5 || !plan.FailOnZeroRecords {
+		t.Errorf("the defaults changed: %+v", plan)
 	}
-	if got := securityTrailsPageLimit(plan); got != 1 {
-		t.Errorf("the unconfigured runner fetches exactly one page, got a limit of %d", got)
-	}
-	if plan.StoreDomainsAsStrings || plan.FailOnZeroRecords || plan.RequireWhoisMatch {
-		t.Error("none of the new SecurityTrails controls may be on by default")
+	if plan.StoreDomainsAsStrings || plan.RequireWhoisMatch {
+		t.Error("neither of these SecurityTrails controls may be on by default")
 	}
 }
 
@@ -389,8 +385,8 @@ func TestShodanCompanyDefaultQueriesAreUnchanged(t *testing.T) {
 	}
 	assertArgs(t, plan.Queries, want, "the four hardcoded Shodan queries, in order, must be unchanged")
 
-	if plan.MaxPages != 1 {
-		t.Errorf("the unconfigured runner fetches page 1 only, got maxPages %d", plan.MaxPages)
+	if plan.MaxPages != 5 {
+		t.Errorf("the unconfigured runner reads up to 5 pages for each search, got maxPages %d", plan.MaxPages)
 	}
 	if plan.Delay != time.Second {
 		t.Errorf("the hardcoded one-second pause changed: %s", plan.Delay)
@@ -398,8 +394,11 @@ func TestShodanCompanyDefaultQueriesAreUnchanged(t *testing.T) {
 	if plan.Timeout != 60*time.Second {
 		t.Errorf("default Shodan timeout = %s, want 60s", plan.Timeout)
 	}
-	if !plan.FailWhenAllQueriesFail || !plan.TreatRateLimitAsError || !plan.PublicSuffixAware {
-		t.Error("failWhenAllQueriesFail, treatRateLimitAsError, and publicSuffixAwareRootDomain must default ON")
+	if !plan.FailWhenAllQueriesFail || !plan.PublicSuffixAware {
+		t.Error("failWhenAllQueriesFail and publicSuffixAwareRootDomain must default ON")
+	}
+	if plan.TreatRateLimitAsError {
+		t.Error("treatRateLimitAsError must default OFF: the results paid for before the limit are kept and marked as partial")
 	}
 	if plan.KeepFullHostnames {
 		t.Error("keepFullHostnames must remain OFF by default")
@@ -441,29 +440,19 @@ func TestShodanCompanyDefaultReductionIsStillTheTwoLabelOne(t *testing.T) {
 	}
 }
 
-// NOTHING-CHANGED: censys_company (updated for v2.0 reliability fixes: percent-encoded company name, namesFieldPath=both)
-func TestCensysCompanyDefaultURLIsUnchanged(t *testing.T) {
-	plan := censysCompanyPlanFor("Acme Widgets", nil)
+// NOTHING-CHANGED: censys_company
+func TestCensysCompanyDefaultRequest(t *testing.T) {
+	plan := censysCompanyPlanFor(`Acme "Widgets"`, nil)
 
-	want := "https://search.censys.io/api/v2/certificates/search?q=parsed.subject.organization:%22Acme+Widgets%22&per_page=100"
-	if got := censysCompanyRequestURL(plan, ""); got != want {
-		t.Errorf("Censys URL must percent-encode company name:\n got: %s\nwant: %s", got, want)
+	if got, want := censysCompanyQuery(plan), `cert.parsed.subject.organization: "Acme \"Widgets\""`; got != want {
+		t.Errorf("the search is %s, want %s", got, want)
 	}
-	if plan.Timeout != 60*time.Second {
-		t.Errorf("the unconfigured Censys client timeout changed: %s", plan.Timeout)
+	if plan.Timeout != 60*time.Second || plan.MaxPages != 5 || plan.PerPage != 100 || !plan.FailOnZeroDomains {
+		t.Errorf("the defaults changed: %+v", plan)
 	}
-	if plan.MaxPages != 1 || plan.PerPage != 100 {
-		t.Errorf("the unconfigured runner fetches one page of 100, got %d page(s) of %d", plan.MaxPages, plan.PerPage)
-	}
-	if plan.NamesFieldPath != "both" {
-		t.Errorf("default namesFieldPath = %q, want both", plan.NamesFieldPath)
-	}
-	if plan.ReduceToRegistrable || plan.FailOnZeroDomains || len(plan.RestrictToScopeSuffixes) != 0 ||
-		plan.IncludeSubjectCommonName {
+	if plan.ReduceToRegistrable || len(plan.RestrictToScopeSuffixes) != 0 || plan.IncludeSubjectCommonName {
 		t.Error("none of the optional Censys controls may be on by default")
 	}
-	got := censysCompanyNamesFrom(plan, []string{"a.example.com"}, []string{"b.example.com"}, "cn.example.com")
-	assertArgs(t, got, []string{"a.example.com", "b.example.com"}, "default Censys name path reads both parsed.names and top-level names")
 }
 
 // NOTHING-CHANGED: amass_enum_company
@@ -476,7 +465,7 @@ func TestAmassEnumCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		// change to the composed command. Both references resolve to the same image.
 		"caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08",
 		"enum", "-passive", "-alts", "-brute", "-nocolor",
-		"-min-for-recursive", "2", "-timeout", "300",
+		"-min-for-recursive", "2", "-timeout", "25",
 		"-d", "example.com",
 	}
 	for _, resolver := range []string{
@@ -556,12 +545,12 @@ func TestKatanaCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		"-jc",
 		"-j",
 		"-v",
-		"-timeout", "120",
+		"-timeout", "15",
 		"-c", "20",
 		"-p", "20",
 		"-retry", "3",
 		"-rd", "1",
-		"-rl", "10",
+		"-ct", "540",
 	}
 	got, notes := katanaCompanyCommandArgs("https://example.com", tool, nil)
 	assertArgs(t, got, want, "katana with no settings must be the runner's original command")
@@ -692,7 +681,7 @@ func TestDNSxAllRecordTypesOffIsReported(t *testing.T) {
 		settings[key] = false
 	}
 	_, notes := dnsxCompanyCommandArgs(tool, roundTripCompanyJSON(t, settings))
-	if !strings.Contains(strings.Join(notes, " "), "EVERY record type") {
+	if !strings.Contains(strings.Join(notes, " "), "Every record type") {
 		t.Errorf("switching every record type off must be reported, because dnsx falls back to -a and the "+
 			"scan still succeeds. Notes: %q", notes)
 	}
@@ -825,8 +814,8 @@ func TestCloudEnumPresetsResolveToContainerPathsAndYieldToTheModal(t *testing.T)
 		t.Errorf("the modal's uploaded file must win; the preset must not add a second flag: %q", withUpload)
 	}
 	joined := strings.Join(uploadNotes, " ")
-	if !strings.Contains(joined, "mutationsPreset was NOT applied") ||
-		!strings.Contains(joined, "bruteListPreset was NOT applied") {
+	if !strings.Contains(joined, "The uploaded word list was used") ||
+		!strings.Contains(joined, "The uploaded Azure container list was used") {
 		t.Errorf("a preset that lost to the modal must say so, got %q", joined)
 	}
 }
@@ -884,7 +873,7 @@ func TestGitHubReconSeedModes(t *testing.T) {
 	if withoutRoot.Seed != "acmewidgets" {
 		t.Errorf("with no root domain the seed must fall back to the default, got %q", withoutRoot.Seed)
 	}
-	if !strings.Contains(strings.Join(withoutRoot.Notes, " "), "NO root domain") {
+	if !strings.Contains(strings.Join(withoutRoot.Notes, " "), "no consolidated root domain") {
 		t.Errorf("a silent fallback is exactly the defect this feature removes; notes were %q", withoutRoot.Notes)
 	}
 }
@@ -899,7 +888,7 @@ func TestGitHubReconUnwireableOptionsAreReported(t *testing.T) {
 		t.Fatalf("both vendored-script options must be reported and nothing else, got %q", notes)
 	}
 	joined := strings.Join(notes, " ")
-	for _, want := range []string{"maxSearchPages", "concurrentFetches", "VENDORED SCRIPT"} {
+	for _, want := range []string{"maxSearchPages", "concurrentFetches", "search script always"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("the note must name the option and the reason; %q missing from %q", want, joined)
 		}
@@ -1008,7 +997,7 @@ func TestIPPortScanNarrowerDiscoveryListIsNamedPortByPort(t *testing.T) {
 			t.Errorf("port %s was removed from the discovery gate and is not named in the notes: %q", lost, joined)
 		}
 	}
-	if !strings.Contains(joined, "recorded as dead") {
+	if !strings.Contains(joined, "are not found") {
 		t.Errorf("the note must say what narrowing the gate DOES, not just that it happened: %q", joined)
 	}
 }
@@ -1034,7 +1023,7 @@ func TestIPPortScanReportsTheDefaultStateMismatchAtScanTime(t *testing.T) {
 		"maxIpsPerRange": 512,
 	}))
 	joined := strings.Join(plan.Notes, " ")
-	for _, port := range []string{"8080", "8443", "3000"} {
+	for _, port := range []string{"8080", "8443", "33 more"} {
 		if !strings.Contains(joined, port) {
 			t.Errorf("the measured default-state mismatch must be reported on the scan; %s missing from %q",
 				port, joined)
@@ -1093,39 +1082,26 @@ func TestCTLMaxResultsRecordsTheTruncation(t *testing.T) {
 	if len(got) != 100 {
 		t.Errorf("maxResults was not applied: got %d domains", len(got))
 	}
-	if !strings.Contains(strings.Join(notes, " "), "TRUNCATED") {
+	if !strings.Contains(strings.Join(notes, " "), "The first 100 were stored") {
 		t.Errorf("a truncated result that looks complete is the same defect as a zero-result success; "+
 			"notes were %q", notes)
 	}
 }
 
-func TestSecurityTrailsPaginationAndBody(t *testing.T) {
+func TestSecurityTrailsSettingsReachTheRequest(t *testing.T) {
 	plan := securityTrailsCompanyPlanFor("Acme Widgets", roundTripCompanyJSON(t, map[string]any{
-		"fetchAllPages": true,
-		"maxPages":      5,
-		"includeIps":    true,
+		"maxPages":    12,
+		"includeIps":  true,
+		"filterField": "whois_email",
 	}))
-	if got := securityTrailsPageLimit(plan); got != 5 {
-		t.Errorf("maxPages must bound the follow, got %d", got)
+	if plan.MaxPages != 12 {
+		t.Errorf("maxPages must be the limit on its own, got %d", plan.MaxPages)
 	}
-	page2 := securityTrailsRequestURL(plan, 2)
-	if !strings.Contains(page2, "page=2") || !strings.Contains(page2, "include_ips=true") {
-		t.Errorf("page 2 URL is wrong: %s", page2)
+	if got := securityTrailsRequestURL(plan, 2); !strings.HasSuffix(got, "?include_ips=true&page=2") {
+		t.Errorf("page 2 URL is wrong: %s", got)
 	}
-	if strings.Contains(securityTrailsRequestURL(plan, 1), "page=") {
-		t.Error("page 1 must never carry a page parameter, or every existing target's request changes")
-	}
-
-	post := securityTrailsCompanyPlanFor("Acme Widgets", roundTripCompanyJSON(t, map[string]any{
-		"requestMethod": "POST",
-		"filterField":   "whois_email",
-	}))
-	body := securityTrailsRequestBody(post)
-	if body != `{"filter":{"whois_email":"Acme Widgets"}}` {
-		t.Errorf("the documented POST body shape is wrong: %s", body)
-	}
-	if strings.Contains(securityTrailsRequestURL(post, 1), "whois_email=") {
-		t.Error("the POST form must not also put the filter in the query string")
+	if got := securityTrailsRequestBody(plan); got != `{"filter":{"whois_email":"Acme Widgets"}}` {
+		t.Errorf("the filter is wrong: %s", got)
 	}
 }
 
@@ -1140,7 +1116,7 @@ func TestSecurityTrailsWhoisFilterSkipsItselfWhenThereIsNothingToMatchOn(t *test
 	if len(kept) != 2 {
 		t.Errorf("with no WHOIS data at all the filter must keep everything, kept %d", len(kept))
 	}
-	if !strings.Contains(strings.Join(notes, " "), "NOT applied") {
+	if !strings.Contains(strings.Join(notes, " "), "no domain was left out") {
 		t.Errorf("skipping the filter has to be visible, got %q", notes)
 	}
 
@@ -1152,7 +1128,7 @@ func TestSecurityTrailsWhoisFilterSkipsItselfWhenThereIsNothingToMatchOn(t *test
 	if len(kept) != 1 || kept[0].Hostname != "acme.com" {
 		t.Errorf("the filter must keep the corroborated record, got %+v", kept)
 	}
-	if !strings.Contains(strings.Join(notes, " "), "dropped 1") {
+	if !strings.Contains(strings.Join(notes, " "), "1 of 2 domains were left out") {
 		t.Errorf("a drop must be counted, got %q", notes)
 	}
 }
@@ -1229,19 +1205,7 @@ func TestShodanKeepFullHostnamesAddsRatherThanReplaces(t *testing.T) {
 		"keepFullHostnames must keep BOTH, because the root domain is what consolidation reads")
 }
 
-func TestCensysNamesFieldPathAndFilters(t *testing.T) {
-	both := censysCompanyPlanFor("Acme", roundTripCompanyJSON(t, map[string]any{
-		"namesFieldPath":           "both",
-		"includeSubjectCommonName": true,
-	}))
-	got := censysCompanyNamesFrom(both, []string{"a.example.com"}, []string{"b.example.com"}, "cn.example.com")
-	assertArgs(t, got, []string{"a.example.com", "b.example.com", "cn.example.com"},
-		"namesFieldPath=both must read both paths, plus the CN when asked")
-
-	topOnly := censysCompanyPlanFor("Acme", roundTripCompanyJSON(t, map[string]any{"namesFieldPath": "names"}))
-	assertArgs(t, censysCompanyNamesFrom(topOnly, []string{"a.example.com"}, []string{"b.example.com"}, ""),
-		[]string{"b.example.com"}, "namesFieldPath=names must read the TOP-LEVEL array")
-
+func TestCensysFilters(t *testing.T) {
 	reduce := censysCompanyPlanFor("Acme", roundTripCompanyJSON(t, map[string]any{
 		"reduceToRegistrableDomain": true,
 		"restrictToScopeSuffixes":   []string{"acme.com"},
@@ -1261,62 +1225,29 @@ func TestCensysNamesFieldPathAndFilters(t *testing.T) {
 	}
 }
 
-func TestCensysExtraQueryTermsAreEncoded(t *testing.T) {
-	plan := censysCompanyPlanFor("Acme", roundTripCompanyJSON(t, map[string]any{
-		"extraQueryTerms": "parsed.validity.end: [2024-01-01 TO *]",
-		"maxPages":        3,
-		"perPage":         50,
-	}))
-	got := censysCompanyRequestURL(plan, "")
-	if strings.Contains(got, "[2024-01-01 TO *]") {
-		t.Errorf("a free-text clause with spaces must be percent-encoded or it reproduces the measured "+
-			"400: %s", got)
-	}
-	if !strings.Contains(got, "per_page=50") {
-		t.Errorf("perPage did not reach the request: %s", got)
-	}
-	if cursor := censysCompanyRequestURL(plan, "abc123"); !strings.Contains(cursor, "cursor=abc123") {
-		t.Errorf("the pagination cursor did not reach the request: %s", cursor)
-	}
-}
-
-// ---------------------------------------------------------------------------------------------
-// A field whose live shape was never observed must never be able to break a scan that works today.
-// ---------------------------------------------------------------------------------------------
-
-// The two Censys fields this wiring added are guesses: no Censys credentials are configured, so
-// nothing past the 401 boundary could be measured. A strict []string on either of them would fail the
-// WHOLE response decode if the live shape is a plain string, turning every Censys scan into an error -
-// for options that are OFF BY DEFAULT.
-func TestCensysNewFieldsCannotBreakTheDecode(t *testing.T) {
-	for _, body := range []string{
-		`{"result":{"hits":[{"parsed":{"names":["a.example.com"],"subject":{"common_name":"cn.example.com"}},"names":"top.example.com"}],"total":7}}`,
-		`{"result":{"hits":[{"parsed":{"names":["a.example.com"],"subject":{"common_name":["cn.example.com"]}},"names":["top.example.com"]}],"total":7}}`,
-		`{"result":{"hits":[{"parsed":{"names":["a.example.com"],"subject":{"common_name":null}},"names":{"unexpected":"object"}}],"total":7}}`,
+func TestCensysQuerySettings(t *testing.T) {
+	for _, c := range []struct {
+		settings map[string]any
+		want     string
+	}{
+		{map[string]any{"searchField": "parsed.subject_dn"}, `cert.parsed.subject_dn: "Acme Widgets"`},
+		// A host name has no spaces, so the name is searched as a pattern without them.
+		{map[string]any{"searchField": "names"}, `cert.names=~"acmewidgets"`},
+		{map[string]any{"extraQueryTerms": `cert.names: "a.test" or cert.names: "b.test"`},
+			`cert.parsed.subject.organization: "Acme Widgets" and (cert.names: "a.test" or cert.names: "b.test")`},
 	} {
-		var response struct {
-			Result struct {
-				Hits []struct {
-					Parsed struct {
-						Names   []string `json:"names"`
-						Subject struct {
-							CommonName censysFlexibleNames `json:"common_name"`
-						} `json:"subject"`
-					} `json:"parsed"`
-					Names censysFlexibleNames `json:"names"`
-				} `json:"hits"`
-				Total int `json:"total"`
-			} `json:"result"`
-		}
-		if err := json.Unmarshal([]byte(body), &response); err != nil {
-			t.Fatalf("a guessed field shape errored the whole decode, which would break every Censys "+
-				"scan: %v\nbody: %s", err, body)
-		}
-		if len(response.Result.Hits) != 1 || len(response.Result.Hits[0].Parsed.Names) != 1 {
-			t.Errorf("the ORIGINAL parsed.names read must survive whatever the new fields contain: %s", body)
+		if got := censysCompanyQuery(censysCompanyPlanFor("Acme Widgets", roundTripCompanyJSON(t, c.settings))); got != c.want {
+			t.Errorf("%v searches for %s, want %s", c.settings, got, c.want)
 		}
 	}
+	if got, want := censysQuote(`a\b"c`), `"a\\b\"c"`; got != want {
+		t.Errorf("quoting gives %s, want %s", got, want)
+	}
 }
+
+// ---------------------------------------------------------------------------------------------
+// A field with an unexpected form must never be able to lose a whole answer.
+// ---------------------------------------------------------------------------------------------
 
 // Same rule for the three SecurityTrails WHOIS fields requireWhoisMatch needs. mail_provider is
 // already known to come back as either a string or an array, which is why FlexibleString exists.
@@ -1570,7 +1501,7 @@ func TestCompanySettingsPreambleIsEmptyWhenNothingIsConfigured(t *testing.T) {
 		t.Errorf("an unconfigured scan must produce no preamble, got %q", got)
 	}
 	got := companySettingsPreamble(tool, "target-1", map[string]any{"depth": 5}, []string{"a note"})
-	for _, want := range []string{"Katana", "company_tool_settings", "target-1", "depth = 5", "a note"} {
+	for _, want := range []string{"Katana", "target-1", "depth = 5", "a note"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the preamble must contain %q:\n%s", want, got)
 		}

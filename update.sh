@@ -1,9 +1,11 @@
 #!/bin/bash
+# Moves this folder to the newest Ars0n Framework v2 release and keeps the data. It also upgrades a
+# beta-0.1 install, whose own update script cannot build v2.
 set -euo pipefail
 
 REPO_URL="https://github.com/R-s0n/ars0n-framework-v2.git"
-LATEST_RELEASE_URL="https://github.com/R-s0n/ars0n-framework-v2/releases/latest"
-API_URL="https://api.github.com/repos/R-s0n/ars0n-framework-v2/releases/latest"
+DB_CONTAINER="ars0n-framework-v2-db-1"
+API_CONTAINER="ars0n-framework-v2-api-1"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -37,323 +39,359 @@ check_prerequisites() {
     fi
 
     if ! docker info &> /dev/null; then
-        log_error "Docker daemon is not running. Please start Docker."
+        log_error "Docker does not answer. Start it, and check that your user may use it (docker info)."
+        exit 1
+    fi
+
+    if ! docker compose version &> /dev/null; then
+        log_error "Docker Compose v2 is missing. Install Docker Desktop, or the docker-compose-plugin package."
+        exit 1
+    fi
+
+    if [ ! -f docker-compose.yml ]; then
+        log_error "There is no docker-compose.yml here. Run this in the folder where you installed the framework."
         exit 1
     fi
 
     log_info "All prerequisites met."
 }
 
-get_latest_version() {
-    log_info "Checking latest release tag..."
-    LATEST_TAG=""
-
-    # Prefer the GitHub /releases/latest redirect so unauthenticated API rate limits do not fail updates.
-    if command -v curl &> /dev/null; then
-        LOCATION=$(curl -fsSI -A "ars0n-framework-v2-updater" "$LATEST_RELEASE_URL" 2>/dev/null | grep -i '^location:' | tail -1 | tr -d '\r' | awk '{print $2}' || true)
-        if [[ "$LOCATION" =~ /releases/tag/([^/?#]+)$ ]]; then
-            LATEST_TAG="${BASH_REMATCH[1]}"
-            log_info "Latest release (redirect): $LATEST_TAG"
-            return
-        fi
-
-        LATEST_TAG=$(curl -fsSL -A "ars0n-framework-v2-updater" "$API_URL" 2>/dev/null | grep '"tag_name"' | head -1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/' || true)
-        if [ -n "$LATEST_TAG" ]; then
-            log_info "Latest release (API): $LATEST_TAG"
-            return
-        fi
-    fi
-
-    log_warn "Could not determine a published release tag. Falling back to main branch."
-    LATEST_TAG="main"
+# Reads version tags, one per line, and prints the highest one from 2.0 on. Anything else is skipped,
+# which leaves out the old beta-0.1.x tags. The words sort in the right order by themselves:
+# alpha, beta, rc, stable.
+newest_tag() {
+    awk '/^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$/ {
+        split(substr($0, 2), p, /[.-]/)
+        if (p[1] >= 2) printf "%06d.%06d.%06d.%s.%06d %s\n", p[1], p[2], p[3], (p[4] == "" ? "stable" : p[4]), p[5], $0
+    }' | LC_ALL=C sort | tail -n 1 | cut -d ' ' -f 2
 }
 
+# Is tag $1 newer than tag $2? An empty $2 is a beta-0.1 install, which has no VERSION file.
+# The main branch carried the number 2.0.0-rc.1 before the first v2 release, and that version was never
+# published, so any published one is newer.
+is_newer() {
+    local old="$2"
+    if [ "$old" = "v2.0.0-rc.1" ]; then old=""; fi
+    [ -n "$1" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$old" | newest_tag)" = "$1" ]
+}
+
+# GitHub's "latest release" skips betas, so ask git for the tags instead.
+choose_version() {
+    log_info "Looking for the newest version..."
+    local tags
+    if ! tags=$(git ls-remote --tags --refs "$REPO_URL"); then
+        log_error "Could not reach GitHub to look for a new version. Nothing was changed."
+        exit 1
+    fi
+    TARGET=$(printf '%s\n' "$tags" | sed 's#.*refs/tags/##' | newest_tag)
+    CURRENT=""
+    if [ -f VERSION ]; then
+        CURRENT="v$(tr -d '[:space:]' < VERSION)"
+    fi
+    if ! is_newer "$TARGET" "$CURRENT"; then
+        log_info "Already up to date (${CURRENT:-beta-0.1}). Newest published version: ${TARGET:-none yet}."
+        exit 0
+    fi
+}
+
+# Compose only knows the files it is given. Without this, updating a server or a ready-made images
+# install would go on with docker-compose.yml alone, which is the local version built from source.
+use_same_compose_files() {
+    if [ -z "${COMPOSE_FILE:-}" ] && ! grep -qs '^COMPOSE_FILE=' .env; then
+        local recorded file found=""
+        recorded=$(docker inspect "$DB_CONTAINER" --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null || true)
+        while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            [ -f "$file" ] || file="${file##*[\\/]}"
+            if [ ! -f "$file" ]; then
+                log_error "The framework was started with $file, which is not in this folder. Run this in the folder where you installed the framework."
+                exit 1
+            fi
+            found="${found:+$found,}$file"
+        done < <(printf '%s\n' "$recorded" | tr ',' '\n')
+        # docker-compose.yml alone is what Compose reads by itself, together with your own override file.
+        if [ -n "$found" ] && [ "${found##*[\\/]}" != docker-compose.yml ]; then
+            export COMPOSE_FILE="$found" COMPOSE_PATH_SEPARATOR=","
+        fi
+    fi
+    if ! docker compose config --quiet; then
+        log_error "Docker Compose cannot read its files. See the message above. Nothing was changed."
+        exit 1
+    fi
+    if grep -qs '^ARS0N_DOMAIN=' .env && ! docker compose config --services | grep -x caddy >/dev/null; then
+        log_error "This looks like a server, but the server's compose file is not in use. Nothing was changed."
+        log_error "Add the COMPOSE_FILE lines from the page 'Run it on a server' to .env and run this again."
+        exit 1
+    fi
+    local pinned="${ARS0N_IMAGE_TAG:-$(sed -n 's/^ARS0N_IMAGE_TAG=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"'\r")}"
+    if [ -n "$pinned" ] && [ "$pinned" != "$TARGET" ] && [ "$pinned" != "latest" ]; then
+        log_error "ARS0N_IMAGE_TAG holds the images at $pinned. Set it to $TARGET in .env, or remove it, and run this again."
+        exit 1
+    fi
+}
+
+# Get the new version and look at it before anything is stopped.
+fetch_target() {
+    if [ ! -e .git ]; then
+        log_info "This folder is not a git clone. Setting up git to get the update..."
+        git init --quiet
+    fi
+    git fetch --quiet "$REPO_URL" "refs/tags/$TARGET:refs/tags/$TARGET"
+    if ! git cat-file -e "$TARGET:VERSION" 2>/dev/null; then
+        log_error "$TARGET has no VERSION file, so it is not a v2 release. Nothing was changed."
+        exit 1
+    fi
+    if ! git show "$TARGET:docker-compose.yml" | grep -E 'image:[[:space:]]*postgres:18\.' >/dev/null; then
+        log_error "$TARGET does not use PostgreSQL 18, which this script expects. Nothing was changed."
+        exit 1
+    fi
+}
+
+db_is_running() {
+    docker ps --filter "name=^/${DB_CONTAINER}$" --filter "status=running" --format "{{.Names}}" | grep -x "$DB_CONTAINER" >/dev/null
+}
+
+# Only this project's own volume. Other projects have a volume called postgres_data too.
 resolve_postgres_volume() {
-    PG_VOLUME=""
-    if docker inspect ars0n-framework-v2-db-1 >/dev/null 2>&1; then
-        PG_VOLUME=$(docker inspect ars0n-framework-v2-db-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{if or (eq .Destination "/var/lib/postgresql") (eq .Destination "/var/lib/postgresql/data")}}{{.Name}}{{end}}{{end}}{{end}}' 2>/dev/null | head -n 1 || true)
-    fi
+    # Sorted, so /data comes first: when both are mounted, that is where the older versions keep the files.
+    PG_VOLUME=$(docker inspect "$DB_CONTAINER" --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Destination}} {{.Name}}{{"\n"}}{{end}}{{end}}' 2>/dev/null \
+        | sed -n 's#^/var/lib/postgresql/data #1 #p; s#^/var/lib/postgresql #2 #p' | sort | sed -n '1s/^. //p' || true)
     if [ -z "$PG_VOLUME" ]; then
-        PG_VOLUME=$(docker volume ls --filter "label=com.docker.compose.volume=postgres_data" --format "{{.Name}}" 2>/dev/null | head -n 1 || true)
-    fi
-    if [ -z "$PG_VOLUME" ] && docker volume inspect ars0n-framework-v2_postgres_data >/dev/null 2>&1; then
-        PG_VOLUME="ars0n-framework-v2_postgres_data"
+        PG_VOLUME="$(docker compose config | sed -n 's/^name: *//p' | head -n 1)_postgres_data"
+        docker volume inspect "$PG_VOLUME" >/dev/null 2>&1 || PG_VOLUME=""
     fi
 }
 
-detect_postgres_major_version() {
-    PG_DETECTED_MAJOR=""
-    PG_LAYOUT=""
+# Sets PG_MAJOR (empty when there is no database yet) and PG_DIR, the data folder inside the volume.
+detect_postgres_version() {
+    PG_MAJOR=""
+    PG_DIR=""
     resolve_postgres_volume
 
-    if docker ps --filter "name=^/ars0n-framework-v2-db-1$" --filter "status=running" --format "{{.Names}}" | grep -q '^ars0n-framework-v2-db-1$'; then
-        VER_NUM=$(docker exec ars0n-framework-v2-db-1 psql -U postgres -d ars0n -tAc "SHOW server_version_num;" 2>/dev/null | tr -d '[:space:]' || true)
-        if [[ "$VER_NUM" =~ ^[0-9]{6}$ ]]; then
-            PG_DETECTED_MAJOR=$((10#$VER_NUM / 10000))
-            PG_LAYOUT="running"
+    if db_is_running; then
+        local num
+        num=$(docker exec "$DB_CONTAINER" psql -U postgres -d ars0n -tAc "SHOW server_version_num;" 2>/dev/null | tr -d '[:space:]' || true)
+        if [[ "$num" =~ ^[0-9]{6}$ ]]; then
+            PG_MAJOR=$((10#$num / 10000))
             return
         fi
     fi
 
     if [ -n "$PG_VOLUME" ]; then
-        # Inspect PG_VERSION directly on the Docker volume without modifying any data files.
-        PROBE_OUT=$(docker run --rm -v "${PG_VOLUME}:/pgvol:ro" alpine:3.21 sh -c '
-            if [ -f /pgvol/18/docker/PG_VERSION ]; then
-                echo "18:pg18"
-            elif [ -f /pgvol/PG_VERSION ]; then
-                printf "%s:legacy-root\n" "$(cat /pgvol/PG_VERSION | tr -d "[:space:]")"
-            elif [ -f /pgvol/data/PG_VERSION ]; then
-                printf "%s:legacy-data\n" "$(cat /pgvol/data/PG_VERSION | tr -d "[:space:]")"
-            fi
-        ' 2>/dev/null | tr -d '\r' || true)
-        if [[ "$PROBE_OUT" =~ ^([0-9]+):(.+)$ ]]; then
-            PG_DETECTED_MAJOR="${BASH_REMATCH[1]}"
-            PG_LAYOUT="${BASH_REMATCH[2]}"
+        local found
+        if ! found=$(docker run --rm -v "${PG_VOLUME}:/pgvol:ro" alpine:3.21 sh -c '
+            for d in /pgvol/18/docker /pgvol /pgvol/data /pgvol/*/docker; do
+                if [ -s "$d/PG_VERSION" ]; then echo "$(cat "$d/PG_VERSION") $d"; break; fi
+            done'); then
+            log_error "Could not look at the database volume ${PG_VOLUME}. Nothing was changed."
+            exit 1
         fi
+        PG_MAJOR="${found%% *}"
+        PG_DIR="${found#* }"
     fi
 }
 
-dump_running_database() {
-    local dest_path="$1"
-    local tmp_in_container="/tmp/ars0n-pre-update.dump"
-    if ! docker exec ars0n-framework-v2-db-1 pg_dump -U postgres -d ars0n -Fc -f "$tmp_in_container"; then
-        return 1
+# Dumps the database in container $1 to file $2. The other arguments go to pg_dump.
+dump_database() {
+    local container="$1" dest="$2" tmp="/tmp/ars0n-update.dump" ok=0
+    shift 2
+    if docker exec "$container" pg_dump -U postgres -d ars0n "$@" -f "$tmp" && docker cp "$container:$tmp" "$dest"; then
+        ok=1
     fi
-    if ! docker cp "ars0n-framework-v2-db-1:${tmp_in_container}" "$dest_path"; then
-        docker exec ars0n-framework-v2-db-1 rm -f "$tmp_in_container" >/dev/null 2>&1 || true
-        return 1
-    fi
-    docker exec ars0n-framework-v2-db-1 rm -f "$tmp_in_container" >/dev/null 2>&1 || true
-    return 0
+    docker exec "$container" rm -f "$tmp" >/dev/null 2>&1 || true
+    [ "$ok" -eq 1 ] && [ -s "$dest" ]
 }
 
-dump_legacy_stopped_volume() {
-    local major="$1"
-    local layout="$2"
-    local dest_path="$3"
-    local tmp_name="ars0n-pg${major}-migration-dump-$$"
-    local mount_dest="/var/lib/postgresql/data"
-    if [ "$layout" = "legacy-data" ]; then
-        mount_dest="/var/lib/postgresql"
+# The database is stopped, so read its files with a temporary server of the same major version.
+dump_stopped_volume() {
+    local dest="$1" name="ars0n-pg-dump-$$" ready=0 ok=0
+    if [ -n "$(docker ps -q --filter "volume=${PG_VOLUME}")" ]; then
+        log_error "Another container is using the volume ${PG_VOLUME}. Stop it and run this again."
+        return 1
     fi
-
-    log_info "Starting temporary postgres:${major} container to dump legacy volume ${PG_VOLUME}..."
-    docker run -d --name "$tmp_name" \
-        -e POSTGRES_PASSWORD=postgres \
-        -v "${PG_VOLUME}:${mount_dest}" \
-        "postgres:${major}-alpine" >/dev/null
-
-    local ready=0
-    for _ in $(seq 1 30); do
-        if docker exec "$tmp_name" pg_isready -U postgres >/dev/null 2>&1; then
+    log_info "Starting a temporary PostgreSQL ${PG_MAJOR} to read the old database..."
+    docker run -d --name "$name" -e POSTGRES_PASSWORD=postgres -e "PGDATA=${PG_DIR}" \
+        -v "${PG_VOLUME}:/pgvol" "postgres:${PG_MAJOR}" >/dev/null || return 1
+    for _ in $(seq 1 60); do
+        if docker exec "$name" pg_isready -U postgres >/dev/null 2>&1; then
             ready=1
             break
         fi
         sleep 1
     done
-    if [ "$ready" -ne 1 ]; then
-        docker rm -f "$tmp_name" >/dev/null 2>&1 || true
-        return 1
+    if [ "$ready" -eq 1 ] && dump_database "$name" "$dest" --no-owner --no-privileges; then
+        ok=1
     fi
-
-    local ok=1
-    if ! docker exec "$tmp_name" pg_dump -U postgres -d ars0n -Fc -f /tmp/ars0n-legacy.dump; then
-        ok=0
-    elif ! docker cp "${tmp_name}:/tmp/ars0n-legacy.dump" "$dest_path"; then
-        ok=0
-    fi
-    docker rm -f "$tmp_name" >/dev/null 2>&1 || true
+    docker stop "$name" >/dev/null 2>&1 || true
+    docker rm -f "$name" >/dev/null 2>&1 || true
     [ "$ok" -eq 1 ]
 }
 
 backup_state_and_database() {
     BACKUP_DIR=".ars0n-backup-$(date +%Y%m%d%H%M%S)"
     mkdir -p "$BACKUP_DIR"
-
-    if [ -f "docker-compose.yml" ]; then
-        cp docker-compose.yml "$BACKUP_DIR/docker-compose.yml"
-    fi
-
+    cp docker-compose.yml "$BACKUP_DIR/docker-compose.yml"
     if [ -d "wordlists" ]; then
         cp -r wordlists "$BACKUP_DIR/wordlists"
     fi
 
-    detect_postgres_major_version
+    MIGRATION_DUMP=""
+    detect_postgres_version
 
-    # Guard against pre-Dec-2025 beta installations still on PostgreSQL 14-17.
-    # Starting PostgreSQL 18 against a PG 14-17 volume creates a separate empty /18/docker cluster
-    # and makes existing beta scan data appear lost. Dump first and halt with exact restore steps.
-    if [ -n "$PG_DETECTED_MAJOR" ] && [ "$PG_DETECTED_MAJOR" -lt 18 ]; then
-        LEGACY_DUMP="$BACKUP_DIR/ars0n-pg${PG_DETECTED_MAJOR}-pre-upgrade.dump"
-        log_warn "Detected legacy PostgreSQL ${PG_DETECTED_MAJOR} database (layout: ${PG_LAYOUT}, volume: ${PG_VOLUME:-unknown})."
-        log_warn "PostgreSQL 18 cannot read PostgreSQL ${PG_DETECTED_MAJOR} data files in place."
-        log_info "Creating a full custom-format backup at $LEGACY_DUMP before stopping..."
-
-        if [ "$PG_LAYOUT" = "running" ]; then
-            if ! dump_running_database "$LEGACY_DUMP"; then
-                log_error "Failed to dump running PostgreSQL ${PG_DETECTED_MAJOR} database. Aborting before any changes."
+    if [ -n "$PG_MAJOR" ] && [ "$PG_MAJOR" != 18 ]; then
+        # PostgreSQL cannot open the files of another major version, older or newer. A dump in plain SQL
+        # can go into any version.
+        local dump="$BACKUP_DIR/ars0n-pg${PG_MAJOR}.sql"
+        log_info "Your database uses PostgreSQL ${PG_MAJOR} and v2 uses PostgreSQL 18. It will be moved over for you."
+        if db_is_running; then
+            # Nothing may be written after the dump is taken.
+            docker stop "$API_CONTAINER" >/dev/null 2>&1 || true
+            if ! dump_database "$DB_CONTAINER" "$dump" --no-owner --no-privileges; then
+                docker start "$API_CONTAINER" >/dev/null 2>&1 || true
+                log_error "Could not back up the database, so the update stopped. Nothing was changed."
                 exit 1
             fi
-        elif [ -n "$PG_VOLUME" ]; then
-            if ! dump_legacy_stopped_volume "$PG_DETECTED_MAJOR" "$PG_LAYOUT" "$LEGACY_DUMP"; then
-                log_error "Failed to dump stopped PostgreSQL ${PG_DETECTED_MAJOR} volume ${PG_VOLUME}. Aborting before any changes."
-                exit 1
-            fi
-        else
-            log_error "Could not locate PostgreSQL ${PG_DETECTED_MAJOR} volume for backup. Aborting."
+        elif ! dump_stopped_volume "$dump"; then
+            log_error "Could not back up the database, so the update stopped. Nothing was changed."
             exit 1
         fi
-
-        echo ""
-        log_info "Legacy PG ${PG_DETECTED_MAJOR} dump saved safely to: $LEGACY_DUMP"
-        echo ""
-        echo "To complete the one-time PostgreSQL ${PG_DETECTED_MAJOR} -> 18 migration without losing data:"
-        echo "  1. Stop the old stack and archive/remove the legacy volume:"
-        echo "       docker compose down"
-        echo "       docker volume rm ${PG_VOLUME:-ars0n-framework-v2_postgres_data}"
-        echo "  2. Update the code and build PostgreSQL 18:"
-        echo "       git pull && ./build.sh"
-        echo "  3. Restore your backup into the fresh PostgreSQL 18 container:"
-        echo "       docker cp \"$LEGACY_DUMP\" ars0n-framework-v2-db-1:/tmp/restore.dump"
-        echo "       docker exec ars0n-framework-v2-db-1 pg_restore -U postgres -d ars0n --clean --if-exists /tmp/restore.dump"
-        echo "       docker compose restart api mcp-server"
-        echo ""
-        exit 0
-    fi
-
-    # Take a binary-safe custom-format PostgreSQL backup BEFORE stopping containers.
-    if docker ps --filter "name=^/ars0n-framework-v2-db-1$" --filter "status=running" --format "{{.Names}}" | grep -q '^ars0n-framework-v2-db-1$'; then
-        DUMP_PATH="$BACKUP_DIR/ars0n-pre-update.dump"
-        log_info "Backing up PostgreSQL database to $DUMP_PATH..."
-        if ! dump_running_database "$DUMP_PATH"; then
-            log_error "Database pg_dump failed. Aborting update before stopping containers."
+        MIGRATION_DUMP="$dump"
+    elif db_is_running; then
+        log_info "Backing up the database to $BACKUP_DIR/ars0n-pre-update.dump..."
+        if ! dump_database "$DB_CONTAINER" "$BACKUP_DIR/ars0n-pre-update.dump" -Fc; then
+            log_error "Could not back up the database, so the update stopped. Nothing was changed."
             exit 1
         fi
-        log_info "Database backup completed."
     else
-        log_warn "Database container is not running; skipping pre-update pg_dump."
+        log_warn "The database is not running, so there is no fresh backup of it. The update does not remove it."
     fi
 
     log_info "Backup saved to $BACKUP_DIR"
 }
 
 stop_containers() {
-    log_info "Stopping running containers..."
-    if docker compose ps --quiet 2>/dev/null | grep -q .; then
-        docker compose down || true
-        log_info "Containers stopped."
+    log_info "Stopping the framework..."
+    docker compose --profile '*' down || true
+}
+
+checkout_target() {
+    if git rev-parse --quiet --verify HEAD >/dev/null; then
+        if ! git diff --quiet || ! git diff --cached --quiet; then
+            log_warn "You changed files of the framework. Putting your changes aside..."
+            # Named here because git refuses to stash for someone who never told it a name.
+            git -c user.name=ars0n-updater -c user.email=updater@localhost \
+                stash push -m "ars0n-update-$(date +%Y%m%d%H%M%S)" || return 1
+            log_info "Get them back later with 'git stash pop'."
+        fi
+        git checkout --quiet "$TARGET" || return 1
     else
-        log_info "No running containers found."
+        # A downloaded copy has no history to compare with, so its files are replaced. Your own
+        # wordlists stay, and the backup has the old files.
+        git checkout --quiet -f "$TARGET" || return 1
     fi
+    log_info "Code updated to $TARGET"
 }
 
-update_via_git() {
-    if [ -d ".git" ]; then
-        log_info "Git repository detected. Updating via git..."
+# Runs before the api starts for the first time. It creates tables, and a dump cannot go in on top.
+move_database_to_18() {
+    [ -n "$MIGRATION_DUMP" ] || return 0
+    local keep="old-postgres-${PG_MAJOR}"
+    log_info "Moving the database to PostgreSQL 18..."
+    if [ -n "$PG_VOLUME" ]; then
+        docker run --rm -v "${PG_VOLUME}:/pgvol" alpine:3.21 sh -c '
+            set -e
+            mkdir "/pgvol/$1"
+            find /pgvol -mindepth 1 -maxdepth 1 ! -name "old-postgres-*" -exec mv {} "/pgvol/$1/" \;
+            chmod 755 /pgvol' _ "$keep"
+    fi
+    if docker compose up -d --wait db \
+        && docker cp "$MIGRATION_DUMP" "$DB_CONTAINER:/tmp/restore.sql" \
+        && docker exec "$DB_CONTAINER" psql -U postgres -d ars0n -v ON_ERROR_STOP=1 -q -1 -o /dev/null -f /tmp/restore.sql; then
+        docker exec "$DB_CONTAINER" rm -f /tmp/restore.sql
+        log_info "Database moved. The old files stay in the volume ${PG_VOLUME}, in the folder $keep."
+        return 0
+    fi
+    log_error "The database could not be moved. Nothing is lost: the copy is in $MIGRATION_DUMP and the old"
+    log_error "files are in the volume ${PG_VOLUME}, in the folder $keep. Do not start the framework yet."
+    log_error "Report the message above: https://github.com/R-s0n/ars0n-framework-v2/issues"
+    exit 1
+}
 
-        CURRENT_REMOTE=$(git remote get-url origin 2>/dev/null || echo "")
-        if [ -z "$CURRENT_REMOTE" ]; then
-            git remote add origin "$REPO_URL"
+install_and_start() {
+    if docker compose config --images | grep '/ars0n-framework-v2-api:' >/dev/null; then
+        log_info "Getting the ready-made images..."
+        docker compose --profile '*' pull || return 1
+        # Compose skips the scanners of a profile that is not active. Create them stopped, so that the
+        # docker-broker can start each one when a scan needs it.
+        if docker compose config --profiles | grep -x full >/dev/null; then
+            docker compose --profile full up --no-start || return 1
         fi
-
-        if git diff --quiet && git diff --cached --quiet; then
-            log_info "No local changes detected."
-        else
-            log_warn "Local changes detected. Stashing them..."
-            git stash push -m "ars0n-update-$(date +%Y%m%d%H%M%S)"
-            log_info "Changes stashed. You can restore them later with 'git stash pop'."
-        fi
-
-        git fetch origin --tags
-
-        if [ "$LATEST_TAG" = "main" ]; then
-            git checkout main
-            git pull --ff-only origin main
-        else
-            git checkout "$LATEST_TAG"
-        fi
+        docker compose up -d
     else
-        log_info "Not a git repository. Initializing git for updates..."
-
-        git init
-        git remote add origin "$REPO_URL"
-        git fetch origin --tags
-
-        if [ "$LATEST_TAG" = "main" ]; then
-            git checkout -f origin/main
-            git checkout -B main
-            git branch --set-upstream-to=origin/main main
-        else
-            git checkout -f "$LATEST_TAG"
-        fi
+        log_info "Building the images one after the other. This can take a while..."
+        sh ./build.sh
     fi
-
-    log_info "Code updated to $LATEST_TAG"
-}
-
-assert_postgres18_guard() {
-    if [ ! -f "docker-compose.yml" ]; then
-        log_error "docker-compose.yml not found after update."
-        exit 1
-    fi
-    if ! grep -Eq 'image:[[:space:]]*postgres:18\.' docker-compose.yml; then
-        log_error "Safety check failed: docker-compose.yml does not pin PostgreSQL 18. Refusing to start against existing PG18 volume without an explicit dump/restore migration."
-        exit 1
-    fi
-    log_info "PostgreSQL 18 volume safety check passed."
-}
-
-rebuild_containers() {
-    log_info "Rebuilding and starting containers sequentially via ./build.sh..."
-    if [ ! -f "./build.sh" ]; then
-        log_error "./build.sh not found. Cannot run sequential build."
-        exit 1
-    fi
-    sh ./build.sh
-    log_info "Containers rebuilt and started."
 }
 
 verify_update() {
-    log_info "Verifying update..."
+    log_info "Checking that the app runs..."
     sleep 10
-
-    RUNNING=$(docker ps --filter "name=ars0n-framework" --format "{{.Names}}" | wc -l)
-    if [ "$RUNNING" -gt 0 ]; then
-        log_info "$RUNNING containers running."
-        log_info "Framework should be accessible at http://localhost"
-    else
-        log_warn "No containers appear to be running. Check logs with: docker compose logs"
+    if [ -z "$(docker ps -q --filter "name=^/${API_CONTAINER}$")" ]; then
+        log_error "The app does not run. Look at: docker logs ${API_CONTAINER}"
+        exit 1
     fi
 }
 
-print_banner
-check_prerequisites
-get_latest_version
+main() {
+    print_banner
+    check_prerequisites
+    choose_version
+    use_same_compose_files
+    fetch_target
 
-echo ""
-log_info "This will update your Ars0n Framework to version: $LATEST_TAG"
-log_info "Your scan data and settings (stored in Docker volumes) will be preserved, and a SQL backup will be saved first."
-echo ""
-read -r -p "Continue with update? (y/N): " CONFIRM
-if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
-    log_info "Update cancelled."
-    exit 0
+    echo ""
+    log_info "This updates Ars0n Framework from ${CURRENT:-beta-0.1} to $TARGET."
+    log_info "Your data stays, and the database is backed up first."
+    echo ""
+    read -r -p "Continue? (y/N): " CONFIRM
+    if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
+        log_info "Update cancelled."
+        exit 0
+    fi
+
+    echo ""
+    backup_state_and_database
+    stop_containers
+    if ! checkout_target; then
+        log_error "Could not switch to $TARGET. See the message above. Start the version you had with: docker compose up -d"
+        exit 1
+    fi
+    move_database_to_18
+    if ! install_and_start; then
+        log_error "The framework is stopped and the code is at $TARGET. Your data is safe."
+        log_error "Fix the problem above, then run ./build.sh, or 'docker compose up -d' for ready-made images."
+        exit 1
+    fi
+    verify_update
+
+    echo ""
+    echo -e "${GREEN}+==========================================+${NC}"
+    echo -e "${GREEN}|         Update Complete!                 |${NC}"
+    echo -e "${GREEN}+==========================================+${NC}"
+    echo ""
+    log_info "Version: $TARGET"
+    log_info "Open http://localhost, or the port you set in ARS0N_HTTP_PORT."
+    if [ -z "$CURRENT" ]; then
+        log_info "New in v2: you sign in. Create your account at http://localhost/setup with the setup token from:"
+        log_info "  docker logs ${API_CONTAINER} 2>&1 | grep -i bootstrap"
+    fi
+    log_info "Backup: $BACKUP_DIR"
+    echo ""
+}
+
+# The tests load this file to call its functions. The update replaces this file while it runs, so
+# everything sits in functions that bash has read by now, and the exit is on the same line.
+if [ "${BASH_SOURCE[0]:-$0}" = "$0" ]; then
+    cd "$(dirname "$0")"
+    main "$@"; exit
 fi
-
-echo ""
-backup_state_and_database
-stop_containers
-update_via_git
-assert_postgres18_guard
-rebuild_containers
-verify_update
-
-echo ""
-echo -e "${GREEN}+==========================================+${NC}"
-echo -e "${GREEN}|         Update Complete!                 |${NC}"
-echo -e "${GREEN}+==========================================+${NC}"
-echo ""
-log_info "Version: $LATEST_TAG"
-log_info "Access the framework at: http://localhost"
-log_info "Backup saved in: $BACKUP_DIR"
-echo ""

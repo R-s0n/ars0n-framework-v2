@@ -7,7 +7,7 @@
 # so the version stays pinned: every flag the server passes was checked against v2.17.0.
 #
 # go.mod and go.sum next to this file are upstream's at the pinned commit plus three `go get` bumps
-# (x/net v0.60.0, goldmark v1.7.17, klauspost/compress v1.18.7). -mod=readonly fails the build rather
+# (x/net v0.60.0, goldmark v1.7.17, klauspost/compress v1.20.2). -mod=readonly fails the build rather
 # than re-resolving anything, and every module is checked against go.sum and the Go checksum DB.
 ARG ARS0N_BASE_ALPINE=ars0n-base-alpine:v2
 FROM golang:1.26.10-trixie@sha256:fd9a91f0ece5664556f4851d06dce5e5b505a71166dffd385a03ba9d200b6983 AS build

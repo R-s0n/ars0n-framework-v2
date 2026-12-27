@@ -42,13 +42,13 @@ const LONG_VALUE = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLWJ5dGVz';
 // trying.
 const HUGE_VALUE = `eyJhbGciOiJFUzI1NiJ9.${'A'.repeat(4000)}.sig`;
 
-const TARGET_ID = '1e9b4bec-e8ca-41ac-9da3-744322637f2b';
+const TARGET_ID = '0a11ce00-e8ca-41ac-9da3-000000000001';
 const TOKEN_ID = '7d0c6b1e-2f44-4a2e-9a55-0b1d2c3e4f50';
 
 // The operator's own strings, as they sit in the live database: a label that tells two accounts
 // apart by address, a note carrying the subject id the session belongs to, and a credential name
 // with the account in the middle of it, which is what Amplify's storage key looks like.
-const ADDRESS = 'rs0n.evolv3@gmail.com';
+const ADDRESS = 'researcher@example.com';
 const LABEL = `authx bearer, account A (${ADDRESS})`;
 const SUBJECT = 'd4189418-5001-7019-d7ee-ce3897389622';
 const NOTES = `party party:d0a570f6-147d-4cf5-9801-588b9500a9d6, uid ${SUBJECT}.`;
@@ -76,7 +76,7 @@ function stubAPI(routes) {
   const previous = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const path = String(url).startsWith(API_BASE) ? String(url).slice(API_BASE.length) : String(url);
-    calls.push({ path, method: (init && init.method) || 'GET' });
+    calls.push({ path, method: (init && init.method) || 'GET', body: init && init.body ? JSON.parse(init.body) : undefined });
     const key = Object.keys(routes).find((k) => path.startsWith(k.split('?')[0]) && (k.includes('?') ? path === k : true));
     const body = routes[key] !== undefined ? routes[key] : routes[path];
     if (body === undefined) throw new Error(`no stub route for ${path}`);
@@ -402,12 +402,21 @@ maybe('set_credentials stores the password but never echoes it back', async () =
     'the password must never appear anywhere in the set_credentials result');
 });
 
-maybe('set_credentials with no password is refused and sends nothing', async () => {
+maybe('set_credentials changes the username and keeps the stored password', async () => {
+  const stub = stubAPI({ [`/session-keepers/${KEEPER_ID}/credentials`]: { success: true, has_credentials: true, username: 'bob' } });
+  const out = await authsessions.manageSessionKeeper({ action: 'set_credentials', keeper_id: KEEPER_ID, login_username: 'bob' });
+  stub.restore();
+  assert.deepStrictEqual(stub.calls[0].body, { username: 'bob' });
+  assert.strictEqual(out.username, 'bob');
+  assert.match(out.note, /stored password was kept/);
+});
+
+maybe('set_credentials with nothing to store is refused and sends nothing', async () => {
   const stub = stubAPI({});
   const out = await authsessions.manageSessionKeeper({ action: 'set_credentials', keeper_id: KEEPER_ID });
   stub.restore();
-  assert.ok(out.error, 'a set_credentials with no password must error');
-  assert.strictEqual(stub.calls.length, 0, 'nothing should be sent when the password is missing');
+  assert.ok(out.error, 'a set_credentials with nothing to store must error');
+  assert.strictEqual(stub.calls.length, 0, 'nothing should be sent when nothing was given');
 });
 
 maybe('a listed keeper carrying a secret-shaped key has it stripped', async () => {

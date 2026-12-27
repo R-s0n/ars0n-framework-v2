@@ -13,6 +13,7 @@ import TargetBar from './TargetBar';
 import WorkflowRail from './WorkflowRail';
 import ActivityDrawer from './ActivityDrawer';
 import HelpPanel from './HelpPanel';
+import SystemNotices from './SystemNotices';
 import { HelpPanelProvider, useOptionalHelpPanel } from '../contexts/HelpPanelContext';
 import { serializeHashRoute } from './useHashRoute';
 import { useResizablePane } from './useResizablePane';
@@ -20,6 +21,8 @@ import { useResizablePane } from './useResizablePane';
 const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
 const DocsPage = lazy(() => import('../workspace/DocsPage'));
 const ToolsPage = lazy(() => import('../workspace/ToolsPage'));
+const ActivityPage = lazy(() => import('../activity/ActivityPage'));
+const AiModePage = lazy(() => import('../activity/AiModePage'));
 const WorkflowsPage = lazy(() => import('../workspace/WorkflowsPage'));
 const WorkflowEditorPage = lazy(() => import('../workspace/WorkflowEditorPage'));
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
@@ -45,6 +48,7 @@ function AppShellInner({
   drawerSlot = null,
   toolsInitialUrls = '',
   onToolsInitialUrlsUsed,
+  settingsOpen = false,
 }) {
   const ws = useWorkspace();
   const helpPanel = useOptionalHelpPanel();
@@ -132,7 +136,8 @@ function AppShellInner({
   const isDocs = route?.view === 'docs';
   const isTools = route?.view === 'tools';
   const isWorkflows = route?.view === 'workflows';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const isActivity = route?.view === 'activity';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && !isActivity && route?.view !== 'targets' && Boolean(activeWorkflowDef);
   const helpOpen = Boolean(helpPanel?.open) && !isDocs;
 
   const helpWidthRef = useRef(432);
@@ -168,7 +173,7 @@ function AppShellInner({
     '--help-w': `${helpPane.width}px`,
   };
 
-  const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows
+  const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows || isActivity
     ? route.view
     : isEmpty || isLoading || isError
       ? 'empty'
@@ -229,6 +234,12 @@ function AppShellInner({
         <ToolsPage initialUrls={toolsInitialUrls} onInitialUrlsUsed={onToolsInitialUrlsUsed} />
       </Suspense>
     );
+  } else if (isActivity) {
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading activity…" />}>
+        <ActivityPage />
+      </Suspense>
+    );
   } else if (isLoading) {
     paneContent = <LoadingState message="Loading scope targets…" />;
   } else if (isError) {
@@ -251,6 +262,18 @@ function AppShellInner({
     paneContent = <TargetsPage />;
   } else {
     paneContent = children;
+  }
+
+  // AI mode takes the whole window: no toolbar, no target bar, no rail.
+  if (route?.view === 'ai') {
+    return (
+      <div className="af-shell" data-bs-theme="dark">
+        <SystemNotices settingsOpen={settingsOpen} />
+        <Suspense fallback={<LoadingState message="Loading AI mode…" />}>
+          <AiModePage exitHref={workspaceHref || '#/'} />
+        </Suspense>
+      </div>
+    );
   }
 
   return (
@@ -284,6 +307,8 @@ function AppShellInner({
         onAddTarget={handleOpen}
         showAutoScanHistoryAndConfigure={false}
       />
+
+      <SystemNotices settingsOpen={settingsOpen} />
 
       <div
         className={`af-work${showRail ? '' : ' af-work--single'}${helpOpen ? ' has-help-panel' : ''}`}

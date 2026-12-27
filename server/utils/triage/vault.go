@@ -713,6 +713,9 @@ type OOBConfig struct {
 	// ServesContent distinguishes a collaborator that can answer with a body (which RFI needs)
 	// from one that only records the hit.
 	ServesContent bool
+	// ReadsCallbacks is whether this run is handed the callbacks that arrive. Without it a probe can
+	// still make the target call, but no callback here means nothing, so no class may call it clean.
+	ReadsCallbacks bool
 }
 
 type OOBMode string
@@ -799,14 +802,14 @@ func (o OwnedCallbacks) At(i int) (CallbackRec, error) {
 // TriageBudget caps the work. Every cap that bites produces a named unknown, never a shortened
 // clean: probe_budget_exhausted or slot_budget.
 type TriageBudget struct {
-	PerSlot           int
-	PerRun            int
-	MutatingAllowance int // how many non-idempotent requests this run may send
-	BrowserAllowance  int // how many real-browser runs the DOM classes may have
-	RemainingPerSlot  int
-	RemainingPerRun   int
-	RemainingMutating int
-	RemainingBrowser  int
+	PerSlot          int
+	PerRun           int
+	AllowWrites      bool // whether this run may send requests that may change data, DELETE excepted
+	AllowDeletes     bool // the same for DELETE
+	BrowserAllowance int  // how many real-browser runs the DOM classes may have
+	RemainingPerSlot int
+	RemainingPerRun  int
+	RemainingBrowser int
 }
 
 // Exhausted reports whether anything is left. A class that stops here must say which probes it did
@@ -840,6 +843,10 @@ type PlanCtx struct {
 	Budget TriageBudget
 	OOB    OOBConfig
 	Round  int // 0 for the first batch
+	// Refused holds the probes this class already asked for on this slot and the runner will not
+	// send, with the reason. A ladder steps over them; without it one rung above the run's depth is
+	// planned again every round and nothing below it is ever sent.
+	Refused map[ProbeID]string
 }
 
 // ClassifyCtx is PlanCtx at scoring time, plus the post-baseline.

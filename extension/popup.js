@@ -313,7 +313,7 @@ function renderPairingStatus() {
     if (pairBlock) pairBlock.classList.add('d-none');
     if (unpairBtn) unpairBtn.classList.remove('d-none');
   } else {
-    badgeEl.textContent = 'Not paired - paste a pairing code from Ars0n Framework > Account Security';
+    badgeEl.textContent = 'Not paired - paste a pairing code from Ars0n Framework > Account security';
     badgeEl.className = 'small mb-2 text-warning';
     if (pairBlock) pairBlock.classList.remove('d-none');
     if (unpairBtn) unpairBtn.classList.add('d-none');
@@ -746,8 +746,8 @@ async function loadScopeRules() {
     const res = await fetchJSONWithTimeout(`${frameworkUrl}/api/scope-rules/${targetId}`, {}, 8000);
     if (!res.ok) throw new Error(`framework returned ${res.status}`);
     const body = res.body || {};
-    scopeRules = body.rules || [];
-    scopeRulesActive = !!body.rules_active;
+    scopeRules = [...(body.rules || []), ...(body.inherited_rules || [])];
+    scopeRulesActive = !!body.allow_rules_present;
   } catch (error) {
     scopeRules = [];
     scopeRulesActive = false;
@@ -777,7 +777,7 @@ function renderScopeRules() {
     const empty = document.createElement('div');
     empty.className = 'text-muted';
     empty.style.fontSize = '11px';
-    empty.textContent = 'No rules. The host list above is the boundary.';
+    empty.textContent = 'No rules. The host list above decides what is recorded.';
     list.appendChild(empty);
     return;
   }
@@ -806,8 +806,13 @@ function renderScopeRules() {
     const code = document.createElement('div');
     code.className = 'text-muted';
     code.style.fontSize = '10px';
-    code.textContent = rule.canonical;
+    code.textContent = rule.from ? `${rule.canonical} (set on ${rule.from})` : rule.canonical;
     text.appendChild(code);
+
+    row.appendChild(dot);
+    row.appendChild(text);
+    list.appendChild(row);
+    if (rule.from) return; // changed on the target it belongs to
 
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -816,11 +821,7 @@ function renderScopeRules() {
     remove.textContent = '✕';
     remove.title = 'Remove this rule';
     remove.addEventListener('click', () => void removeScopeRule(rule.id));
-
-    row.appendChild(dot);
-    row.appendChild(text);
     row.appendChild(remove);
-    list.appendChild(row);
   });
 }
 
@@ -849,7 +850,7 @@ async function previewScopeRule(typed) {
     const denied = (body.newly_denied || []).length;
     if (added) bits.push(`+${added} host${added === 1 ? '' : 's'} already seen`);
     if (denied) bits.push(`−${denied} currently in scope`);
-    out.className = body.rule.blast === 'wide' ? 'small mt-1 text-warning' : 'small mt-1 text-muted';
+    out.className = body.warning ? 'small mt-1 text-warning' : 'small mt-1 text-muted';
     out.textContent = bits.join('  ·  ') + (body.warning ? '  ·  ' + body.warning : '');
   } catch (error) {
     out.className = 'small mt-1 text-muted';
@@ -912,8 +913,8 @@ function splitScopeRuleBlock(text) {
   return out;
 }
 
-// POSTs one typed rule and normalises the outcome. 428 means the rule is "wide" and needs a
-// deliberate second act, whose token is the rule's own canonical text (see CreateScopeRule). The
+// POSTs one typed rule and normalises the outcome. 428 means the rule can admit unknown hosts or shuts
+// out the target itself, and needs a deliberate second act, whose token is the rule's own canonical text (see CreateScopeRule). The
 // add is idempotent server-side (ON CONFLICT DO UPDATE), so re-sending an existing rule is a 201,
 // not an error, which is why a re-pasted block does not report failures.
 async function postScopeRule(targetId, typed, confirmWide) {
@@ -926,7 +927,7 @@ async function postScopeRule(targetId, typed, confirmWide) {
     if (res.status === 428) {
       const message = await res.text();
       const canonical = (message.match(/confirm_wide exactly as "([^"]+)"/) || [])[1] || '';
-      return { ok: false, wide: true, canonical, message };
+      return { ok: false, confirm: true, canonical, message: message.split(' It has not been saved.')[0] };
     }
     if (!res.ok) {
       const message = (await res.text()) || `framework returned ${res.status}`;
@@ -939,7 +940,7 @@ async function postScopeRule(targetId, typed, confirmWide) {
 }
 
 // Adds every rule in the input. One line, one rule, or a whole pasted block all take the same path.
-// Wide rules are collected and confirmed ONCE at the end rather than one prompt each, and on any
+// Rules that need a confirmation are collected and confirmed ONCE at the end rather than one prompt each, and on any
 // failure the input is rewritten to just the lines that still need attention so nothing an operator
 // typed is lost.
 async function addScopeRule() {
@@ -963,23 +964,21 @@ async function addScopeRule() {
 
   const applied = [];
   const failed = [];   // { typed, message }
-  const needWide = [];  // { typed, canonical }
+  const needConfirm = [];  // { typed, canonical, message }
 
   for (const typed of rules) {
     const result = await postScopeRule(targetId, typed, '');
     if (result.ok) applied.push(typed);
-    else if (result.wide) needWide.push({ typed, canonical: result.canonical });
+    else if (result.confirm) needConfirm.push({ typed, canonical: result.canonical, message: result.message });
     else failed.push({ typed, message: result.message });
   }
 
-  // The wide rules, confirmed together: one dialog listing them, not N interruptions in a row.
-  if (needWide.length) {
-    const list = needWide.map((w) => '  ' + w.typed).join('\n');
+  // Confirmed together: one dialog listing them, not N interruptions in a row.
+  if (needConfirm.length) {
     const ok = window.confirm(
-      `${needWide.length} rule${needWide.length === 1 ? '' : 's'} can admit hosts nobody has seen `
-      + `yet:\n\n${list}\n\nAdd ${needWide.length === 1 ? 'it' : 'them'} anyway? `
-      + `(Bound with "within <domain>" to avoid this.)`);
-    for (const w of needWide) {
+      `${needConfirm.map((w) => `${w.typed}\n${w.message}`).join('\n\n')}\n\n`
+      + `Add ${needConfirm.length === 1 ? 'this rule' : 'these rules'} anyway?`);
+    for (const w of needConfirm) {
       if (!ok) { failed.push({ typed: w.typed, message: 'skipped; needs confirmation' }); continue; }
       if (!w.canonical) { failed.push({ typed: w.typed, message: 'could not confirm' }); continue; }
       const result = await postScopeRule(targetId, w.typed, w.canonical);
@@ -1017,12 +1016,22 @@ function renderScopeAddSummary(out, applied, failed) {
 }
 
 async function removeScopeRule(ruleId) {
+  const showProblem = (message) => {
+    const out = document.getElementById('scopeRulePreview');
+    if (!out) return;
+    out.className = 'small mt-1 text-danger';
+    out.textContent = message;
+  };
   try {
-    await fetchWithTimeout(`${frameworkUrl}/api/scope-rules/${ruleId}`, { method: 'DELETE' }, 8000);
+    const res = await fetchWithTimeout(`${frameworkUrl}/api/scope-rules/${ruleId}`, { method: 'DELETE' }, 8000);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      showProblem(body.message || `The framework did not remove this rule (HTTP ${res.status}).`);
+    }
     await loadScopeRules();
     await sendToWorker({ action: 'refreshScopeRules' });
   } catch (error) {
-    /* the list reloads on the next poll regardless */
+    showProblem('Could not reach the framework, so the rule is still there. Try again.');
   }
 }
 
@@ -1312,7 +1321,7 @@ async function loadURLTargets() {
       authOpt.value = '';
       authOpt.textContent = 'Pairing required - open Connection Settings to pair';
       targetSelect.appendChild(authOpt);
-      localError = 'Authentication required: open Connection Settings and paste a pairing code from Account Security.';
+      localError = 'Authentication required: open Connection Settings and paste a pairing code from Account security.';
       const panel = document.getElementById('settingsPanel');
       if (panel) panel.classList.remove('d-none');
       updateUI();
@@ -1696,7 +1705,7 @@ async function pairWithFramework() {
   const pairCode = codeInput ? codeInput.value.trim() : '';
 
   if (!pairCode) {
-    localError = 'Paste a 5-minute pairing code from Account Security first.';
+    localError = 'Paste a 5-minute pairing code from Account security first.';
     updateUI();
     return;
   }

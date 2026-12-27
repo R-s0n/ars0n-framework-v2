@@ -527,11 +527,7 @@ func fingerprintTitle(body string) string {
 	if len(m) < 2 {
 		return ""
 	}
-	t := strings.TrimSpace(m[1])
-	if len(t) > 200 {
-		t = t[:200]
-	}
-	return t
+	return cutText(strings.TrimSpace(m[1]), 200)
 }
 
 func uniqueSortedMatches(re *regexp.Regexp, body string, cap int) []string {

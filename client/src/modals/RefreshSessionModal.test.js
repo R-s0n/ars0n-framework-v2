@@ -16,7 +16,7 @@ import RefreshSessionModal, { wireSummary } from './RefreshSessionModal';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const TARGET_ID = '1e9b4bec-e8ca-41ac-9da3-744322637f2b';
+const TARGET_ID = '0a11ce00-e8ca-41ac-9da3-000000000001';
 
 const SHORT_VALUE = 'gho_16C7e42F292c6912';
 const LONG_VALUE = 'eyJhbGciOiJFUzI1NiJ9.eyJleHAiOjk5OTk5OTk5OTl9.c2lnbmF0dXJlLWJ5dGVz';
@@ -123,6 +123,12 @@ test('a row that holds no credential says so rather than looking like one that d
   expect(html()).toContain('no value stored');
 });
 
+test('the row says why auto-refresh switched itself off', async () => {
+  const reason = 'Auto-refresh stopped after 2 failed refreshes in a row.';
+  await openModal([{ ...ROWS[0], auto_refresh: false, auto_refresh_stopped: reason }, ROWS[1]]);
+  expect([...document.querySelectorAll('[role="status"]')].filter((el) => el.textContent.includes(reason))).toHaveLength(1);
+});
+
 // wireSummary is exported so the line can be asserted directly rather than only through the DOM.
 // It is the request line an operator pastes into a repeater tab, so it is complete.
 test('wireSummary draws the request line the scan actually sends', () => {
@@ -140,4 +146,14 @@ test('a stored row whose payload carried no value says which of the two it is', 
   expect(wireSummary({
     token_type: 'bearer', has_value: true, value_fingerprint: '2dda9987',
   })).toBe('Authorization: Bearer <the stored credential>');
+});
+
+// The server replays the refresh flow first, so a token that has only a refresh flow can be refreshed.
+test('a token with only a refresh flow can be refreshed', async () => {
+  await openModal([
+    { ...ROWS[0], auth_flow_id: '', auth_flow_name: '', refresh_flow_id: 'flow-9' },
+    { ...ROWS[1] },
+  ]);
+  const refresh = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Refresh');
+  expect(refresh.map((b) => b.disabled)).toEqual([false, true]);
 });

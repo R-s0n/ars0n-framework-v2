@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateGitHubReconScan = async (
   activeTarget,
@@ -14,9 +14,7 @@ const initiateGitHubReconScan = async (
   const companyName = activeTarget.scope_target;
 
   try {
-    console.log('[GITHUB-RECON] Initiating GitHub Recon scan for:', companyName);
-    
-    const body = { company_name: companyName };
+    const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
     const response = await targetFetch(
@@ -30,12 +28,9 @@ const initiateGitHubReconScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate GitHub Recon scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
-    console.log('[GITHUB-RECON] Scan initiated with ID:', data.scan_id);
     setIsGitHubReconScanning(true);
 
     if (monitorGitHubReconScanStatus) {
@@ -50,7 +45,7 @@ const initiateGitHubReconScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Git Hub Recon scan', error);
+    notifyScanError('github-recon', error, activeTarget?.id);
     console.error('[GITHUB-RECON] Error initiating GitHub Recon scan:', error);
     setIsGitHubReconScanning(false);
     return false;

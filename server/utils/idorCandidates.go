@@ -276,7 +276,7 @@ type idorFamily struct {
 
 // idorEvidenceQuery answers the corpus half for ONE endpoint family with four short-circuiting
 // EXISTS checks and a sample URL. The owner/PII/auth checks are bounded to the 300 most recent
-// matching captures so a 19k-capture endpoint (e.g. trade_account/margin on the Alpaca estate)
+// matching captures so a 19k-capture endpoint (e.g. trade_account/margin on the Northwind estate)
 // cannot turn a modal open into a full-table scan: an API endpoint returns the same schema every
 // call, so the recent window is representative. $1 scope target, $2 method, $3 templated path.
 const idorEvidenceQuery = `

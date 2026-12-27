@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Every case below came out of one real recording against global.cdn.mercury-dev.countr.one. The
+// Every case below came out of one real recording against global.cdn.mercury-dev.fabrikam.example. The
 // promotion rule is only safe because it refuses these, so they are pinned rather than described.
 func TestObservedInCrawlEvidence(t *testing.T) {
 	cases := []struct {
@@ -63,15 +63,15 @@ func TestObservedInCrawlKeepsAuthRefusals(t *testing.T) {
 
 func TestNormalizeScopeHost(t *testing.T) {
 	cases := map[string]string{
-		"mercury-dev-api.one.app":          "mercury-dev-api.one.app",
-		"MERCURY-DEV-API.ONE.APP":          "mercury-dev-api.one.app",
-		"  web.onepay.com  ":               "web.onepay.com",
-		"*.one.app":                        "one.app",
-		"https://dev-partner-auth.one.app": "dev-partner-auth.one.app",
-		"https://api.dev.countr.one/a/b":   "api.dev.countr.one",
-		"api.dev.countr.one:8443":          "api.dev.countr.one",
-		"api.dev.countr.one/":              "api.dev.countr.one",
-		"api.dev.countr.one.":              "api.dev.countr.one",
+		"mercury-dev-api.contoso.example":          "mercury-dev-api.contoso.example",
+		"MERCURY-DEV-API.CONTOSO.EXAMPLE":          "mercury-dev-api.contoso.example",
+		"  web.fabrikam-pay.example  ":             "web.fabrikam-pay.example",
+		"*.contoso.example":                        "contoso.example",
+		"https://dev-partner-auth.contoso.example": "dev-partner-auth.contoso.example",
+		"https://api.dev.fabrikam.example/a/b":     "api.dev.fabrikam.example",
+		"api.dev.fabrikam.example:8443":            "api.dev.fabrikam.example",
+		"api.dev.fabrikam.example/":                "api.dev.fabrikam.example",
+		"api.dev.fabrikam.example.":                "api.dev.fabrikam.example",
 
 		// Nothing that is not a host.
 		"":          "",
@@ -89,17 +89,17 @@ func TestNormalizeScopeHost(t *testing.T) {
 // The boundary must still refuse a host that merely ends with an admitted one.
 func TestExtraHostsRespectLabelBoundary(t *testing.T) {
 	s := &ScanScope{
-		primary: "global.cdn.mercury-dev.countr.one",
-		domains: map[string]bool{"countr.one": true},
-		extra:   map[string]bool{"one.app": true},
+		primary: "global.cdn.mercury-dev.fabrikam.example",
+		domains: map[string]bool{"fabrikam.example": true},
+		extra:   map[string]bool{"contoso.example": true},
 		refused: map[string]int{},
 	}
-	for _, h := range []string{"mercury-dev-api.one.app", "one.app", "api.dev.countr.one"} {
+	for _, h := range []string{"mercury-dev-api.contoso.example", "contoso.example", "api.dev.fabrikam.example"} {
 		if !s.Allows(h) {
 			t.Errorf("%s should be allowed", h)
 		}
 	}
-	for _, h := range []string{"notone.app", "one.app.evil.com", "notcountr.one", "walmart.com"} {
+	for _, h := range []string{"notcontoso.example", "contoso.example.evil.com", "notfabrikam.example", "adatum.example"} {
 		if s.Allows(h) {
 			t.Errorf("%s must not be allowed", h)
 		}

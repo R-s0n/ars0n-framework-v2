@@ -68,7 +68,9 @@ const manageAttackVectorsSchema = z.object({
     'probe_reflection: SENDS TRAFFIC. One canary per query parameter, per path segment and per ' +
     'fragment input on the target, which a run cannot be narrowed from, and records whether the ' +
     'canary came back ' +
-    'and whether any of < > " \' survived unencoded. It is a SEPARATE STEP from consolidate, which ' +
+    'and whether any of < > " \' survived unencoded. The attack checks of Investigate follow in the ' +
+    'same run. They leave out requests that may change data unless you set allow_writes or ' +
+    'allow_deletes. It is a SEPARATE STEP from consolidate, which ' +
     'still sends nothing. ' +
     'probe_status: how a probe run is going, and when the last one finished. ' +
     'reflection: the probe rows themselves, per vector and per parameter, each carrying its status, ' +
@@ -84,6 +86,17 @@ const manageAttackVectorsSchema = z.object({
   vector_id: z.string().uuid().optional().describe(
     'The attack vector UUID, from action "list". Required for request, update, delete, restore and ' +
     'set_notes.'),
+
+  allow_writes: z.boolean().optional().describe(
+    'probe_reflection: also send attack requests as POST, PUT and PATCH, and to addresses whose name says ' +
+    'they change something. THIS WRITES TO THE TARGET: every check repeats the request with changed ' +
+    'values, so expect many new or changed records. It counts for this run only. Leave it out and no ' +
+    'such request is sent, whatever is saved in the settings. A POST that only reads, such as a ' +
+    'search, is always tested.'),
+  allow_deletes: z.boolean().optional().describe(
+    'probe_reflection: also send the recorded DELETE requests. THIS DELETES DATA ON THE TARGET, and it cannot be ' +
+    'undone from here. It counts for this run only. Leave it out and no DELETE is sent, whatever is ' +
+    'saved in the settings.'),
 
   // --- list filters ---------------------------------------------------------------------------
   insertion_point: z.enum(INSERTION_POINTS).optional().describe(
@@ -201,7 +214,8 @@ const manageAttackVectorsSchema = z.object({
     'The parameter NAME set, e.g. ["email","csrf"]. This is the identity of the vector together ' +
     'with the verb, host, path and insertion point, so ?b=1&a=2 and ?a=2&b=1 are one vector. ' +
     'Required unless the insertion point is path. On update, passing this replaces the whole set.'),
-  scheme: z.string().optional().describe('add / update: http or https.'),
+  scheme: z.string().optional().describe('add / update: http or https. Works with raw_request too. ' +
+    'When it is left out on add, the scheme comes from the target or from what was seen on that host.'),
   path: z.string().optional().describe('add / update: the path, e.g. /catalog/subscribe.'),
   port: z.number().int().optional().describe('add / update: non-default port, if any.'),
   fragment: z.string().optional().describe(
@@ -605,16 +619,21 @@ async function manageAttackVectors(params) {
     case 'probe_reflection': {
       const bad = requireTarget(params, 'probe_reflection');
       if (bad) return bad;
-      // No body: the start endpoint takes no scope fields. See the probe scope note in the schema.
-      const result = await apiPost(PROBE_PATHS.start(params.target_id), {});
+      // Both switches always go along, so a run that an assistant starts writes only when this call
+      // says so. The start endpoint takes no scope fields. See the probe scope note in the schema.
+      const result = await apiPost(PROBE_PATHS.start(params.target_id), {
+        allow_writes: params.allow_writes === true,
+        allow_deletes: params.allow_deletes === true,
+      });
       return {
         ...result,
-        note: 'TWO PASSES. PASSIVE first, over everything, sending NOTHING: it reads the requests '
+        note: 'THREE PASSES. PASSIVE first, over everything, sending NOTHING: it reads the requests '
           + 'and responses the crawl already stored and records every input whose value comes back '
           + 'whole, as reflected_observed. ACTIVE second, which does send traffic: one canary per '
           + 'query parameter, per path segment, per cookie and per header. Cookie and header probes '
-          + 'stay GET and are idempotent, and POST, PATCH, PUT and DELETE are NEVER put on the '
-          + 'wire at any setting, because the passive pass answers a body field without them. '
+          + 'stay GET, and this pass never sends POST, PATCH, PUT or DELETE. THIRD, the attack checks '
+          + 'of Investigate: many requests per input. They send a request that may change data only '
+          + 'when this call set allow_writes or allow_deletes, and list the inputs left out. '
           + 'Watch it with action "probe_status" and read the rows with action "reflection". '
           + 'A run CANNOT BE NARROWED: it probes every unfiltered input on the target.',
         what_a_row_will_not_tell_you: 'A finished probe is not a coverage statement. blocked, '

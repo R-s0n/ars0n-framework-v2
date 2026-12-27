@@ -235,6 +235,8 @@ def _post_test_hooks(ctx, test_id):
     each other's results."""
     if test_id == "preflight_baseline":
         res = ctx.results.get(test_id) or {}
+        if res.get("verdict") == "unreachable":
+            ctx.governor.note_unreachable()
         if res.get("reachable"):
             first = next((e for e in ctx.rec.log if e.get("phase") == "preflight"), None)
             ctx.state["baseline_size"] = res.get("size", {}).get("median_decoded")
@@ -264,6 +266,9 @@ def _assemble(ctx, status, started):
     findings = build_findings(ctx)
     verdict = build_verdict(ctx, findings, rate)
     recommendations = build_recommendations(ctx, rate)
+
+    if ctx.rec.out_of_scope:
+        ctx.notes.append(f"{ctx.rec.out_of_scope} requests were left out because they are out of scope")
 
     budget = ctx.governor.summary()
     estimate = estimate_cost(ctx.cfg)

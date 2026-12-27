@@ -21,7 +21,10 @@ func createTables() {
 		log.Printf("[INFO] Database migrations up to date (%d applied, 0 pending)", summary.AlreadyApplied)
 	}
 
+	// The list comes first: once the rows are marked, nothing tells which tools may still be running.
+	leftovers := utils.LeftoverRuns(context.Background())
 	resolveInterruptedScansOnStartup(context.Background())
+	utils.StopLeftoverRuns(leftovers)
 }
 
 // resolveInterruptedScansOnStartup resolves orphaned in-flight scans left behind by a previous
@@ -88,7 +91,7 @@ func resolveInterruptedScansOnStartup(ctx context.Context) {
 		UPDATE vector_scan_vectors SET status = 'skipped',
 			reason = 'UNTESTED: the scan was interrupted by a server restart before this vector was '
 				|| 'sent.'
-		WHERE status NOT IN ('skipped','findings','error','clean');
+		WHERE status NOT IN ('skipped','findings','error','clean','control-reused');
 		UPDATE endpoint_validation_scans SET status = 'error',
 			error = 'Validation was interrupted by a server restart. The endpoints it had not reached '
 				|| 'were never checked, so their verdicts are unknown rather than clean. Re-run it.'

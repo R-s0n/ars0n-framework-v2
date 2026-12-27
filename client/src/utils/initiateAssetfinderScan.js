@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateAssetfinderScan = async (
   activeTarget,
@@ -22,7 +22,7 @@ const initiateAssetfinderScan = async (
 
   try {
     setIsAssetfinderScanning(true);
-    const body = { fqdn: domain };
+    const body = { scope_target_id: activeTarget.id, fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     const response = await targetFetch(
       `/api/assetfinder/run`,
@@ -35,10 +35,7 @@ const initiateAssetfinderScan = async (
       }
     );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Failed to initiate Assetfinder scan: ${errorText}`);
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
 
@@ -55,11 +52,9 @@ const initiateAssetfinderScan = async (
 
     return { success: true, data };
   } catch (error) {
-    notifyScanError('Assetfinder scan', error);
+    notifyScanError('assetfinder', error, activeTarget?.id);
     console.error('Error initiating Assetfinder scan:', error);
     setIsAssetfinderScanning(false);
-    setMostRecentAssetfinderScan(null);
-    setMostRecentAssetfinderScanStatus(null);
     return false;
   }
 };

@@ -12,6 +12,7 @@ function rawFetchSignal(ms = 120000) {
 }
 const { query } = require('../db');
 const { limitResults, clampLimit } = require('../utils/truncate');
+const { refreshSettings } = require('../mcpSettings');
 
 const API_BASE = () => process.env.API_URL || 'http://api:8443';
 
@@ -22,6 +23,27 @@ const exportDir = () => path.resolve(process.env.MCP_EXPORT_DIR || path.join(__d
 function isInsideDir(base, candidate) {
   const rel = path.relative(base, candidate);
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+// The export folder is a Docker volume, so the person needs a command to get the file out. The name is
+// the container_name in docker-compose.yml. A file name with other characters is not put in a command
+// that somebody pastes into a shell: that copies the whole folder.
+const CONTAINER_NAME = 'ars0n-framework-v2-mcp-server-1';
+
+function copyCommand(target, inContainer = fs.existsSync('/.dockerenv')) {
+  if (!inContainer) return undefined;
+  const source = /^[\w ./-]+$/.test(target) ? target : exportDir();
+  return `docker cp "${CONTAINER_NAME}:${source}" .`;
+}
+
+function savedFile(target) {
+  const command = copyCommand(target);
+  return {
+    saved_path: target,
+    copy_command: command,
+    copy_note: command && 'saved_path is inside the mcp-server container. The user runs copy_command on the '
+      + 'computer that runs Docker, and the file lands in the folder they are in.',
+  };
 }
 
 function resolveFilePath(p) {
@@ -147,31 +169,28 @@ const listNucleiTemplatesSchema = z.object({
 async function listNucleiTemplates(params) {
   // manage_tool_config can already WRITE nuclei template_ids and exclude_ids, but nothing could
   // read the catalogue those ids come from, so an agent selecting individual templates was
-  // guessing at strings. A wrong id is not rejected: the config saves, the scan runs fewer
-  // templates than intended, and nothing reports a problem. Reading the list first is the only
-  // way to know an id is real.
+  // guessing at strings. A wrong id is not rejected on save; the scan names it afterwards.
   let templates = await apiGet('/nuclei-templates');
   if (!Array.isArray(templates)) {
     templates = (templates && (templates.templates || templates.data)) || [];
   }
 
-  const idOf = (t) => (typeof t === 'string' ? t : (t.id || t.path || t.name || ''));
+  const lower = (value) => String(value || '').toLowerCase();
 
   let rows = templates;
   if (params.directory) {
-    const d = params.directory.toLowerCase().replace(/^\/+|\/+$/g, '');
-    rows = rows.filter((t) => idOf(t).toLowerCase().includes(d + '/'));
+    const d = lower(params.directory).replace(/^\/+|\/+$/g, '');
+    rows = rows.filter((t) => lower(t.directory) === d || lower(t.directory).startsWith(`${d}/`));
   }
   if (params.pattern) {
-    const p = params.pattern.toLowerCase();
-    rows = rows.filter((t) => idOf(t).toLowerCase().includes(p));
+    const p = lower(params.pattern);
+    rows = rows.filter((t) => lower(t.id).includes(p) || lower(t.path).includes(p));
   }
 
   // Directory counts, so a caller can narrow without pulling the whole catalogue twice.
   const dirs = {};
   for (const t of templates) {
-    const id = idOf(t);
-    const dir = id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : '(root)';
+    const dir = t.directory || '(root)';
     dirs[dir] = (dirs[dir] || 0) + 1;
   }
 
@@ -183,7 +202,7 @@ async function listNucleiTemplates(params) {
       .sort((a, b) => b[1] - a[1]).slice(0, 40)
       .map(([dir, count]) => ({ dir, count })),
     note: 'Ids here are what manage_tool_config tool="nuclei" accepts in template_ids and ' +
-          'exclude_ids. An id that does not exist is accepted on save and then silently not run.',
+          'exclude_ids. An id that is not in this list is accepted on save, and the scan then says that it did not run.',
     ...limitResults(rows, lim),
   };
 }
@@ -194,13 +213,15 @@ const populateBurpSchema = z.object({
   action: z.enum(['urls', 'api_spec']).describe(
     'urls: push discovered live web servers or any URL list through the configured Burp proxy so ' +
     'they appear in its sitemap. This is the standard handoff from recon into manual testing. ' +
-    'api_spec: push the endpoints of an uploaded OpenAPI/Swagger document through the same proxy.'),
+    'api_spec: push one request of an API through the same proxy. Build it from the OpenAPI/Swagger ' +
+    'document first: call this once per endpoint.'),
   urls: z.array(z.string()).optional()
     .describe('urls: the URLs to send. Omit and give target_id to send every live web server for that target.'),
   target_id: z.string().uuid().optional()
     .describe('urls: send every live web server discovered for this scope target.'),
   endpoint: z.record(z.any()).optional()
-    .describe('api_spec: one parsed endpoint object, as the API Populator sends it.'),
+    .describe('api_spec: one finished request: { method, url, headers, body }. url is absolute, with ' +
+      'path and query values filled in. body is the exact text, or an object to send as JSON.'),
   max_urls: z.number().optional().describe('Safety cap on how many URLs to push (default 200)'),
 });
 
@@ -212,12 +233,14 @@ async function populateBurp(params) {
 
   let urls = params.urls || [];
   let source = 'caller';
+  let reason;
   if (!urls.length && params.target_id) {
     const resolved = await liveUrlsForTarget(params.target_id);
     urls = resolved.urls;
     source = resolved.source;
+    reason = resolved.reason;
   }
-  if (!urls.length) return { error: 'Nothing to send: give urls[] or a target_id with live web servers' };
+  if (!urls.length) return { error: reason || 'Nothing to send: give urls[] or a target_id with live web servers' };
 
   const cap = params.max_urls && params.max_urls > 0 ? params.max_urls : 200;
   const sending = urls.slice(0, cap);
@@ -228,8 +251,10 @@ async function populateBurp(params) {
   // time. Every call 400d and the tool reported sent: 0, failed: N for a perfectly good list.
   const results = { sent: 0, failed: 0, errors: [] };
   try {
-    const res = await apiPost('/burpsuite/populate', { urls: sending });
-    results.sent = sending.length;
+    const res = await apiPost('/burpsuite/populate', { urls: sending, scope_target_id: params.target_id });
+    results.sent = res?.succeeded ?? sending.length;
+    results.failed = res?.failed ?? 0;
+    results.errors = res?.errors || [];
     results.api_response = res;
   } catch (err) {
     results.failed = sending.length;
@@ -241,13 +266,12 @@ async function populateBurp(params) {
     source,
     requested: urls.length,
     truncated: urls.length > sending.length,
-    // "sent" means the API accepted the POST. PopulateBurpsuite returns nil unconditionally, so a
-    // success here is not evidence that Burp itself received anything.
     note: [
       urls.length > sending.length
         ? `Only the first ${cap} were sent. Raise max_urls to send more.`
         : null,
-      'sent counts URLs the API accepted, not URLs Burp confirmed receiving.',
+      'sent counts URLs that got an answer through the proxy. A 502 or 504 counts as failed, because ' +
+        'Burp gives those for a host it cannot reach.',
     ].filter(Boolean).join(' '),
   };
 }
@@ -263,10 +287,14 @@ async function populateBurp(params) {
 // Picking one and hoping is how a tool returns nothing and looks like the target has no surface.
 async function liveUrlsForTarget(targetId) {
   const httpx = await query(
-    `SELECT result FROM httpx_scans
-     WHERE scope_target_id = $1 AND status = 'success' AND COALESCE(result,'') <> ''
+    `SELECT COALESCE(result,'') AS result FROM httpx_scans
+     WHERE scope_target_id = $1 AND status IN ('success', 'completed')
      ORDER BY created_at DESC LIMIT 1`, [targetId]);
   if (httpx.rows.length) {
+    // An older run is no substitute for a last run that found nothing: its servers stopped answering.
+    if (!httpx.rows[0].result.trim()) {
+      return { urls: [], source: 'httpx_scan', reason: 'The last httpx run found no live web servers. Run httpx again, or give urls[].' };
+    }
     const urls = [];
     for (const line of String(httpx.rows[0].result).split('\n')) {
       const t = line.trim();
@@ -280,7 +308,7 @@ async function liveUrlsForTarget(targetId) {
   }
 
   const tu = await query(
-    'SELECT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL ORDER BY url',
+    'SELECT url FROM target_urls WHERE scope_target_id = $1 AND url IS NOT NULL AND no_longer_live IS NOT TRUE ORDER BY url',
     [targetId]);
   if (tu.rows.length) return { urls: tu.rows.map((r) => r.url), source: 'target_urls' };
 
@@ -381,7 +409,7 @@ async function manageDatabaseBundle(params) {
         try {
           const target = resolveFilePath(params.file_path);
           fs.writeFileSync(target, buf);
-          out.saved_path = target;
+          Object.assign(out, savedFile(target));
         } catch (e) {
           return { error: `bundle built but could not write file_path: ${e.message}` };
         }
@@ -462,7 +490,7 @@ async function exportScanData(params) {
     try {
       const target = resolveFilePath(params.file_path);
       fs.writeFileSync(target, buf);
-      out.saved_path = target;
+      Object.assign(out, savedFile(target));
     } catch (e) {
       return { error: `export ok but could not write file_path: ${e.message}` };
     }
@@ -505,16 +533,15 @@ async function hackeroneScope(params) {
 
 const manageMcpConfigSchema = z.object({
   action: z.enum(['get', 'update']).describe('get: the current MCP server settings. update: change them.'),
-  max_results: z.number().optional().describe('Default row cap applied to list-returning tools.'),
-  result_truncation_length: z.number().optional().describe('Per-value character cap.'),
+  max_results: z.number().int().min(1).max(500).optional().describe(
+    'Rows a list tool returns when the call does not pass its own max_results (1 to 500).'),
+  result_truncation_length: z.number().int().min(500).max(100000).optional().describe(
+    'Characters of scan output returned when the call does not ask for a number (500 to 100000).'),
   enabled: z.boolean().optional().describe(
-    'Whether the MCP server runs at all. Setting false from an MCP client disconnects that client, ' +
-    'so it requires confirm_disruptive.'),
-  port: z.number().optional().describe(
-    'The port the MCP server listens on. Changing it drops every current connection, so it ' +
-    'requires confirm_disruptive.'),
+    'Whether the MCP server answers assistants at all. false refuses every call after this one, and ' +
+    'only the web UI can turn it on again, so it requires confirm_disruptive.'),
   confirm_disruptive: z.boolean().optional().describe(
-    'Required to change enabled or port, because both cut the connection this call arrived on.'),
+    'Required to change enabled, because it cuts off the client this call came from.'),
 });
 
 async function manageMcpConfig(params) {
@@ -526,22 +553,22 @@ async function manageMcpConfig(params) {
     patch.result_truncation_length = params.result_truncation_length;
   }
 
-  const disruptive = params.enabled !== undefined || params.port !== undefined;
-  if (disruptive && !params.confirm_disruptive) {
+  if (params.enabled !== undefined && !params.confirm_disruptive) {
     return {
-      error: 'Changing enabled or port disconnects this client mid-call. Re-send with ' +
-             'confirm_disruptive:true if that is genuinely what you want.',
+      error: 'Changing enabled cuts off this client. Send it again with confirm_disruptive:true if ' +
+             'that is what you want.',
     };
   }
   if (params.enabled !== undefined) patch.enabled = params.enabled;
-  if (params.port !== undefined) patch.port = params.port;
 
   if (!Object.keys(patch).length) return { error: 'Nothing to update' };
 
   // Merged over the current config: this handler replaces the row, so a partial post would reset
-  // whatever was not named.
-  const current = await apiGet('/api/mcp-config').catch(() => ({}));
-  return apiPost('/api/mcp-config', { ...current, ...patch });
+  // whatever was not named. A failed read therefore ends the call.
+  const current = await apiGet('/api/mcp-config');
+  const saved = await apiPost('/api/mcp-config', { ...current, ...patch });
+  await refreshSettings({ force: true });
+  return saved;
 }
 
 // === helpers ===================================================================================
@@ -568,5 +595,5 @@ module.exports = {
   exportScanDataSchema, exportScanData,
   hackeroneScopeSchema, hackeroneScope,
   manageMcpConfigSchema, manageMcpConfig,
-  resolveFilePath,
+  resolveFilePath, copyCommand,
 };

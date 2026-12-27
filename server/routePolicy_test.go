@@ -414,6 +414,21 @@ func TestPublicModeBlocksLocalBurpUnlessOptedIn(t *testing.T) {
 	}
 }
 
+// Both tools send through the one Burp proxy that an admin saved.
+func TestOnlyAnAdminSendsThroughBurp(t *testing.T) {
+	r := buildRouter()
+	member := &utils.AuthUser{ID: "00000000-0000-0000-0000-000000000099", Role: "member", AuthMethod: "session", CSRFToken: "csrf"}
+	for _, path := range []string{"/burpsuite/populate", "/api-populator/process"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"method":"GET","url":"https://example.com/"}`))
+		req.Header.Set("X-CSRF-Token", "csrf")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req.WithContext(utils.WithAuthUser(req.Context(), member)))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "admin") {
+			t.Errorf("%s: a member got %d (%s), want 403", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestPolicyToolScanFailsClosedOnUnknownTool(t *testing.T) {
 	r := buildRouter()
 	member := &utils.AuthUser{

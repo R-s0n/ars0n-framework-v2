@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -121,6 +120,14 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	domains, leftOut := scope.Keep(domains)
+	if len(domains) == 0 {
+		UpdateInvestigateScanStatus(scanID, "error", "[]", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("investigate", scanID, leftOut)
+
 	// Get company name from scope target
 	var companyName string
 	err = dbPool.QueryRow(context.Background(), `
@@ -173,7 +180,7 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		}
 
 		// Get HTTP info and check for company match
-		if httpInfo, companyMatch := getHTTPInfo(ctx, domain, companyName); httpInfo != nil {
+		if httpInfo, companyMatch := getHTTPInfo(ctx, scope, domain, companyName); httpInfo != nil {
 			result.HTTP = httpInfo
 			result.CompanyMatch = companyMatch
 		}
@@ -208,20 +215,12 @@ func getSSLInfo(ctx context.Context, domain string) *SSLInfo {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: 10 * time.Second},
-		Config:    &tls.Config{InsecureSkipVerify: true},
-	}
-	rawConn, err := dialer.DialContext(ctx, "tcp", domain+":443")
+	conn, err := dialTargetTLS(ctx, domain+":443", 10*time.Second)
 	if err != nil {
 		log.Printf("[WARN] Failed to connect to %s for SSL info: %v", domain, err)
 		return nil
 	}
-	defer rawConn.Close()
-	conn, ok := rawConn.(*tls.Conn)
-	if !ok {
-		return nil
-	}
+	defer conn.Close()
 
 	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
@@ -321,39 +320,36 @@ func getASNInfo(ctx context.Context, domain string) *InvestigateASN {
 	return nil
 }
 
-func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bool) {
+func getHTTPInfo(ctx context.Context, scope *ScanScope, domain, companyName string) (*HTTPInfo, bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
+	client := paceRedirects(ctx, &http.Client{
+		Timeout:       10 * time.Second,
+		Transport:     WrapTransportWithEgressGuard(nil),
+		CheckRedirect: scope.FollowInScope(3),
+	})
+	get := func(url string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err == nil {
+			err = labelRequest(ctx, req)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return DoFollowing(client, req)
 	}
 
 	// DoFollowing, not client.Get: this client follows up to three hops, and net/http throws the
 	// whole response away when any hop carries a Location it cannot parse. Falling through to the
 	// http:// attempt on that error would report the host as HTTPS-less when it answered fine.
-	url := "https://" + domain
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	var resp *http.Response
-	if err == nil {
-		resp, err = DoFollowing(client, req)
-	}
+	resp, err := get("https://" + domain)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, false
 		}
 		// Try HTTP if HTTPS fails
-		url = "http://" + domain
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err == nil {
-			resp, err = DoFollowing(client, req)
-		}
+		resp, err = get("http://" + domain)
 		if err != nil {
 			log.Printf("[WARN] Failed to get HTTP info for %s: %v", domain, err)
 			return nil, false
@@ -395,7 +391,7 @@ func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bo
 
 func UpdateInvestigateScanStatus(scanID, status, result, stderr, command, execTime string) {
 	query := `UPDATE investigate_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update investigate scan status: %v", err)
 	}

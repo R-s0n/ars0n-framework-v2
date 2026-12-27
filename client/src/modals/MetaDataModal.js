@@ -10,7 +10,9 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
+import { ALL_SERVERS_GONE, NoLongerLiveSwitch, isNoLongerLive, renderServerUrl } from '../components/NoLongerLive';
 import { calculateROIScore } from '../components/ROIReport';
+import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
 import { formatBytes, formatCount, formatRelativeTime } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
@@ -216,6 +218,7 @@ const MetaDataModal = memo(({
   const [techFilter, setTechFilter] = useState('');
   const [sslOnly, setSslOnly] = useState(false);
   const [lengthRange, setLengthRange] = useState({ min: '', max: '' });
+  const [showGone, setShowGone] = useState(false);
   const [existingScopeTargets, setExistingScopeTargets] = useState([]);
   const [addingUrls, setAddingUrls] = useState(() => new Set());
   const [deletingIds, setDeletingIds] = useState(() => new Set());
@@ -253,13 +256,18 @@ const MetaDataModal = memo(({
   const existingUrlSet = useMemo(() => {
     const s = new Set();
     for (const t of existingScopeTargets) {
-      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
+      if (t.type === 'URL' && t.scope_target) s.add(urlTargetKey(t.scope_target));
     }
     return s;
   }, [existingScopeTargets]);
 
+  const goneCount = useMemo(
+    () => (Array.isArray(targetURLs) ? targetURLs.filter(isNoLongerLive).length : 0),
+    [targetURLs]
+  );
+
   const normalizedRows = useMemo(() => {
-    const list = Array.isArray(targetURLs) ? targetURLs : [];
+    const list = (Array.isArray(targetURLs) ? targetURLs : []).filter((u) => showGone || !isNoLongerLive(u));
     return list.map((u, idx) => {
       let roiScore = 0;
       try {
@@ -285,7 +293,7 @@ const MetaDataModal = memo(({
         __roi: roiScore,
       };
     });
-  }, [targetURLs]);
+  }, [targetURLs, showGone]);
 
   const handleDeleteUrl = async (urlId) => {
     if (!urlId || deletingIds.has(urlId)) return;
@@ -313,20 +321,21 @@ const MetaDataModal = memo(({
 
   const handleAddAsScopeTarget = async (row) => {
     if (!row?.url || addingUrls.has(row.id)) return;
-    if (existingUrlSet.has(row.url)) {
+    if (existingUrlSet.has(urlTargetKey(row.url))) {
       showToast(`${row.url} is already a URL scope target`, 'info');
       return;
     }
     setAddingUrls((prev) => new Set(prev).add(row.id));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId: ws?.activeTarget?.id || null,
         type: 'URL',
         value: row.url,
       });
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
-      showToast(`Added ${row.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${row.url} as a URL scope target`, 'success');
+      else showToast(`${row.url} is already a URL scope target`, 'info');
     } catch (error) {
       showToast(`Failed to add ${row.url} as scope target: ${error.message}`, 'danger');
     } finally {
@@ -406,6 +415,7 @@ const MetaDataModal = memo(({
         label: 'URL',
         type: 'url',
         accessor: (r) => r.url || '',
+        render: renderServerUrl,
         searchValue: (r) => `${r.url || ''} ${r.__title} ${r.__server} ${r.__techs.join(' ')}`,
       },
       {
@@ -486,7 +496,7 @@ const MetaDataModal = memo(({
           { label: 'Updated', value: item.updated_at || '' },
         ].filter((f) => f.value !== '' && f.value !== null && f.value !== undefined);
 
-        const isAdded = existingUrlSet.has(item.url);
+        const isAdded = existingUrlSet.has(urlTargetKey(item.url));
         const isDeleting = deletingIds.has(item.id);
         const showConfirm = drawerDeleteId === item.id;
 
@@ -563,14 +573,17 @@ const MetaDataModal = memo(({
       lead={leadParts.join(' \u00b7 ')}
       status={metaDataResults?.status ? <StatusPill status={metaDataResults.status} /> : null}
       tools={
-        <MetricGrid
-          metrics={[
-            { label: 'Target URLs', value: formatCount(normalizedRows.length) },
-            { label: '2xx', value: formatCount(statusCounts['2xx']) },
-            { label: 'SSL issues', value: formatCount(sslCount) },
-            { label: 'Screenshots', value: formatCount(normalizedRows.filter((r) => getScreenshotSrc(r)).length) },
-          ]}
-        />
+        <>
+          <MetricGrid
+            metrics={[
+              { label: 'Target URLs', value: formatCount(normalizedRows.length) },
+              { label: '2xx', value: formatCount(statusCounts['2xx']) },
+              { label: 'SSL issues', value: formatCount(sslCount) },
+              { label: 'Screenshots', value: formatCount(normalizedRows.filter((r) => getScreenshotSrc(r)).length) },
+            ]}
+          />
+          <NoLongerLiveSwitch id="metadata-show-gone" count={goneCount} checked={showGone} onChange={setShowGone} />
+        </>
       }
       closeInFooter
       footerMeta={footerMeta || `${formatCount(normalizedRows.length)} URLs`}
@@ -662,7 +675,7 @@ const MetaDataModal = memo(({
             : null
         }
         onFooterMetaChange={setFooterMeta}
-        empty={{
+        empty={goneCount > 0 ? ALL_SERVERS_GONE : {
           title: 'No metadata captured yet',
           description: 'Capture metadata on live web servers to inspect headers, screenshots, and DNS records.',
         }}

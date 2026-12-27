@@ -6,7 +6,7 @@ Built by **Ars0n Security** (`rs0n`) for **Ars0n Framework v2**. Captures author
 - **Scoped Manual Crawling:** Captures endpoints, parameters, headers, cookies, and response bodies only for your active target's scope rules.
 - **Authentication Flow Recording:** Records step-by-step login and session-refresh sequences for authenticated scanning and the durable `session-keeper`.
 - **Opt-In Deep Capture:** Uses Chrome's optional `debugger` permission (requested only if you toggle Deep Capture on) to capture full navigation and subresource response bodies.
-- **1-Click Scoped Pairing:** Connects with a revocable `ars0n_ext_...` Bearer token generated in **Account Security** inside the Ars0n Framework web UI. Non-loopback endpoints enforce `https://` by default.
+- **1-Click Scoped Pairing:** Connects with a revocable `ars0n_ext_...` Bearer token generated in **Account security** inside the Ars0n Framework web UI. Non-loopback endpoints enforce `https://` by default.
 - **Zero Idle Overhead:** Keepalive ports stay closed whenever no capture or auth recording session is active.
 
 ## Load Unpacked (Local Development)
@@ -17,8 +17,8 @@ Built by **Ars0n Security** (`rs0n`) for **Ars0n Framework v2**. Captures author
 5. Pin the extension icon to your toolbar.
 
 ## Pairing With Ars0n Framework v2
-1. Sign in to Ars0n Framework v2 and click the **Account Security** shield icon in the header.
-2. Under **Chrome Extension Pairing**, click **Generate 1-Click Pairing Code** (valid for 5 minutes).
+1. Sign in to Ars0n Framework v2 and click the **Account security** shield icon in the header.
+2. Open the **Tokens** tab and click **Generate pairing code** (valid for 5 minutes).
 3. Open the extension popup, confirm your framework URL (`http://localhost` or `https://your-vps.example`), paste the pairing code, and click **Pair**.
 4. Select your active URL target and click **Start Capture** (or **Record Auth Flow**).
 

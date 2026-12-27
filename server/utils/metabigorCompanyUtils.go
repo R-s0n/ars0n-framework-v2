@@ -68,26 +68,21 @@ type MetabigorIPIntelligence struct {
 func RunMetabigorCompanyScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[METABIGOR-COMPANY] [INFO] Starting Metabigor Company scan request handling")
 	var payload struct {
-		CompanyName       string  `json:"company_name" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id"`
+		CompanyName       string  `json:"company_name"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.CompanyName == "" {
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		log.Printf("[METABIGOR-COMPANY] [ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body. `company_name` is required.", http.StatusBadRequest)
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `company_name`.", http.StatusBadRequest)
 		return
 	}
 
-	companyName := payload.CompanyName
+	scopeTargetID, companyName, ok := companyRunTarget(w, r, payload.ScopeTargetID, payload.CompanyName)
+	if !ok {
+		return
+	}
 	log.Printf("[METABIGOR-COMPANY] [INFO] Processing Metabigor Company scan for company: %s", companyName)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[METABIGOR-COMPANY] [ERROR] No matching company scope target found for company %s: %v", companyName, err)
-		http.Error(w, "No matching company scope target found.", http.StatusBadRequest)
-		return
-	}
 	log.Printf("[METABIGOR-COMPANY] [INFO] Found scope target ID: %s for company: %s", scopeTargetID, companyName)
 
 	scanID := uuid.New().String()
@@ -102,7 +97,7 @@ func RunMetabigorCompanyScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO metabigor_company_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, companyName, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[METABIGOR-COMPANY] [ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -159,17 +154,10 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 			return string(output), 0, err
 		}
 
-		// Count valid result lines (lines that match the verbose pattern)
-		lines := strings.Split(string(output), "\n")
-		verbosePattern := regexp.MustCompile(`^(\d+)\s*-\s*([0-9a-fA-F:.\/]+)\s*-\s*(.+?)\s*-\s*([A-Z]{2})$`)
 		resultCount := 0
-
-		for _, line := range lines {
-			line = strings.TrimSpace(line)
-			if line != "" && !strings.HasPrefix(line, "[") && !strings.Contains(line, "INFO") && !strings.Contains(line, "metabigor") {
-				if verbosePattern.MatchString(line) {
-					resultCount++
-				}
+		for _, line := range strings.Split(string(output), "\n") {
+			if _, ok := parseMetabigorRangeLine(line); ok {
+				resultCount++
 			}
 		}
 
@@ -287,30 +275,13 @@ func ParseAndStoreMetabigorResults(scanID, companyName, result, scanType string)
 func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType string, includeIPv6 bool) {
 	log.Printf("[METABIGOR] [INFO] Parsing Metabigor verbose results for scan %s", scanID)
 
-	lines := strings.Split(result, "\n")
 	var networkRanges = []MetabigorNetworkRange{}
 	var asnData = []MetabigorASNData{}
 	seenASNs := make(map[string]bool) // Track unique ASNs
 
-	// Pattern for verbose format: ASN - CIDR - ORGANIZATION - COUNTRY
-	verbosePattern := regexp.MustCompile(`^(\d+)\s*-\s*([0-9a-fA-F:.\/]+)\s*-\s*(.+?)\s*-\s*([A-Z]{2})$`)
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-
-		// Skip log lines, empty lines, and headers
-		if line == "" || strings.HasPrefix(line, "[") || strings.Contains(line, "INFO") || strings.Contains(line, "metabigor") {
-			continue
-		}
-
-		log.Printf("[METABIGOR] [DEBUG] Processing line: %s", line)
-
-		// Parse verbose format: ASN - CIDR - ORGANIZATION - COUNTRY
-		if matches := verbosePattern.FindStringSubmatch(line); len(matches) == 5 {
-			asnNumber := matches[1]
-			cidrBlock := matches[2]
-			organization := strings.TrimSpace(matches[3])
-			country := matches[4]
+	for _, line := range strings.Split(result, "\n") {
+		if parsed, ok := parseMetabigorRangeLine(line); ok {
+			cidrBlock, organization, country := parsed.CIDRBlock, parsed.Organization, parsed.Country
 
 			if !includeIPv6 && isIPv6CIDR(cidrBlock) {
 				log.Printf("[METABIGOR] [INFO] Skipping IPv6 range %s: includeIPv6Ranges is off for this "+
@@ -322,7 +293,7 @@ func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType
 			// Store network range
 			networkRange := MetabigorNetworkRange{
 				CIDRBlock:    cidrBlock,
-				ASN:          "AS" + asnNumber,
+				ASN:          parsed.ASN,
 				Organization: organization,
 				Country:      country,
 				ScanType:     scanType,
@@ -330,10 +301,10 @@ func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType
 			}
 
 			networkRanges = append(networkRanges, networkRange)
-			InsertMetabigorNetworkRange(scanID, cidrBlock, "AS"+asnNumber, organization, country, scanType)
+			InsertMetabigorNetworkRange(scanID, cidrBlock, parsed.ASN, organization, country, scanType)
 
 			// Store unique ASN data
-			asnKey := "AS" + asnNumber
+			asnKey := parsed.ASN
 			if !seenASNs[asnKey] {
 				seenASNs[asnKey] = true
 
@@ -348,12 +319,30 @@ func ParseAndStoreMetabigorResultsFiltered(scanID, companyName, result, scanType
 				asnData = append(asnData, asnInfo)
 				InsertMetabigorASNData(scanID, asnKey, organization, country, scanType)
 			}
-		} else {
-			log.Printf("[METABIGOR] [WARNING] Could not parse line: %s", line)
+		} else if line = strings.TrimSpace(line); line != "" {
+			log.Printf("[METABIGOR] [DEBUG] Not a network range: %s", line)
 		}
 	}
 
 	log.Printf("[METABIGOR] [INFO] Parsed %d network ranges and %d unique ASN records", len(networkRanges), len(asnData))
+}
+
+// Metabigor's verbose format: ASN - CIDR - ORGANIZATION - COUNTRY
+var metabigorRangeLine = regexp.MustCompile(`^(\d+)\s*-\s*([0-9a-fA-F:.\/]+)\s*-\s*(.+?)\s*-\s*([A-Z]{2})$`)
+
+// parseMetabigorRangeLine reads one line of Metabigor output. The format alone tells ranges from log
+// lines: searching for words such as "INFO" also dropped organisations with that text in their name.
+func parseMetabigorRangeLine(line string) (MetabigorNetworkRange, bool) {
+	m := metabigorRangeLine.FindStringSubmatch(strings.TrimSpace(ansiEscapes.ReplaceAllString(line, "")))
+	if m == nil {
+		return MetabigorNetworkRange{}, false
+	}
+	return MetabigorNetworkRange{
+		ASN:          "AS" + m[1],
+		CIDRBlock:    m[2],
+		Organization: strings.TrimSpace(m[3]),
+		Country:      m[4],
+	}, true
 }
 
 func extractOrganization(line string) string {
@@ -391,7 +380,7 @@ func UpdateMetabigorCompanyScanStatus(scanID, status, result, stderr, command, e
 	log.Printf("[METABIGOR-COMPANY] [INFO] Updating Metabigor Company scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE metabigor_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[METABIGOR-COMPANY] [ERROR] Failed to update Metabigor Company scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[METABIGOR-COMPANY] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",
@@ -601,85 +590,6 @@ func GetMetabigorASNData(w http.ResponseWriter, r *http.Request) {
 }
 
 // Phase 2: Enhanced Network Discovery Functions
-
-func RunMetabigorNetdScan(w http.ResponseWriter, r *http.Request) {
-	log.Printf("[METABIGOR-NETD] [INFO] Starting Metabigor Dynamic Network scan request handling")
-
-	var req struct {
-		CompanyName       string `json:"company_name"`
-		AutoScanSessionID string `json:"auto_scan_session_id,omitempty"`
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		log.Printf("[METABIGOR-NETD] [ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	companyName := req.CompanyName
-	log.Printf("[METABIGOR-NETD] [INFO] Processing Metabigor Dynamic Network scan for company: %s", companyName)
-
-	scanID := uuid.New().String()
-	log.Printf("[METABIGOR-NETD] [INFO] Generated new scan ID: %s", scanID)
-
-	createMetabigorTables()
-
-	var insertQuery string
-	var args []interface{}
-
-	if req.AutoScanSessionID != "" {
-		insertQuery = `INSERT INTO metabigor_company_scans (scan_id, company_name, status, scope_target_id, auto_scan_session_id) VALUES ($1, $2, $3, $4, $5)`
-		args = []interface{}{scanID, companyName, "pending", "", req.AutoScanSessionID}
-	} else {
-		insertQuery = `INSERT INTO metabigor_company_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
-		args = []interface{}{scanID, companyName, "pending", ""}
-	}
-
-	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
-	if err != nil {
-		log.Printf("[METABIGOR-NETD] [ERROR] Failed to create scan record: %v", err)
-		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
-		return
-	}
-
-	go ExecuteMetabigorNetdScan(scanID, companyName)
-
-	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
-}
-
-func ExecuteMetabigorNetdScan(scanID, companyName string) {
-	log.Printf("[METABIGOR-NETD] [INFO] Starting dynamic network scan for company %s (scan ID: %s)", companyName, scanID)
-	startTime := time.Now()
-	ctx, finishRun := BeginScanRun("metabigor_company", scanID)
-	defer finishRun()
-	if ScanStopped(ctx, "metabigor_company", scanID) {
-		return
-	}
-
-	netdArgs := []string{"metabigor", "netd", "--org"}
-	command := metabigorCommandLog(companyName, netdArgs...)
-
-	log.Printf("[METABIGOR-NETD] [DEBUG] Executing command: %s", command)
-
-	outStr, err := metabigorStdin(ctx, scanID, companyName, netdArgs...)
-	output := []byte(outStr)
-	if ScanStopped(ctx, "metabigor_company", scanID) {
-		UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", command, time.Since(startTime).String())
-		return
-	}
-	if err != nil {
-		log.Printf("[METABIGOR-NETD] [ERROR] Command failed: %v", err)
-		UpdateMetabigorCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Command failed: %v\nOutput: %s", err, string(output)), command, time.Since(startTime).String())
-		return
-	}
-
-	log.Printf("[METABIGOR-NETD] [DEBUG] Raw output: %s", string(output))
-	ParseAndStoreMetabigorResults(scanID, companyName, string(output), "netd")
-
-	UpdateMetabigorCompanyScanStatus(scanID, "success", "{}", "", command, time.Since(startTime).String())
-	log.Printf("[METABIGOR-NETD] [INFO] Dynamic network scan completed for company %s", companyName)
-}
 
 func RunMetabigorASNScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[METABIGOR-ASN] [INFO] Starting Metabigor ASN scan request handling")
@@ -958,15 +868,13 @@ func DeleteMetabigorNetworkRange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `DELETE FROM metabigor_network_ranges WHERE id = $1`
-	result, err := dbPool.Exec(context.Background(), query, networkRangeID)
+	rowsAffected, err := trimNetworkRange(context.Background(), metabigorRangeSource, networkRangeID)
 	if err != nil {
 		log.Printf("[METABIGOR] [ERROR] Failed to delete network range %s: %v", networkRangeID, err)
 		http.Error(w, "Failed to delete network range", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	if rowsAffected == 0 {
 		http.Error(w, "Network range not found", http.StatusNotFound)
 		return
@@ -989,15 +897,13 @@ func DeleteAllMetabigorNetworkRanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `DELETE FROM metabigor_network_ranges WHERE scan_id = $1`
-	result, err := dbPool.Exec(context.Background(), query, scanID)
+	rowsAffected, err := trimNetworkRangesOfScan(context.Background(), metabigorRangeSource, scanID)
 	if err != nil {
 		log.Printf("[METABIGOR] [ERROR] Failed to delete all network ranges for scan %s: %v", scanID, err)
 		http.Error(w, "Failed to delete network ranges", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	log.Printf("[METABIGOR] [INFO] Successfully deleted %d network ranges for scan %s", rowsAffected, scanID)
 
 	w.WriteHeader(http.StatusOK)

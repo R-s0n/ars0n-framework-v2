@@ -265,6 +265,11 @@ func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]Scan
 			Requests: requests,
 		})
 	}
+	// A target on a port or on plain http answers only there. Its own address wins over the default.
+	directBase := ""
+	if scheme, host, base := ScopeTargetBase(scopeTargetID); host != "" && (scheme == "http" || base != scheme+"://"+host) {
+		directBase = base
+	}
 
 	if primary != "" {
 		scheme := "https"
@@ -294,6 +299,9 @@ func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]Scan
 		}
 		return out[i].Requests > out[j].Requests
 	})
+	if directBase != "" && out[0].IsDirect {
+		out[0].URL = directBase
+	}
 
 	if hostMode != ArchiveHostModeCustom {
 		for i := range out {
@@ -416,6 +424,9 @@ type HostRunResult struct {
 	// tell an application with nothing on it from a login wall nobody got past.
 	Authenticated bool   `json:"authenticated,omitempty"`
 	AuthNote      string `json:"auth_note,omitempty"`
+
+	// Note is something worth saying about a host that did not fail, such as a first page that refused.
+	Note string `json:"note,omitempty"`
 }
 
 // summariseHostRun turns per-host outcomes into the one line the tool card shows.
@@ -441,6 +452,11 @@ func summariseHostRun(results []HostRunResult, direct, adjacent int) string {
 	}
 	if skipped > 0 {
 		summary += fmt.Sprintf(", %d skipped", skipped)
+	}
+	for _, r := range results {
+		if r.Note != "" {
+			summary += ". " + r.Note
+		}
 	}
 	return summary
 }

@@ -380,6 +380,31 @@ func TestTheSeparatorArmDoesNotFireOnAPureEchoWhichIsTheOracleRegression(t *test
 	}
 }
 
+// A page that parses the value again prints it cut at the ampersand, and so does one that keeps the
+// first word. Only the control with two other special characters tells them apart.
+func TestAValueCutAtTheSeparatorIsWorthALookOnlyWhenOtherCharactersSurvive(t *testing.T) {
+	skeleton := []string{"html", "body", "p"}
+	page := func(id triage.ProbeID, sent, shown string) faOwnObs {
+		return hppHTMLObs(id, sent, skeleton, "<html><body><p>to "+shown+"</p></body></html>")
+	}
+	cut := page(hppS1, "hppa&hppdup=hppb", "hppa")
+	whole := page(hppNC1, "hppa-hppdup-hppb", "hppa-hppdup-hppb")
+
+	v, _, fired := hppRunSeparator(t, []faOwnObs{cut, whole, page(hppNC2, "hppa!hppdup:hppb", "hppa!hppdup:hppb")})
+	if !fired || v.State != triage.StateSuspicious || v.Evidence.Ordinal == 0 {
+		t.Errorf("a value split at the separator gave %q with evidence %d, want suspicious with its request", v.State, v.Evidence.Ordinal)
+	}
+	for name, own := range map[string][]faOwnObs{
+		"a filter that keeps the first word": {cut, whole, page(hppNC2, "hppa!hppdup:hppb", "hppa")},
+		"the control was not sent":           {cut, whole},
+		"a filter that drops the characters": {page(hppS1, "hppa&hppdup=hppb", "hppahppduphppb"), whole},
+	} {
+		if v, _, fired := hppRunSeparator(t, own); fired {
+			t.Errorf("%s: gave %s", name, v.State)
+		}
+	}
+}
+
 func TestTheSeparatorOracleFiresOnAStructuralChange(t *testing.T) {
 	for _, c := range []struct {
 		name     string

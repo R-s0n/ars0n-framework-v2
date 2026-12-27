@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ArjunConfigModal from './ArjunConfigModal';
+import CloudEnumConfigModal from './CloudEnumConfigModal';
 import ConfigureHttpxModal from './ConfigureHttpxModal';
 import ConfigureMetaDataModal from './ConfigureMetaDataModal';
 import NucleiConfigModal from './NucleiConfigModal';
@@ -21,37 +22,74 @@ const saveButton = () => screen.getByRole('button', { name: /^Save/ });
 
 describe('metadata settings', () => {
   const URLS = [{ id: 1, url: 'https://one.a.test' }, { id: 2, url: 'https://two.a.test' }];
-  const view = (extra) => <ConfigureMetaDataModal show handleClose={() => {}} onSaveConfig={() => {}} {...extra} />;
+  const view = (extra) => (
+    <ConfigureMetaDataModal show handleClose={() => {}} activeTarget={A} targetURLs={URLS} {...extra} />
+  );
+  const katana = () => screen.findByLabelText('Katana crawl for endpoints');
+  const openOptions = () => fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  const saved = () => screen.findByText(/^Saved\./);
+  let stored;
+
+  beforeEach(() => {
+    stored = {};
+    global.fetch = vi.fn(async (url, init) => {
+      if (init?.method === 'POST') Object.assign(stored, JSON.parse(init.body).settings);
+      return answer({ settings: stored });
+    });
+  });
 
   test('selects every URL when the list arrives after the dialog opened', async () => {
-    const onSaveConfig = vi.fn();
-    const { rerender } = render(view({ targetURLs: [], onSaveConfig }));
+    const { rerender } = render(view({ targetURLs: [] }));
     await waitFor(() => expect(saveButton()).toHaveTextContent('Save (0 URLs)'));
-    rerender(view({ targetURLs: URLS, onSaveConfig }));
+    rerender(view());
     await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
     expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ urls: [1, 2] })));
   });
 
   test('keeps a step that was changed before the list arrived', async () => {
-    const onSaveConfig = vi.fn();
-    const { rerender } = render(view({ targetURLs: [], onSaveConfig }));
+    stored = { skipUrls: ['https://one.a.test'] };
+    const { rerender } = render(view({ targetURLs: [] }));
     await waitFor(() => expect(saveButton()).toHaveTextContent('Save (0 URLs)'));
-    fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
-    fireEvent.click(screen.getByLabelText('Katana crawl for endpoints'));
-    rerender(view({ targetURLs: URLS, onSaveConfig }));
-    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
+    openOptions();
+    fireEvent.click(await katana());
+    rerender(view());
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (1 URL)'));
     fireEvent.click(saveButton());
-    await waitFor(() => expect(onSaveConfig).toHaveBeenCalled());
-    expect(onSaveConfig.mock.calls[0][0]).toMatchObject({ urls: [1, 2], steps: { katana: true } });
+    await saved();
+    expect(stored).toMatchObject({ runKatana: true, skipUrls: ['https://one.a.test'] });
   });
 
-  test('keeps a stored selection', async () => {
-    const currentConfig = { urls: [2], steps: {} };
-    const { rerender } = render(view({ targetURLs: [], currentConfig }));
-    rerender(view({ targetURLs: URLS, currentConfig }));
+  test('what was saved for a target is shown again after a reload', async () => {
+    stored = { skipUrls: ['https://offline.a.test'] };
+    const { unmount } = render(view());
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /select/i }).at(-1));
     await waitFor(() => expect(saveButton()).toHaveTextContent('Save (1 URL)'));
+    openOptions();
+    fireEvent.click(await katana());
+    fireEvent.click(saveButton());
+    await saved();
+    expect(posts()[0][0]).toBe('/api/wildcard-tools/a/metadata/settings');
+    // A URL that is not in the list now stays left out.
+    expect(stored).toEqual({
+      runScreenshots: true, runKatana: true, runFfuf: false, runTech: true, runSSL: true,
+      skipUrls: ['https://offline.a.test', 'https://two.a.test'],
+    });
+    unmount();
+
+    // httpx has found a new web server since.
+    render(view({ targetURLs: [...URLS, { id: 3, url: 'https://three.a.test' }] }));
+    await waitFor(() => expect(saveButton()).toHaveTextContent('Save (2 URLs)'));
+    openOptions();
+    expect(await katana()).toBeChecked();
+  });
+
+  test('a refused save is shown as an error', async () => {
+    global.fetch = vi.fn(async (url, init) => answer({ settings: {} }, init?.method === 'POST' ? 500 : 200));
+    render(view());
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(saveButton());
+    expect(await screen.findByText('Could not save the metadata settings.')).toBeInTheDocument();
   });
 });
 
@@ -180,6 +218,60 @@ describe('Nuclei settings', () => {
     expect(JSON.parse(posts()[0][1].body).targets).toEqual([URLS[1]]);
   });
 
+  const counts = { 'cves,vulnerabilities,exposures,misconfiguration,takeovers': 6690, headless: 22 };
+  const withCounts = () => {
+    const before = global.fetch;
+    global.fetch = vi.fn(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== '/api/nuclei-templates/count') return before(input, init);
+      return answer({ count: counts[url.searchParams.getAll('category').join(',')] });
+    });
+  };
+  const upload = (name) => {
+    const file = new File(['id: mine'], name);
+    file.text = async () => 'id: mine';
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } });
+  };
+
+  test('an uploaded template runs next to the categories, and the window says so', async () => {
+    open({ targets: URLS });
+    withCounts();
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(screen.getByRole('tab', { name: /Templates/ }));
+    expect(await screen.findByText(/A scan runs 6,690 templates from 5 categories\./)).toBeInTheDocument();
+    upload('mine.yaml');
+    expect(await screen.findByText(/6,690 templates from 5 categories and 1 uploaded template\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Custom templates/));
+    expect(await screen.findByText(/Your uploaded templates do not run, because Custom templates is not ticked/)).toBeInTheDocument();
+  });
+
+  test('stored settings with only an uploaded template do not gain the default categories', async () => {
+    open({ targets: URLS, templates: [], uploaded_templates: [{ id: '1', name: 'mine.yaml', content: 'id: mine' }] });
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(screen.getByRole('tab', { name: /Templates/ }));
+    expect(await screen.findByText(/A scan runs 1 uploaded template\./)).toBeInTheDocument();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0][1].body).templates).toEqual([]);
+  });
+
+  test('settings that would run nothing cannot be saved', async () => {
+    open({ targets: URLS, templates: ['custom'] });
+    expect(await screen.findByText('Tick a template category, or pick or upload a template.')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  test('the category Headless turns the browser on', async () => {
+    open({ targets: URLS, templates: ['headless'] });
+    withCounts();
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+    const browser = screen.getByLabelText(/Enable headless mode/);
+    expect(browser).toBeChecked();
+    expect(browser).toBeDisabled();
+    expect(screen.getByText('On, because you chose headless templates.')).toBeInTheDocument();
+  });
+
   test('What runs shows the real arguments', async () => {
     open({});
     await waitFor(() => expect(saveButton()).toBeEnabled());
@@ -188,6 +280,41 @@ describe('Nuclei settings', () => {
     const urls = global.fetch.mock.calls.map(([url]) => String(url));
     expect(urls).toContain('/api/wildcard-tools/a/nuclei/settings');
     expect(urls.filter((url) => url.includes('undefined'))).toEqual([]);
+  });
+});
+
+describe('Cloud Enum lists', () => {
+  const open = (config) => {
+    global.fetch = vi.fn(async (url, init) => answer(init?.method === 'POST' ? { status: 'success' } : config));
+    render(<CloudEnumConfigModal show handleClose={() => {}} activeTarget={A} />);
+  };
+  const sent = () => posts()[0][1].body;
+
+  test('a saved list is shown and can be removed', async () => {
+    open({ keywords: ['acme'], mutations_file: { name: 'mine.txt', lines: 1200 } });
+    expect(await screen.findByText('In use: mine.txt, 1,200 lines.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(sent().get('config'))).toMatchObject({ remove_mutations_file: true });
+  });
+
+  test('a new list is sent, and the stored one is not removed by another change', async () => {
+    open({ keywords: ['acme'], brute_file: { name: 'old.txt', lines: 1 } });
+    expect(await screen.findByText('In use: old.txt, 1 line.')).toBeInTheDocument();
+    const file = new File(['dev'], 'new.txt', { type: 'text/plain' });
+    fireEvent.change(document.getElementById('cloud-enum-mutations-file'), { target: { files: [file] } });
+    expect(await screen.findByText('new.txt is used after you save.')).toBeInTheDocument();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(sent().get('mutations_file').name).toBe('new.txt');
+    expect(JSON.parse(sent().get('config'))).toMatchObject({ remove_mutations_file: false, remove_brute_file: false });
+  });
+
+  test('own resolvers need a file', async () => {
+    open({ keywords: ['acme'], dns_resolver_mode: 'multiple', resolver_config: 'custom' });
+    expect(await screen.findByText('Upload a file with resolvers, or choose another resolver pool.')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
   });
 });
 

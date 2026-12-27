@@ -87,7 +87,7 @@ func TestAnonymousRedirectToLoginIsEnforcement(t *testing.T) {
 // and all three p0s were public webpack bundles.
 func TestStaticAssetsAreExcludedFromTheDifferential(t *testing.T) {
 	staticURLs := []string{
-		"https://cdn.example.com/onepay.build.global.2d8f86b68a3ec7c0cd02.js",
+		"https://cdn.example.com/fabrikam-pay.build.global.2d8f86b68a3ec7c0cd02.js",
 		"https://cdn.example.com/app.css",
 		"https://cdn.example.com/fonts/Inter-Bold.woff2",
 		"https://cdn.example.com/canvaskit.0.41.0.wasm",

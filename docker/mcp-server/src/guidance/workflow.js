@@ -57,41 +57,42 @@ module.exports = {
 
   run_wildcard_workflow: {
     step: S_PRE,
-    tool: 'Starts the whole Wildcard asset chain on one target: six subdomain scrapers, then ' +
-      'consolidation, the httpx liveness probe, metadata and nuclei. It starts scans and returns; ' +
-      'it proves nothing by itself.',
-    lies: 'Every phase answers "started", which is a statement about the POST and not about the ' +
-      'tool, and nothing here waits for completion. httpx is the gate everything downstream reads, ' +
-      'so a narrow port list shrinks metadata, ROI scoring and nuclei invisibly and looks like a ' +
-      'small attack surface.',
-    next: 'get_tool_output, then query_live_servers, then update_roi_score',
+    tool: 'Starts ONE phase of the Wildcard asset chain on one target and names the next: subdomain ' +
+      'scrapers, consolidation, the httpx liveness probe, metadata, nuclei. It starts scans and ' +
+      'returns; it proves nothing by itself.',
+    lies: '"started" is a statement about the request and not about the tool. Going on before ' +
+      'wait_for is met makes the next phase read old data. httpx is the gate everything downstream ' +
+      'reads, so a narrow port list shrinks metadata, ROI scoring and nuclei invisibly and looks ' +
+      'like a small attack surface.',
+    next: 'check_scan_status, then the next_phase it names',
     learn: 'kb://methodology/recon-methodology',
     derived: false,
   },
 
   run_company_workflow: {
     step: S_PRE,
-    tool: 'Starts the Company chain: network-range discovery, IP and port scan, root-domain ' +
-      'discovery, consolidation, httpx, metadata and nuclei. This is how you learn what the ' +
-      'organisation owns before choosing which application to test.',
+    tool: 'Starts ONE phase of the Company chain and names the next: network-range discovery, IP ' +
+      'and port scan, root-domain discovery, consolidation, metadata, nuclei. This is how you learn ' +
+      'what the organisation owns before choosing which application to test.',
     lies: 'Four of the five Company configs are SELECTIONS of domains or ranges rather than tuning ' +
-      'knobs, and an empty selection makes that scan a no-op that still reports success. Phases ' +
-      'are posted and not awaited, so eight "started" entries mean eight accepted requests.',
-    next: 'manage_tool_config, then get_tool_output, then query_company_domains',
+      'knobs, and an empty selection makes that scan a no-op that still reports success. "started" ' +
+      'means an accepted request, so meet wait_for before the next phase.',
+    next: 'manage_tool_config, then check_scan_status, then the next_phase it names',
     learn: 'kb://methodology/recon-methodology',
     derived: false,
   },
 
   run_url_workflow: {
     step: S_CONTENT_TO_PARAMS,
-    tool: 'Runs the URL workflow mapping phases end to end: five URL-discovery tools, endpoint ' +
-      'consolidation, the ffuf fuzz flow, arjun and x8, then nuclei. This builds the endpoint list ' +
-      'every later scanner works from, so its gaps become their blind spots.',
+    tool: 'Starts ONE URL workflow mapping phase and names the next: five URL-discovery tools, ' +
+      'endpoint consolidation, endpoint validation, the ffuf fuzz flow, arjun and x8, then nuclei. ' +
+      'This builds the endpoint list every later scanner works from, so its gaps become their ' +
+      'blind spots.',
     lies: 'The ffuf phase runs only fuzz-flow steps that already exist and is SKIPPED with a reason ' +
       'when there are none, so the documented failure is still reachable: the workflow completes, ' +
-      'no path was ever fuzzed, and access-bypass gets zero targets. Phases are started, not ' +
-      'awaited.',
-    next: 'manage_fuzz, then whats_next, then consolidate_endpoints',
+      'no path was ever fuzzed, and access-bypass gets zero targets. Parameter discovery tests only ' +
+      'endpoints that validation confirmed.',
+    next: 'check_scan_status, then the next_phase it names, then whats_next',
     learn: 'kb://methodology/web-app-methodology',
     derived: false,
   },
@@ -113,20 +114,21 @@ module.exports = {
     step: S_PRE,
     tool: 'Starts the nineteen-step WILDCARD auto-scan sequence server side, so the run survives a ' +
       'closed tab, and returns a session id immediately.',
-    lies: 'scan_type is accepted and then ignored: the Go handler reads only scope_target_id, so ' +
-      'passing "url" or "company" still runs the Wildcard sequence against a scope target it will ' +
-      'mangle into a bare domain. Which steps run comes from the GLOBAL auto-scan config, not from ' +
-      'this call, and a session left in "running" blocks every future start on that target.',
+    lies: 'It works on Wildcard targets only and refuses the others. Which steps run comes from the ' +
+      'GLOBAL auto-scan config, not from this call. "completed" does not mean every step worked: ' +
+      'read failed_steps and error_message in get_auto_scan_sessions. A session left in "running" ' +
+      'blocks every future start on that target.',
     next: 'get_auto_scan_sessions, then get_tool_output',
     derived: false,
   },
 
   get_auto_scan_sessions: {
     step: S_PRE,
-    tool: 'Auto-scan session history: status, start and end times, the steps that completed, and ' +
-      'the two final counts the run ended on.',
-    lies: 'steps_run records COMPLETIONS, not attempts, so a step that died mid-flight is simply ' +
-      'absent rather than marked failed, and a short list reads as a short sequence.',
+    tool: 'Auto-scan session history, newest first: status, start and end times, the steps that ' +
+      'ran, were skipped and failed, and the two final counts the run ended on.',
+    lies: '"completed" means the sequence reached its end, not that every step worked: a failed step ' +
+      'is in steps_run too. failed_steps gives the reason per step and error_message the summary, and ' +
+      'what a failed or skipped step would have found is unknown rather than absent.',
     next: 'get_tool_output, then start_auto_scan',
     derived: true,
   },
@@ -193,7 +195,7 @@ module.exports = {
 
   get_tool_output: {
     step: S_ANY,
-    tool: 'What a discovery scan actually EXECUTED and actually PRINTED: the exact command, stdout, ' +
+    tool: 'What a discovery scan actually EXECUTED and actually PRINTED: the command, stdout, ' +
       'stderr and error. The only surface that answers "did this tool fail, reject its own ' +
       'arguments, or genuinely find nothing".',
     lies: 'Nothing here lies; this is the tool that catches the ones that do. The trap is reading a ' +
@@ -210,7 +212,7 @@ module.exports = {
         next: 'get_tool_output action:\"run\", then manage_tool_config',
       },
       run: {
-        tool: 'One run verbatim: the command, stdout, stderr and error. This is what you read when a ' +
+        tool: 'One run: the command with its credentials masked, and stdout, stderr and error verbatim. This is what you read when a ' +
           'scan reported something you do not believe.',
         lies: 'The default keeps the HEAD of each field, which is right for a usage banner and wrong ' +
           'for a crash; pass from "tail" when the run stopped part way.',
@@ -411,8 +413,8 @@ module.exports = {
     step: S_CONFIG,
     tool: 'Every framework setting in one read: per-tool rate limits, the custom user-agent and ' +
       'header, Burp proxy and API config, and both key stores with secrets masked.',
-    lies: 'The MCP server section is read-only from here and changeable only in the web UI, so what ' +
-      'you can read is not the same as what you can change.',
+    lies: 'Not every section is changed by the same tool: the MCP server section belongs to ' +
+      'manage_mcp_config and the key stores to their own tools.',
     next: 'update_settings, then set_api_key',
     derived: true,
   },
@@ -432,8 +434,8 @@ module.exports = {
     tool: 'Stores or updates a recon-tool key (SecurityTrails, Shodan, GitHub, Censys), idempotent ' +
       'on tool_name plus api_key_name. Several Company discovery tools do nothing at all without ' +
       'one.',
-    lies: 'A missing key does not make its tool fail loudly: the scan completes and reports nothing ' +
-      'found, which reads as a small attack surface rather than as an unconfigured tool.',
+    lies: 'A saved key is not a tested key. The service only answers when the scan runs, and the scan ' +
+      'then ends as an error if the key is wrong or its plan does not allow the search.',
     next: 'get_settings, then run_scan',
     derived: true,
   },
@@ -485,8 +487,8 @@ module.exports = {
         next: 'manage_oob_webhook action:"save" or manage_oob_webhook action:"test"',
       },
       save: {
-        tool: 'Saves the global OOB webhook provider, listener URL, results URL and masked secrets. ' +
-          'Blank api_key or auth_header keeps the existing stored secret unless clear_* is set.',
+        tool: 'Saves the fields you send and keeps the rest. Changing the provider drops the old ' +
+          'one\'s URLs. A stored api_key or auth_header stays until you send a new one or set clear_*.',
         next: 'manage_oob_webhook action:"test", then manage_redirect',
       },
       test: {
@@ -511,11 +513,9 @@ module.exports = {
 
   // === Reading the estate back =================================================================
   //
-  // These eleven read stored discovery data. WHICH TABLE each one reads is the whole story, because
-  // target_urls is written by the Wildcard and Company httpx and metadata steps and holds no row at
-  // all for a URL target. find_api_endpoints was fixed to switch corpus by target type and to name
-  // the corpus it searched; its three siblings below were not, so on a URL target they answer with
-  // an empty result that reads as "this application exposes nothing".
+  // These eleven read stored discovery data. Wildcard and Company targets keep their pages in
+  // target_urls and URL targets in consolidated_url_endpoints; src/utils/targetPages.js picks the
+  // right one, and the answer names it as "searched".
 
   find_subdomain_takeover: {
     step: S_PRE,
@@ -538,9 +538,9 @@ module.exports = {
       'backends and dev tools such as Jenkins, Grafana and Kibana, ordered by ROI score.',
     vuln: 'An exposed management interface is default credentials, a known CVE in a named product, ' +
       'or an access-control bypass target that no generic scanner would reach on its own.',
-    lies: 'It searches target_urls ONLY, which holds no row for a URL target, so on a URL target it ' +
-      'returns total 0 whatever was discovered. Even on a Wildcard target those rows come from ' +
-      'httpx probing HOSTS, so a panel only path fuzzing would find is absent.',
+    lies: 'It matches words in stored addresses and titles, so a panel nobody has crawled or fuzzed ' +
+      'yet is absent. On a Wildcard target the rows come from httpx probing HOSTS, so a panel only ' +
+      'path fuzzing would find is not in them.',
     next: 'find_interesting_responses, then manage_access_bypass',
     derived: false,
   },
@@ -552,7 +552,7 @@ module.exports = {
     vuln: 'An API schema is a map of every route and parameter, which turns guesswork into a ' +
       'checklist; an old API version found this way is usually the least maintained code on the ' +
       'estate.',
-    lies: 'Read the corpus field it returns: an empty answer from consolidated_url_endpoints on a ' +
+    lies: 'Read the searched field it returns: an empty answer from consolidated_url_endpoints on a ' +
       'target that never ran consolidation is a statement about the table, not about the ' +
       'application.',
     next: 'consolidate_endpoints, then manage_graphql, then manage_endpoints',
@@ -566,10 +566,9 @@ module.exports = {
       'targets, 5xx info disclosure, redirects, oversized bodies and uncommon status codes.',
     vuln: 'A 403 proves the resource exists and is being withheld, which is the best starting ' +
       'position on a target; a 5xx often carries a stack trace naming the stack and the query.',
-    lies: 'Every bucket is hardcoded to 25 rows and max_results is ignored, so each "count" is what ' +
-      'was returned and not what exists. It reads target_urls only, which is empty for a URL target ' +
-      'and otherwise filled by httpx probing HOSTS, so a 403 found by path fuzzing never appears ' +
-      'here and an empty result usually means content discovery never ran.',
+    lies: 'A page nobody requested has no status and is in no bucket: pages_without_status counts ' +
+      'those, so read it before you call a bucket empty. A 403 found by path fuzzing is not here, ' +
+      'it is in manage_fuzz action:"findings".',
     next: 'manage_access_bypass, then manage_fuzz, then manage_redirect',
     learn: 'kb://methodology/web-app-methodology',
     derived: false,
@@ -582,8 +581,7 @@ module.exports = {
     vuln: 'An exposed .env, .git directory or backup archive is credentials and source code, which ' +
       'is usually the route to everything else rather than a finding on its own.',
     lies: 'It filters on the URL STRING and never on the status code, so a 404 for /.env sits in ' +
-      'the list beside a 200; read status_code on every row. It also reads target_urls only, which ' +
-      'holds no row for a URL target.',
+      'the list beside a 200; read the status on every row.',
     next: 'manage_exposed_git, then manage_sensitive_leak, then manage_fuzz',
     learn: 'kb://reports/accepted/info-disclosure-reports',
     derived: false,
@@ -602,7 +600,7 @@ module.exports = {
 
   get_scope_stats: {
     step: S_ANY,
-    tool: 'Per-tool scan counts with success, running and failed totals and the last run time, plus ' +
+    tool: 'Per-tool scan counts with success, running, failed and cancelled totals and the last run time, plus ' +
       'the unique technology count and the status-code distribution.',
     lies: 'A tool with zero rows is absent from the output rather than reported as never run, which ' +
       'is usually the fact you came for. Execution time is not reported at all, because it is ' +
@@ -644,8 +642,8 @@ module.exports = {
 
   search_global: {
     step: S_ANY,
-    tool: 'One text search across EVERY scope target at once: subdomains, URLs, company domains, ' +
-      'network ranges and nuclei findings. Use it when you do not yet know which target a string ' +
+    tool: 'One text search across every scope target you have access to: subdomains, URLs, endpoints, ' +
+      'company domains, network ranges and nuclei findings. Use it when you do not yet know which target a string ' +
       'belongs to.',
     lies: 'It searches stored discovery data only, so a string that appears solely inside a ' +
       'captured request body or a tool\'s raw output is not findable here.',

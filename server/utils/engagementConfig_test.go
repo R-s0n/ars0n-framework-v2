@@ -62,15 +62,15 @@ func TestEngagementConfigResolvesToDefaultsWhenNothingIsSet(t *testing.T) {
 
 // THE FALLBACK. With nothing set on the target, the global user_settings values are used AND the
 // provenance says 'global' - which is what tells an operator that the header they are looking at on
-// the Assurant target is the one they set for DailyPay.
+// the Proseware target is the one they set for Wingtip.
 func TestEngagementConfigFallsBackToTheGlobalAndSaysSo(t *testing.T) {
 	glob := EngagementGlobals{
-		CustomHeader:    "X-HackerOne-DailyPay-Research: rs0n2",
+		CustomHeader:    "X-HackerOne-Wingtip-Research: researcher1",
 		CustomUserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0",
 	}
 	c := ResolveEngagementFrom(nil, glob)
 
-	if c.CustomHeaderName != "X-HackerOne-DailyPay-Research" || c.CustomHeaderValue != "rs0n2" {
+	if c.CustomHeaderName != "X-HackerOne-Wingtip-Research" || c.CustomHeaderValue != "researcher1" {
 		t.Fatalf("the global header must be used, got %q: %q", c.CustomHeaderName, c.CustomHeaderValue)
 	}
 	engSource(t, c, "custom_header_name", EngagementFromGlobal)
@@ -87,20 +87,20 @@ func TestEngagementConfigFallsBackToTheGlobalAndSaysSo(t *testing.T) {
 	engSource(t, c, "max_rps", EngagementFromDefault)
 }
 
-// THE DEFECT THIS WHOLE PASS FIXES. The per-target value beats the global, so the Assurant target
-// stops sending DailyPay's header.
+// THE DEFECT THIS WHOLE PASS FIXES. The per-target value beats the global, so the Proseware target
+// stops sending Wingtip's header.
 func TestEngagementConfigPerTargetBeatsTheGlobal(t *testing.T) {
 	glob := EngagementGlobals{
-		CustomHeader:    "X-HackerOne-DailyPay-Research: rs0n2",
+		CustomHeader:    "X-HackerOne-Wingtip-Research: researcher1",
 		CustomUserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0",
 	}
 	over := &EngagementOverrides{
-		CustomHeaderName:  strp("X-Assurant-Research"),
-		CustomHeaderValue: strp("rs0n2"),
+		CustomHeaderName:  strp("X-Proseware-Research"),
+		CustomHeaderValue: strp("researcher1"),
 	}
 	c := ResolveEngagementFrom(over, glob)
 
-	if c.CustomHeaderName != "X-Assurant-Research" || c.CustomHeaderValue != "rs0n2" {
+	if c.CustomHeaderName != "X-Proseware-Research" || c.CustomHeaderValue != "researcher1" {
 		t.Fatalf("the target's own header must win, got %q: %q", c.CustomHeaderName, c.CustomHeaderValue)
 	}
 	engSource(t, c, "custom_header_name", EngagementFromTarget)
@@ -133,7 +133,7 @@ func TestEngagementConfigHeaderNameAndValueResolveTogether(t *testing.T) {
 // The two User-Agent shapes
 // ---------------------------------------------------------------------------
 
-// ASSURANT'S SHAPE: a research tag APPENDED to an ordinary browser User-Agent. Expressing this is the
+// PROSEWARE'S SHAPE: a research tag APPENDED to an ordinary browser User-Agent. Expressing this is the
 // reason user_agent_mode exists; with replace-only, the operator has to paste a whole browser UA plus
 // the tag into a box and keep it in step with whatever the global says.
 func TestEngagementConfigAppendsTheTagToTheInheritedUserAgent(t *testing.T) {
@@ -142,11 +142,11 @@ func TestEngagementConfigAppendsTheTagToTheInheritedUserAgent(t *testing.T) {
 	}
 	over := &EngagementOverrides{
 		UserAgentMode:   strp("append"),
-		CustomUserAgent: strp("<H1-rs0n2>"),
+		CustomUserAgent: strp("<H1-researcher1>"),
 	}
 	c := ResolveEngagementFrom(over, glob)
 
-	want := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 <H1-rs0n2>"
+	want := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 <H1-researcher1>"
 	if c.EffectiveUserAgent != want {
 		t.Fatalf("append must glue the tag onto the inherited User-Agent\n got %q\nwant %q",
 			c.EffectiveUserAgent, want)
@@ -154,7 +154,7 @@ func TestEngagementConfigAppendsTheTagToTheInheritedUserAgent(t *testing.T) {
 	// The raw field and the wire value are BOTH reported. custom_user_agent means two different
 	// things depending on the mode, and showing only the raw one is how an operator discovers the
 	// difference against a live programme.
-	if c.CustomUserAgent != "<H1-rs0n2>" {
+	if c.CustomUserAgent != "<H1-researcher1>" {
 		t.Errorf("the stored tag must still be visible, got %q", c.CustomUserAgent)
 	}
 	engSource(t, c, "user_agent_mode", EngagementFromTarget)
@@ -164,10 +164,10 @@ func TestEngagementConfigAppendsTheTagToTheInheritedUserAgent(t *testing.T) {
 // Append with no global to append to still produces something sendable rather than a bare tag, which
 // would be a User-Agent no browser or crawler has ever sent and the first thing a WAF blocks.
 func TestEngagementConfigAppendFallsBackToTheFrameworkUserAgent(t *testing.T) {
-	over := &EngagementOverrides{UserAgentMode: strp("append"), CustomUserAgent: strp("<H1-rs0n2>")}
+	over := &EngagementOverrides{UserAgentMode: strp("append"), CustomUserAgent: strp("<H1-researcher1>")}
 	c := ResolveEngagementFrom(over, EngagementGlobals{})
 
-	if c.EffectiveUserAgent != engagementDefaultUserAgent+" <H1-rs0n2>" {
+	if c.EffectiveUserAgent != engagementDefaultUserAgent+" <H1-researcher1>" {
 		t.Fatalf("got %q", c.EffectiveUserAgent)
 	}
 }
@@ -184,21 +184,21 @@ func TestEngagementConfigAppendWithNoTagLeavesTheBaseAlone(t *testing.T) {
 	engSource(t, c, "custom_user_agent", EngagementFromGlobal)
 }
 
-// DAILYPAY'S SHAPE: a header, and a User-Agent set outright for this target.
+// WINGTIP'S SHAPE: a header, and a User-Agent set outright for this target.
 func TestEngagementConfigReplaceUsesTheTargetUserAgentWhole(t *testing.T) {
 	glob := EngagementGlobals{CustomUserAgent: "Mozilla/5.0 Chrome/120"}
 	over := &EngagementOverrides{
 		UserAgentMode:     strp("replace"),
-		CustomUserAgent:   strp("dailypay-research/1.0 (rs0n2)"),
-		CustomHeaderName:  strp("X-HackerOne-DailyPay-Research"),
-		CustomHeaderValue: strp("rs0n2"),
+		CustomUserAgent:   strp("wingtip-research/1.0 (researcher1)"),
+		CustomHeaderName:  strp("X-HackerOne-Wingtip-Research"),
+		CustomHeaderValue: strp("researcher1"),
 	}
 	c := ResolveEngagementFrom(over, glob)
 
-	if c.EffectiveUserAgent != "dailypay-research/1.0 (rs0n2)" {
+	if c.EffectiveUserAgent != "wingtip-research/1.0 (researcher1)" {
 		t.Fatalf("replace must not carry the global through, got %q", c.EffectiveUserAgent)
 	}
-	if h := c.HeaderMap(); len(h) != 1 || h["X-HackerOne-DailyPay-Research"] != "rs0n2" {
+	if h := c.HeaderMap(); len(h) != 1 || h["X-HackerOne-Wingtip-Research"] != "researcher1" {
 		t.Fatalf("the programme's header must reach the sender, got %v", h)
 	}
 }
@@ -229,7 +229,7 @@ func TestEngagementConfigSplitsTheGlobalHeaderField(t *testing.T) {
 		t.Errorf("got %q / %q / %v", name, value, ok)
 	}
 
-	if _, _, ok := SplitEngagementHeader("X-HackerOne-DailyPay-Research:rs0n2"); !ok {
+	if _, _, ok := SplitEngagementHeader("X-HackerOne-Wingtip-Research:researcher1"); !ok {
 		t.Error("no space after the colon is still a header")
 	}
 
@@ -321,10 +321,10 @@ func TestEngagementConfigRefusesHeaderInjectionAndBadNames(t *testing.T) {
 		}
 	}
 
-	// The legal shape must still pass. A validator that refuses X-HackerOne-DailyPay-Research is
+	// The legal shape must still pass. A validator that refuses X-HackerOne-Wingtip-Research is
 	// worse than none, because it sends the operator back to hardcoding.
 	ok := EngagementUpdateRequest{EngagementOverrides: EngagementOverrides{
-		CustomHeaderName: strp("X-HackerOne-DailyPay-Research"), CustomHeaderValue: strp("rs0n2"),
+		CustomHeaderName: strp("X-HackerOne-Wingtip-Research"), CustomHeaderValue: strp("researcher1"),
 	}}
 	if _, err := ValidateEngagementUpdate(ok); err != nil {
 		t.Errorf("a normal programme header must be accepted: %v", err)
@@ -378,7 +378,7 @@ func TestEngagementConfigValidatesTheTrafficBounds(t *testing.T) {
 		}
 	}
 
-	// Assurant's real cap: 45 requests per minute is 0.75 rps, which is below the framework default
+	// Proseware's real cap: 45 requests per minute is 0.75 rps, which is below the framework default
 	// and must be accepted rather than rounded up to something the brief forbids.
 	good := EngagementOverrides{MaxRPS: f64p(0.75), MaxRedirects: intp(0)}
 	if _, err := ValidateEngagementUpdate(EngagementUpdateRequest{EngagementOverrides: good}); err != nil {
@@ -396,7 +396,7 @@ func TestEngagementConfigValidatesTheTrafficBounds(t *testing.T) {
 // fills the zero fields before anyone consults it.
 func TestEngagementConfigIsBothDefaultAndCeiling(t *testing.T) {
 	eng := ResolveEngagementFrom(&EngagementOverrides{
-		MaxRPS:            f64p(0.75), // Assurant: 45 requests per minute
+		MaxRPS:            f64p(0.75), // Proseware: 45 requests per minute
 		MaxRequestsPerRun: intp(100),
 		RequestTimeoutS:   intp(10),
 		MaxRedirects:      intp(2),
@@ -560,7 +560,7 @@ func TestEngagementConfigOnlyATargetOverrideLowersARun(t *testing.T) {
 
 	// Globals carry a header and a UA and nothing else; the traffic fields still resolve to default.
 	inherited := ResolveEngagementFrom(nil, EngagementGlobals{
-		CustomHeader:    "X-Programme: rs0n2",
+		CustomHeader:    "X-Programme: researcher1",
 		CustomUserAgent: "Mozilla/5.0",
 	})
 	if out := ApplyEngagementToDetection(asked, inherited); out.RPS != 8 || out.MaxRequests != 900 {

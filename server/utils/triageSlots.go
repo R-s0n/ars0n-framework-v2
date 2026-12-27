@@ -59,6 +59,8 @@ type triageVectorRow struct {
 	Parameters []string
 	RawRequest []byte
 	MediaType  triage.MediaType
+	// Invented holds the body parameters whose value in RawRequest is a default nobody observed.
+	Invented map[string]string
 }
 
 // SlotsFor is the ONLY function that reads attack_vectors.parameters.
@@ -104,6 +106,13 @@ func SlotsFor(row triageVectorRow, ev triage.SlotEvidence) ([]triage.Slot, []tri
 		slots, notes = triageQuerySlots(row, names)
 	case triage.KindBody:
 		slots, notes = triageBodySlots(row, names)
+		for i := range slots {
+			for name := range row.Invented {
+				if slots[i].FieldPath == "/"+name || slots[i].FieldPath == "/"+triageJSONPointerEscape(name) {
+					slots[i].ValueOrigin, slots[i].Origin = triage.ValueSynthesized, triage.SlotInferred
+				}
+			}
+		}
 	case triage.KindHeader:
 		slots, notes = triageHeaderSlots(row, names)
 	case triage.KindCookie:
@@ -533,13 +542,9 @@ func triageJSONBodySlots(row triageVectorRow, body []byte, media triage.BodyMedi
 	var slots []triage.Slot
 	var walk func(node any, pointer string)
 	walk = func(node any, pointer string) {
-		ptr := pointer
-		if ptr == "" {
-			ptr = "/"
-		}
 		switch n := node.(type) {
 		case map[string]any:
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, "", triage.EncodeJSONNodeReplace, ":node"))
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, "", triage.EncodeJSONNodeReplace, ":node"))
 			keys := make([]string, 0, len(n))
 			for k := range n {
 				keys = append(keys, k)
@@ -549,14 +554,14 @@ func triageJSONBodySlots(row triageVectorRow, body []byte, media triage.BodyMedi
 				walk(n[k], pointer+"/"+triageJSONPointerEscape(k))
 			}
 		case []any:
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, "", triage.EncodeJSONNodeReplace, ":node"))
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, "", triage.EncodeJSONNodeReplace, ":node"))
 			for i, v := range n {
 				walk(v, pointer+"/"+strconv.Itoa(i))
 			}
 		default:
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, triageJSONScalarText(node),
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, triageJSONScalarText(node),
 				triage.EncodeJSONString, ""))
-			slots = append(slots, triageJSONNodeSlot(row, media, ptr, triageJSONScalarText(node),
+			slots = append(slots, triageJSONNodeSlot(row, media, pointer, triageJSONScalarText(node),
 				triage.EncodeJSONNodeReplace, ":node"))
 		}
 	}
@@ -569,7 +574,11 @@ func triageJSONBodySlots(row triageVectorRow, body []byte, media triage.BodyMedi
 }
 
 func triageJSONNodeSlot(row triageVectorRow, media triage.BodyMedia, pointer, value string, enc triage.EncoderMode, suffix string) triage.Slot {
-	s := triageValueSlot(row, triage.KindBody, triage.SlotKey("body:"+pointer+suffix), "", value, triage.ValueObserved,
+	key := pointer
+	if key == "" {
+		key = "/" // the name of the whole document. As a pointer, "/" is the member with an empty name.
+	}
+	s := triageValueSlot(row, triage.KindBody, triage.SlotKey("body:"+key+suffix), "", value, triage.ValueObserved,
 		triage.SlotObserved, enc)
 	s.BodyMedia = media
 	s.FieldPath = pointer

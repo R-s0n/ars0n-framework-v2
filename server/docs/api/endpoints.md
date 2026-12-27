@@ -7,7 +7,7 @@ summary: Consolidate, investigate and edit endpoints.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **69** (from 801 registered API bindings).
+Total endpoints in this group: **70** (from 813 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -20,6 +20,7 @@ Total endpoints in this group: **69** (from 801 registered API bindings).
 | `GET` | `/api/consolidated-endpoints/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/consolidated-endpoints/{scope_target_id}/add` | Target editor, owner, or admin (api:write) |
 | `POST` | `/api/consolidated-endpoints/{scope_target_id}/consolidate` | Target editor, owner, or admin (api:write) |
+| `GET` | `/api/consolidated-endpoints/{scope_target_id}/count` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/consolidated-endpoints/{scope_target_id}/delete` | Target editor, owner, or admin (api:write) |
 | `POST` | `/api/consolidated-endpoints/{scope_target_id}/override` | Target editor, owner, or admin (api:write) |
 | `POST` | `/api/consolidated-endpoints/{scope_target_id}/repair-keys` | Target editor, owner, or admin (api:write) |

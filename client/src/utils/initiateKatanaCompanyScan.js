@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorKatanaCompanyScanStatus.js';
 
@@ -29,14 +29,10 @@ export const initiateKatanaCompanyScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Katana Company scan');
-    }
+    await throwIfRefused(response);
 
     const result = await response.json();
     const scanId = result.scan_id;
-
-    console.log('[KATANA-COMPANY] Katana Company scan initiated with ID:', scanId);
 
     // Start monitoring the scan status
     monitorActiveScan(
@@ -50,7 +46,7 @@ export const initiateKatanaCompanyScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Katana Company scan', error);
+    notifyScanError('katana-company', error, activeTarget?.id);
     console.error('[KATANA-COMPANY] Error initiating Katana Company scan:', error);
     setIsKatanaCompanyScanning(false);
     return false;

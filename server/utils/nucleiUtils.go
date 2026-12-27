@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -43,64 +47,83 @@ type NucleiInfo struct {
 	Description string   `json:"description,omitempty"`
 }
 
-func convertAttackSurfaceAssetsToTargets(assetIDs []string, scopeTargetID string, dbPool *pgxpool.Pool) ([]string, error) {
+// convertAttackSurfaceAssetsToTargets turns the selected assets into what Nuclei scans. Selected assets
+// that cannot be scanned are named in the scan's error text, which a finished scan keeps.
+func convertAttackSurfaceAssetsToTargets(scanID string, assetIDs []string, scopeTargetID string, dbPool *pgxpool.Pool) ([]string, error) {
 	var targets []string
+	gone, withoutAddress := 0, 0
+	// add takes the first value that is not empty: a cloud asset without a URL has an empty one.
+	add := func(values ...*string) {
+		for _, value := range values {
+			if value != nil && strings.TrimSpace(*value) != "" {
+				targets = append(targets, strings.TrimSpace(*value))
+				return
+			}
+		}
+		withoutAddress++
+	}
 
 	log.Printf("[DEBUG] Converting %d asset IDs to Nuclei targets", len(assetIDs))
 
 	for _, assetID := range assetIDs {
 		var assetType, assetIdentifier string
-		var asnNumber, cidrBlock, ipAddress, url, fqdn *string
+		var asnNumber, cidrBlock, ipAddress, url, fqdn, domain *string
 
+		if _, err := uuid.Parse(assetID); err != nil {
+			log.Printf("[WARN] Selected asset %q is not an asset id", assetID)
+			gone++
+			continue
+		}
 		err := dbPool.QueryRow(context.Background(), `
-			SELECT asset_type, asset_identifier, asn_number, cidr_block, ip_address, url, fqdn
+			SELECT asset_type, asset_identifier, asn_number, cidr_block, ip_address, url, fqdn, domain
 			FROM consolidated_attack_surface_assets 
 			WHERE id = $1 AND scope_target_id = $2
-		`, assetID, scopeTargetID).Scan(&assetType, &assetIdentifier, &asnNumber, &cidrBlock, &ipAddress, &url, &fqdn)
+		`, assetID, scopeTargetID).Scan(&assetType, &assetIdentifier, &asnNumber, &cidrBlock, &ipAddress, &url, &fqdn, &domain)
 
-		if err != nil {
-			log.Printf("[WARN] Failed to get asset %s: %v", assetID, err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			log.Printf("[WARN] Selected asset %s no longer exists", assetID)
+			gone++
 			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("could not read asset %s: %w", assetID, err)
 		}
 
 		log.Printf("[DEBUG] Processing asset %s: type=%s, identifier=%s", assetID, assetType, assetIdentifier)
 
 		switch assetType {
 		case "asn":
-			if asnNumber != nil {
+			if asnNumber != nil && *asnNumber != "" {
 				target := "AS" + *asnNumber
-				targets = append(targets, target)
-				log.Printf("[DEBUG] Added ASN target: %s", target)
+				asnNumber = &target
 			}
+			add(asnNumber)
 		case "network_range":
-			if cidrBlock != nil {
-				targets = append(targets, *cidrBlock)
-				log.Printf("[DEBUG] Added network range target: %s", *cidrBlock)
-			}
+			add(cidrBlock)
 		case "ip_address":
-			if ipAddress != nil {
-				targets = append(targets, *ipAddress)
-				log.Printf("[DEBUG] Added IP target: %s", *ipAddress)
-			}
+			add(ipAddress)
 		case "live_web_server":
-			if url != nil {
-				targets = append(targets, *url)
-				log.Printf("[DEBUG] Added live web server target: %s", *url)
-			}
+			add(url)
 		case "fqdn":
-			if fqdn != nil {
-				targets = append(targets, *fqdn)
-				log.Printf("[DEBUG] Added FQDN target: %s", *fqdn)
-			}
+			add(fqdn)
 		case "cloud_asset":
-			if url != nil {
-				targets = append(targets, *url)
-				log.Printf("[DEBUG] Added cloud asset target (URL): %s", *url)
-			} else if fqdn != nil {
-				targets = append(targets, *fqdn)
-				log.Printf("[DEBUG] Added cloud asset target (FQDN): %s", *fqdn)
-			}
+			add(url, fqdn, domain)
 		}
+	}
+
+	var skipped []string
+	if gone > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d of %d selected assets no longer exist and were not scanned. Select the targets again in the Nuclei settings.", gone, len(assetIDs)))
+	}
+	if withoutAddress > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d of %d selected assets have no address to scan.", withoutAddress, len(assetIDs)))
+	}
+	if len(skipped) > 0 {
+		note := strings.Join(skipped, " ")
+		if len(targets) == 0 {
+			return nil, errors.New(note)
+		}
+		addNucleiScanNote(scanID, note)
 	}
 
 	log.Printf("[DEBUG] Converted %d asset IDs to %d Nuclei targets", len(assetIDs), len(targets))
@@ -197,15 +220,15 @@ var nucleiWildcardBaseArity = map[string]int{
 	"-ni": 0, "-iserver": 1, "-itoken": 1,
 	"-headless": 0, "-hbs": 1, "-headc": 1,
 	"-ss": 1, "-spm": 0, "-pt": 1, "-tc": 1, "-a": 1,
-	"-sr": 0, "-ldp": 0,
-	"-id": 1, "-tags": 1, "-eid": 1, "-etags": 1, "-severity": 1, "-t": 1,
+	"-ldp":  0,
+	"-tags": 1, "-eid": 1, "-etags": 1, "-severity": 1, "-t": 1, "-it": 1,
 }
 
 // applyNucleiWildcardSettings overlays the per-target Wildcard settings onto the argument vector
 // this function has already built from nuclei_configs.advanced_config.
 //
 // PRECEDENCE, DECIDED AND STATED: THE WILDCARD SETTING WINS. Every engine option in the Wildcard
-// vocabulary declares a shadowed_by against an advanced_config key, and this runner emits -c, -rl,
+// vocabulary declares a shadowed_by against an advanced_config key, and this runner emits -c,
 // -timeout, -retries, -bs and -mhe on EVERY scan whether or not anything is stored, falling back to
 // hardcoded defaults on a key miss. So if advanced_config won, a Wildcard rate limit could never
 // take effect under any circumstances: it would save successfully, appear in would_add_args, and be
@@ -246,14 +269,22 @@ func composeNucleiWildcardArgs(tool WildcardTool, settings map[string]any, args 
 		if explicit, set := settings["systemChrome"].(bool); !set || explicit {
 			if wildcardFlagIndex(out, nucleiWildcardBaseArity, "-sc") < 0 {
 				out = append(out, "-sc")
-				notes = append(notes, "-sc was added alongside -headless. Measured on this exact container: "+
-					"headless without it downloads ~150MB of Chromium at scan time even though Chrome is already "+
-					"installed at /usr/bin/google-chrome. Set systemChrome to false to suppress this.")
+				notes = append(notes, "Browser templates use the Chrome that is already installed. Turn off the system Chrome setting to download another one.")
 			}
 		}
 	}
 
 	return out, notes
+}
+
+// nucleiWithoutRedirectFlags takes out the settings that follow redirects, also to another host.
+func nucleiWithoutRedirectFlags(args []string) []string {
+	for _, flag := range []string{"-fr", "-fhr"} {
+		for at := wildcardFlagIndex(args, nucleiWildcardBaseArity, flag); at >= 0; at = wildcardFlagIndex(args, nucleiWildcardBaseArity, flag) {
+			args = slices.Delete(slices.Clone(args), at, at+1)
+		}
+	}
+	return args
 }
 
 // nucleiUnsignedJSTemplateNote returns a note when an uploaded template is one nuclei v3.11 will not
@@ -276,8 +307,7 @@ func nucleiUnsignedJSTemplateNote(content, name string) string {
 	if !javascript || signed {
 		return ""
 	}
-	return "skipped: unsigned - nuclei v3.11 refuses unsigned javascript templates (" + name +
-		"); sign it with nuclei -sign and a key trusted in the nuclei container"
+	return name + " did not run, because Nuclei refuses unsigned javascript templates. Sign it with nuclei -sign and a key that the Nuclei container trusts."
 }
 
 func executeNucleiScan(parentCtx context.Context, scanID string, targets []string, templates []string, severities []string,
@@ -294,6 +324,13 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		return "", ErrCancelledByOperator
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	targets, leftOut := scope.Keep(targets)
+	if len(targets) == 0 {
+		return "", nothingInScope{scope}
+	}
+	defer NoteLeftOut("nuclei", scanID, leftOut)
+
 	log.Printf("[DEBUG] Starting Nuclei scan with %d targets", len(targets))
 	log.Printf("[DEBUG] Targets: %v", targets)
 	log.Printf("[DEBUG] Templates: %v", templates)
@@ -308,51 +345,38 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	// time anyone asks. It is set as soon as there is a command, so an error path still reports the
 	// vector that failed.
 	var nucleiCommand string
-	// Uploaded templates nuclei will refuse (see nucleiUnsignedJSTemplateNote). They are still copied
-	// in; the notes go onto the recorded command and any error so the skip is never silent.
+	// The chosen templates that do not run, and why. They go onto the scan, so a skip is never silent.
 	var templateNotes []string
-
-	tempFile, err := os.CreateTemp("", "nuclei_targets_*.txt")
-	if err != nil {
-		return nucleiCommand, fmt.Errorf("failed to create temp targets file: %v", err)
-	}
-	defer os.Remove(tempFile.Name())
-	defer tempFile.Close()
-
-	targetsContent := strings.Join(targets, "\n")
-	if _, err := tempFile.WriteString(targetsContent); err != nil {
-		return nucleiCommand, fmt.Errorf("failed to write targets to temp file: %v", err)
-	}
-	tempFile.Close()
-
-	log.Printf("[DEBUG] Created temp targets file: %s with %d targets", tempFile.Name(), len(targets))
 
 	// Per-scan container paths so two concurrent nuclei scans in the shared singleton container cannot
 	// clobber each other's input/output or delete each other's files mid-run. The fixed /targets.txt
 	// and /output.jsonl did exactly that, silently, and still returned success. Mirrors the per-scan
-	// path fix already applied to ffuf. The token is the unique temp-file base name.
-	scanToken := strings.TrimSuffix(filepath.Base(tempFile.Name()), filepath.Ext(tempFile.Name()))
+	// path fix already applied to ffuf.
+	scanToken := "nuclei_" + uuid.New().String()
 	containerTargets := "/tmp/" + scanToken + ".txt"
-	containerOutput := "/tmp/" + scanToken + ".jsonl"
+	containerSkipped := "/tmp/" + scanToken + "-skip.txt"
+	containerOutput := func(pass int) string { return fmt.Sprintf("/tmp/%s_%d.jsonl", scanToken, pass) }
 	containerCustomDir := "/tmp/custom_templates_" + scanToken
 
-	copyCtx, copyCancel := scanHousekeepingCtx(ctx)
-	copyCmd := exec.CommandContext(
-		copyCtx,
-		"docker", "cp",
-		tempFile.Name(),
-		"ars0n-framework-v2-nuclei-1:"+containerTargets,
-	)
-	copyErr := copyCmd.Run()
-	copyCancel()
-	if copyErr != nil {
-		return nucleiCommand, fmt.Errorf("failed to copy targets file to container: %v", copyErr)
+	defer func() {
+		cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
+		defer cleanCancel()
+		_ = exec.CommandContext(cleanCtx, "docker", "exec", nucleiContainer, "rm", "-rf",
+			containerTargets, containerOutput(0), containerOutput(1), containerOutput(2), containerSkipped, containerCustomDir).Run()
+	}()
+
+	// The container's /tmp is in memory. "docker cp" writes under it, where Nuclei cannot see the file, and
+	// still reports success.
+	writeCtx, writeCancel := scanHousekeepingCtx(ctx)
+	err := writeContainerFile(writeCtx, nucleiContainer, containerTargets, strings.Join(targets, "\n")+"\n")
+	writeCancel()
+	if err != nil {
+		return nucleiCommand, fmt.Errorf("could not send the list of targets to Nuclei: %w", err)
 	}
 
+	// What every run of this scan shares. Which templates run comes from the passes below.
 	var args []string
-	args = append(args, "-list", containerTargets, "-jsonl", "-nh", "-o", containerOutput)
 
-	rateLimit := int(getFloatConfig(advancedConfig, "rate_limit", 150))
 	bulkSize := int(getFloatConfig(advancedConfig, "bulk_size", 25))
 	concurrency := int(getFloatConfig(advancedConfig, "concurrency", 25))
 	timeout := int(getFloatConfig(advancedConfig, "timeout", 10))
@@ -360,18 +384,17 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	maxHostError := int(getFloatConfig(advancedConfig, "max_host_error", 30))
 
 	args = append(args, "-c", fmt.Sprintf("%d", concurrency))
-	args = append(args, "-rl", fmt.Sprintf("%d", rateLimit))
+	// Without one, the shared step fills in the rate of the target or the slider in Settings.
+	if rateLimit := int(getFloatConfig(advancedConfig, "rate_limit", 0)); rateLimit > 0 {
+		args = append(args, "-rl", fmt.Sprintf("%d", rateLimit))
+	}
 	args = append(args, "-timeout", fmt.Sprintf("%d", timeout))
 	args = append(args, "-retries", fmt.Sprintf("%d", retries))
 	args = append(args, "-bs", fmt.Sprintf("%d", bulkSize))
 	args = append(args, "-mhe", fmt.Sprintf("%d", maxHostError))
 
-	if getBoolConfig(advancedConfig, "follow_redirects", false) {
-		args = append(args, "-fr")
-	}
-	if getBoolConfig(advancedConfig, "follow_host_redirects", false) {
-		args = append(args, "-fhr")
-	}
+	// follow_redirects and follow_host_redirects are not read: nucleiScopeArgs always follows redirects on
+	// the same host, and never to another one, which Nuclei cannot check against the scope.
 
 	maxRedirects := int(getFloatConfig(advancedConfig, "max_redirects", 10))
 	if maxRedirects != 10 {
@@ -402,14 +425,6 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		args = append(args, "-itoken", interactshToken)
 	}
 
-	if getBoolConfig(advancedConfig, "headless", false) {
-		args = append(args, "-headless")
-		hbs := int(getFloatConfig(advancedConfig, "headless_bulk_size", 10))
-		hc := int(getFloatConfig(advancedConfig, "headless_concurrency", 10))
-		args = append(args, "-hbs", fmt.Sprintf("%d", hbs))
-		args = append(args, "-headc", fmt.Sprintf("%d", hc))
-	}
-
 	scanStrategy := getStringConfig(advancedConfig, "scan_strategy", "auto")
 	if scanStrategy != "auto" && scanStrategy != "" {
 		args = append(args, "-ss", scanStrategy)
@@ -419,81 +434,46 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		args = append(args, "-spm")
 	}
 
-	protocolTypes := getStringSliceConfig(advancedConfig, "protocol_types")
-	for _, pt := range protocolTypes {
-		args = append(args, "-pt", pt)
-	}
-
-	templateCondition := getStringConfig(advancedConfig, "template_condition", "")
-	if templateCondition != "" {
-		args = append(args, "-tc", templateCondition)
-	}
-
-	authorFilter := getStringSliceConfig(advancedConfig, "author_filter")
-	for _, author := range authorFilter {
-		args = append(args, "-a", author)
-	}
-
-	if getBoolConfig(advancedConfig, "system_resolvers", false) {
-		args = append(args, "-sr")
-	}
-
 	if getBoolConfig(advancedConfig, "leave_default_ports", false) {
 		args = append(args, "-ldp")
 	}
 
+	scopeArgs, outOfScope, err := nucleiScopeArgs(ctx, scope, scopeTargetID, targets, containerSkipped)
+	if err != nil {
+		return nucleiCommand, err
+	}
+
+	choice := nucleiChoice{categories: templates, severities: severities, excludeIDs: excludeIDs,
+		excludeTags: excludeTags, ownDir: containerCustomDir, config: advancedConfig}
 	if len(templateIDs) > 0 {
-		for _, tid := range templateIDs {
-			if tid != "" {
-				args = append(args, "-id", tid)
+		all, err := NucleiTemplates(ctx)
+		if err != nil {
+			return nucleiCommand, err
+		}
+		var missing []string
+		if choice.picked, missing = pickNucleiTemplates(all, templateIDs); len(missing) > 0 {
+			templateNotes = append(templateNotes, "These picked templates did not run, because this version of Nuclei "+
+				"does not have them or needs a special option for them: "+strings.Join(missing, ", ")+".")
+		}
+		// Nuclei runs what is named with -it also when -et leaves it out.
+		var denied []string
+		choice.picked = slices.DeleteFunc(choice.picked, func(template NucleiTemplate) bool {
+			if !slices.Contains(outOfScope, nucleiTemplateRoot+template.Path) {
+				return false
 			}
+			denied = append(denied, template.ID)
+			return true
+		})
+		if len(denied) > 0 {
+			templateNotes = append(templateNotes, "These picked templates did not run, because they request a path that is out of scope: "+
+				strings.Join(denied, ", ")+".")
 		}
 	}
-
-	if len(templates) > 0 {
-		for _, template := range templates {
-			switch template {
-			case "cves":
-				args = append(args, "-tags", "cve")
-			case "vulnerabilities":
-				args = append(args, "-tags", "vuln")
-			case "exposures":
-				args = append(args, "-tags", "exposure")
-			case "technologies":
-				args = append(args, "-tags", "tech")
-			case "misconfiguration":
-				args = append(args, "-tags", "misconfig")
-			case "takeovers":
-				args = append(args, "-tags", "takeover")
-			case "network":
-				args = append(args, "-tags", "network")
-			case "dns":
-				args = append(args, "-tags", "dns")
-			case "headless":
-				args = append(args, "-tags", "headless")
-			}
-		}
+	if len(uploadedTemplates) > 0 && len(templates) > 0 && !slices.Contains(templates, "custom") {
+		templateNotes = append(templateNotes, "The uploaded templates did not run, because Custom templates is not ticked.")
+		uploadedTemplates = nil
 	}
-
-	for _, eid := range excludeIDs {
-		if eid != "" {
-			args = append(args, "-eid", eid)
-		}
-	}
-
-	for _, etag := range excludeTags {
-		if etag != "" {
-			args = append(args, "-etags", etag)
-		}
-	}
-
-	if len(severities) > 0 {
-		severityArgs := []string{}
-		for _, severity := range severities {
-			severityArgs = append(severityArgs, "-severity", severity)
-		}
-		args = append(args, severityArgs...)
-	}
+	choice = withNucleiDefaults(choice, len(templateIDs)+len(uploadedTemplates))
 
 	if len(uploadedTemplates) > 0 {
 		mkCtx, mkCancel := scanHousekeepingCtx(ctx)
@@ -513,92 +493,152 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 				if note := nucleiUnsignedJSTemplateNote(content, name); note != "" {
 					log.Printf("[WARN] %s", note)
 					templateNotes = append(templateNotes, note)
+					continue
 				}
-
-				tempTemplateFile, err := os.CreateTemp("", fmt.Sprintf("nuclei_template_%d_*.yaml", i))
-				if err != nil {
-					log.Printf("[WARN] Failed to create temp template file %d: %v", i, err)
+				if nucleiTemplateOutOfScope(scope, targets, content) {
+					templateNotes = append(templateNotes, name+" did not run, because it requests a path that is out of scope.")
 					continue
 				}
 
-				if _, err := tempTemplateFile.WriteString(content); err != nil {
-					log.Printf("[WARN] Failed to write template content %d: %v", i, err)
-					tempTemplateFile.Close()
-					os.Remove(tempTemplateFile.Name())
-					continue
+				templateCtx, templateCancel := scanHousekeepingCtx(ctx)
+				if err := writeContainerFile(templateCtx, nucleiContainer,
+					fmt.Sprintf("%s/custom_%d.yaml", containerCustomDir, i), content); err != nil {
+					log.Printf("[WARN] Custom template %s could not be sent to Nuclei: %v", name, err)
+					templateNotes = append(templateNotes, name+" did not run, because it could not be sent to Nuclei.")
+				} else {
+					choice.own++
+					choice.ownBrowser = choice.ownBrowser || nucleiBrowserTemplate.MatchString(content)
 				}
-				tempTemplateFile.Close()
-
-				templatePath := fmt.Sprintf("%s/custom_%d.yaml", containerCustomDir, i)
-				cpTplCtx, cpTplCancel := scanHousekeepingCtx(ctx)
-				copyTemplateCmd := exec.CommandContext(cpTplCtx, "docker", "cp", tempTemplateFile.Name(), "ars0n-framework-v2-nuclei-1:"+templatePath)
-				if err := copyTemplateCmd.Run(); err != nil {
-					log.Printf("[WARN] Failed to copy custom template %d to container: %v", i, err)
-				}
-				cpTplCancel()
-
-				os.Remove(tempTemplateFile.Name())
+				templateCancel()
 			}
 		}
-
-		args = append(args, "-t", containerCustomDir)
 	}
 
 	if ScanStopped(ctx, "nuclei", scanID) {
 		return nucleiCommand, ErrCancelledByOperator
 	}
 
-	// The ONE place the per-target Wildcard settings meet this command line. Everything above came
-	// from nuclei_configs; this is the store the Wildcard Settings screen and the MCP wildcard tool
-	// both write, and with nothing stored it returns args untouched.
-	args, wildcardNotes := applyNucleiWildcardSettings(args, scopeTargetID)
-	for _, note := range wildcardNotes {
-		log.Printf("[INFO] Nuclei wildcard settings: %s", note)
+	passes := choice.passes()
+	if len(passes) == 0 {
+		return nucleiCommand, fmt.Errorf("Nuclei had no templates to run. Choose some in the Nuclei settings. %s", strings.Join(templateNotes, " "))
+	}
+	if len(outOfScope) > 0 && choice.categoryArgs() != nil {
+		templateNotes = append(templateNotes, "The templates of the categories that request a path out of scope did not run.")
 	}
 
-	dockerArgs := []string{"exec", "-i", "ars0n-framework-v2-nuclei-1", "nuclei"}
-	dockerArgs = append(dockerArgs, args...)
-
-	nucleiCommand = "docker " + strings.Join(dockerArgs, " ")
-	log.Printf("[INFO] Executing Nuclei command: %s", nucleiCommand)
-	if len(templateNotes) > 0 {
-		nucleiCommand += "\n# " + strings.Join(templateNotes, "\n# ")
-	}
-	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(90*time.Minute))
-	dockerCmd, stopNuclei := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, dockerArgs...))
-
-	stdoutWriter := &capturingLogWriter{prefix: "[NUCLEI]"}
-	stderrWriter := &logWriter{prefix: "[NUCLEI-ERR]"}
-
-	dockerCmd.Stdout = stdoutWriter
-	dockerCmd.Stderr = stderrWriter
-
-	if err = dockerCmd.Start(); err != nil {
-		stopNuclei()
-		runCancel()
-		log.Printf("[ERROR] Failed to start Nuclei command: %v", err)
-		return nucleiCommand, fmt.Errorf("failed to start nuclei: %v", err)
-	}
-
-	log.Printf("[INFO] Nuclei scan started, streaming output...")
-
-	err = dockerCmd.Wait()
-	limitCause, isLimitStop := ScanStopCauseOf(runCtx)
-	isLimitStop = isLimitStop && limitCause.By == "limit"
-	stopNuclei()
-	runCancel()
-	if isLimitStop {
-		RecordScanStop(context.Background(), "nuclei", scanID, limitCause)
-	}
-	isCancelled := isLimitStop || ScanStopped(ctx, "nuclei", scanID)
-	if err != nil && !isCancelled {
-		log.Printf("[ERROR] Nuclei command failed: %v", err)
-		if len(templateNotes) > 0 {
-			// Measured: when every uploaded template is an unsigned javascript one, nuclei exits 1 with
-			// "no templates provided for scan", so the reason belongs on the error.
-			return nucleiCommand, fmt.Errorf("nuclei execution failed: %v (%s)", err, strings.Join(templateNotes, "; "))
+	// The time limit is for the whole scan.
+	timeLeft := ScanWallClockTimeout(90 * time.Minute)
+	var commands, summary, failures []string
+	note := func(text string) {
+		if text != "" && !slices.Contains(summary, text) {
+			summary = append(summary, text)
 		}
-		return nucleiCommand, fmt.Errorf("nuclei execution failed: %v", err)
+	}
+	var lastReason string
+	var results bytes.Buffer
+	isCancelled := false
+	for i, pass := range passes {
+		passArgs := append([]string{"-list", containerTargets, "-jsonl", "-nh", "-o", containerOutput(i)}, args...)
+		if pass.browser {
+			passArgs = append(passArgs, "-headless",
+				"-hbs", fmt.Sprintf("%d", int(getFloatConfig(advancedConfig, "headless_bulk_size", 10))),
+				"-headc", fmt.Sprintf("%d", int(getFloatConfig(advancedConfig, "headless_concurrency", 10))))
+		}
+		passArgs = append(passArgs, pass.args...)
+
+		// The ONE place the per-target Wildcard settings meet this command line. Everything above came
+		// from nuclei_configs; this is the store the Wildcard Settings screen and the MCP wildcard tool
+		// both write, and with nothing stored it returns args untouched.
+		passArgs, wildcardNotes := applyNucleiWildcardSettings(passArgs, scopeTargetID)
+		for _, note := range wildcardNotes {
+			log.Printf("[INFO] Nuclei wildcard settings: %s", note)
+		}
+		passArgs, pagesNote := limitHeadlessPages(passArgs)
+		note(pagesNote)
+		passArgs = append(nucleiWithoutRedirectFlags(passArgs), scopeArgs...)
+		if wildcardFlagIndex(passArgs, nucleiWildcardBaseArity, "-dr") >= 0 {
+			// Nuclei does not start with both.
+			passArgs = nucleiWithoutRedirectFlags(passArgs)
+		}
+		needsBrowser := wildcardFlagIndex(passArgs, nucleiWildcardBaseArity, "-headless") >= 0
+		if needsBrowser {
+			passArgs = append(passArgs, nucleiBrowserScopeArgs(scope)...)
+		}
+		argv, httpNotes, _ := targetHTTPCommand(ctx, append([]string{"docker", "exec", "-i", nucleiContainer, "nuclei"}, passArgs...))
+		for _, text := range httpNotes {
+			note(text)
+		}
+		command := MaskedCommand(argv)
+		log.Printf("[INFO] Executing Nuclei command: %s", command)
+		commands = append(commands, command)
+		nucleiCommand = strings.Join(commands, "\n")
+
+		run, err := runNucleiPass(ctx, scanID, argv, needsBrowser, func() (context.Context, context.CancelFunc) {
+			return RunWithTimeLimit(ctx, timeLeft)
+		})
+		timeLeft -= run.took
+		if err != nil && !run.stopped {
+			log.Printf("[ERROR] Nuclei command failed: %v", err)
+			lastReason = nucleiFailureReason(err, run.stderr)
+			if !toolWasKilled(err) {
+				failures = append(failures, fmt.Sprintf("The %s did not run: %s.", pass.what, lastReason))
+				continue
+			}
+			// The files in the container are gone, also the list of targets for the next templates. What
+			// Nuclei printed until then is still here.
+			results.Write(run.stdout[:bytes.LastIndexByte(run.stdout, '\n')+1])
+			failures = append(failures, fmt.Sprintf("The %s stopped halfway, because %s. Run the scan again.", pass.what, toolKilledReason))
+			for _, rest := range passes[i+1:] {
+				failures = append(failures, fmt.Sprintf("The %s did not run.", rest.what))
+			}
+			break
+		}
+		if capturedStdout != nil {
+			capturedStdout.Write(run.stdout)
+		}
+		catCtx, catCancel := scanHousekeepingCtx(ctx)
+		found, readErr := exec.CommandContext(catCtx, "docker", "exec", nucleiContainer, "cat", containerOutput(i)).Output()
+		catCancel()
+		if readErr != nil {
+			log.Printf("[WARN] Could not read the Nuclei output file, using its stdout: %v", readErr)
+			found = run.stdout
+			if len(found) == 0 && !run.stopped {
+				return nucleiCommand, fmt.Errorf("could not read the results of Nuclei: %w", readErr)
+			}
+		}
+		results.Write(found)
+		if len(found) > 0 && !bytes.HasSuffix(found, []byte("\n")) {
+			results.WriteByte('\n')
+		}
+		if run.stopped {
+			isCancelled = true
+			for _, rest := range passes[i+1:] {
+				templateNotes = append(templateNotes, fmt.Sprintf("The scan stopped before the %s ran.", rest.what))
+			}
+			break
+		}
+		note(fmt.Sprintf("Ran the %s: %d.", pass.what, nucleiLoadedTemplates(run.stderr)))
+		if short := pass.shortfall(run.stderr); short != "" {
+			templateNotes = append(templateNotes, short)
+		}
+	}
+	problems := append(failures, templateNotes...)
+	for _, text := range append(slices.Clone(problems), summary...) {
+		nucleiCommand += "\n# " + text
+	}
+	if len(failures) == len(passes) {
+		if len(passes) > 1 {
+			lastReason = strings.Join(failures, " ")
+		}
+		if len(templateNotes) > 0 {
+			lastReason += " (" + strings.Join(templateNotes, "; ") + ")"
+		}
+		if results.Len() > 0 {
+			if writeErr := os.WriteFile(outputFile, results.Bytes(), 0644); writeErr != nil {
+				log.Printf("[ERROR] Could not save the partial results of Nuclei scan %s: %v", scanID, writeErr)
+			}
+		}
+		return nucleiCommand, fmt.Errorf("Nuclei stopped: %s", lastReason)
 	}
 
 	if isCancelled {
@@ -606,71 +646,67 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	} else {
 		log.Printf("[INFO] Nuclei scan completed successfully")
 	}
+	addNucleiScanNote(scanID, problems...)
 
-	if capturedStdout != nil {
-		capturedStdout.Write(stdoutWriter.buf.Bytes())
+	if writeErr := os.WriteFile(outputFile, results.Bytes(), 0644); writeErr != nil {
+		return nucleiCommand, fmt.Errorf("could not save the results of Nuclei: %w", writeErr)
 	}
-
-	cpOutCtx, cpOutCancel := scanHousekeepingCtx(ctx)
-	copyOutputCmd := exec.CommandContext(
-		cpOutCtx,
-		"docker", "cp",
-		"ars0n-framework-v2-nuclei-1:"+containerOutput,
-		outputFile,
-	)
-	copyOutErr := copyOutputCmd.Run()
-	cpOutCancel()
-	if copyOutErr != nil {
-		log.Printf("[WARN] Failed to copy output file from container: %v", copyOutErr)
-		catCtx, catCancel := scanHousekeepingCtx(ctx)
-		readOutputCmd := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "cat", containerOutput)
-		outputContent, readErr := readOutputCmd.Output()
-		catCancel()
-		if readErr == nil {
-			if writeErr := os.WriteFile(outputFile, outputContent, 0644); writeErr != nil {
-				return nucleiCommand, fmt.Errorf("failed to copy output from container and write to host: %v", writeErr)
-			}
-			log.Printf("[INFO] Successfully read output directly from container")
-		} else {
-			log.Printf("[WARN] Fallback cat also failed: %v, using captured stdout", readErr)
-			if stdoutWriter.buf.Len() > 0 {
-				if writeErr := os.WriteFile(outputFile, stdoutWriter.buf.Bytes(), 0644); writeErr != nil {
-					return nucleiCommand, fmt.Errorf("failed to write captured stdout to output file: %v", writeErr)
-				}
-				log.Printf("[INFO] Successfully recovered output from captured stdout (%d bytes)", stdoutWriter.buf.Len())
-			} else if isCancelled {
-				_ = os.WriteFile(outputFile, []byte{}, 0644)
-			} else {
-				return nucleiCommand, fmt.Errorf("failed to copy output file from container and no stdout captured: %v", copyOutErr)
-			}
-		}
-	}
-
-	log.Printf("[DEBUG] Output file created at: %s", outputFile)
-
-	if fileInfo, err := os.Stat(outputFile); err == nil {
-		log.Printf("[DEBUG] Output file exists, size: %d bytes", fileInfo.Size())
-		if fileInfo.Size() > 0 {
-			content, _ := os.ReadFile(outputFile)
-			contentLen := len(content)
-			if contentLen > 500 {
-				contentLen = 500
-			}
-			log.Printf("[DEBUG] Output file content (first %d chars): %s", contentLen, string(content[:contentLen]))
-		}
-	} else {
-		log.Printf("[DEBUG] Output file does not exist: %v", err)
-	}
-
-	cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
-	cleanupCmd := exec.CommandContext(cleanCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-rf", containerTargets, containerOutput, containerCustomDir)
-	_ = cleanupCmd.Run()
-	cleanCancel()
+	log.Printf("[DEBUG] Output file %s has %d bytes", outputFile, results.Len())
 
 	if isCancelled {
 		return nucleiCommand, ErrCancelledByOperator
 	}
 	return nucleiCommand, nil
+}
+
+// nucleiRun is how one run of Nuclei ended. stopped is set when a person or the time limit ended it.
+type nucleiRun struct {
+	stdout  []byte
+	stderr  string
+	took    time.Duration
+	stopped bool
+}
+
+// runNucleiPass runs one command of a scan. A run with a browser waits for its turn first, and startLimit
+// starts the time limit after that.
+func runNucleiPass(ctx context.Context, scanID string, argv []string, browser bool,
+	startLimit func() (context.Context, context.CancelFunc)) (run nucleiRun, err error) {
+	if browser {
+		releaseSlot, ok := takeHeadlessSlot(ctx, "nuclei", scanID)
+		if !ok {
+			return nucleiRun{stopped: true}, ErrCancelledByOperator
+		}
+		defer releaseSlot()
+	}
+	start := time.Now()
+	runCtx, runCancel := startLimit()
+	defer runCancel()
+	cmd, stopNuclei := NewTaggedDockerCommand(runCtx, scanID, argv)
+	stdout := &capturingLogWriter{prefix: "[NUCLEI]"}
+	stderr := &capturingLogWriter{prefix: "[NUCLEI-ERR]"}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	log.Printf("[INFO] Nuclei scan started, streaming output...")
+	err = cmd.Run()
+	limitCause, isLimitStop := ScanStopCauseOf(runCtx)
+	isLimitStop = isLimitStop && limitCause.By == "limit"
+	stopNuclei()
+	if isLimitStop {
+		RecordScanStop(context.Background(), "nuclei", scanID, limitCause)
+	}
+	return nucleiRun{stdout: stdout.buf.Bytes(), stderr: stderr.buf.String(), took: time.Since(start),
+		stopped: isLimitStop || ScanStopped(ctx, "nuclei", scanID)}, err
+}
+
+// addNucleiScanNote puts what a person has to know about a finished scan next to what is already there.
+func addNucleiScanNote(scanID string, notes ...string) {
+	note := strings.TrimSpace(strings.Join(notes, " "))
+	if note == "" || scanID == "" {
+		return
+	}
+	if _, err := dbPool.Exec(context.Background(),
+		`UPDATE nuclei_scans SET error = CONCAT_WS(' ', NULLIF(error, ''), $1::text) WHERE scan_id = $2`, note, scanID); err != nil {
+		log.Printf("[WARN] Could not record a note on Nuclei scan %s: %v", scanID, err)
+	}
 }
 
 func parseNucleiResults(outputFile string) ([]NucleiFinding, error) {
@@ -717,13 +753,13 @@ func ExecuteNucleiScanForScopeTarget(ctx context.Context, scanID string, scopeTa
 	uploadedTemplates []map[string]interface{}, advancedConfig map[string]interface{},
 	dbPool *pgxpool.Pool) (string, []NucleiFinding, error) {
 
-	targets, err := convertAttackSurfaceAssetsToTargets(selectedTargets, scopeTargetID, dbPool)
+	targets, err := convertAttackSurfaceAssetsToTargets(scanID, selectedTargets, scopeTargetID, dbPool)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to convert targets: %v", err)
+		return "", nil, err
 	}
 
 	if len(targets) == 0 {
-		return "", nil, fmt.Errorf("no valid targets found")
+		return "", nil, errors.New("None of the selected targets can be scanned. Select the targets again in the Nuclei settings.")
 	}
 
 	outputDir := filepath.Join(os.TempDir(), "nuclei_scans")
@@ -731,7 +767,7 @@ func ExecuteNucleiScanForScopeTarget(ctx context.Context, scanID string, scopeTa
 		return "", nil, fmt.Errorf("failed to create output directory: %v", err)
 	}
 
-	outputFile := filepath.Join(outputDir, fmt.Sprintf("nuclei_scan_%s_%d.jsonl", scopeTargetID, time.Now().Unix()))
+	outputFile := filepath.Join(outputDir, "nuclei_scan_"+uuid.New().String()+".jsonl")
 
 	command, err := executeNucleiScan(ctx, scanID, targets, selectedTemplates, selectedSeverities,
 		templateIDs, excludeIDs, excludeTags,
@@ -742,7 +778,12 @@ func ExecuteNucleiScanForScopeTarget(ctx context.Context, scanID string, scopeTa
 			findings, _ := parseNucleiResults(outputFile)
 			return outputFile, findings, ErrCancelledByOperator
 		}
-		return "", nil, fmt.Errorf("scan execution failed: %v", err)
+		// A scan that stopped halfway may have found something before.
+		if _, statErr := os.Stat(outputFile); statErr == nil {
+			findings, _ := parseNucleiResults(outputFile)
+			return outputFile, findings, err
+		}
+		return "", nil, err
 	}
 
 	findings, err := parseNucleiResults(outputFile)
@@ -804,7 +845,7 @@ func ExecuteNucleiScanDirect(ctx context.Context, scanID string, targets []strin
 		return "", nil, fmt.Errorf("failed to create output directory: %v", err)
 	}
 
-	outputFile := filepath.Join(outputDir, fmt.Sprintf("nuclei_scan_direct_%d.jsonl", time.Now().Unix()))
+	outputFile := filepath.Join(outputDir, "nuclei_scan_"+uuid.New().String()+".jsonl")
 
 	command, err := executeNucleiScan(ctx, scanID, targets, selectedTemplates, selectedSeverities,
 		templateIDs, excludeIDs, excludeTags,
@@ -815,7 +856,12 @@ func ExecuteNucleiScanDirect(ctx context.Context, scanID string, targets []strin
 			findings, _ := parseNucleiResults(outputFile)
 			return outputFile, findings, ErrCancelledByOperator
 		}
-		return "", nil, fmt.Errorf("scan execution failed: %v", err)
+		// A scan that stopped halfway may have found something before.
+		if _, statErr := os.Stat(outputFile); statErr == nil {
+			findings, _ := parseNucleiResults(outputFile)
+			return outputFile, findings, err
+		}
+		return "", nil, err
 	}
 
 	findings, err := parseNucleiResults(outputFile)

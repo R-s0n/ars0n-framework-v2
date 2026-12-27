@@ -1,9 +1,9 @@
 package utils
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +55,8 @@ type VectorInput struct {
 	ResponseContentType string
 	// ObservedValues are the values recorded for the vector's parameters, where any were seen.
 	ObservedValues map[string]string
+	// QueryCredentials are the stored credentials that travel in the address of this vector's host.
+	QueryCredentials map[string]string
 	// Run is the sub-scan label, for tools that need more than one invocation per target. Empty for
 	// the tools that need only one.
 	Run string
@@ -64,6 +66,8 @@ type VectorInput struct {
 	// Section is the settings that belong to the whole section rather than to one tool, which for the
 	// open redirect and SSRF section is the webhook pair.
 	Section map[string]any
+	// TokenPlace is what stood in front of the token jwt_tool is given. See vectorRow.
+	TokenPlace string
 	// Token marks this vector in this scan. It is what turns "the webhook was called" into "the
 	// webhook was called BY THIS VECTOR", so a callback names the parameter that produced it.
 	Token string
@@ -80,6 +84,9 @@ type VectorInput struct {
 	// safe default, so a bare open redirect, an unknown signal and an unreadable row all stay on
 	// portscan. Only SSRFmap reads it; it is meaningless for every other tool.
 	SSRFFetchConfirmed bool
+	// TargetHeaders are the header and User-Agent a person set for all tools, as the lines that were
+	// added to this tool. They are not credentials. See vectorTargetHTTP.go.
+	TargetHeaders []string
 }
 
 // TargetURL rebuilds the URL to scan.
@@ -89,7 +96,15 @@ type VectorInput struct {
 // canary supplied for each parameter, which matters for more than tidiness: xssFuzz substitutes with
 // re.sub("name=([^&]+)") against the URL TEXT, so a parameter that is not physically present in the
 // string matches nothing and the tool reports clean.
+//
+// Every tool gets its URL from here, so a templated path (/users/{id}) is filled in here, once, with
+// the segments the crawl observed. See concretePath.
 func (v VectorInput) TargetURL() string {
+	return v.withQueryCredentials(v.targetURLOn(v.baseURL()))
+}
+
+// targetURLOn adds the vector's query and fragment to a scheme, host and path.
+func (v VectorInput) targetURLOn(base string) string {
 	// A fragment vector is composed first and separately, because the fragment has to come LAST and
 	// the branches below append a query string to whatever they were handed. Falling through would
 	// have produced .../settings#/billing?tab=x, which moves tab=x inside the fragment where no
@@ -99,14 +114,13 @@ func (v VectorInput) TargetURL() string {
 		if parsed, err := url.Parse(v.EvidenceURL); err == nil {
 			rawQuery = parsed.RawQuery
 		}
-		return fragmentTargetURL(v.baseURL(), rawQuery, v.Fragment, v.Parameters, v.valueFor)
+		return fragmentTargetURL(base, rawQuery, v.Fragment, v.Parameters, v.valueFor)
 	}
 	if v.InsertionPoint == "query" && strings.Contains(v.EvidenceURL, "?") {
-		if merged, ok := v.mergeMissingParams(); ok {
+		if merged, ok := v.mergeMissingParams(base); ok {
 			return merged
 		}
 	}
-	base := v.baseURL()
 
 	// A vector whose payload goes somewhere OTHER than the query string still keeps the query string
 	// it was observed with. Endpoints routinely need it: ?action=view&id=5 selects what the handler
@@ -133,7 +147,10 @@ func (v VectorInput) TargetURL() string {
 // mergeMissingParams keeps the observed query string and adds any of the vector's parameters that
 // are absent from it. A vector often names parameters discovered by Arjun or x8 that the recorded
 // request never carried; dropping them would scan a subset of what the row claims to cover.
-func (v VectorInput) mergeMissingParams() (string, bool) {
+//
+// Only the query comes from the evidence URL. Scheme, host and path are the vector's own, so an edit
+// to any of them reaches the tool instead of being undone by the request it was first seen in.
+func (v VectorInput) mergeMissingParams(base string) (string, bool) {
 	parsed, err := url.Parse(v.EvidenceURL)
 	if err != nil {
 		return "", false
@@ -144,44 +161,47 @@ func (v VectorInput) mergeMissingParams() (string, bool) {
 			q.Set(name, v.valueFor(name))
 		}
 	}
-	parsed.RawQuery = q.Encode()
-	return parsed.String(), true
+	if v.Domain == "" {
+		parsed.RawQuery = q.Encode()
+		return parsed.String(), true
+	}
+	return base + "?" + q.Encode(), true
 }
 
-// vectorBodyFor returns the body to send for a body vector.
+// vectorRequestBody is the body that belongs on every request of a scan, or "".
 //
-// When the vector recorded a real body, that body is used. When it did not, one is BUILT from the
-// parameter names the vector claims, because the alternative is handing the tool an empty body and
-// having it test nothing while reporting clean.
-//
-// Shared rather than per tool because the same omission has now been made twice. sqlmap and ghauri
-// synthesise a body here; ComposeDalfox guarded on `v.Body != ""` and so emitted no -d at all, and
-// on this target every one of the 10 POST vectors has a NULL raw_request. The live command line was
-//
-//	dalfox scan https://ginandjuice.shop/catalog/cart -X POST -p productId:body      (no -d)
-//
-// which posts nothing, tests nothing, and is recorded as clean.
-//
-// Content type is honoured: a JSON vector gets a JSON object, because a urlencoded body sent to an
-// endpoint that parses JSON is rejected before it reaches the parameter under test.
-func vectorBodyFor(v VectorInput) string {
-	if strings.TrimSpace(v.Body) != "" {
-		return v.Body
+// A body vector always has one. Any other vector keeps the body it was recorded with, because a POST
+// that reads its action from the body answers a request without one from somewhere else.
+func vectorRequestBody(v VectorInput) string {
+	if v.InsertionPoint == "body" {
+		return vectorBodyFor(v)
 	}
-	if strings.Contains(strings.ToLower(v.ContentType), "json") {
-		fields := make(map[string]string, len(v.Parameters))
-		for _, name := range v.Parameters {
-			fields[name] = v.valueFor(name)
+	switch strings.ToUpper(strings.TrimSpace(v.Method)) {
+	case "", "GET", "HEAD":
+		return ""
+	}
+	return strings.TrimSpace(v.Body)
+}
+
+// vectorMethodEligible is for tools that cannot be told which method to use: they send GET, and those
+// with takesBody send POST as soon as they are given a body. Anything else would test a request the
+// application was never seen to accept.
+func vectorMethodEligible(tool string, takesBody bool) func(VectorInput) (bool, string) {
+	return func(v VectorInput) (bool, string) {
+		method := strings.ToUpper(strings.TrimSpace(v.Method))
+		switch {
+		case method == "" || method == "GET" || method == "HEAD":
+			return true, ""
+		case !takesBody:
+			return false, tool + " only sends GET requests, and this vector is a " + method + " request."
+		case method != "POST":
+			return false, tool + " only sends GET and POST requests, and this vector is a " + method + " request."
+		case vectorRequestBody(v) == "":
+			return false, tool + " only sends POST when there is a body, and none was recorded for this " +
+				"request. Paste the raw request, body included, to add one."
 		}
-		if encoded, err := json.Marshal(fields); err == nil {
-			return string(encoded)
-		}
+		return true, ""
 	}
-	values := url.Values{}
-	for _, name := range v.Parameters {
-		values.Set(name, v.valueFor(name))
-	}
-	return values.Encode()
 }
 
 // firstParam is GONE, deliberately. It returned Parameters[0], and the parameter list is stored
@@ -285,7 +305,26 @@ func (v VectorInput) valueFor(name string) string {
 	return VectorCanary
 }
 
+// baseURL is the scheme, host and path to send a request to. The path is concrete.
 func (v VectorInput) baseURL() string {
+	path, _ := v.concretePath()
+	return v.origin() + path
+}
+
+// templatedBaseURL is the same with the path as stored, {id} and all. It names an endpoint, so it is
+// a key to group vectors by and never something to send.
+func (v VectorInput) templatedBaseURL() string { return v.origin() + v.storedPath() }
+
+// observedBaseURL is baseURL for a caller that must not send a made-up segment: it stays templated
+// when the evidence holds no real value for one.
+func (v VectorInput) observedBaseURL() string {
+	if path, observed := v.concretePath(); observed {
+		return v.origin() + path
+	}
+	return v.templatedBaseURL()
+}
+
+func (v VectorInput) origin() string {
 	scheme := v.Scheme
 	if scheme == "" {
 		scheme = "https"
@@ -294,14 +333,132 @@ func (v VectorInput) baseURL() string {
 	if v.Port != 0 && !((scheme == "https" && v.Port == 443) || (scheme == "http" && v.Port == 80)) {
 		host = fmt.Sprintf("%s:%d", host, v.Port)
 	}
-	path := v.Path
-	if path == "" {
-		path = "/"
+	return scheme + "://" + host
+}
+
+func (v VectorInput) storedPath() string {
+	if !strings.HasPrefix(v.Path, "/") {
+		return "/" + v.Path
 	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+	return v.Path
+}
+
+// pathPlaceholder is what consolidation writes in place of an identifier: {id}, {uuid}, {token}.
+var pathPlaceholder = regexp.MustCompile(`\{[A-Za-z0-9_]+\}`)
+
+// concretePath is the vector's path with a real value in every templated segment. observed is false
+// when at least one had to be filled with the canary because the evidence URL holds no value for it.
+//
+// Sent as stored, /users/{id} is a route the application does not have. Every tool then tests the
+// not-found page and reports it clean.
+func (v VectorInput) concretePath() (path string, observed bool) {
+	stored := v.storedPath()
+	segments := strings.Split(stored, "/")
+	evidence := evidencePathSegments(v.EvidenceURL)
+	comparable := evidence
+	if len(comparable) == len(segments)+1 && comparable[len(comparable)-1] == "" {
+		comparable = comparable[:len(segments)] // consolidation drops a trailing slash
 	}
-	return scheme + "://" + host + path
+	if len(comparable) != len(segments) {
+		// Different routes. Lining /a/{id}/b up with /a/x/y/b would build a URL nobody ever served.
+		comparable = nil
+	}
+
+	observed = true
+	sameRoute := comparable != nil
+	for i, segment := range segments {
+		if !pathPlaceholder.MatchString(segment) {
+			sameRoute = sameRoute && samePathSegment(segment, comparable[i])
+			continue
+		}
+		if comparable != nil && comparable[i] != "" && !pathPlaceholder.MatchString(comparable[i]) {
+			segments[i] = comparable[i]
+			continue
+		}
+		segments[i] = pathPlaceholder.ReplaceAllString(segment, VectorCanary)
+		observed, sameRoute = false, false
+	}
+	if sameRoute {
+		return strings.Join(evidence, "/"), true
+	}
+	return strings.Join(segments, "/"), observed
+}
+
+// evidencePathSegments splits an observed URL's path as text. net/url would decode it, and the bytes
+// that were observed are the bytes to send.
+func evidencePathSegments(evidenceURL string) []string {
+	text, _, _ := strings.Cut(evidenceURL, "#")
+	text, _, _ = strings.Cut(text, "?")
+	_, rest, hasScheme := strings.Cut(text, "://")
+	if !hasScheme {
+		return nil
+	}
+	_, path, hasPath := strings.Cut(rest, "/")
+	if !hasPath {
+		return nil
+	}
+	return strings.Split("/"+path, "/")
+}
+
+func samePathSegment(a, b string) bool {
+	if a == b {
+		return true
+	}
+	left, errA := url.PathUnescape(a)
+	right, errB := url.PathUnescape(b)
+	return errA == nil && errB == nil && left == right
+}
+
+// markPathSegment writes a tool's marker into the path segment this vector is about: the templated
+// one, or the last one when nothing in the path was templated.
+//
+// The segment is chosen from the stored path because the URL no longer shows which one was
+// templated. Marking the last one always would test the word "settings" in /users/{id}/settings.
+//
+// Edited as text. url.URL.String() percent-encodes an asterisk to %2A, the tool then finds no marker,
+// tests whatever query parameters exist and reports the path clean.
+//
+// replace puts the marker in place of the value (commix, SSTImap and LFImap substitute it) instead
+// of after it (sqlmap and ghauri need the value they are appending to).
+func (v VectorInput) markPathSegment(marker string, replace bool) string {
+	rawURL := v.TargetURL()
+	pathPart, queryPart, hasQuery := strings.Cut(rawURL, "?")
+	scheme, rest, hasScheme := strings.Cut(pathPart, "://")
+	if !hasScheme {
+		return rawURL
+	}
+	host, path, hasPath := strings.Cut(rest, "/")
+	if !hasPath {
+		return rawURL
+	}
+
+	segments := strings.Split("/"+path, "/")
+	target := -1
+	for i, stored := range strings.Split(v.storedPath(), "/") {
+		if i < len(segments) && pathPlaceholder.MatchString(stored) {
+			target = i
+			break
+		}
+	}
+	for i := len(segments) - 1; target == -1 && i > 0; i-- {
+		if segments[i] != "" {
+			target = i
+		}
+	}
+	if target == -1 {
+		target = len(segments) - 1 // the bare root, where the marker becomes the only segment
+	}
+	if replace {
+		segments[target] = marker
+	} else {
+		segments[target] += marker
+	}
+
+	out := scheme + "://" + host + strings.Join(segments, "/")
+	if hasQuery {
+		out += "?" + queryPart
+	}
+	return out
 }
 
 // ComposeDalfox builds the dalfox argv for one vector.
@@ -340,7 +497,7 @@ func composeVectorSettings(tool VectorTool, settings map[string]any, suppressedH
 		if !known {
 			// Reported rather than dropped. A misspelled key that vanishes silently is how an operator
 			// comes to believe a setting is in force.
-			*warnings = append(*warnings, "Ignored unknown "+tool.Name+" setting "+key+".")
+			*warnings = append(*warnings, tool.Name+" has no setting named "+key+", so it was not used.")
 			continue
 		}
 		value := settings[key]
@@ -380,9 +537,8 @@ func composeVectorSettings(tool VectorTool, settings map[string]any, suppressedH
 				// The header the scan is aiming at, dropped from the user's auth headers. Passing it
 				// alongside -p <name>:header suppresses the finding entirely.
 				if suppressedHeader != "" && meta.Flag == "-H" && headerNameOf(item) == suppressedHeader {
-					*warnings = append(*warnings, "Dropped your "+item[:min(len(item), 40)]+
-						" header for this vector: dalfox reports nothing for a header that is both "+
-						"supplied with -H and targeted with -p.")
+					*warnings = append(*warnings, "Your header "+headerNameOf(item)+" was left out, because "+
+						"this vector tests that header.")
 					continue
 				}
 				args = append(args, meta.Flag, item)

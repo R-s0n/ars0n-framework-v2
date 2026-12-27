@@ -122,7 +122,7 @@ def pct_delta(a, b):
 
 
 # Response classes shared by every test, so "blocked" means the same thing everywhere.
-BLOCK_STATUSES = {401, 403, 406, 409, 418, 429, 444, 494, 495, 496, 499, 501, 502, 503,
+BLOCK_STATUSES = {403, 406, 409, 418, 429, 444, 494, 495, 496, 499, 501, 502, 503,
                   520, 521, 522, 523, 524, 525, 526, 999}
 RATE_LIMIT_STATUSES = {429, 503, 509, 529}
 CHALLENGE_MARKERS = (
@@ -137,7 +137,7 @@ def classify_response(status, body_snippet="", headers=None):
     """One classifier so a 'block' is the same event in every test.
 
     Returns one of: ok | rate_limited | blocked | challenge | server_error | redirect |
-    not_found | error.
+    not_found | auth_required | error.
     """
     headers = headers or {}
     lowered = (body_snippet or "").lower()
@@ -150,6 +150,9 @@ def classify_response(status, body_snippet="", headers=None):
         return "challenge"
     if status in BLOCK_STATUSES:
         return "blocked"
+    # An application that asks for a sign-in answers 401 to everybody. That is no block.
+    if status == 401:
+        return "auth_required"
     if status == 404:
         return "not_found"
     if 300 <= status < 400:
@@ -168,7 +171,7 @@ def is_block_class(cls):
 def is_answer_class(cls):
     """The target served the request. "error" is not an answer: a dropped connection or a request
     the governor refused says nothing about a block having cleared."""
-    return cls in ("ok", "redirect", "not_found")
+    return cls in ("ok", "redirect", "not_found", "auth_required")
 
 
 def was_refused(resp):

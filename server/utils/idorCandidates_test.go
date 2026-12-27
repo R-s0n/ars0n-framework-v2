@@ -30,11 +30,11 @@ func TestIDORIsIDLikeParam(t *testing.T) {
 		name, value string
 		want        bool
 	}{
-		{"account_id", "edd0edb9-7562-4c9f-a5cb-5c70d5996c08", true}, // uuid value
-		{"someref", "edd0edb9-7562-4c9f-a5cb-5c70d5996c08", true},    // uuid value, any name
+		{"account_id", "0acc0000-7562-4c9f-a5cb-000000000001", true}, // uuid value
+		{"someref", "0acc0000-7562-4c9f-a5cb-000000000001", true},    // uuid value, any name
 		{"id", "660352", true},                                          // numeric + id-ish name
 		{"annual_income_max", "50000", false},                           // numeric but a form field
-		{"__stripe_mid", "edd0edb9-7562-4c9f-a5cb-5c70d5996c08", false}, // blacklisted name beats value
+		{"__stripe_mid", "0acc0000-7562-4c9f-a5cb-000000000001", false}, // blacklisted name beats value
 		{"name", "watchlist one", false},                                // ordinary data
 	}
 	for _, c := range cases {
@@ -48,7 +48,7 @@ func TestIDGuessTier(t *testing.T) {
 	cases := []struct {
 		value, want string
 	}{
-		{"4f37f03e-0f5e-4383-a581-c71445aae9e1", idGuessUUIDv4}, // path ids on the Alpaca estate
+		{"0bcc0000-0f5e-4383-a581-000000000002", idGuessUUIDv4}, // path ids on the Northwind estate
 		{"f47ac10b-58cc-11e4-8b00-0800200c9a66", idGuessUUIDv1}, // v1 is enumerable
 		{"660352", idGuessSequential},                           // sequential internal id
 		{"507f1f77bcf86cd799439011", idGuessObjectID},           // 24-hex mongo object id

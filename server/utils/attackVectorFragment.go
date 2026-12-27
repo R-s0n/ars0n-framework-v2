@@ -31,7 +31,7 @@ import (
 //     endpointConsolidationRun.go from endpointIdentity's clientRouteFrom. Rows with a non-empty
 //     client_route, across the whole database: 0. Rows flagged had_fragment, meaning a fragment
 //     that is not an SPA route: 2.
-//   - manual_crawl_captures holds 6 URLs containing a hash, all on privatealps.net, all scroll
+//   - manual_crawl_captures holds 6 URLs containing a hash, all on lucerne.example, all scroll
 //     anchors (#billing, #profile, #security, #preferences). Hash-routed ones, matching #/ or #!: 0.
 //
 // So fragments ARE stored at capture time. captureBridgeUtils.go:1026 does clear parsed.Fragment,

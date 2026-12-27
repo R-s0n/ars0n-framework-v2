@@ -9,43 +9,23 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 )
 
 const (
+	dockerSocket      = "/var/run/docker.sock"
 	defaultListenAddr = ":23750"
 	maxExecBodyBytes  = 64 << 20 // 64 MiB max stdin/file transfer
 )
 
 var brokerTokenHash [32]byte
-
-func loadBrokerToken() error {
-	secretFile := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN_FILE"))
-	if secretFile == "" {
-		secretFile = "/run/secrets/ars0n_broker_token"
-	}
-	if raw, err := os.ReadFile(secretFile); err == nil {
-		tok := strings.TrimSpace(string(raw))
-		if len(tok) >= 16 {
-			brokerTokenHash = sha256.Sum256([]byte(tok))
-			log.Printf("[BROKER] Loaded shared token from %s", secretFile)
-			return nil
-		}
-	}
-	if tok := strings.TrimSpace(os.Getenv("ARS0N_BROKER_TOKEN")); len(tok) >= 16 {
-		brokerTokenHash = sha256.Sum256([]byte(tok))
-		log.Printf("[BROKER] Loaded shared token from ARS0N_BROKER_TOKEN")
-		return nil
-	}
-	return errors.New("ARS0N_BROKER_TOKEN (min 16 chars) or /run/secrets/ars0n_broker_token is required")
-}
 
 func checkAuth(r *http.Request) bool {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
@@ -54,6 +34,15 @@ func checkAuth(r *http.Request) bool {
 	}
 	cand := sha256.Sum256([]byte(strings.TrimSpace(authz[7:])))
 	return subtle.ConstantTimeCompare(cand[:], brokerTokenHash[:]) == 1
+}
+
+// checkDockerSocket returns why the Docker socket cannot be used, or nil.
+func checkDockerSocket(path string) error {
+	conn, err := net.DialTimeout("unix", path, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload interface{}) {
@@ -75,6 +64,7 @@ func verifyContainerHasScanLabel(ctx context.Context, containerID string) error 
 
 // ensureScannerContainerRunning checks whether an allowlisted scanner container is running and
 // starts it automatically if stopped (for example after a host reboot or light-profile startup).
+// Only docker compose can create a container, so a missing one gets an error that says how.
 func ensureScannerContainerRunning(ctx context.Context, container string) error {
 	if container == "" || !isAllowedScannerContainer(container) {
 		return nil
@@ -83,7 +73,7 @@ func ensureScannerContainerRunning(ctx context.Context, container string) error 
 	defer cancel()
 	out, err := exec.CommandContext(checkCtx, "docker", "inspect", "--format", "{{.State.Running}}", container).Output()
 	if err != nil {
-		return nil // Let the subsequent docker exec/cp surface the exact daemon error.
+		return inspectProblem(container, err)
 	}
 	if strings.TrimSpace(string(out)) == "true" {
 		return nil
@@ -104,6 +94,16 @@ func ensureScannerContainerRunning(ctx context.Context, container string) error 
 		time.Sleep(150 * time.Millisecond)
 	}
 	return nil
+}
+
+// inspectProblem explains a failed docker inspect. Anything but a missing container is left to the
+// docker exec that follows, which reports the exact daemon error.
+func inspectProblem(container string, err error) error {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || !strings.Contains(strings.ToLower(string(ee.Stderr)), "no such object") {
+		return nil
+	}
+	return errors.New("the container " + container + " does not exist. Create it with: docker compose --profile full up --no-start")
 }
 
 func handleExec(w http.ResponseWriter, r *http.Request) {
@@ -139,6 +139,8 @@ func handleExec(w http.ResponseWriter, r *http.Request) {
 	if vc.TargetContainer != "" {
 		if aerr := ensureScannerContainerRunning(r.Context(), vc.TargetContainer); aerr != nil {
 			log.Printf("[BROKER][WARN] %v", aerr)
+			writeCommandFailure(w, r, aerr.Error())
+			return
 		}
 	}
 
@@ -152,26 +154,27 @@ func handleExec(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cmd := exec.CommandContext(r.Context(), "docker", vc.Args...)
+	release, aerr := acquireToolSlot(r.Context(), vc.Args)
+	if aerr != nil {
+		return // The caller went away while waiting for a free slot.
+	}
+	defer release()
+
+	cmd := dockerCommand(r.Context(), vc.Args...)
 	if len(stdinBytes) > 0 {
 		cmd.Stdin = bytes.NewReader(stdinBytes)
+	}
+	if wantsStream(r) {
+		streamCommand(w, cmd)
+		return
 	}
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
 
-	runErr := cmd.Run()
-	exitCode := 0
-	if runErr != nil {
-		var ee *exec.ExitError
-		if errors.As(runErr, &ee) {
-			exitCode = ee.ExitCode()
-		} else {
-			exitCode = 1
-			if stderrBuf.Len() == 0 {
-				stderrBuf.WriteString(runErr.Error())
-			}
-		}
+	exitCode, startErr := exitCodeOf(cmd.Run())
+	if startErr != nil && stderrBuf.Len() == 0 {
+		stderrBuf.WriteString(startErr.Error())
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -205,15 +208,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 
 	if aerr := ensureScannerContainerRunning(r.Context(), req.Container); aerr != nil {
 		log.Printf("[BROKER][WARN] %v", aerr)
-	}
-
-	tmpDir, err := os.MkdirTemp("", "broker-cp-*")
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "tempdir_failed"})
+		writeCommandFailure(w, r, aerr.Error())
 		return
 	}
-	defer os.RemoveAll(tmpDir)
-	tmpFile := filepath.Join(tmpDir, "payload")
 
 	switch req.Direction {
 	case "to_container":
@@ -222,14 +219,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_data_b64"})
 			return
 		}
-		// Use 0644 on the staged file (inside the 0700 tmpDir) so non-root scanner containers
-		// can read files copied via `docker cp` regardless of container UID.
-		if werr := os.WriteFile(tmpFile, raw, 0644); werr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write_failed"})
-			return
-		}
 		var stderrBuf bytes.Buffer
-		cmd := exec.CommandContext(r.Context(), "docker", "cp", tmpFile, req.Container+":"+req.ContainerPath)
+		cmd := dockerCommand(r.Context(), copyInArgs(req.Container, req.ContainerPath)...)
+		cmd.Stdin = bytes.NewReader(raw)
 		cmd.Stderr = &stderrBuf
 		if cerr := cmd.Run(); cerr != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -241,8 +233,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"exit_code": 0})
 
 	case "from_container":
-		var stderrBuf bytes.Buffer
-		cmd := exec.CommandContext(r.Context(), "docker", "cp", req.Container+":"+req.ContainerPath, tmpFile)
+		var stdoutBuf, stderrBuf bytes.Buffer
+		cmd := dockerCommand(r.Context(), copyOutArgs(req.Container, req.ContainerPath)...)
+		cmd.Stdout = &stdoutBuf
 		cmd.Stderr = &stderrBuf
 		if cerr := cmd.Run(); cerr != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -251,14 +244,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		raw, rerr := os.ReadFile(tmpFile)
-		if rerr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "read_failed"})
-			return
-		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"exit_code": 0,
-			"data_b64":  base64.StdEncoding.EncodeToString(raw),
+			"data_b64":  base64.StdEncoding.EncodeToString(stdoutBuf.Bytes()),
 		})
 
 	default:
@@ -267,9 +255,18 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	if err := loadBrokerToken(); err != nil {
+	if err := dropPrivileges(dockerSocket); err != nil {
+		log.Fatalf("[BROKER] Startup refused, could not give up root: %v", err)
+	}
+	if err := checkDockerSocket(dockerSocket); err != nil {
+		log.Printf("[BROKER] Cannot use the Docker socket, so no scan can run: %v", err)
+	}
+	token, source, err := loadBrokerToken(secretTokenFile)
+	if err != nil {
 		log.Fatalf("[BROKER] Startup refused: %v", err)
 	}
+	brokerTokenHash = sha256.Sum256([]byte(token))
+	log.Printf("[BROKER] Using the token from %s", source)
 	addr := strings.TrimSpace(os.Getenv("BROKER_LISTEN_ADDR"))
 	if addr == "" {
 		addr = defaultListenAddr
@@ -277,7 +274,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		socket := "ok"
+		if err := checkDockerSocket(dockerSocket); err != nil {
+			socket = err.Error()
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "docker_socket": socket})
 	})
 	mux.HandleFunc("/v1/exec", handleExec)
 	mux.HandleFunc("/v1/cp", handleCopy)

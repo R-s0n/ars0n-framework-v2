@@ -80,3 +80,22 @@ func TestGetAttackVectorsReturnsSignals(t *testing.T) {
 		}
 	}
 }
+
+// The last value of the request line ends before the HTTP version, or the mark says that somebody
+// controls the version too. A value further down may hold a space.
+func TestMarkedValueEndsBeforeTheHTTPVersion(t *testing.T) {
+	marked := func(raw, name, point string) string {
+		for _, part := range markInputSpans(raw, []string{name}, point) {
+			if part.Input {
+				return part.Text
+			}
+		}
+		return ""
+	}
+	if got := marked("GET /ping?a=1&host=10.0.0.1 HTTP/1.1\nHost: app.example.com\n\n", "host", "query"); got != "host=10.0.0.1" {
+		t.Errorf("query: got %q", got)
+	}
+	if got := marked("POST /note HTTP/1.1\nHost: app.example.com\n\ntext=two words", "text", "body"); got != "text=two words" {
+		t.Errorf("body: got %q", got)
+	}
+}

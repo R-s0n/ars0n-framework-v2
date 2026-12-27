@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorLinkFinderURLScanStatus.js';
 
@@ -22,18 +22,14 @@ export const initiateLinkFinderURLScan = async (
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: activeTarget.scope_target }),
+        body: JSON.stringify({ scope_target_id: activeTarget.id, url: activeTarget.scope_target }),
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate LinkFinder URL scan');
-    }
+    await throwIfRefused(response);
 
     const result = await response.json();
     const scanId = result.scan_id;
-
-    console.log('[LINKFINDER-URL] LinkFinder URL scan initiated with ID:', scanId);
 
     monitorActiveScan(
       scanId,
@@ -45,7 +41,7 @@ export const initiateLinkFinderURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Link Finder URL scan', error);
+    notifyScanError('linkfinder-url', error, activeTarget?.id);
     console.error('[LINKFINDER-URL] Error initiating LinkFinder URL scan:', error);
     setIsLinkFinderURLScanning(false);
     return false;

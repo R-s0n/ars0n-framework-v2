@@ -88,20 +88,26 @@ func TestGoSpiderDefaultsMatchThePreviousHardcodedFlags(t *testing.T) {
 	}
 }
 
-func TestLinkFinderUsesDomainModeOnlyForPages(t *testing.T) {
+// -d fetches every script a page loads, on any host, with the page's cookie attached. The runner queues
+// those scripts itself after a scope check, so the flag must never come back.
+func TestLinkFinderNeverUsesDomainMode(t *testing.T) {
 	cfg := DefaultLinkFinderURLConfig()
-	cfg.UseFFUFAuth = false
-
-	page := joined(buildLinkFinderCommand(linkFinderInput{url: "https://example.test/", isJSFile: false}, cfg, "t"))
-	if !strings.Contains(page, " -d") {
-		t.Errorf("a page must be crawled for script tags with -d, got: %s", page)
+	for _, in := range []linkFinderInput{{url: "https://example.test/"}, {url: "https://example.test/a.js", isJSFile: true}} {
+		if got := joined(buildLinkFinderCommand(in, cfg, "")); strings.Contains(got, " -d") || strings.Contains(got, " -c") {
+			t.Errorf("unexpected flag for %s: %s", in.url, got)
+		}
 	}
+	if got := joined(buildLinkFinderCommand(linkFinderInput{url: "https://example.test/"}, cfg, "session=a")); !strings.Contains(got, "-c session=a") {
+		t.Errorf("the host's own cookie was not passed: %s", got)
+	}
+}
 
-	// -d against a bundle would make LinkFinder re-fetch endpoints it found inside the JavaScript,
-	// which is a crawl, not a read.
-	js := joined(buildLinkFinderCommand(linkFinderInput{url: "https://example.test/a.js", isJSFile: true}, cfg, "t"))
-	if strings.Contains(js, " -d") {
-		t.Errorf("-d is meaningless against a .js file and must be omitted, got: %s", js)
+func TestLinkFinderPageScripts(t *testing.T) {
+	got := linkFinderPageScripts([]string{"https://example.test/static/app.js?v=3", "https://example.test/about",
+		"https://cdn.test/lib.JS", "https://example.test/js/jquery.js", "https://example.test/node_modules/x/y.js"})
+	want := []string{"https://example.test/static/app.js", "https://cdn.test/lib.JS"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
@@ -126,16 +132,63 @@ func TestLinkFinderInputSelection(t *testing.T) {
 	}
 }
 
-func TestLinkFinderResolvesRelativeEndpointsAgainstTheirOwnFile(t *testing.T) {
-	// `v1/users` written inside /static/js/app.js means /static/js/v1/users to a browser.
-	// Resolving it against the site root would invent an endpoint that does not exist, and the
-	// previous parser discarded it entirely.
+// fetch("v1/users") in a script is resolved against the page, import "./users.js" against the script.
+// The output does not say which one it was, so both addresses are kept.
+func TestLinkFinderKeepsBothMeaningsOfARelativePath(t *testing.T) {
 	cfg := DefaultLinkFinderURLConfig()
 	out := parseLinkFinderOutput("v1/users\n", "https://example.test/static/js/app.js",
-		"https://example.test/", cfg)
+		"https://example.test/shop/", cfg)
+	want := "https://example.test/static/js/v1/users https://example.test/shop/v1/users"
+	if strings.Join(out, " ") != want {
+		t.Fatalf("got %v, want %s", out, want)
+	}
 
-	if len(out) != 1 || out[0] != "https://example.test/static/js/v1/users" {
-		t.Fatalf("relative endpoint resolved wrongly: %v", out)
+	// On the page itself there is only one meaning.
+	out = parseLinkFinderOutput("v1/users\n", "https://example.test/shop/", "https://example.test/shop/", cfg)
+	if len(out) != 1 || out[0] != "https://example.test/shop/v1/users" {
+		t.Fatalf("relative path on a page resolved wrongly: %v", out)
+	}
+}
+
+// A target that is a page and not a site root used to have its whole path glued in front of the link.
+func TestLinkFinderRootRelativeIgnoresTheTargetPath(t *testing.T) {
+	cfg := DefaultLinkFinderURLConfig()
+	out := parseLinkFinderOutput("/api/v1/users\n", "https://example.test/shop/index.html",
+		"https://example.test/shop/index.html", cfg)
+	if len(out) != 1 || out[0] != "https://example.test/api/v1/users" {
+		t.Fatalf("root-relative link resolved wrongly: %v", out)
+	}
+}
+
+func TestLinkFinderUnescapesItsLinks(t *testing.T) {
+	out := parseLinkFinderOutput("/item?id=1&amp;copy=2&amp;name=a&#x27;b\n", "https://example.test/", "https://example.test/",
+		DefaultLinkFinderURLConfig())
+	if len(out) != 1 || out[0] != "https://example.test/item?id=1&copy=2&name=a'b" {
+		t.Fatalf("the HTML escaping survived: %v", out)
+	}
+}
+
+// Links whose own text looks like an error used to throw away everything the file contained.
+func TestLinkFinderKeepsLinksThatLookLikeErrors(t *testing.T) {
+	raw := "/docs/urlerror\n/api/httperror/list\nInvalid input defined or SSL error for: https://example.test/x.js\n/api/real\n"
+	out := parseLinkFinderOutput(raw, "https://example.test/", "https://example.test/", DefaultLinkFinderURLConfig())
+	want := "https://example.test/docs/urlerror https://example.test/api/httperror/list https://example.test/api/real"
+	if strings.Join(out, " ") != want {
+		t.Fatalf("got %v, want %s", out, want)
+	}
+}
+
+func TestLinkFinderFailureNamesTheReason(t *testing.T) {
+	cases := map[string]string{
+		"Usage: python linkfinder.py [Options] use -h for help\nError: invalid input defined or SSL error: <urlopen error [Errno 111] Connection refused>\n": "invalid input defined or SSL error: <urlopen error [Errno 111] Connection refused>",
+		"Traceback (most recent call last):\n  File \"linkfinder.py\", line 3\nValueError: bad\n":                                                            "ValueError: bad",
+		"":                 "",
+		"/docs/urlerror\n": "",
+	}
+	for out, want := range cases {
+		if got := linkFinderFailure(out); got != want {
+			t.Errorf("linkFinderFailure(%q) = %q, want %q", out, got, want)
+		}
 	}
 }
 

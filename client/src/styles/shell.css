@@ -2,7 +2,7 @@
    Uses only house design tokens from tokens.css. Zero raw hex, zero font sizes below 12px. */
 
 .af-shell {
-  min-height: 100dvh;
+  min-height: var(--view-h);
   display: flex;
   flex-direction: column;
   background: var(--surface-canvas);
@@ -10,6 +10,13 @@
   font-family: var(--font-ui);
   font-size: var(--font-size-14);
   line-height: var(--line-height-body);
+}
+
+.af-shell-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
 }
 
 .af-skip-link {
@@ -174,6 +181,12 @@
 
 .af-tb-acct-chev {
   font-size: var(--font-size-12);
+}
+
+/* Shown instead of the button's text on a phone. */
+.af-tb-phone-ico {
+  display: none;
+  font-size: var(--font-size-16);
 }
 
 .af-tb-spin {
@@ -431,7 +444,7 @@
 
 .af-target-menu {
   width: min(27rem, calc(100vw - 2 * var(--space-4)));
-  max-height: min(34rem, calc(100dvh - var(--toolbar-h) - var(--target-bar-h) - var(--space-5)));
+  max-height: min(34rem, calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--space-5)));
   padding: 0;
   overflow: hidden;
 }
@@ -799,7 +812,7 @@
   position: fixed;
   top: var(--toolbar-h);
   right: 0;
-  bottom: 0;
+  bottom: var(--notice-h);
   width: min(var(--drawer-w), 100vw);
   z-index: var(--z-drawer);
   background: var(--surface-overlay);
@@ -1039,7 +1052,7 @@
 .af-rail {
   position: sticky;
   top: calc(var(--toolbar-h) + var(--target-bar-h));
-  height: calc(100dvh - var(--toolbar-h) - var(--target-bar-h));
+  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h));
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border-hairline);
@@ -1171,39 +1184,69 @@
   background: var(--success-bg);
 }
 
+/* The number badge is 20px tall and starts 10px down, so its middle is at 20px and its foot at 30px. */
+.af-rail-item {
+  --gd-mid: 20px;
+  --gd-stem-top: 30px;
+}
+
+.af-rail-item--plain {
+  --gd-mid: 50%;
+  --gd-stem-top: calc(100% - 5px);
+}
+
+/* Tree lines (TreeGuides). Rows can sit a few pixels apart, so every vertical line also covers the gap
+   above and below it. A row sets --gd-mid to where its label is centred, and --gd-reach to how far the
+   branch has to run past its cell to touch the label. */
+.af-gds {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-self: stretch;
+}
+
 .af-gd {
   position: relative;
   flex: none;
   width: 18px;
 }
 
+.af-gd-stem {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: var(--gd-stem-top);
+  bottom: calc(-1 * var(--gd-gap));
+  width: 0;
+  border-left: 1px solid var(--gd-line);
+}
+
 .af-gd::before,
 .af-gd::after {
   content: '';
   position: absolute;
-  border: 0 solid var(--border-control);
+  border: 0 solid var(--gd-line);
 }
 
 .af-gd--v::before,
 .af-gd--t::before {
   left: 8px;
-  top: 0;
-  bottom: 0;
+  top: calc(-1 * var(--gd-gap));
+  bottom: calc(-1 * var(--gd-gap));
   border-left-width: 1px;
 }
 
 .af-gd--t::after {
   left: 8px;
-  top: 20px;
-  width: 9px;
+  top: var(--gd-mid);
+  width: calc(10px + var(--gd-reach));
   border-top-width: 1px;
 }
 
 .af-gd--e::before {
   left: 8px;
-  top: 0;
-  height: 20px;
-  width: 9px;
+  top: calc(-1 * var(--gd-gap));
+  height: calc(var(--gd-mid) + var(--gd-gap) + 1px);
+  width: calc(10px + var(--gd-reach));
   border-left-width: 1px;
   border-bottom-width: 1px;
   border-bottom-left-radius: 5px;
@@ -1247,7 +1290,7 @@
   gap: 1px;
 }
 
-.af-gd + .af-rail-tx {
+.af-gds--in + .af-rail-tx {
   padding-left: 4px;
 }
 
@@ -1596,7 +1639,18 @@
   gap: 1px;
 }
 
-.af-target-option--tree .af-gd + .af-target-option-stack {
+.af-target-option--tree,
+.af-target-option--more {
+  gap: 0;
+}
+
+/* The name is the first of two lines, so the branch meets it there and not between the lines. */
+.af-target-option--tree {
+  --gd-mid: 14px;
+}
+
+.af-gds--in + .af-target-option-stack,
+.af-gds--in + .af-target-option-name {
   padding-left: 6px;
 }
 
@@ -1860,16 +1914,9 @@
 .af-wfcard-tree-child {
   display: flex;
   align-items: center;
+  gap: var(--space-1);
   min-height: 24px;
   color: var(--text-secondary);
-}
-
-.af-gd--sm {
-  height: 24px;
-}
-
-.af-gd--sm.af-gd--e::before {
-  height: 14px;
 }
 
 .af-wfcard-meta {
@@ -2204,6 +2251,15 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Section titles wrap to a second line: rounds 2 and 3 of a step differ only in the last word. */
+.af-rail--expanded .af-rail-title--wrap {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  line-height: 1.3;
 }
 
 .af-rail-end {
@@ -2565,7 +2621,10 @@
 }
 
 .af-pager-link {
+  min-width: 0;
+  padding-block: 6px;
   text-decoration: none;
+  white-space: normal;
 }
 
 .af-cards {
@@ -2894,6 +2953,12 @@ button.af-kpi:focus-visible {
   background: var(--warning-bg);
   border-color: transparent;
   color: var(--warning-icon);
+}
+
+.af-step-circle.is-failed {
+  background: var(--danger-bg);
+  border-color: transparent;
+  color: var(--danger-icon);
 }
 
 .af-step-circle.is-current {
@@ -3307,8 +3372,28 @@ button.af-kpi:focus-visible {
 }
 
 @media (max-width: 599px) {
-  .af-tb-brand-text {
+  .af-tb-brand-text,
+  .af-tb-label,
+  .af-tb-acct-chev {
     display: none;
+  }
+
+  .af-tb-phone-ico {
+    display: inline;
+  }
+
+  .af-toolbar {
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+  }
+
+  .af-tb-right {
+    gap: 0;
+  }
+
+  .af-tb-btn {
+    min-width: 44px;
+    padding: 0 var(--space-2);
   }
 
   .af-empty-ws {
@@ -3329,7 +3414,7 @@ button.af-kpi:focus-visible {
 .af-docs {
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - var(--toolbar-h));
+  min-height: calc(var(--view-h) - var(--toolbar-h));
   position: relative;
 }
 
@@ -4292,7 +4377,7 @@ button.af-kpi:focus-visible {
 /* Ctrl+K Search Overlay */
 .af-docs-sover {
   position: fixed;
-  inset: 0;
+  inset: 0 0 var(--notice-h);
   background: var(--backdrop);
   display: flex;
   justify-content: center;
@@ -4304,7 +4389,7 @@ button.af-kpi:focus-visible {
 .af-docs-sbox {
   width: 100%;
   max-width: 760px;
-  max-height: calc(100dvh - 120px);
+  max-height: calc(var(--view-h) - 120px);
   display: flex;
   flex-direction: column;
   background: var(--surface-panel);
@@ -4456,7 +4541,7 @@ button.af-kpi:focus-visible {
   flex-direction: column;
   position: sticky;
   top: calc(var(--toolbar-h) + var(--target-bar-h));
-  height: calc(100dvh - var(--toolbar-h) - var(--target-bar-h));
+  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h));
   overflow: hidden;
   z-index: 40;
 }
@@ -4646,7 +4731,7 @@ html.af-resizing-col * {
     position: fixed;
     top: var(--toolbar-h);
     right: 0;
-    bottom: 0;
+    bottom: var(--notice-h);
     height: auto;
     box-shadow: var(--shadow-overlay);
     /* Above the target bar, or the panel's own search and close buttons are covered. */
@@ -4736,4 +4821,57 @@ html.af-resizing-col * {
     left: 0;
     width: 100%;
   }
+}
+
+/* Practice sites in the Add scope target dialog. */
+.af-practice > .af-ui-btn {
+  margin-left: calc(-1 * var(--space-1));
+}
+
+.af-practice-list {
+  margin-top: var(--space-2);
+}
+
+.af-practice-list p {
+  margin: 0 0 var(--space-2);
+}
+
+.af-practice-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+}
+
+.af-practice-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-practice-list li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-practice-list li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.af-practice-name {
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-medium);
+  color: var(--text);
+}
+
+.af-practice-name span {
+  margin-left: var(--space-2);
+  font-size: var(--font-size-12);
+  font-weight: var(--font-weight-regular);
+  color: var(--text-tertiary);
 }

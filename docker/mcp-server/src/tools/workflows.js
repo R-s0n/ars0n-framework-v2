@@ -2,269 +2,224 @@ const { z } = require('zod');
 const { apiPost, apiGet } = require('../api');
 const { query } = require('../db');
 const { getCurrentPrincipal, accessibleTargetSql } = require('../security');
-const { limitResults, limitFetched, clampLimit } = require('../utils/truncate');
+const { limitFetched, clampLimit } = require('../utils/truncate');
+const { runScan } = require('./scans');
+const { consolidateEndpoints, runEndpointScan } = require('./endpoints');
+
+// === The three workflow tools ===
+//
+// Each call starts ONE phase and names the next one. A phase reads what the phase before it wrote,
+// so posting them all at once ran the later ones on old data, or on none, and still answered
+// "started" for every one of them.
+
+const SCANS_FINISHED = 'Check each scan_id above with check_scan_status, or read them all with '
+  + 'get_scan_status. Go on when none of them is pending or running.';
+
+// Runs the scans of one phase through run_scan, which already knows the body each route wants.
+async function startScans(targetId, tools) {
+  const scans = {};
+  let started = 0;
+  for (const tool of tools) {
+    const res = await runScan({ target_id: targetId, tool });
+    if (res.error) {
+      scans[tool] = { status: 'error', error: res.error };
+    } else {
+      started += 1;
+      scans[tool] = { status: 'started', scan_id: res.scan_id };
+    }
+  }
+  const failed = tools.length - started;
+  return {
+    status: started === 0 ? 'error' : 'started',
+    scans,
+    note: failed > 0
+      ? `${failed} of ${tools.length} scans did not start. Read their error before you go on.`
+      : undefined,
+    wait_for: started > 0 ? SCANS_FINISHED : undefined,
+  };
+}
+
+async function startNuclei(targetId) {
+  const res = await runScan({ target_id: targetId, tool: 'nuclei' });
+  if (res.error) return { status: 'error', error: res.error };
+  return { status: 'started', scans: { nuclei: { status: 'started', scan_id: res.scan_id } }, wait_for: SCANS_FINISHED };
+}
+
+// The list consolidations answer when they are done, so there is nothing to wait for.
+async function consolidateList(path) {
+  const result = await apiPost(path, {});
+  return { status: 'finished', result };
+}
+
+async function consolidateUrlEndpoints(targetId) {
+  const result = await consolidateEndpoints({ target_id: targetId, timeout_seconds: 50 });
+  if (result.status === 'success') return { status: 'finished', result };
+  if (result.status === 'error') return { status: 'error', error: result.error || result.error_message || 'Consolidation failed.', result };
+  return {
+    status: 'started',
+    result,
+    wait_for: 'Consolidation is still running. Go on when get_scan_status shows endpoint_consolidation as success.',
+  };
+}
+
+async function startValidation(targetId) {
+  const run = await runEndpointScan({ target_id: targetId, wait: false });
+  if (run.refused) {
+    return {
+      status: 'error',
+      error: run.reason,
+      note: 'The endpoint scan was refused. Fix the cause, or run run_endpoint_scan with acknowledge:true.',
+    };
+  }
+  return {
+    status: 'started',
+    run_id: run.run_id,
+    total_endpoints: run.total_endpoints,
+    wait_for: 'Go on when get_endpoint_scan_status shows success or partial. Parameter discovery only '
+      + 'tests endpoints this phase confirmed as valid.',
+  };
+}
+
+// A fuzz run needs steps, and a step is a deliberate act: a raw request with marked positions and a
+// wordlist for each. There is nothing sensible to invent here, so a target without steps is told so.
+async function startFuzzFlow(targetId) {
+  const flow = await apiGet(`/fuzz/${targetId}/flow?tool=ffuf`);
+  const enabled = (flow.steps || []).filter((s) => s.enabled);
+  if (enabled.length === 0) {
+    return {
+      status: 'skipped',
+      note: 'This target has no enabled ffuf steps, so nothing was fuzzed. Build them with '
+        + 'manage_fuzz (action "save_step"), then run this phase again. You can go on without it.',
+    };
+  }
+  const res = await apiPost(`/fuzz/${targetId}/run`, { tool: 'ffuf' });
+  return {
+    status: 'started',
+    steps: enabled.length,
+    ...res,
+    wait_for: 'Go on when manage_fuzz (action "status") shows the run has finished.',
+  };
+}
+
+// The phases of each workflow, in the order they have to run.
+const WORKFLOWS = {
+  Wildcard: {
+    tool: 'run_wildcard_workflow',
+    phases: {
+      subdomain_discovery: (id) => startScans(id, ['amass', 'subfinder', 'sublist3r', 'assetfinder', 'gau', 'ctl']),
+      consolidation: (id) => consolidateList(`/consolidate-subdomains/${id}`),
+      httpx: (id) => startScans(id, ['httpx']),
+      metadata: (id) => startScans(id, ['metadata']),
+      nuclei: startNuclei,
+    },
+  },
+  Company: {
+    tool: 'run_company_workflow',
+    phases: {
+      network_discovery: (id) => startScans(id, ['amass_intel', 'metabigor_company']),
+      consolidate_ranges: (id) => consolidateList(`/consolidate-network-ranges/${id}`),
+      ip_port_scan: (id) => startScans(id, ['ip_port_scan']),
+      domain_discovery: (id) => startScans(id, ['amass_enum_company', 'dnsx_company', 'cloud_enum']),
+      consolidate_domains: (id) => consolidateList(`/consolidate-company-domains/${id}`),
+      metadata: (id) => startScans(id, ['metadata_company']),
+      nuclei: startNuclei,
+    },
+  },
+  URL: {
+    tool: 'run_url_workflow',
+    phases: {
+      url_discovery: (id) => startScans(id, ['katana_url', 'linkfinder_url', 'waybackurls', 'gau_url', 'gospider_url']),
+      consolidate_endpoints: consolidateUrlEndpoints,
+      endpoint_validation: startValidation,
+      ffuf: startFuzzFlow,
+      parameter_discovery: (id) => startScans(id, ['arjun', 'x8']),
+      nuclei: startNuclei,
+    },
+  },
+};
+
+const WILDCARD_PHASES = Object.keys(WORKFLOWS.Wildcard.phases);
+const COMPANY_PHASES = Object.keys(WORKFLOWS.Company.phases);
+const URL_PHASES = Object.keys(WORKFLOWS.URL.phases);
+
+async function runPhase(type, params) {
+  const workflow = WORKFLOWS[type];
+  const order = Object.keys(workflow.phases);
+  const target = await targetType(params.target_id);
+  if (!target) return { target_id: params.target_id, error: 'No scope target with that id.' };
+  if (target !== type) {
+    return {
+      target_id: params.target_id,
+      error: `This is a ${target} target, and ${workflow.tool} only works on ${type} targets. Nothing was started. `
+        + `Use ${WORKFLOWS[target] ? WORKFLOWS[target].tool : 'the tools for its type'} instead.`,
+    };
+  }
+
+  let result;
+  try {
+    result = await workflow.phases[params.phase](params.target_id);
+  } catch (err) {
+    result = { status: 'error', error: err.message };
+  }
+
+  const nextPhase = order[order.indexOf(params.phase) + 1] || null;
+  let next;
+  if (result.status === 'error') {
+    next = `This phase did not start. Fix the error, then call ${workflow.tool} with phase "${params.phase}" again.`;
+  } else if (!nextPhase) {
+    next = 'This was the last phase of the workflow.';
+  } else if (result.wait_for) {
+    next = `Wait for this phase to finish, then call ${workflow.tool} with phase "${nextPhase}".`;
+  } else {
+    next = `Call ${workflow.tool} with phase "${nextPhase}".`;
+  }
+
+  return {
+    target_id: params.target_id,
+    phase: params.phase,
+    ...result,
+    next_phase: nextPhase,
+    next,
+    all_phases: order,
+  };
+}
+
+async function targetType(targetId) {
+  const res = await query('SELECT type FROM scope_targets WHERE id = $1', [targetId]);
+  return res.rows.length ? res.rows[0].type : null;
+}
 
 // === Run Wildcard Workflow ===
 const runWildcardWorkflowSchema = z.object({
   target_id: z.string().uuid().describe('The Wildcard scope target UUID'),
-  phases: z.array(z.enum([
-    'subdomain_discovery', 'consolidation', 'httpx', 'metadata', 'nuclei',
-  ])).optional().describe('Specific phases to run (default: all). Phases: subdomain_discovery (amass/subfinder/sublist3r/assetfinder/gau/ctl), consolidation, httpx, metadata, nuclei'),
+  phase: z.enum(WILDCARD_PHASES).describe(
+    'The one phase to start. In order: subdomain_discovery (amass, subfinder, sublist3r, assetfinder, ' +
+    'gau, ctl), consolidation, httpx, metadata, nuclei. The answer names the next one.'),
 });
 
-async function runWildcardWorkflow(params) {
-  const phases = params.phases || ['subdomain_discovery', 'consolidation', 'httpx', 'metadata', 'nuclei'];
-  const results = {};
-
-  // The Wildcard run handlers take {fqdn}, not {scope_target_id}, and answer 400 without it. Every
-  // tool below was posted the wrong key, so this workflow could not start a single scan: the loop
-  // caught each 400 and reported six "error" entries, which reads as six broken tools rather than
-  // as one wrong field name. Resolve the bare domain once, up front.
-  let fqdn = null;
-  const needsFqdn = phases.some((p) => p === 'subdomain_discovery' || p === 'httpx');
-  if (needsFqdn) {
-    const res = await query('SELECT scope_target, type FROM scope_targets WHERE id = $1', [params.target_id]);
-    if (!res.rows.length) {
-      return { workflow: 'wildcard', target_id: params.target_id, error: 'No scope target with that id' };
-    }
-    if (res.rows[0].type !== 'Wildcard') {
-      return {
-        workflow: 'wildcard', target_id: params.target_id,
-        error: `This workflow needs a Wildcard target; ${params.target_id} is type ${res.rows[0].type}.`,
-      };
-    }
-    // Stored as "*.example.com"; the handlers rebuild that form themselves from the bare domain.
-    fqdn = String(res.rows[0].scope_target || '').replace(/^\*\./, '');
-  }
-
-  for (const phase of phases) {
-    try {
-      if (phase === 'subdomain_discovery') {
-        const tools = ['amass', 'subfinder', 'sublist3r', 'assetfinder', 'gau', 'ctl'];
-        const scanResults = {};
-        for (const tool of tools) {
-          try {
-            const res = await apiPost(`/${tool}/run`, { fqdn });
-            scanResults[tool] = { status: 'started', ...res };
-          } catch (err) {
-            scanResults[tool] = { status: 'error', error: err.message };
-          }
-        }
-        results.subdomain_discovery = scanResults;
-      } else if (phase === 'consolidation') {
-        const res = await apiPost(`/consolidate-subdomains/${params.target_id}`, {});
-        results.consolidation = res;
-      } else if (phase === 'httpx') {
-        const res = await apiPost('/httpx/run', { fqdn });
-        results.httpx = { status: 'started', ...res };
-      } else if (phase === 'metadata') {
-        const res = await apiPost('/metadata/run', { scope_target_id: params.target_id });
-        results.metadata = { status: 'started', ...res };
-      } else if (phase === 'nuclei') {
-        const res = await apiPost(`/scopetarget/${params.target_id}/scans/nuclei/start`, {});
-        results.nuclei = { status: 'started', ...res };
-      }
-    } catch (err) {
-      results[phase] = { status: 'error', error: err.message };
-    }
-  }
-
-  return {
-    workflow: 'wildcard',
-    target_id: params.target_id,
-    phases_requested: phases,
-    results,
-  };
-}
+const runWildcardWorkflow = (params) => runPhase('Wildcard', params);
 
 // === Run Company Workflow ===
 const runCompanyWorkflowSchema = z.object({
   target_id: z.string().uuid().describe('The Company scope target UUID'),
-  phases: z.array(z.enum([
-    'network_discovery', 'consolidate_ranges', 'ip_port_scan', 'domain_discovery',
-    'consolidate_domains', 'httpx', 'metadata', 'nuclei',
-  ])).optional().describe('Specific phases to run (default: all). Phases: network_discovery (amass_intel/metabigor), consolidate_ranges, ip_port_scan, domain_discovery (amass_enum/dnsx/cloud_enum), consolidate_domains, httpx, metadata, nuclei'),
+  phase: z.enum(COMPANY_PHASES).describe(
+    'The one phase to start. In order: network_discovery (amass_intel, metabigor), consolidate_ranges, ' +
+    'ip_port_scan, domain_discovery (amass_enum, dnsx, cloud_enum), consolidate_domains, metadata ' +
+    '(the live web servers the IP and port scan found), nuclei. The answer names the next one.'),
 });
 
-async function runCompanyWorkflow(params) {
-  const phases = params.phases || ['network_discovery', 'consolidate_ranges', 'ip_port_scan', 'domain_discovery', 'consolidate_domains', 'httpx', 'metadata', 'nuclei'];
-  const results = {};
-
-  // Amass Intel, Metabigor and Cloud Enum take {company_name}, not {scope_target_id}, and answer
-  // 400 without it. Same defect the Wildcard workflow had with {fqdn}: every one of these phases
-  // reported an error that read as a broken tool rather than as a wrong field name.
-  let companyName = null;
-  const needsName = phases.some((p) => p === 'network_discovery' || p === 'domain_discovery');
-  if (needsName) {
-    const res = await query('SELECT scope_target, type FROM scope_targets WHERE id = $1', [params.target_id]);
-    if (!res.rows.length) {
-      return { workflow: 'company', target_id: params.target_id, error: 'No scope target with that id' };
-    }
-    if (res.rows[0].type !== 'Company') {
-      return {
-        workflow: 'company', target_id: params.target_id,
-        error: `This workflow needs a Company target; ${params.target_id} is type ${res.rows[0].type}.`,
-      };
-    }
-    companyName = res.rows[0].scope_target;
-  }
-
-  for (const phase of phases) {
-    try {
-      if (phase === 'network_discovery') {
-        const scanResults = {};
-        try {
-          const res = await apiPost('/amass-intel/run', { company_name: companyName });
-          scanResults.amass_intel = { status: 'started', ...res };
-        } catch (err) { scanResults.amass_intel = { status: 'error', error: err.message }; }
-        try {
-          const res = await apiPost('/metabigor-company/run', { company_name: companyName });
-          scanResults.metabigor = { status: 'started', ...res };
-        } catch (err) { scanResults.metabigor = { status: 'error', error: err.message }; }
-        results.network_discovery = scanResults;
-      } else if (phase === 'consolidate_ranges') {
-        results.consolidate_ranges = await apiPost(`/consolidate-network-ranges/${params.target_id}`, {});
-      } else if (phase === 'ip_port_scan') {
-        const res = await apiPost('/ip-port-scan/run', { scope_target_id: params.target_id });
-        results.ip_port_scan = { status: 'started', ...res };
-      } else if (phase === 'domain_discovery') {
-        const scanResults = {};
-        try {
-          const res = await apiPost(`/amass-enum-company/run/${params.target_id}`, {});
-          scanResults.amass_enum = { status: 'started', ...res };
-        } catch (err) { scanResults.amass_enum = { status: 'error', error: err.message }; }
-        try {
-          const res = await apiPost(`/dnsx-company/run/${params.target_id}`, {});
-          scanResults.dnsx = { status: 'started', ...res };
-        } catch (err) { scanResults.dnsx = { status: 'error', error: err.message }; }
-        try {
-          const res = await apiPost('/cloud-enum/run', { company_name: companyName });
-          scanResults.cloud_enum = { status: 'started', ...res };
-        } catch (err) { scanResults.cloud_enum = { status: 'error', error: err.message }; }
-        results.domain_discovery = scanResults;
-      } else if (phase === 'consolidate_domains') {
-        results.consolidate_domains = await apiPost(`/consolidate-company-domains/${params.target_id}`, {});
-      } else if (phase === 'httpx') {
-        const res = await apiPost('/httpx/run', { scope_target_id: params.target_id });
-        results.httpx = { status: 'started', ...res };
-      } else if (phase === 'metadata') {
-        const res = await apiPost('/metadata/run', { scope_target_id: params.target_id });
-        results.metadata = { status: 'started', ...res };
-      } else if (phase === 'nuclei') {
-        const res = await apiPost(`/scopetarget/${params.target_id}/scans/nuclei/start`, {});
-        results.nuclei = { status: 'started', ...res };
-      }
-    } catch (err) {
-      results[phase] = { status: 'error', error: err.message };
-    }
-  }
-
-  return {
-    workflow: 'company',
-    target_id: params.target_id,
-    phases_requested: phases,
-    results,
-  };
-}
+const runCompanyWorkflow = (params) => runPhase('Company', params);
 
 // === Run URL Workflow ===
 const runUrlWorkflowSchema = z.object({
   target_id: z.string().uuid().describe('The URL scope target UUID'),
-  phases: z.array(z.enum([
-    'url_discovery', 'consolidate_endpoints', 'ffuf', 'parameter_discovery', 'nuclei',
-  ])).optional().describe('Specific phases to run (default: all). Phases: url_discovery (katana/linkfinder/waybackurls/gau/gospider), consolidate_endpoints, ffuf, parameter_discovery (arjun/x8), nuclei'),
+  phase: z.enum(URL_PHASES).describe(
+    'The one phase to start. In order: url_discovery (katana, linkfinder, waybackurls, gau, gospider), ' +
+    'consolidate_endpoints, endpoint_validation (parameter discovery tests only what it confirms), ffuf, ' +
+    'parameter_discovery (arjun, x8), nuclei. The answer names the next one.'),
 });
 
-async function runUrlWorkflow(params) {
-  const phases = params.phases || ['url_discovery', 'consolidate_endpoints', 'ffuf', 'parameter_discovery', 'nuclei'];
-  const results = {};
-
-  for (const phase of phases) {
-    try {
-      if (phase === 'url_discovery') {
-        const tools = [
-          { name: 'katana_url', path: '/katana-url/run' },
-          { name: 'linkfinder_url', path: '/linkfinder-url/run' },
-          { name: 'waybackurls', path: '/waybackurls/run' },
-          { name: 'gau_url', path: '/gau-url/run' },
-          { name: 'gospider_url', path: '/gospider-url/run' },
-        ];
-        // These five routes take `url`, NOT `scope_target_id`, and each looks the scope target up by
-        // its URL (see RunWaybackURLsScan in server/utils/urlScanUtils.go and its four siblings).
-        // Posting scope_target_id made every one of them 400 with "Invalid request body. `url` is
-        // required.", so this whole phase never started a single scan. run_scan has always sent the
-        // right key, which is why the two disagreed.
-        const targets = await apiGet('/scopetarget/read');
-        const target = (Array.isArray(targets) ? targets : [])
-          .find((t) => t.id === params.target_id);
-        if (!target || !target.scope_target) {
-          results.url_discovery = {
-            status: 'error',
-            error: `Could not resolve target ${params.target_id} to a URL, and these five scans are `
-              + 'looked up by URL rather than by id.',
-          };
-        } else {
-          const scanResults = {};
-          for (const tool of tools) {
-            try {
-              const res = await apiPost(tool.path, { url: target.scope_target });
-              scanResults[tool.name] = { status: 'started', ...res };
-            } catch (err) {
-              scanResults[tool.name] = { status: 'error', error: err.message };
-            }
-          }
-          results.url_discovery = scanResults;
-        }
-      } else if (phase === 'consolidate_endpoints') {
-        const res = await apiPost(`/consolidated-endpoints/${params.target_id}/consolidate`, {});
-        results.consolidate_endpoints = res;
-      } else if (phase === 'ffuf') {
-        // The live ffuf is the fuzz flow. This phase used to post /ffuf-url/run, which drove the
-        // retired runner AND omitted the `url` that handler required, so it failed on every
-        // invocation and reported "started" anyway.
-        //
-        // A fuzz run needs steps, and steps are a deliberate act: a raw request with marked
-        // positions and a wordlist bound to each. There is nothing sensible to invent here, so a
-        // target with no steps is reported as such rather than silently skipped.
-        const flow = await apiGet(`/fuzz/${params.target_id}/flow?tool=ffuf`);
-        const enabled = (flow.steps || []).filter((s) => s.enabled);
-        if (enabled.length === 0) {
-          results.ffuf = {
-            status: 'skipped',
-            reason: 'This target has no enabled ffuf steps, so there is nothing to run. Build them '
-              + 'with the manage_fuzz tool (action save_step), then run this phase again.',
-          };
-        } else {
-          const res = await apiPost(`/fuzz/${params.target_id}/run`, { tool: 'ffuf' });
-          results.ffuf = { status: 'started', steps: enabled.length, ...res };
-        }
-      } else if (phase === 'parameter_discovery') {
-        const scanResults = {};
-        for (const tool of ['arjun', 'x8']) {
-          try {
-            const res = await apiPost(`/${tool}/run`, { scope_target_id: params.target_id });
-            scanResults[tool] = { status: 'started', ...res };
-          } catch (err) {
-            scanResults[tool] = { status: 'error', error: err.message };
-          }
-        }
-        results.parameter_discovery = scanResults;
-      } else if (phase === 'nuclei') {
-        const res = await apiPost(`/scopetarget/${params.target_id}/scans/nuclei/start`, {});
-        results.nuclei = { status: 'started', ...res };
-      }
-    } catch (err) {
-      results[phase] = { status: 'error', error: err.message };
-    }
-  }
-
-  return {
-    workflow: 'url',
-    target_id: params.target_id,
-    phases_requested: phases,
-    results,
-  };
-}
+const runUrlWorkflow = (params) => runPhase('URL', params);
 
 // === Consolidate Data ===
 const consolidateDataSchema = z.object({
@@ -300,16 +255,43 @@ async function consolidateData(params) {
 
 // === Auto-Scan Session Management ===
 const startAutoScanSchema = z.object({
-  target_id: z.string().uuid().describe('The scope target UUID'),
-  scan_type: z.enum(['wildcard', 'company', 'url']).describe('The auto-scan workflow type'),
+  target_id: z.string().uuid().describe('The Wildcard scope target UUID'),
 });
 
 async function startAutoScan(params) {
-  const result = await apiPost('/api/auto-scan/session/start', {
-    scope_target_id: params.target_id,
-    scan_type: params.scan_type,
-  });
-  return result;
+  const type = await targetType(params.target_id);
+  if (!type) return { error: 'No scope target with that id.' };
+  if (type !== 'Wildcard') {
+    return {
+      error: `Auto scan only works on Wildcard targets, and this is a ${type} target. Nothing was started. `
+        + `Use ${WORKFLOWS[type] ? WORKFLOWS[type].tool : 'the tools for its type'} instead.`,
+    };
+  }
+  try {
+    const started = await apiPost('/api/auto-scan/session/start', { scope_target_id: params.target_id });
+    return {
+      ...started,
+      next: 'The server runs the steps one after another, which can take hours. get_auto_scan_sessions shows '
+        + 'the steps that are done, skipped and failed.',
+    };
+  } catch (err) {
+    return autoScanRefusal(err);
+  }
+}
+
+// The server refuses a second run on the same target and says which one is running. As a thrown error
+// that sentence sat behind the route and the status code.
+function autoScanRefusal(err) {
+  const match = String(err.message || err).match(/failed \((\d+)\):\s*([\s\S]*)$/);
+  if (!match || Number(match[1]) >= 500) throw err;
+  let body = {};
+  try { body = JSON.parse(match[2]); } catch { /* plain text */ }
+  return {
+    started: false,
+    error: body.message || match[2].trim(),
+    session_id: body.session_id,
+    next: body.session_id && 'get_auto_scan_sessions shows how far it is. The user can cancel it in the app.',
+  };
 }
 
 const getAutoScanSessionsSchema = z.object({
@@ -322,8 +304,8 @@ async function getAutoScanSessions(params) {
     const lim = clampLimit(params.max_results, 10);
     const vis = accessibleTargetSql(getCurrentPrincipal(), 'st', 1);
     const whereSql = vis.clause ? `WHERE ${vis.clause}` : '';
-    const sql = `SELECT a.id, a.scope_target_id, a.status, a.started_at, a.ended_at, a.steps_run,
-      a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
+    const sql = `SELECT a.id, a.scope_target_id, st.scope_target AS target, a.status, a.started_at, a.ended_at, a.steps_run,
+      a.skipped_steps, a.failed_steps, a.error_message, a.final_consolidated_subdomains, a.final_live_web_servers
       FROM auto_scan_sessions a
       JOIN scope_targets st ON st.id = a.scope_target_id
       ${whereSql}
@@ -342,6 +324,7 @@ async function getAutoScanSessions(params) {
 }
 
 module.exports = {
+  WORKFLOWS,
   runWildcardWorkflowSchema, runWildcardWorkflow,
   runCompanyWorkflowSchema, runCompanyWorkflow,
   runUrlWorkflowSchema, runUrlWorkflow,

@@ -19,84 +19,93 @@ import (
 // pointing at a directory is the whole mechanism.
 
 var snallygasterOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Targets", Label: "Endpoints to scan (one per line)",
-		Placeholder: "https://target/app/admin/"},
-	"tests":     {Kind: "string", Group: "Scan", Label: "Only these tests (comma separated)", Flag: "-t"},
-	"info":      {Kind: "bool", Group: "Scan", Label: "Include informational tests", Flag: "-i"},
-	"noisy":     {Kind: "bool", Group: "Scan", Label: "Include noisy tests (boring bugs, no security issue)", Flag: "-n"},
-	"userAgent": {Kind: "string", Group: "Request", Label: "User-Agent", Flag: "--useragent"},
-	"debug":     {Kind: "bool", Group: "Scan", Label: "Debug output", Flag: "-d"},
+	"endpoints": {Kind: "csv", Group: "Targets", Label: "URLs to scan",
+		Placeholder: "https://example.com/app/", Help: "One folder per line. Only these folders are scanned, with about 189 requests each."},
+	"tests": {Kind: "string", Group: "Scan", Label: "Run only these tests", Flag: "-t", Placeholder: "all",
+		Help: "Names with commas between them."},
+	"info": {Kind: "bool", Group: "Scan", Label: "Also run tests for information", Flag: "-i", Placeholder: "off"},
+	"noisy": {Kind: "bool", Group: "Scan", Label: "Also report minor bugs", Flag: "-n", Placeholder: "off",
+		Help: "These are not security problems."},
+	"userAgent": {Kind: "string", Group: "Request", Label: "User agent", Flag: "--useragent"},
+	"debug":     {Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "-d"},
 }
 
 var snallygasterOwned = map[string]string{
-	"-p":        "The directory comes from the endpoint you picked, so the scan looks where the application actually is rather than at the site root.",
-	"--path":    "The directory comes from the endpoint you picked, so the scan looks where the application actually is rather than at the site root.",
-	"-j":        "Findings are read from the JSON output, so the format is fixed.",
-	"--json":    "Findings are read from the JSON output, so the format is fixed.",
-	"--nowww":   "www.<host> is a DIFFERENT host, and scanning it would be testing something nobody put in scope.",
-	"--nohttp":  "The scheme comes from the endpoint you picked; scanning both doubles every target.",
-	"--nohttps": "The scheme comes from the endpoint you picked; scanning both doubles every target.",
+	"-p":        "Taken from the URL.",
+	"--path":    "Taken from the URL.",
+	"-j":        "The framework reads this format.",
+	"--json":    "The framework reads this format.",
+	"--nowww":   "Always on, so the scan stays on the host you chose.",
+	"--nohttp":  "Taken from the URL.",
+	"--nohttps": "Taken from the URL.",
 }
 
 var mantraOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Targets", Label: "Endpoints to scan (one per line)",
-		Placeholder: "https://target/app.js"},
-	"threads":      {Kind: "int", Group: "Scan", Label: "Threads", Flag: "-t", Placeholder: "50"},
-	"detailed":     {Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "-d"},
-	"extraPattern": {Kind: "string", Group: "Scan", Label: "Extra regex pattern", Flag: "-ep"},
-	"cookies":      {Kind: "string", Group: "Request", Label: "Cookies", Flag: "-c"},
-	"userAgent":    {Kind: "string", Group: "Request", Label: "User-Agent", Flag: "-ua", Placeholder: "Mantra"},
+	"endpoints": {Kind: "csv", Group: "Targets", Label: "URLs to scan",
+		Placeholder: "https://example.com/app.js", Help: "One per line. Only these URLs are scanned."},
+	"threads":  {Kind: "int", Group: "Scan", Label: "Requests at the same time", Flag: "-t", Placeholder: "50"},
+	"detailed": {Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "-d"},
+	"extraPattern": {Kind: "string", Group: "Scan", Label: "Extra pattern", Flag: "-ep", Placeholder: "regex",
+		Help: "Also reports text that matches this pattern."},
+	"cookies": {Kind: "string", Group: "Request", Label: "Cookies", Flag: "-c", Placeholder: "name=value",
+		Help: "Sent with every request."},
+	"userAgent": {Kind: "string", Group: "Request", Label: "User agent", Flag: "-ua", Placeholder: "Mantra"},
 }
 
 var mantraOwned = map[string]string{
-	"-s": "Silent mode hides the lines the findings are read from.",
+	"-s": "Would hide the findings.",
 }
 
 var truffleHogOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Targets", Label: "Endpoints to scan (one per line)",
-		Placeholder: "https://target/app.js"},
-	"results":          {Kind: "string", Group: "Scan", Label: "Result types", Flag: "--results", Placeholder: "verified,unverified,unknown"},
-	"noVerification":   {Kind: "bool", Group: "Scan", Label: "Skip live verification", Flag: "--no-verification"},
-	"concurrency":      {Kind: "int", Group: "Scan", Label: "Concurrent workers", Flag: "--concurrency"},
-	"filterUnverified": {Kind: "bool", Group: "Scan", Label: "Only the first unverified result per chunk", Flag: "--filter-unverified"},
-	"includeDetectors": {Kind: "string", Group: "Scan", Label: "Only these detectors", Flag: "--include-detectors"},
-	"excludeDetectors": {Kind: "string", Group: "Scan", Label: "Exclude these detectors", Flag: "--exclude-detectors"},
+	"endpoints": {Kind: "csv", Group: "Targets", Label: "URLs to scan",
+		Placeholder: "https://example.com/app.js", Help: "One per line. Only these URLs are scanned."},
+	"results": {Kind: "string", Group: "Scan", Label: "Results to report", Flag: "--results", Placeholder: "verified,unverified,unknown", Help: "Verified means that TruffleHog tried the secret and it works."},
+	"noVerification": {Kind: "bool", Group: "Scan", Label: "Do not try the secrets", Flag: "--no-verification", Placeholder: "off",
+		Help: "Otherwise TruffleHog sends each secret to the service it belongs to, to see if it works."},
+	"concurrency": {Kind: "int", Group: "Scan", Label: "Files to scan at the same time", Flag: "--concurrency"},
+	"filterUnverified": {Kind: "bool", Group: "Scan", Label: "Report fewer unverified results", Flag: "--filter-unverified", Placeholder: "off",
+		Help: "Reports only the first one for each part of a file and type of secret."},
+	"includeDetectors": {Kind: "string", Group: "Scan", Label: "Look only for these secrets", Flag: "--include-detectors", Placeholder: "all"},
+	"excludeDetectors": {Kind: "string", Group: "Scan", Label: "Do not look for these secrets", Flag: "--exclude-detectors", Placeholder: "none"},
 }
 
 var truffleHogOwned = map[string]string{
-	"--json":      "Findings are read from the JSON output, so the format is fixed.",
-	"-j":          "Findings are read from the JSON output, so the format is fixed.",
-	"--no-color":  "Escape codes would end up in the evidence.",
-	"--no-update": "Always set. The self-updater would replace the pinned binary with an unverified download.",
-	"filesystem":  "The framework fetches what you pointed it at and scans that, because TruffleHog has no URL source of its own.",
+	"--json":      "The framework reads this format.",
+	"-j":          "The framework reads this format.",
+	"--no-color":  "Always on, so the stored output stays readable.",
+	"--no-update": "Always on, because the tool is updated together with the app.",
+	"filesystem":  "The framework downloads the pages and scans the files.",
 }
 
 var gitDumperOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Targets", Label: "Directories with an exposed .git (one per line)",
-		Placeholder: "https://target/app/admin/"},
-	"jobs":      {Kind: "int", Group: "Scan", Label: "Simultaneous requests", Flag: "-j"},
-	"retry":     {Kind: "int", Group: "Scan", Label: "Attempts before giving up", Flag: "-r"},
-	"timeout":   {Kind: "int", Group: "Scan", Label: "Timeout (s)", Flag: "-t"},
-	"userAgent": {Kind: "string", Group: "Request", Label: "User-Agent", Flag: "-u"},
-	"headers":   {Kind: "string", Group: "Request", Label: "Header (NAME=VALUE)", Flag: "-H", Repeatable: true},
-	"proxy":     {Kind: "string", Group: "Request", Label: "Proxy", Flag: "--proxy"},
+	"endpoints": {Kind: "csv", Group: "Targets", Label: "Folders with an open .git",
+		Placeholder: "https://example.com/app/", Help: "One per line. Enter the folder that contains .git."},
+	"jobs":      {Kind: "int", Group: "Scan", Label: "Requests at the same time", Flag: "-j"},
+	"retry":     {Kind: "int", Group: "Scan", Label: "Attempts", Flag: "-r", Help: "How often a file is tried."},
+	"timeout":   {Kind: "int", Group: "Scan", Label: "Request timeout", Flag: "-t", Help: "In seconds."},
+	"userAgent": {Kind: "string", Group: "Request", Label: "User agent", Flag: "-u"},
+	"headers": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Repeatable: true, Placeholder: "Name=value",
+		Help: "Sent with every request."},
+	"proxy": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "--proxy", Placeholder: "http://127.0.0.1:8080",
+		Help: "Use an address the git-dumper container can reach."},
 }
 
 var gitDumperOwned = map[string]string{
-	"URL": "The .git URL is built from the directory you picked.",
-	"DIR": "The output directory is per scan, and is how the result is read back.",
+	"URL": "Taken from the list of folders.",
+	"DIR": "The framework reads the repository from here.",
 }
 
 var gitToolsOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Targets", Label: "Directories with an exposed .git (one per line)",
-		Placeholder: "https://target/app/admin/"},
-	"extractCommits": {Kind: "bool", Group: "Scan", Label: "Rebuild every commit into its own directory"},
+	"endpoints": {Kind: "csv", Group: "Targets", Label: "Folders with an open .git",
+		Placeholder: "https://example.com/app/", Help: "One per line. Enter the folder that contains .git."},
+	"extractCommits": {Kind: "bool", Group: "Scan", Label: "Restore the files of every commit", Placeholder: "off",
+		Help: "Also finds secrets that were deleted later. Takes longer and needs more space."},
 }
 
 var gitToolsOwned = map[string]string{
-	"gitdumper.sh": "Driven from the directory you picked.",
-	"extractor.sh": "Run against what the dumper produced.",
-	"gitfinder.py": "Not used: Finder is domain-only and hardcodes http://, so it cannot look inside a directory.",
+	"gitdumper.sh": "Taken from the list of folders.",
+	"extractor.sh": "Runs after the download.",
+	"gitfinder.py": "The framework does not use it.",
 }
 
 func init() {
@@ -113,13 +122,8 @@ func init() {
 			Parse:           parseSnallygasterOutput,
 			// Measured at 189 requests and five seconds for one directory against a server that answers
 			// immediately. A slow target multiplies the seconds, not the requests.
-			Timeout: 10 * time.Minute,
-			Limitation: "snallygaster checks one DIRECTORY for the files people leave behind: .git, " +
-				".svn, .env, .DS_Store, backups, private keys, core dumps, phpinfo and server-status. " +
-				"It scans the site root by default, which is the usual mistake, so the framework points " +
-				"it at whichever endpoint you picked instead: these files sit wherever the application " +
-				"was deployed, which is normally a subdirectory. Costs about 189 requests per endpoint. " +
-				"When it finds a .git, take that directory over to Exposed Git Directories below.",
+			Timeout:    10 * time.Minute,
+			Limitation: "snallygaster looks in one folder for files that were left behind, such as .git, .env, backups and private keys. If it finds a .git folder, scan that folder in the exposed Git section.",
 		},
 		VectorTool{
 			Key: "mantra", Name: "Mantra", Category: "sensitive-leak",
@@ -131,11 +135,9 @@ func init() {
 			ScanUnit:        "endpoint",
 			Compose:         ComposeMantra,
 			Parse:           parseMantraOutput,
+			Incomplete:      leakIncomplete,
 			Timeout:         15 * time.Minute,
-			Limitation: "Mantra reads the JavaScript and HTML an endpoint serves and looks for hardcoded " +
-				"API keys and credentials in it. It takes its targets on stdin. What it reports is " +
-				"pattern matching rather than proof, so treat a hit as something to check rather than " +
-				"as a confirmed credential: TruffleHog is the tool that tries the key.",
+			Limitation:      "Mantra looks for API keys and passwords in the pages and scripts you list. It only compares patterns, so check each result. TruffleHog can test if a key works.",
 		},
 		VectorTool{
 			Key: "trufflehog", Name: "TruffleHog", Category: "sensitive-leak",
@@ -148,13 +150,9 @@ func init() {
 			UsesReportFile:  true,
 			Compose:         ComposeTruffleHog,
 			Parse:           parseTruffleHogOutput,
+			Incomplete:      leakIncomplete,
 			Timeout:         20 * time.Minute,
-			Limitation: "TruffleHog has no URL source of its own, so the framework fetches what you " +
-				"pointed it at and scans that. Its detectors PARSE what they match before reporting: " +
-				"measured, a random blob between PEM markers is ignored while a real key is caught, " +
-				"which is why it has so few false positives and why silence from it is meaningful. It " +
-				"then tries the credential live, and a verified result is the difference between a " +
-				"string that looks like a key and one that still works.",
+			Limitation:      "TruffleHog looks for secrets in the pages and scripts you list. It can try each one to see if it still works.",
 		},
 
 		VectorTool{
@@ -170,14 +168,10 @@ func init() {
 			ScanUnit:        "repository",
 			Compose:         ComposeGitDumper,
 			Parse:           parseGitDumperOutput,
+			Incomplete:      leakIncomplete,
 			UsesReportFile:  true,
 			Timeout:         30 * time.Minute,
-			Limitation: "git-dumper rebuilds a repository from an exposed .git even when directory " +
-				"listing is off, by reading the index and the packed refs rather than crawling. Point " +
-				"it at the directory CONTAINING the .git. It downloads the whole object store, not just " +
-				"the current tree, so a secret committed and later deleted is still recoverable: " +
-				"measured, a token removed in a second commit came back from the first. The framework " +
-				"greps every object for credentials rather than only the checked-out files.",
+			Limitation:      "git-dumper downloads an open Git repository with its history and searches it for secrets, including deleted ones.",
 		},
 		VectorTool{
 			Key: "gittools", Name: "GitTools", Category: "exposed-git",
@@ -189,14 +183,10 @@ func init() {
 			ScanUnit:        "repository",
 			Compose:         ComposeGitTools,
 			Parse:           parseGitToolsOutput,
+			Incomplete:      leakIncomplete,
 			UsesReportFile:  true,
 			Timeout:         30 * time.Minute,
-			Limitation: "GitTools is used here as its Dumper and Extractor. Its Finder is not: that " +
-				"part only accepts bare domains and hardcodes http://, so it cannot look inside a " +
-				"directory and would miss an HTTPS-only host entirely. Both this and git-dumper " +
-				"recover the full history; what Extractor adds is a directory PER COMMIT, which is the " +
-				"convenient shape when the job is grepping every historical state at once rather than " +
-				"walking one repository with git log.",
+			Limitation:      "GitTools downloads an open Git repository. It can also restore the files of every commit into their own folder.",
 		},
 	)
 	VectorCategories = append(VectorCategories, struct {

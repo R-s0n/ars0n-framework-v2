@@ -1,14 +1,14 @@
-import { targetFetch } from './scanPolling';
+import { fetchForTarget } from './scanPolling';
 const fetchConsolidatedNetworkRanges = async (activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount) => {
     if (!activeTarget || !activeTarget.id) {
-        console.log('No active target available for fetching consolidated network ranges');
         setConsolidatedNetworkRanges([]);
         setConsolidatedNetworkRangesCount(0);
         return;
     }
 
     try {
-        const response = await targetFetch(
+        const response = await fetchForTarget(
+            activeTarget.id,
             `/api/consolidated-network-ranges/${activeTarget.id}`
         );
 
@@ -21,8 +21,6 @@ const fetchConsolidatedNetworkRanges = async (activeTarget, setConsolidatedNetwo
         setConsolidatedNetworkRangesCount(data.count || 0);
     } catch (error) {
         console.error('Error fetching consolidated network ranges:', error);
-        setConsolidatedNetworkRanges([]);
-        setConsolidatedNetworkRangesCount(0);
     }
 };
 

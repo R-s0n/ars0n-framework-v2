@@ -6,37 +6,124 @@ summary: Every version, newest first.
 
 ## The list
 
-Release history for **Ars0n Framework v2** (follows Keep a Changelog and Semantic Versioning).
+### `2.0.0-beta.1`
 
-### `2.0.0-rc.1` (2026-12-15, plus pre-GA updates on `golive-v2`)
+The first public beta of version 2. This is what the framework will look like when it leaves beta. Please [report what breaks](https://github.com/R-s0n/ars0n-framework-v2/issues).
+
+**Coming from beta-0.1?** Its own update script cannot install v2. Follow [Upgrade from the beta](../run/upgrade-from-the-beta.md), which keeps your data.
+
+#### Highlights
+- **A new workspace.** The Company, Wildcard and URL workflows are trees of steps with one clear next step. A Company hands its root domains to Wildcard targets, and a Wildcard hands its live servers to URL targets. You can build your own workflows and share them as a file.
+- **Activity and AI mode.** The Activity panel shows what is running and everything that ran before. AI mode is a full page view of an assistant at work: every step it takes, the scans it starts and the results coming in.
+- **AI assistants.** 163 tools over MCP for Claude Code, Codex and others, with sign-in in the browser. Add `?tools=company`, `wildcard`, `url` or `core` to the address to load only the tools you need.
+- **Help inside the app.** More than 200 pages of documentation, a Help panel that follows the step you are on, and a fix for each common error message.
+- **Practice targets.** A list of public sites that invite testing, ready to add with one click.
+- **Accounts and teams.** Passwords, passkeys, two-factor codes, invites, private targets, and a role per person on each target. `reset-password` on the server gets you back in when you are locked out.
+- **Easier to install and update.** Signed ready-made images for Intel and ARM, ports you can change in `.env`, a doctor script, and update scripts that keep your data and never go back to an older version.
+
+#### Install and update
+- `update.sh` and `update.ps1` find the newest v2 version, betas included, never go back to an older one, keep the Compose files you installed with, and move a database from another PostgreSQL version to PostgreSQL 18.
+- `ARS0N_HTTP_PORT` and `ARS0N_MCP_PORT` in `.env` change the ports of the web app and the MCP server.
+- Ready-made images use the tag `latest`, which is always the newest version, betas included. `ARS0N_IMAGE_TAG` in `.env` keeps you on one version.
+- **Lost password:** `docker compose exec api ./main reset-password <email>`.
 
 #### Security
-- **Unified authentication and multi-user RBAC:** Argon2id passwords, WebAuthn passkeys, TOTP MFA with hashed recovery codes, single-use invites, `admin` and `member` instance roles, `workspace` and `restricted` target visibility with per-target `owner`/`editor`/`viewer` roles, and fail-closed RBAC middleware across all 801 Go route bindings.
-- **External Master KEK vault:** AES-256-GCM encryption for API keys, webhook secrets, Burp credentials, TOTP secrets, and session tokens using `ARS0N_MASTER_KEY` or `/run/secrets/ars0n_master_key` (persisted locally in the `api_secrets` volume).
-- **Docker Execution Broker and 4-network segmentation:** Removed `/var/run/docker.sock` from `api`, added allowlist-enforcing `docker-broker` on internal `control-net`, split services across `edge-net`, `control-net`, `scanner-net`, and `keeper-egress-net`, and applied `cap_drop: [ALL]`, `no-new-privileges:true`, and `pids_limit`.
-- **SSRF and cloud IMDS protection:** DNS-pinned `TargetEgressDialContext` in `api`, IP-pinning CONNECT egress proxy in `session-keeper`, and `scripts/setup-egress-firewall.sh` for Linux VPS `DOCKER-USER` rules.
-- **Hardened MCP server:** Streamable HTTP (`/mcp`) plus legacy SSE (`/sse`), OAuth 2.1 metadata/DCR/PKCE S256, scoped Bearer tokens (`mcp:read`, `mcp:hunt`, `mcp:secrets`), read-only `ars0n_mcp_ro` database role, prompt-injection fencing, and `GOAL_GATE`.
-- **Chrome extension hardening:** 1-click scoped pairing (`ars0n_ext_...`), HTTPS enforcement on remote hosts, opt-in `debugger` Deep Capture, Shadow DOM badge, and zero idle keepalive ports.
-
-#### Added
-- **In-app Docs tab, Help panel, and failed-scan fixes:** 225 offline documentation pages plus 130 methodology lessons embedded in `api`, `Ctrl K` / `Cmd K` instant and full-text search, a persistent 432 px right Help panel with **This step**, **Tools**, and **Problems** tabs, `"How to fix it"` on failed scans, code-driven reference generators with CI freshness checks, and MCP `search_docs` and `read_docs` tools (bringing total MCP tools to 163).
-- **Nested workflows and custom workflows:** Parent-child step trees with dotted numbering (`1`, `1.1`, `1.1.1`), fail-open step locks with green live unlock notices, nested Wildcard and URL handoff steps (`parent_id`), rail path breadcrumbs, `?t=<id>` Back-button navigation, target switching during Auto scan, and a full **Workflows** catalog and step editor with JSON import/export and Auto scan filtering.
-- **Versioned PostgreSQL 18.6 migrations and reliability:** Transactional migrations (`0001` through `0009`), 63 performance indexes, streaming `.rs0n` exports with default secret redaction, quiet `.rs0n` imports with 2-pass parent-link resolution, remote container process cancellation, and on-demand scanner startup in `docker-broker`.
-- **Distribution and supply-chain verification:** `docker-compose.ghcr.yml`, `docker-compose.profiles.yml`, `docker-compose.prod.yml` with Caddy TLS, multi-arch GHCR builds signed with Cosign + SBOM + provenance, `scripts/doctor.mjs`, `scripts/bump-version.mjs`, `scripts/package-extension.mjs`, and `scripts/supply-chain/release-audit.mjs`.
+- Only a small broker can talk to Docker, and only with an allowlist of containers and options. It gives up root when it starts, and every install makes its own random token for it.
+- Containers run without extra privileges in separate networks. A scan can never be pointed at the framework's own services or at a cloud provider's metadata address.
+- API keys, webhook keys, two-factor secrets and session keeper passwords are encrypted with a key that is kept outside the database. Recorded logins and session tokens are not, because a replay needs the real values. [How secrets are stored](../security/how-secrets-are-stored.md) says what that means for you.
+- Exports leave secrets out unless you ask for them, also inside recorded requests and CSV files. Stored commands no longer show logins or tokens.
+- Every request is checked against the target it is about, also when the target is only named in the request body. Access tokens cannot be used to change accounts.
+- What an assistant reads from a target is marked as untrusted, a member's assistant never gets saved secrets, and deleting needs the full token.
+- The browser extension pairs with one click, has its own limited token and asks for fewer permissions.
+- CSV files cannot run formulas, and an imported file cannot start traffic, overwrite saved secrets or write outside its own tables.
 
 #### Fixed
-- **Quiet `.rs0n` imports and safe self-reimport:** Importing a `.rs0n` file never starts background traffic and never overwrites existing saved tokens with `[REDACTED]`.
-- **Encryption key persistence across updates:** Local generated keys live in the dedicated `api_secrets` Docker volume.
-- **Full attack surface consolidation:** Fixed wildcard Amass joins (`*.` stripping and PostgreSQL `\y` CIDR boundary matching), preserved manual assets (`source = 'manual'`), and refreshed Nuclei configuration automatically.
-- **Passive OSINT:** Zero-finding targets finish cleanly instead of failing; removed AlienVault OTX after it moved behind an account wall.
+**Results you can trust**
+- An attack tool now says "clean" only when it ran, finished and tested the right page. Before, a tool that crashed, was blocked, was logged out or got a page that does not exist was stored as clean.
+- pphack, Upload_Bypass, LFIHunt, SSRFmap and CacheBoom did not work inside their containers. They do now, and each image is tested against a small vulnerable page when it is built.
+- jwt_tool runs every attack you tick and no longer reports your own token as a finding.
+- Commix tests parameters called `host` and `referer`, xssFuzz and TInjA really open the page in a browser, and the secret and Git tools work on sites with a self-signed certificate.
+- A tool that cannot read your wordlist or payload file says so and names the file. Before, it sent nothing and the result was "clean".
+- Attack tools send the address that was really seen (`/users/123`, not `/users/{id}`), the recorded body and the stored login.
+- **Investigate no longer writes to your target.** At its default settings it used to send recorded POST, PUT, PATCH and DELETE requests many times, which could change or delete real data. It now leaves them out and lists them as not tested. Two switches in its settings turn them on.
+- Investigate finds plain XSS, SQL injection and readable system files at its default depth. A page that sends you to the sign-in page, a rate limit or a target that stops answering is never called clean, and a run that stops early says why.
+- A page that asks you to sign in is no longer taken for a firewall, and the WAF probe uses the session you saved. When the probe was blocked, you can now continue anyway.
+- Command injection that shows nothing in the response is no longer called clean when only a callback server could have shown it.
+- "Reproduce" lets you copy a command that sends the request that found the bug, with its method, headers, body and payload.
+
+**Scans**
+- Nuclei, metadata, screenshot and wordlist scans that could never start, or never ended, do both.
+- A failed scan always says why, also when its tool crashed or ran out of memory.
+- **Nuclei runs everything you choose.** Categories, uploaded templates and picked templates run one after the other. Before, they narrowed each other, and a scan could end without running any. The window shows how many templates a scan runs, and the scan names the ones that did not. Saved settings with both categories and picked templates now run both, so those scans take longer.
+- Screenshots are complete on private networks, a page that did not load is tried once more, and pictures taken before a failure are kept.
+- httpx and Nuclei ask the DNS server of your computer first, so they find internal hosts.
+- Cloud Enum shows each word list you uploaded and lets you remove it.
+- A scan that is cut off by a time limit or by Cancel keeps what it found and says that it is incomplete.
+- Scans that were running when the app restarts are closed and their tools are stopped.
+- Scan cards survive a lost connection, and a slow answer for one target no longer shows up on another.
+- Katana no longer drops the pages that are named in robots.txt and sitemap.xml.
+- Auto scan says which steps failed, runs one session per target and shows a cancelled run as cancelled.
+- After a database outage nobody is signed out, finished scans still save their results and Auto scan goes on.
+- Starting a scan that is already running says so instead of running it twice.
+
+**Rules of engagement**
+- The header, User-Agent and rate limit you set for a target reach every tool that has an option for them. The [Custom HTTP page](../reference/custom-http.md) names the few tools that cannot send them.
+- Every slider in Settings > Rate limits works. Before, most of them did nothing.
+
+**Scope**
+- Look-alike domains (`dropbox.com` for `box.com`) are no longer taken for subdomains.
+- **Scope rules can name a path.** `!/logout` or `!example.com/billing` keeps every tool that sends requests to your target away from it, and the run says how many addresses were left out. Before, a rule with a path shut out the whole host.
+- The rules of a Company or Wildcard also apply to the targets below it. A rule that would shut out the target itself has to be confirmed.
+- What a HackerOne program or a CSV file lists as out of scope becomes rules when you import it, and you see them first. Rows that are not eligible are listed with the reason.
+- Attack tools no longer follow a redirect to another host.
+- The same target cannot be added twice by accident. Targets can have a port and use plain http.
+
+**Company workflow**
+- Rebuilding the attack surface keeps your saved selections and your Investigate results.
+- Name servers and mail servers of a provider are no longer listed as the company's own hosts.
+- A failed domain keeps its earlier results and is named in the message.
+- SecurityTrails, Shodan, Censys and GitHub searches read more than the first page, say how much they read, and tell a wrong key from a plan or rate limit. A refused search no longer removes the domains you already had.
+- Censys uses its new Platform API. **You need a new key for it:** a personal access token and an organization ID, which Censys gives to paid plans only. An old App ID and secret no longer work, because Censys switched that API off.
+- The attack surface graph starts with one circle per asset type, so it stays readable with thousands of assets.
+
+**Sessions**
+- Two accounts on one target stay apart, and the one you switched on last is used.
+- A session is called live only after a check, and a dead one stops a scan instead of testing logged out.
+- Recorded logins have a Replay button that shows every step and the session that came out of it.
+- Sessions that live only a few minutes are renewed in time, and auto-refresh stops after two failed logins so that the account does not get locked.
+- The extension joins a login recording at once, records every redirect and keeps its queue when it has to pair again.
+
+**Repeater, flows and exports**
+- The repeater sends exactly the bytes you see. Before, opening a JSON request could change it, for example by rounding long ids. The formatted view is only a view now.
+- Running a flow sends your whole edited body, and "Edit as flow" keeps your edits.
+- The API populator builds correct requests from OpenAPI 3.0, 3.1 and Swagger 2 files. You pick the endpoints first, and PUT, PATCH and DELETE are not picked for you.
+- An export that breaks off no longer looks like a finished one, and the import tells you when a file is incomplete.
+
+**Settings and wording**
+- The repeater, the request flows, the flow builder and the Investigate windows have the new look. Escape closes an open menu first, and then the window.
+- Every threat you save is shown in the threat model. One with an unknown category was counted but shown nowhere.
+- Messages appear in a strip at the bottom and no longer cover buttons. Closing a window with unsaved changes asks first.
+- A session refresh that brought no new session is shown as failed, and a run that waits for a code says that it needs your input.
+- Options, findings and advice are written in plain words, and tools without options no longer show an empty settings window.
+- AI provider keys can be saved. An admin sees which saved keys cannot be read after the encryption key changed, and how to put the old one back.
+
+**Large targets**
+- Long scans no longer fill a container with finished processes, and container logs stop at 30 MB each.
+- A target with 20,000 attack vectors opens in about a second, and a list of 500 servers loads 0.4 MB instead of 133 MB.
+- Consolidating a company with 50,000 names takes about half a minute. Before, it did not finish.
+
+#### Removed
+- AlienVault OTX as a source of Passive OSINT, because its API now needs an account.
+- `DOCKER_SOCK_GID`. The broker finds the group of the Docker socket itself.
+- Options that could not work: the screenshot option of httpx (use the Screenshots step), "Use HTTP" of TInjA, and the download and remote shell options of SSTImap.
 
 ### `beta-0.1.2` (2026-08-01)
 
-- Prior beta release before the v2.0 security hardening, migration engine, UI design system, nested workflows, and documentation overhaul.
+- The last version before 2.0.
 
 ## Notes
 
-The canonical changelog file in the repository is `CHANGELOG.md`.
+The same list is in `CHANGELOG.md` in the repository.
 
 ## Related pages
 

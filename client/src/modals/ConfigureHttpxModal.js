@@ -87,10 +87,8 @@ const PROBE_FIELDS = [
 ];
 
 const MISC_FIELDS = [
-  { key: 'followRedirects', label: 'Follow redirects (-fr)', desc: 'Follow HTTP redirects' },
+  { key: 'followRedirects', label: 'Follow redirects (-fhr)', desc: 'Follow redirects on the same host' },
   { key: 'probeAllIps', label: 'Probe all IPs (-pa)', desc: 'Probe all IPs for same host' },
-  { key: 'tlsProbe', label: 'TLS probe (-tls-probe)', desc: 'Probe extracted TLS domains' },
-  { key: 'cspProbe', label: 'CSP probe (-csp-probe)', desc: 'Probe extracted CSP domains' },
   { key: 'tlsGrab', label: 'TLS grab (-tls-grab)', desc: 'Perform TLS data grabbing' },
   { key: 'pipeline', label: 'Pipeline (-pipeline)', desc: 'Check HTTP/1.1 pipeline support' },
   { key: 'http2', label: 'HTTP/2 (-http2)', desc: 'Check HTTP/2 support' },
@@ -114,7 +112,7 @@ const EXTRA_MATCH_FILTER_FIELDS = [
 const getDefaultConfig = () => ({
   ports: [...DEFAULT_PORTS],
   threads: 50,
-  rateLimit: 150,
+  rateLimit: null,
   timeout: 10,
   retries: 2,
   matchCodes: DEFAULT_MATCH_CODES,
@@ -175,10 +173,6 @@ const getDefaultConfig = () => ({
     noFallbackScheme: false,
     maxHostError: 30,
   },
-  headless: {
-    screenshot: false,
-    screenshotTimeout: 10,
-  },
   extractors: {
     extractRegex: '',
     extractPreset: '',
@@ -217,7 +211,6 @@ const HttpxConfigSheet = ({
         filters: { ...defaults.filters, ...(stored.filters || {}) },
         matchers: { ...defaults.matchers, ...(stored.matchers || {}) },
         misc: { ...defaults.misc, ...(stored.misc || {}) },
-        headless: { ...defaults.headless, ...(stored.headless || {}) },
         extractors: { ...defaults.extractors, ...(stored.extractors || {}) },
       };
       return { values: merged, defaults };
@@ -426,15 +419,16 @@ const HttpxConfigSheet = ({
               onChange={(e) => draft.setValue('threads', parseInt(e.target.value, 10) || 50)}
             />
           </FormField>
-          <FormField label="Rate limit (-rl)" htmlFor="httpx-rl" hint="Max requests per second (default 150).">
+          <FormField label="Rate limit (-rl)" htmlFor="httpx-rl" hint="Requests per second. Empty uses the rate of the target, then the one from Settings.">
             <Form.Control
               id="httpx-rl"
               type="number"
               min={1}
               max={10000}
               className="af-tabular"
-              value={config.rateLimit}
-              onChange={(e) => draft.setValue('rateLimit', parseInt(e.target.value, 10) || 150)}
+              value={config.rateLimit || ''}
+              placeholder="From Settings"
+              onChange={(e) => draft.setValue('rateLimit', parseInt(e.target.value, 10) || null)}
             />
           </FormField>
           <FormField label="Timeout (-timeout)" htmlFor="httpx-timeout" hint="Seconds per request (default 10).">
@@ -596,25 +590,9 @@ const HttpxConfigSheet = ({
               onChange={(e) => updateNested('filters', 'filterDuplicates', e.target.checked)}
             />
           </FormField>
-          <FormField label="Headless screenshot (-ss)">
-            <div className="d-flex flex-column gap-2">
-              <Form.Check
-                type="switch"
-                id="headless-screenshot"
-                label="Capture screenshot"
-                checked={Boolean(config.headless?.screenshot)}
-                onChange={(e) => updateNested('headless', 'screenshot', e.target.checked)}
-              />
-              {config.headless?.screenshot && (
-                <Form.Control
-                  aria-label="Screenshot timeout"
-                  type="number"
-                  min={1}
-                  max={300}
-                  value={config.headless?.screenshotTimeout ?? 10}
-                  onChange={(e) => updateNested('headless', 'screenshotTimeout', parseInt(e.target.value, 10) || 10)}
-                />
-              )}
+          <FormField label="Screenshots">
+            <div className="af-option-note">
+              This step takes no pictures. Run Screenshots or Metadata after it to see every page.
             </div>
           </FormField>
         </>
@@ -646,7 +624,7 @@ const HttpxConfigSheet = ({
               <Form.Control
                 id="httpx-resolvers"
                 type="text"
-                placeholder="Comma-separated resolvers"
+                placeholder="The DNS of this computer"
                 value={config.resolvers || ''}
                 onChange={(e) => draft.setValue('resolvers', e.target.value)}
               />

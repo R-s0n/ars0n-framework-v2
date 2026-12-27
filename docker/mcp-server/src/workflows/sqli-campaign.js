@@ -1,5 +1,5 @@
 // THE SQL INJECTION SCANNING CAMPAIGN, written from the run of 2026-09-18 against
-// app.staging-v2.tradetalk.us while it was happening, not reconstructed afterwards.
+// app.staging-v2.northwind.example while it was happening, not reconstructed afterwards.
 //
 // Source material, all measured that day and all in the campaign scratchpad:
 // WORKFLOW-sqli-campaign.md, framework-canary-reuse.md, framework-rate-detection.md,
@@ -33,7 +33,7 @@ module.exports = {
     'alone spends about 1690 requests and 28 minutes.',
 
   measured_on:
-    'app.staging-v2.tradetalk.us, scope target 1e9b4bec-e8ca-41ac-9da3-744322637f2b, 2026-09-18. ' +
+    'app.staging-v2.northwind.example, scope target 0a11ce00-e8ca-41ac-9da3-000000000001, 2026-09-18. ' +
     '218 attack vectors across 3 tools and 2 arms. The estate publishes X-Ratelimit-Limit 200 over ' +
     'about 60s, read as a token bucket of roughly 200 burst refilling near 3.33/s.',
 

@@ -9,8 +9,8 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 const target = { id: '0f5495e6-28d7-4946-bcfc-ed6ab00aa482', scope_target: 'https://example.com' };
 const CAPTURE = 'c1e1b0a2-1111-2222-3333-444444444444';
 
-const RAW = 'GET /dashboard/tickets HTTP/1.1\r\nHost: privatealps.net\r\nCookie: a=1\r\n\r\n';
-const EDITED = 'GET /dashboard/tickets HTTP/1.1\r\nHost: privatealps.net\r\nCookie: a=2\r\n\r\n';
+const RAW = 'GET /dashboard/tickets HTTP/1.1\r\nHost: lucerne.example\r\nCookie: a=1\r\n\r\n';
+const EDITED = 'GET /dashboard/tickets HTTP/1.1\r\nHost: lucerne.example\r\nCookie: a=2\r\n\r\n';
 
 // jsdom normalises a textarea's value to bare LF on read, so DOM comparisons use this form. The
 // bytes themselves are asserted on the request bodies, which is where it matters.
@@ -18,7 +18,7 @@ const asDom = (s) => s.replace(/\r\n/g, '\n');
 
 const ORIGINAL = {
   id: 'ver-original', scope_target_id: target.id, capture_id: CAPTURE, label: 'Original',
-  label_auto: true, raw_request: RAW, base_url: 'https://privatealps.net', is_original: true,
+  label_auto: true, raw_request: RAW, base_url: 'https://lucerne.example', is_original: true,
   created_at: '2026-01-02T03:04:05Z', updated_at: '2026-01-02T03:04:05Z',
   summary: 'GET /dashboard/tickets', size_bytes: RAW.length,
 };
@@ -26,7 +26,7 @@ const ORIGINAL = {
 const CREATED = {
   id: 'ver-2', scope_target_id: target.id, capture_id: CAPTURE, parent_version_id: 'ver-original',
   label: 'Cookie a changed', label_auto: true, raw_request: EDITED,
-  base_url: 'https://privatealps.net', is_original: false,
+  base_url: 'https://lucerne.example', is_original: false,
   created_at: '2026-01-02T03:10:00Z', updated_at: '2026-01-02T03:10:00Z',
   summary: 'GET /dashboard/tickets', size_bytes: EDITED.length,
 };
@@ -56,8 +56,8 @@ describe('the repeater versions column', () => {
       if (u.includes('/captures?')) return respond({ captures: [], matched: 0, total: 0 });
       if (u.includes(`/capture/${CAPTURE}/raw`)) {
         return respond({
-          id: CAPTURE, url: 'https://privatealps.net/dashboard/tickets', method: 'GET',
-          base_url: 'https://privatealps.net', raw_request: RAW,
+          id: CAPTURE, url: 'https://lucerne.example/dashboard/tickets', method: 'GET',
+          base_url: 'https://lucerne.example', raw_request: RAW,
         });
       }
       if (u.includes('/versions') && method === 'GET') {
@@ -129,8 +129,8 @@ describe('the repeater versions column', () => {
     expect(area().value).toBe(asDom(RAW));
 
     expect(rows()).toHaveLength(1);
-    expect(rows()[0].textContent).toContain('ORIGINAL');
-    expect(rows()[0].textContent).toContain('open');
+    expect(rows()[0].textContent).toContain('Original');
+    expect(rows()[0].textContent).toContain('Open');
     // Nothing to press on the original: no rename, no delete.
     expect(rows()[0].querySelectorAll('button')).toHaveLength(0);
 
@@ -153,14 +153,14 @@ describe('the repeater versions column', () => {
 
     expect(rows()).toHaveLength(2);
     expect(rows()[1].textContent).toContain('Cookie a changed');
-    expect(rows()[1].textContent).toContain('open');
+    expect(rows()[1].textContent).toContain('Open');
   });
 
   test('the line-ending view is display only: bytes sent are unchanged with it on', async () => {
     await open();
     const toggle = document.querySelector('#replay-eol-toggle');
     await act(async () => { toggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(document.querySelector('pre[aria-hidden="true"]').textContent).toContain('␍␊');
+    expect(document.querySelector('pre[aria-hidden="true"]').textContent).toContain('\\r\\n');
 
     await clickReplay();
     expect(sends()).toHaveLength(1);
@@ -179,7 +179,7 @@ describe('the repeater versions column', () => {
     await act(async () => { rows()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await settle();
     expect(area().value).toBe(asDom(RAW));
-    expect(rows()[0].textContent).toContain('open');
+    expect(rows()[0].textContent).toContain('Open');
     expect(versionPosts()).toHaveLength(1);
   });
 
@@ -308,7 +308,7 @@ describe('the repeater versions column', () => {
 
     expect(area().value).toBe(asDom(RAW));
     expect(rows()).toHaveLength(0);
-    expect(document.body.textContent).toContain('does not serve the version endpoints');
+    expect(document.body.textContent).toContain('cannot save versions');
 
     await act(async () => { typeInto(EDITED); });
     await clickReplay();

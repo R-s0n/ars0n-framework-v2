@@ -24,6 +24,9 @@ RUN sha=df72444396062a1ac3cdb4889b56ab37db659dd1 \
     && git -C /opt/LFIHunt checkout -q --detach FETCH_HEAD \
     && test "$(git -C /opt/LFIHunt rev-parse HEAD)" = "$sha" \
     && rm -rf /opt/LFIHunt/.git
+# See patch.py for what is changed and why.
+COPY patch.py /opt/pylock/
+RUN python /opt/pylock/patch.py
 
 # scanner.py, not LFIHunt.py. The latter is the interactive menu and blocks on input() at once; the
 # former is an argparse batch scanner. It imports from core/ by relative package name, so it only
@@ -51,4 +54,11 @@ RUN python -m pip uninstall -y pip
 
 ENV HOME=/home/ars0n
 USER ars0n
+# Build gate, run as the user that scans and without a terminal: a small server that opens any path it is
+# given has to end up in the report.
+RUN printf '%s\n' 'import http.server, urllib.parse' 'class H(http.server.BaseHTTPRequestHandler):' ' def do_GET(self):' '  try: body = open(urllib.parse.unquote_plus(self.path.partition("name=")[2]), "rb").read()' '  except Exception: body = b"no such file"' '  self.send_response(200); self.end_headers(); self.wfile.write(body)' ' def log_message(self, *a): pass' 'http.server.ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()' > /tmp/gate.py \
+    && echo 'http://127.0.0.1:8099/?name=x' > /tmp/gate.urls \
+    && { python /tmp/gate.py & sleep 2; timeout 240 python scanner.py -i /tmp/gate.urls -o /tmp/gate.txt < /dev/null > /tmp/gate.log 2>&1; \
+         tail -5 /tmp/gate.log; cat /tmp/gate.txt; grep -q 'Parameter: name | Checker: LFIChecker' /tmp/gate.txt; } \
+    && rm -rf /tmp/gate.py /tmp/gate.urls /tmp/gate.txt /tmp/gate.log
 ENTRYPOINT ["python", "/opt/LFIHunt/scanner.py"]

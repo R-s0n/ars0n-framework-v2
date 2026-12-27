@@ -18,6 +18,10 @@ const RULES = {
   'raw-color': 'a raw colour literal: use a token, or readToken() for canvas drawing',
   'small-font': 'a font size below 12px: the floor is --font-size-12',
   'retired-token': 'a retired token or class: use its replacement from tokens.css',
+  'bootstrap-badge': 'a Bootstrap badge: use the quiet tag (af-tag), <StatusPill> or <HttpStatusCode>',
+  'bootstrap-color': 'a Bootstrap color class: use a token. Muted text is text-muted or --text-secondary',
+  'uppercase-text': 'text in capital letters: titles and labels are in sentence case',
+  'italic-text': 'text in italics: a hint uses --text-secondary',
 };
 
 // Permanent exceptions. Every entry names the rule, the file, a substring of the finding's text,
@@ -29,7 +33,11 @@ const DESTRUCTIVE_LABEL = /^(Delete|Remove|Revoke|Disable|Discard|Demote|Cancel|
 
 const HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![-\w])/i;
 const FUNC_COLOR = /\b(?:rgba?|hsla?)\(/i;
-const RETIRED = /--af-scan-|--af-cancel-|--af-danger-solid-|--af-target-card-|--af-running-rail|--af-text-dim|\baf-btn-scan\b|\baf-btn-cancel-scan\b|\baf-scope-card\b|\baf-card-running\b/;
+const RETIRED = /--af-scan-|--af-cancel-|--af-danger-solid-|--af-target-card-|--af-running-rail|--af-text-dim|\baf-btn-scan\b|\baf-btn-cancel-scan\b|\baf-scope-card\b|\baf-card-running\b|--flow-/;
+const BOOTSTRAP_COLOR = /(?<![-\w])(?:bg|text|border|badge|table|link)-(?:danger|warning|success|info|primary|dark|light|white(?:-50)?|black)(?![-\w])|(?<![-\w])(?:bg|border)-secondary(?![-\w])/;
+const BOOTSTRAP_BG = /^(?:danger|warning|success|info|primary|secondary|dark|light)$/;
+// Written in capitals, and not only an abbreviation such as HTTP or GraphQL.
+const SHOUTED = /^[A-Z][A-Z ]*[A-Z]{2} [A-Z][A-Z ]+$/;
 const BUTTONISH = new Set(['Button', 'ToggleButton', 'DropdownButton', 'SplitButton', 'Dropdown.Toggle']);
 const TITLE_TAGS = /^(Modal\.Title|Card\.Title|Offcanvas\.Title|h[1-6])$/;
 const TITLE_CLASS = /\b(modal-title|card-title|af-modal-title|af-section-title)\b/;
@@ -145,6 +153,9 @@ function checkJs(source, rel) {
       if ((TITLE_TAGS.test(name) || cls.some((c) => TITLE_CLASS.test(c))) && cls.some((c) => /\btext-danger\b/.test(c))) {
         add('danger-title', node, `${name} text-danger`);
       }
+      if (name === 'Badge') add('bootstrap-badge', node, `<${local}>`);
+      const bg = attr('bg') ? strings(attr('bg').value) : [];
+      if (bg.some((v) => BOOTSTRAP_BG.test(v))) add('bootstrap-badge', node, `bg ${bg.join('|')}`);
       if (!isDataTable && (local === 'table' || name === 'Table')) add('raw-table', node, `<${local}>`);
     }
 
@@ -160,6 +171,14 @@ function checkJs(source, rel) {
           if (label === null || !DESTRUCTIVE_LABEL.test(label)) add('danger-button', node, `confirm label "${label ?? '(default)'}"`);
         }
       }
+    }
+
+    if (node.type === 'JSXText' && SHOUTED.test(node.value.trim())) add('uppercase-text', node, node.value.trim());
+
+    if (node.type === 'Property' && node.key) {
+      const key = node.key.name ?? node.key.value;
+      if (key === 'textTransform' && strings(node.value).includes('uppercase')) add('uppercase-text', node, 'textTransform uppercase');
+      if (key === 'fontStyle' && strings(node.value).includes('italic')) add('italic-text', node, 'fontStyle italic');
     }
 
     if (node.type === 'Property' && node.key && ['fontSize', 'font-size'].includes(node.key.name ?? node.key.value)) {
@@ -182,6 +201,9 @@ function checkJs(source, rel) {
         if (!inUi && /\bbtn-danger\b/.test(s)) add('danger-button', node, s);
         if (HEX.test(s) || FUNC_COLOR.test(s)) add('raw-color', node, s);
         if (RETIRED.test(s)) add('retired-token', node, s);
+        if (BOOTSTRAP_COLOR.test(s)) add('bootstrap-color', node, s);
+        if (/(?<![-\w])text-uppercase(?![-\w])/.test(s)) add('uppercase-text', node, s);
+        if (/(?<![-\w])fst-italic(?![-\w])/.test(s)) add('italic-text', node, s);
         for (const m of s.matchAll(/font-size\s*:\s*([0-9.]+(?:rem|em|px|%))/g)) if (belowFloor(m[1])) add('small-font', node, m[0]);
       }
     }
@@ -212,6 +234,8 @@ function checkCss(css, rel) {
     if (RETIRED.test(prop) || RETIRED.test(value)) add('retired-token', m.index, `${prop}: ${value}`);
     if (prop.startsWith('--')) continue; // token definitions are where literal values belong
     if (HEX.test(value) || FUNC_COLOR.test(value)) add('raw-color', m.index, `${prop}: ${value}`);
+    if (prop === 'text-transform' && /\buppercase\b/.test(value)) add('uppercase-text', m.index, `${prop}: ${value}`);
+    if (prop === 'font-style' && /\bitalic\b/.test(value)) add('italic-text', m.index, `${prop}: ${value}`);
     if (prop === 'font-size' && value.replace('!important', '').trim().split(/\s+/).some(belowFloor)) add('small-font', m.index, `${prop}: ${value}`);
   }
   return found;
@@ -244,7 +268,7 @@ function scan() {
 }
 
 test('the checker catches what it should', () => {
-  const js = `import { Button, Table as T } from 'react-bootstrap';
+  const js = `import { Badge as B, Button, Table as T } from 'react-bootstrap';
 export default function X({ n }) {
   confirmDialog({ title: 'Run?', confirmLabel: 'Run anyway' });
   confirmDialog({ title: 'Delete', confirmLabel: \`Delete \${n} ranges\` });
@@ -259,17 +283,26 @@ export default function X({ n }) {
     <a href="#add-endpoint" className="af-btn-scan">y</a>
     <Button tier="danger">Save</Button>
     <Button tier="danger">Delete 3 targets</Button>
+    <B bg="success">200</B>
+    <Chip bg={n ? 'danger' : 'none'} />
+    <span className="text-warning">not sent</span>
+    <div className={\`p-2 border-secondary \${n ? 'text-white-50' : 'text-muted'}\`} style={{ color: 'var(--text-secondary)' }}>HTTP</div>
+    <b className="text-uppercase" style={{ textTransform: 'uppercase', fontStyle: 'italic' }}>DEMONSTRATED BY</b>
+    <i className="fst-italic" style={{ color: 'var(--flow-cyan)' }}>GraphQL API</i>
   </div>);
 }`;
   const css = '.a { color: #fff; font-size: 11px; } .btn-outline-danger { color: var(--text); } '
     + '.modal-title.text-danger { color: var(--text); } :root { --x: #fff; } '
-    + '.b { background: rgba(0,0,0,.5); font-size: var(--font-size-12); }';
+    + '.b { background: rgba(0,0,0,.5); font-size: var(--font-size-12); } '
+    + '.c { text-transform: uppercase; font-style: italic; } .d { text-transform: none; color: var(--flow-cyan); }';
   const count = (findings) => Object.fromEntries(Object.keys(RULES).map((r) => [r, findings.filter((f) => f.rule === r).length]));
   expect(count(checkJs(js, 'modals/Fixture.js'))).toEqual({
-    'outline-button': 1, 'danger-button': 3, 'danger-title': 1, 'raw-table': 2, 'raw-color': 1, 'small-font': 1, 'retired-token': 1,
+    'outline-button': 1, 'danger-button': 3, 'danger-title': 1, 'raw-table': 2, 'raw-color': 1, 'small-font': 1, 'retired-token': 2,
+    'bootstrap-badge': 3, 'bootstrap-color': 4, 'uppercase-text': 3, 'italic-text': 2,
   });
   expect(count(checkCss(css, 'styles/fixture.css'))).toEqual({
-    'outline-button': 1, 'danger-button': 0, 'danger-title': 1, 'raw-table': 0, 'raw-color': 2, 'small-font': 1, 'retired-token': 0,
+    'outline-button': 1, 'danger-button': 0, 'danger-title': 1, 'raw-table': 0, 'raw-color': 2, 'small-font': 1, 'retired-token': 1,
+    'bootstrap-badge': 0, 'bootstrap-color': 0, 'uppercase-text': 1, 'italic-text': 1,
   });
 });
 

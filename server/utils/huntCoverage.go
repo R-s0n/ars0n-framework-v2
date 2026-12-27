@@ -112,22 +112,44 @@ type HuntCoverage struct {
 	NotStarted []CoverageAxisResult `json:"not_started"`
 	// UnknownAxes names the fail-closed axes, so a caller can tell "not run" from "could not read".
 	UnknownAxes []string `json:"unknown_axes,omitempty"`
-	Message     string   `json:"message"`
+	// OpenFindings is what the attack tools found for the goal's class and nobody dismissed. Missing
+	// when it could not be read, so that a failed read never looks like "found nothing".
+	OpenFindings *GoalFindings `json:"open_findings,omitempty"`
+	Message      string        `json:"message"`
 }
+
+// GoalFindings is how many findings there are, and the most severe of them.
+type GoalFindings struct {
+	Total int           `json:"total"`
+	Top   []GoalFinding `json:"top"`
+}
+
+type GoalFinding struct {
+	ID         string `json:"id"`
+	Tool       string `json:"tool"`
+	KindLabel  string `json:"kind_label"`
+	Severity   string `json:"severity"`
+	Confidence string `json:"confidence"`
+	URL        string `json:"url"`
+	Param      string `json:"param"`
+}
+
+const goalFindingsShown = 10
 
 // huntAxisCatalog is the single source of truth. Seeded richly for ssrf and with a baseline '*' set
 // that applies to every class. Trivially extensible: add a block of axes with a new VulnClass value
 // (e.g. "xss", "sqli", "idor") and they are picked up by RequiredAxes automatically. Every axis maps
 // to a confirmed run table and its confirmed terminal-success literal:
-//   vector_scans.status='completed'  arjun_scans/x8_scans.status='success'  fuzz_runs.status='success'
-//   nuclei_scans.status='success'    endpoint_scan_runs.status='success'
+//
+//	vector_scans.status='completed'  arjun_scans/x8_scans.status='success'  fuzz_runs.status='success'
+//	nuclei_scans.status='success'    endpoint_scan_runs.status='success'
 func huntAxisCatalog() []HuntAxis {
 	axes := []HuntAxis{
 		// ---- the '*' BASELINE: applies to every class ------------------------------------------------
 		{
 			Key: "content_discovery", VulnClass: "*",
-			Label:      "Content discovery at the web root (FUZZ in the path)",
-			LaunchHint: `manage_fuzz action:"run" on a flow with purpose content-discovery and FUZZ in the PATH at the web root`,
+			Label:           "Content discovery at the web root (FUZZ in the path)",
+			LaunchHint:      `manage_fuzz action:"run" on a flow with purpose content-discovery and FUZZ in the PATH at the web root`,
 			CompletionProbe: "A fuzz_runs row with status='success' on a fuzz_flows row whose purpose='content-discovery' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -141,8 +163,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "param_enum", VulnClass: "*",
-			Label:      "Hidden parameter enumeration (arjun or x8)",
-			LaunchHint: `run_scan tool:"arjun" (and/or run_scan tool:"x8")`,
+			Label:           "Hidden parameter enumeration (arjun or x8)",
+			LaunchHint:      `run_scan tool:"arjun" (and/or run_scan tool:"x8")`,
 			CompletionProbe: "An arjun_scans OR x8_scans row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -157,28 +179,22 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "vector_scan", VulnClass: "*",
-			Label:      "At least one vector scan completed for the goal's class",
-			LaunchHint: `manage_<class> action:"run" for the goal's class (e.g. manage_redirect, manage_sqli, manage_xss)`,
-			CompletionProbe: "A vector_scans row with status='completed' for this target (any category/tool).",
-			probe: axisProbe{
-				completedSQL: `SELECT
-    count(*) FILTER (WHERE status = 'completed'),
-    count(*) FILTER (WHERE status = 'completed' AND COALESCE(finding_count,0) > 0)
-  FROM vector_scans WHERE scope_target_id = $1`,
-				runningSQL: `SELECT count(*) FROM vector_scans WHERE scope_target_id = $1 AND status NOT IN ('completed','error')`,
-			},
+			Label:           "At least one vector scan completed for the goal's class",
+			LaunchHint:      `manage_<class> action:"run" for the goal's class (e.g. manage_redirect, manage_sqli, manage_xss)`,
+			CompletionProbe: "An attack tool run of any category " + countedRunText,
+			probe:           vectorRunProbe(""),
 		},
 		{
 			Key: "nuclei", VulnClass: "*",
-			Label:      "Nuclei run (surface templates or DAST)",
-			LaunchHint: `run_scan tool:"nuclei" (surface), or manage_redirect action:"run" which runs nuclei-dast`,
-			CompletionProbe: "A nuclei_scans row with status='success', OR a vector_scans row with tool='nuclei-dast' and status='completed', for this target.",
+			Label:           "Nuclei run (surface templates or DAST)",
+			LaunchHint:      `run_scan tool:"nuclei" (surface), or manage_redirect action:"run" which runs nuclei-dast`,
+			CompletionProbe: "A nuclei_scans row with status='success' for this target, OR a nuclei-dast run " + countedRunText,
 			probe: axisProbe{
 				completedSQL: `SELECT
     (SELECT count(*) FROM nuclei_scans  WHERE scope_target_id = $1 AND status = 'success')
-  + (SELECT count(*) FROM vector_scans  WHERE scope_target_id = $1 AND tool = 'nuclei-dast' AND status = 'completed'),
+  + (SELECT count(*) FROM vector_scans s WHERE scope_target_id = $1 AND tool = 'nuclei-dast' AND ` + countedRunSQL + `),
     (SELECT count(*) FROM nuclei_scans  WHERE scope_target_id = $1 AND status = 'success' AND COALESCE(result,'') NOT IN ('','[]'))
-  + (SELECT count(*) FROM vector_scans  WHERE scope_target_id = $1 AND tool = 'nuclei-dast' AND status = 'completed' AND COALESCE(finding_count,0) > 0)`,
+  + (SELECT count(*) FROM vector_scans s WHERE scope_target_id = $1 AND tool = 'nuclei-dast' AND finding_count > 0 AND ` + countedRunSQL + `)`,
 				runningSQL: `SELECT
     (SELECT count(*) FROM nuclei_scans WHERE scope_target_id = $1 AND status IN ('pending','running'))
   + (SELECT count(*) FROM vector_scans WHERE scope_target_id = $1 AND tool = 'nuclei-dast' AND status NOT IN ('completed','error'))`,
@@ -186,8 +202,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "deeper_crawl", VulnClass: "*",
-			Label:      "Deeper endpoint scan / crawl completed",
-			LaunchHint: `run_endpoint_scan to consolidate and scan endpoints, then re-run manage_fuzz content discovery recursively at deeper path depth`,
+			Label:           "Deeper endpoint scan / crawl completed",
+			LaunchHint:      `run_endpoint_scan to consolidate and scan endpoints, then re-run manage_fuzz content discovery recursively at deeper path depth`,
 			CompletionProbe: "An endpoint_scan_runs row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -201,8 +217,8 @@ func huntAxisCatalog() []HuntAxis {
 		// ---- ssrf: the richly seeded class ----------------------------------------------------------
 		{
 			Key: "content_discovery_ffuf_per_host", VulnClass: "ssrf",
-			Label:      "ffuf content discovery per host (SSRF reaches unlinked internal routes)",
-			LaunchHint: `manage_fuzz action:"run" on a content-discovery flow (FUZZ in path) against every in-scope host`,
+			Label:           "ffuf content discovery per host (SSRF reaches unlinked internal routes)",
+			LaunchHint:      `manage_fuzz action:"run" on a content-discovery flow (FUZZ in path) against every in-scope host`,
 			CompletionProbe: "Same signal as the baseline content_discovery axis: a fuzz_runs success on a content-discovery flow. One content discovery run satisfies both.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -216,8 +232,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "param_enum_arjun", VulnClass: "ssrf",
-			Label:      "Arjun hidden-parameter enumeration (SSRF hides in unlisted params)",
-			LaunchHint: `run_scan tool:"arjun"`,
+			Label:           "Arjun hidden-parameter enumeration (SSRF hides in unlisted params)",
+			LaunchHint:      `run_scan tool:"arjun"`,
 			CompletionProbe: "An arjun_scans row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -229,8 +245,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "param_enum_x8", VulnClass: "ssrf",
-			Label:      "x8 hidden-parameter enumeration across query/body/headers/cookies",
-			LaunchHint: `run_scan tool:"x8"`,
+			Label:           "x8 hidden-parameter enumeration across query/body/headers/cookies",
+			LaunchHint:      `run_scan tool:"x8"`,
 			CompletionProbe: "An x8_scans row with status='success' for this target.",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -242,34 +258,22 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "vector_scan_recollapse_full", VulnClass: "ssrf",
-			Label:      "REcollapse canary scan over the redirect-ssrf vectors",
-			LaunchHint: `manage_redirect action:"run" (the redirect-ssrf vector scan runs REcollapse with the canary prefix)`,
-			CompletionProbe: "A vector_scans row with category='redirect-ssrf', tool='recollapse', status='completed' for this target.",
-			probe: axisProbe{
-				completedSQL: `SELECT
-    count(*) FILTER (WHERE status = 'completed'),
-    count(*) FILTER (WHERE status = 'completed' AND COALESCE(finding_count,0) > 0)
-  FROM vector_scans WHERE scope_target_id = $1 AND category = 'redirect-ssrf' AND tool = 'recollapse'`,
-				runningSQL: `SELECT count(*) FROM vector_scans WHERE scope_target_id = $1 AND category = 'redirect-ssrf' AND tool = 'recollapse' AND status NOT IN ('completed','error')`,
-			},
+			Label:           "REcollapse canary scan over the redirect-ssrf vectors",
+			LaunchHint:      `manage_redirect action:"run" (the redirect-ssrf vector scan runs REcollapse with the canary prefix)`,
+			CompletionProbe: "A REcollapse run " + countedRunText,
+			probe:           vectorRunProbe(` AND category = 'redirect-ssrf' AND tool = 'recollapse'`),
 		},
 		{
 			Key: "nuclei_dast_ssrf", VulnClass: "ssrf",
-			Label:      "Nuclei DAST over the redirect-ssrf vectors (the detector)",
-			LaunchHint: `manage_redirect action:"run" (the redirect-ssrf vector scan runs nuclei-dast)`,
-			CompletionProbe: "A vector_scans row with category='redirect-ssrf', tool='nuclei-dast', status='completed' for this target.",
-			probe: axisProbe{
-				completedSQL: `SELECT
-    count(*) FILTER (WHERE status = 'completed'),
-    count(*) FILTER (WHERE status = 'completed' AND COALESCE(finding_count,0) > 0)
-  FROM vector_scans WHERE scope_target_id = $1 AND category = 'redirect-ssrf' AND tool = 'nuclei-dast'`,
-				runningSQL: `SELECT count(*) FROM vector_scans WHERE scope_target_id = $1 AND category = 'redirect-ssrf' AND tool = 'nuclei-dast' AND status NOT IN ('completed','error')`,
-			},
+			Label:           "Nuclei DAST over the redirect-ssrf vectors (the detector)",
+			LaunchHint:      `manage_redirect action:"run" (the redirect-ssrf vector scan runs nuclei-dast)`,
+			CompletionProbe: "A nuclei-dast run " + countedRunText,
+			probe:           vectorRunProbe(` AND category = 'redirect-ssrf' AND tool = 'nuclei-dast'`),
 		},
 		{
 			Key: "per_url_param_ssrf_canary_fuzz", VulnClass: "ssrf",
-			Label:      "Per-URL parameter value fuzzing with an out-of-band SSRF canary",
-			LaunchHint: `manage_fuzz action:"run" on a value/param fuzz flow (purpose other than content-discovery); put an out-of-band SSRF canary in every fuzzed value`,
+			Label:           "Per-URL parameter value fuzzing with an out-of-band SSRF canary",
+			LaunchHint:      `manage_fuzz action:"run" on a value/param fuzz flow (purpose other than content-discovery); put an out-of-band SSRF canary in every fuzzed value`,
 			CompletionProbe: "A fuzz_runs row with status='success' on a fuzz_flows row whose purpose is NOT 'content-discovery' for this target (a value/parameter fuzzing pass).",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -283,8 +287,8 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "crawl_depth", VulnClass: "ssrf",
-			Label:      "Deeper endpoint scan / crawl completed (SSRF surface widens with depth)",
-			LaunchHint: `run_endpoint_scan, then re-run content discovery recursively at deeper path depth`,
+			Label:           "Deeper endpoint scan / crawl completed (SSRF surface widens with depth)",
+			LaunchHint:      `run_endpoint_scan, then re-run content discovery recursively at deeper path depth`,
 			CompletionProbe: "An endpoint_scan_runs row with status='success' for this target (same signal as baseline deeper_crawl).",
 			probe: axisProbe{
 				completedSQL: `SELECT
@@ -296,15 +300,15 @@ func huntAxisCatalog() []HuntAxis {
 		},
 		{
 			Key: "header_ssrf", VulnClass: "ssrf",
-			Label:      "Header-based SSRF exercised (X-Forwarded-For/-Host, Host, etc.)",
-			LaunchHint: `consolidate header insertion-point vectors then manage_redirect action:"run"; or manage_fuzz with X-Forwarded-For / X-Forwarded-Host / Host carrying an out-of-band canary`,
-			CompletionProbe: "A completed redirect-ssrf vector_scans row AND at least one attack_vectors row with insertion_point='header' for this target (a header vector was actually scanned). hits is not tracked separately for this axis, so it reports completed_empty once both hold.",
+			Label:           "Header-based SSRF exercised (X-Forwarded-For/-Host, Host, etc.)",
+			LaunchHint:      `consolidate header insertion-point vectors then manage_redirect action:"run"; or manage_fuzz with X-Forwarded-For / X-Forwarded-Host / Host carrying an out-of-band canary`,
+			CompletionProbe: "A redirect-ssrf run " + countedRunText + " At least one of the vectors it tested must be a header vector.",
 			probe: axisProbe{
-				completedSQL: `SELECT
-    CASE WHEN EXISTS(SELECT 1 FROM vector_scans WHERE scope_target_id = $1 AND category = 'redirect-ssrf' AND status = 'completed')
-          AND EXISTS(SELECT 1 FROM attack_vectors WHERE scope_target_id = $1 AND deleted_at IS NULL AND insertion_point = 'header')
-         THEN 1 ELSE 0 END,
-    0`,
+				completedSQL: `SELECT count(DISTINCT s.id), count(DISTINCT s.id) FILTER (WHERE sv.status = 'findings')
+  FROM vector_scans s
+  JOIN vector_scan_vectors sv ON sv.scan_id = s.id AND sv.status IN ('clean','findings')
+  JOIN attack_vectors v ON v.id = sv.vector_id AND v.insertion_point = 'header'
+  WHERE s.scope_target_id = $1 AND s.category = 'redirect-ssrf' AND ` + countedRunSQL,
 				runningSQL: "",
 			},
 		},
@@ -317,25 +321,64 @@ func huntAxisCatalog() []HuntAxis {
 	return axes
 }
 
+// countedRunSQL keeps the attack tool runs that say something about the target. A cancelled run and a
+// run that sent nothing are stored as completed too, so the status alone would let either one earn an
+// "exhausted" verdict.
+var countedRunSQL = vectorVerdictSQL("s") + ` = '` + verdictClean + `'`
+
+const countedRunText = "on this target that finished, tested at least one vector and left none untested. " +
+	"Cancelled, failed and empty runs do not count."
+
+// vectorRunProbe counts such runs, narrowed by a condition on the vector_scans row.
+func vectorRunProbe(and string) axisProbe {
+	return axisProbe{
+		completedSQL: `SELECT count(*), count(*) FILTER (WHERE finding_count > 0)
+  FROM vector_scans s WHERE scope_target_id = $1` + and + ` AND ` + countedRunSQL,
+		runningSQL: `SELECT count(*) FROM vector_scans WHERE scope_target_id = $1` + and + ` AND status NOT IN ('completed','error')`,
+	}
+}
+
+// goalCategory is the attack tool category that tests a goal's class, or "" when no section does.
+func goalCategory(class string) string {
+	if class == "ssrf" {
+		return "redirect-ssrf"
+	}
+	if len(VectorToolsFor(class)) > 0 {
+		return class
+	}
+	return ""
+}
+
 // vulnClassAliases folds the free-text goal.vuln_class onto the canonical catalog keys. An unknown
 // class is left as its cleaned self and simply matches no class block, so only the '*' baseline
 // applies: a real floor, never an empty requirement.
 var vulnClassAliases = map[string]string{
-	"ssrf":                         "ssrf",
-	"redirect-ssrf":                "ssrf",
-	"open-redirect":                "ssrf",
-	"redirect":                     "ssrf",
-	"server-side-request-forgery":  "ssrf",
-	"xss":                          "xss",
-	"cross-site-scripting":         "xss",
-	"sqli":                         "sqli",
-	"sql-injection":                "sqli",
-	"idor":                         "idor",
-	"bola":                         "idor",
-	"auth-bypass":                  "access-bypass",
-	"access-bypass":                "access-bypass",
-	"authz":                        "access-bypass",
-	"access-control":               "access-bypass",
+	"ssrf":                        "ssrf",
+	"redirect-ssrf":               "ssrf",
+	"open-redirect":               "ssrf",
+	"redirect":                    "ssrf",
+	"server-side-request-forgery": "ssrf",
+	"xss":                         "xss",
+	"cross-site-scripting":        "xss",
+	"sqli":                        "sqli",
+	"sql-injection":               "sqli",
+	"idor":                        "idor",
+	"bola":                        "idor",
+	"auth-bypass":                 "access-bypass",
+	"access-bypass":               "access-bypass",
+	"authz":                       "access-bypass",
+	"access-control":              "access-bypass",
+	"command-injection":           "cmdi",
+	"rce":                         "cmdi",
+	"ssti":                        "cmdi",
+	"path-traversal":              "lfi",
+	"directory-traversal":         "lfi",
+	"local-file-inclusion":        "lfi",
+	"request-smuggling":           "smuggling",
+	"http-request-smuggling":      "smuggling",
+	"cache-poisoning":             "cache",
+	"web-cache-poisoning":         "cache",
+	"cache-deception":             "cache",
 }
 
 // normalizeVulnClass lowercases, trims and unifies separators, then applies the alias map.
@@ -367,6 +410,11 @@ func RequiredAxes(vulnClass string) []HuntAxis {
 			continue
 		}
 		seen[ax.Key] = true
+		if category := goalCategory(class); ax.Key == "vector_scan" && category != "" {
+			ax.CompletionProbe = "A run of an attack tool in the " + category + " category " + countedRunText
+			ax.probe = vectorRunProbe(` AND category = '` + category + `'`)
+			ax.probe.key = ax.Key
+		}
 		out = append(out, ax)
 	}
 	return out
@@ -479,13 +527,77 @@ func runAxisProbe(ctx context.Context, scopeTargetID string, p axisProbe) probeO
 }
 
 // ComputeHuntCoverage reads every required axis for the target and class and returns the report.
+//
+// The class only matters on a URL target. A Wildcard or Company target is where hosts are found, so its
+// axes are the recon steps of its own workflow.
 func ComputeHuntCoverage(ctx context.Context, scopeTargetID, vulnClass string) HuntCoverage {
 	axes := RequiredAxes(vulnClass)
+	steps := reconSteps(readTargetType(ctx, scopeTargetID))
+	if len(steps) > 0 {
+		axes = make([]HuntAxis, 0, len(steps))
+		for _, step := range steps {
+			axes = append(axes, step.Axis)
+		}
+	}
 	outcomes := make(map[string]probeOutcome, len(axes))
 	for _, ax := range axes {
 		outcomes[ax.Key] = runAxisProbe(ctx, scopeTargetID, ax.probe)
 	}
-	return assembleHuntCoverage(axes, vulnClass, outcomes)
+	coverage := assembleHuntCoverage(axes, vulnClass, outcomes)
+	findings, err := readGoalFindings(ctx, scopeTargetID, vulnClass)
+	if err != nil {
+		log.Printf("[HUNT-COVERAGE] could not read the findings of target %s: %v", scopeTargetID, err)
+	} else {
+		coverage.OpenFindings = findings
+	}
+	if coverage.Exhaustible && findings != nil && findings.Total > 0 {
+		coverage.Message = fmt.Sprintf("All %d required axes have completed runs, but the attack tools "+
+			"left findings for this goal that nobody has dismissed (%d). Prove or dismiss them before you "+
+			"report the goal exhausted.", coverage.Total, findings.Total)
+	}
+	if len(steps) > 0 {
+		coverage.Message += " " + reconPromotion
+	}
+	return coverage
+}
+
+// readGoalFindings lists one row per place a tool found something, however many runs found it again.
+func readGoalFindings(ctx context.Context, scopeTargetID, vulnClass string) (*GoalFindings, error) {
+	rows, err := dbPool.Query(ctx, `
+		SELECT id, tool, kind, severity, confidence, url, param, COUNT(*) OVER () FROM (
+			SELECT DISTINCT ON (f.tool, f.kind, f.url, f.param)
+			       f.id::text, f.tool, f.kind, LOWER(f.severity) AS severity, f.confidence, f.url, f.param
+			FROM vector_findings f JOIN vector_scans s ON s.id = f.scan_id
+			WHERE s.scope_target_id = $1 AND ($2 = '' OR s.category = $2) AND f.triage <> 'dismissed'
+			  AND NOT (`+controlURLSQL("f.url")+`)
+			ORDER BY f.tool, f.kind, f.url, f.param, s.created_at DESC
+		) found
+		ORDER BY ARRAY_POSITION(ARRAY['critical', 'high', 'medium', 'low'], severity) NULLS LAST, tool, url, param
+		LIMIT $3`, scopeTargetID, goalCategory(normalizeVulnClass(vulnClass)), goalFindingsShown)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := &GoalFindings{Top: []GoalFinding{}}
+	for rows.Next() {
+		var f GoalFinding
+		var kind string
+		if err := rows.Scan(&f.ID, &f.Tool, &kind, &f.Severity, &f.Confidence, &f.URL, &f.Param, &out.Total); err != nil {
+			return nil, err
+		}
+		f.KindLabel = vectorKindLabel(f.Tool, kind)
+		out.Top = append(out.Top, f)
+	}
+	return out, rows.Err()
+}
+
+// readTargetType is empty when it cannot be read, and an empty type gets the URL checks.
+func readTargetType(ctx context.Context, scopeTargetID string) string {
+	var targetType string
+	if err := dbPool.QueryRow(ctx, `SELECT type FROM scope_targets WHERE id = $1`, scopeTargetID).Scan(&targetType); err != nil {
+		log.Printf("[HUNT-COVERAGE] could not read the type of target %s: %v", scopeTargetID, err)
+	}
+	return targetType
 }
 
 // goalSummary is the slice of the active goal the coverage response surfaces.

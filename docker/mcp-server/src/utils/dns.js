@@ -1,5 +1,5 @@
 // Amass stores DNS records in the `dns_records.record` column as a single composite arrow-string,
-// e.g. "floqast.app (FQDN) --> ns_record --> ns-1589.awsdns-06.co.uk (FQDN)" or
+// e.g. "example.app (FQDN) --> ns_record --> ns-1589.awsdns-06.co.uk (FQDN)" or
 // "app.example.com (FQDN) --> a_record --> 203.0.113.10 (IPAddress)". There is no separate
 // record_name / record_value column (an earlier version of the MCP queries assumed there was,
 // which threw "column does not exist" and silently returned nothing). parseAmassRecord splits the

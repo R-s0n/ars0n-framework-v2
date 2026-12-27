@@ -448,11 +448,14 @@ wired('the hits from a local scan carry line numbers that read_knowledge_file re
     const read = await kb.readKnowledgeFile({ path: m.path, offset: m.line_number, limit: 1 });
     assert.equal(read.content, expected[m.line_number - 1],
       'a hit line number does not resolve to that line through read_knowledge_file');
-    assert.match(read.content.toLowerCase(), /starved account takeover/);
+    for (const word of ['starved', 'account', 'takeover']) {
+      assert.ok(`${m.heading} ${read.content}`.toLowerCase().includes(word), `${word} is not on the line`);
+    }
   }
   // The nearest PRECEDING heading, not the file title, or a hit cannot be placed in the document.
-  const last = out.matches[out.matches.length - 1];
-  assert.match(last.heading, /Self-XSS/);
+  assert.ok(out.matches.some((m) => /Self-XSS/.test(m.heading)));
+  // The exact phrase comes before lines that only hold the words.
+  assert.match(out.matches[0].line.toLowerCase(), /starved account takeover/);
 });
 
 wired('the 1.26 MB accepted corpus is never scanned locally, and says it is capped instead', async () => {

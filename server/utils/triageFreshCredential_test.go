@@ -24,7 +24,7 @@ import (
 // seven fresh credentials. That is the false clean this whole layer exists to close, arriving
 // through the count instead of through a classifier.
 //
-// MEASURED ON THE LIVE ESTATE, 2026-09-20. The cookie jar of app.staging-v2.tradetalk.us, read out
+// MEASURED ON THE LIVE ESTATE, 2026-09-20. The cookie jar of app.staging-v2.northwind.example, read out
 // of manual_crawl_captures, carries __stripe_sid (3875 captures), __stripe_mid (3976),
 // intercom-session-p7a9jdob (3789), intercom-device-id-p7a9jdob (3789) and
 // CognitoIdentityServiceProvider.<clientid>.LastAuthUser (3776) beside the tokens that ARE the
@@ -61,7 +61,7 @@ var triageWireVerdictCorpus = []triageWireVerdictCase{
 
 	// Declined, because it names a principal instead of proving one.
 	{name: "CognitoIdentityServiceProvider.7cd3keuknr18mv2boiaesbgce3.LastAuthUser",
-		value: "aaaaaaaa-bbbb-cccc-dddd-000000000001", send: false, why: "principal"},
+		value: "aaaaaaaa-bbbb-cccc-dddd-000000000001", send: false, why: "does not prove it"},
 
 	// Kept. Every one of these is a real credential of a real application and declining one
 	// reopens the false clean the auth gate exists to close.
@@ -100,7 +100,7 @@ func TestTheWireLayerDeclinesACredentialItCannotLearnAnythingFrom(t *testing.T) 
 
 // THE LIVE JAR, END TO END THROUGH THE SPLITTER AND THE VERDICT.
 //
-// This is the cookie header of app.staging-v2.tradetalk.us with every value replaced by a shape of
+// This is the cookie header of app.staging-v2.northwind.example with every value replaced by a shape of
 // the same class and the same length class. What is asserted is the SET that reaches the wire: the
 // three Cognito tokens that are the session, and nothing belonging to Stripe, to Intercom or to the
 // Amplify bookkeeping beside them.
@@ -245,7 +245,7 @@ var liveCookieCorpus = []liveCookieName{
 	{name: "CognitoIdentityServiceProvider.7cd3keuknr18mv2boiaesbgce3.aaaaaaaa-bbbb-cccc-dddd-000000000002.userData", jws: false},
 	{name: "CognitoIdentityServiceProvider.7cd3keuknr18mv2boiaesbgce3.LastAuthUser", jws: false},
 	{name: "__cuid", jws: false},
-	{name: "_dailypay_session", jws: false},
+	{name: "_wingtip_session", jws: false},
 	{name: "__ddg1_", jws: false},
 	{name: "__ddg10_", jws: false},
 	{name: "__ddg2_", jws: false},
@@ -379,7 +379,7 @@ func TestTheWireRuleOverTheWholeLiveCookieCorpus(t *testing.T) {
 // =================================================================================================
 //
 // THE SHAPE BELOW IS REPRODUCED, NOT MEASURED HERE. Nothing in this round sent a request or read
-// the ars0n database. What the round 14 audit read in SQL on app.staging-v2.tradetalk.us is:
+// the ars0n database. What the round 14 audit read in SQL on app.staging-v2.northwind.example is:
 // an accessToken and an idToken whose exp minus iat is 300 seconds, a five segment JWE
 // refreshToken, and a randomPasswordKey; the newest capture 13h40m old; and the layer answering
 // "fresh=1, exhausted=false" with BOTH tokens that authenticate long dead. The last two carriers
@@ -418,7 +418,7 @@ func statusFor(host string, creds []triageFreshCred, expired int, declined []str
 // TestExhaustionFiresWhenNothingThisRunCanVerifyIsAliveEvenThoughTheSliceIsNotEmpty is defect B,
 // reproduced at the exact shape of the live estate.
 func TestExhaustionFiresWhenNothingThisRunCanVerifyIsAliveEvenThoughTheSliceIsNotEmpty(t *testing.T) {
-	const host = "app.staging-v2.tradetalk.us"
+	const host = "app.staging-v2.northwind.example"
 	t0 := time.Date(2026, 9, 20, 12, 9, 43, 0, time.UTC)
 
 	// The capture is fresh: two Cognito JWS with a 300 second life, and two carriers whose death
@@ -505,7 +505,7 @@ func TestAHostThatNeverHeldAVerifiableCredentialIsNotCalledExhausted(t *testing.
 // because there was nothing to substitute. In the partial one the run IS still substituting, so
 // that sentence would be a claim about the wire that nothing read.
 func TestTheTwoExhaustionsDoNotShareASentence(t *testing.T) {
-	const host = "app.staging-v2.tradetalk.us"
+	const host = "app.staging-v2.northwind.example"
 	t0 := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 
 	// Both states are reached through the production decision rather than typed into a struct, so
@@ -529,13 +529,13 @@ func TestTheTwoExhaustionsDoNotShareASentence(t *testing.T) {
 	if partialSentence == emptySentence {
 		t.Fatal("both exhaustions produce the same sentence, so the operator cannot tell a run holding nothing from a run holding only carriers it cannot measure")
 	}
-	for _, forbidden := range []string{"holds none now", "the bytes on the wire were the captured ones"} {
+	for _, forbidden := range []string{"has none now", "was sent with the recorded one"} {
 		if strings.Contains(partialSentence, forbidden) {
 			t.Errorf("the partial exhaustion sentence claims %q, which is false: this run is still substituting %d credential(s): %s",
 				forbidden, partial.Fresh, partialSentence)
 		}
 	}
-	for _, want := range []string{"refreshToken", "expiry it could read"} {
+	for _, want := range []string{"refreshToken", "when it expires"} {
 		if !strings.Contains(strings.ToLower(partialSentence), strings.ToLower(want)) {
 			t.Errorf("the partial exhaustion sentence does not name %q, so nothing tells the operator which carriers are still going out unmeasured: %s",
 				want, partialSentence)
@@ -546,10 +546,10 @@ func TestTheTwoExhaustionsDoNotShareASentence(t *testing.T) {
 	// the end of the row limit. When nothing was observed to expire, nothing may say one did.
 	noneExpired := triageCarryExhaustion(&start, left, statusFor(host, left, 0, nil), t0.Add(time.Hour))
 	clause := triageCredUnmeasuredClause(noneExpired)
-	if strings.Contains(clause, "expiry had passed") {
+	if strings.Contains(clause, "already expired") {
 		t.Errorf("the sentence says a credential expired and this source counted none expiring on that read: %s", clause)
 	}
-	if !strings.Contains(triageCredUnmeasuredClause(partial), "expiry had passed") {
+	if !strings.Contains(triageCredUnmeasuredClause(partial), "already expired") {
 		t.Errorf("the sentence drops the %d expiries that WERE observed: %s", partial.Expired, triageCredUnmeasuredClause(partial))
 	}
 
@@ -580,7 +580,7 @@ func TestADeclineReachesTheOperatorEvenWhenTheSourceStillHoldsSomething(t *testi
 			"is empty, so the card shows nothing and the only record is a line in the API log. A wrongly held " +
 			"credential stays invisible exactly where it costs the most.")
 	}
-	for _, want := range []string{"myapp_sid", "metrics_session", "not substituted"} {
+	for _, want := range []string{"myapp_sid", "metrics_session", "not used as a session"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the note does not name %q: %s", want, note)
 		}
@@ -780,7 +780,7 @@ func TestAFirstReadOfZeroVerifiableIsSaidOutLoud(t *testing.T) {
 		t.Errorf("a first read of zero was reported as an exhaustion: exhausted=%v kind=%q",
 			first.Exhausted, first.ExhaustionKind)
 	}
-	if !strings.Contains(first.Note, "NEVER held a credential for this host whose expiry it could READ") {
+	if !strings.Contains(first.Note, "no session for this host ever showed when it expires") {
 		t.Errorf("the note does not say it out loud: %q", first.Note)
 	}
 	// AND IT SURVIVES THE REFRESH, because it is a statement about the run.
@@ -800,7 +800,7 @@ func TestAFirstReadOfZeroVerifiableIsSaidOutLoud(t *testing.T) {
 	if lost.NeverVerifiable {
 		t.Error("a run that lost a readable lifetime also claimed it never had one")
 	}
-	if strings.Contains(lost.Note, "has NEVER held") {
+	if strings.Contains(lost.Note, "ever showed when it expires") {
 		t.Errorf("the two states shared a sentence: %q", lost.Note)
 	}
 	// AND AN EMPTY SET IS STILL THE FIRST EXHAUSTION AND NOT THIS. Fresh is zero there, so there
@@ -815,7 +815,7 @@ func TestAFirstReadOfZeroVerifiableIsSaidOutLoud(t *testing.T) {
 // ROUND 16: WHAT THE CAPTURED JARS KNOW THAT THE NAME CANNOT
 // =================================================================================================
 //
-// MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.tradetalk.us: 3,809 carry a
+// MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.northwind.example: 3,809 carry a
 // compact JWS and 202 carry none. Every vendor cookie in that jar appears in the 202 and every
 // credential that IS the session appears in none of them. That is the reach the name rule does not
 // have: over 45 cookie names real applications deploy and 25 third-party names hardcoded nowhere,
@@ -860,7 +860,7 @@ func TestTheCapturedJarsHoldWhatTheApplicationGivesAnAnonymousVisitor(t *testing
 		if send {
 			t.Errorf("%s rode the probe although the application hands it to an anonymous visitor", n)
 		}
-		if !strings.Contains(why, "carry no session of any kind") {
+		if !strings.Contains(why, "without any session") {
 			t.Errorf("%s was held without saying what was read: %q", n, why)
 		}
 	}

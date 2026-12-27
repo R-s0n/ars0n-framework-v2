@@ -181,22 +181,23 @@ export function buildWorkflowExportPayload(workflow) {
 
 /**
  * Safely parses an untrusted imported workflow JSON file.
- * Drops step ids unknown to this version and reports them in `droppedIds`.
+ * Drops step ids unknown to this version and reports them in `droppedIds`. A step keeps its child workflow
+ * only when `knownWorkflows` has it with the right base. Otherwise the step is listed in `resetChildIds`.
  */
-export function parseImportedWorkflowJson(rawText) {
+export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
   if (typeof rawText !== 'string' || rawText.length > 64 * 1024) {
-    return { ok: false, error: 'Workflow file must be valid JSON under 64 KB.', draft: null, droppedIds: [] };
+    return { ok: false, error: 'Workflow file must be valid JSON under 64 KB.', draft: null, droppedIds: [], resetChildIds: [] };
   }
 
   let parsed;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return { ok: false, error: 'File is not valid JSON.', draft: null, droppedIds: [] };
+    return { ok: false, error: 'File is not valid JSON.', draft: null, droppedIds: [], resetChildIds: [] };
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, error: 'Workflow file must be a JSON object.', draft: null, droppedIds: [] };
+    return { ok: false, error: 'Workflow file must be a JSON object.', draft: null, droppedIds: [], resetChildIds: [] };
   }
   if (parsed.format !== 'ars0n-workflow' || parsed.version !== 1) {
     return {
@@ -204,12 +205,13 @@ export function parseImportedWorkflowJson(rawText) {
       error: 'Unsupported workflow file format. Expected format "ars0n-workflow" version 1.',
       draft: null,
       droppedIds: [],
+      resetChildIds: [],
     };
   }
 
   const base = String(parsed.base || '').trim().toLowerCase();
   if (!VALID_BASES.has(base)) {
-    return { ok: false, error: `Unknown base workflow "${parsed.base || ''}".`, draft: null, droppedIds: [] };
+    return { ok: false, error: `Unknown base workflow "${parsed.base || ''}".`, draft: null, droppedIds: [], resetChildIds: [] };
   }
 
   const baseWf = WORKFLOWS[base];
@@ -225,10 +227,11 @@ export function parseImportedWorkflowJson(rawText) {
 
   const name = cleanText(parsed.name, 60) || `Imported ${base} workflow`;
   if (!Array.isArray(parsed.steps)) {
-    return { ok: false, error: 'Workflow file is missing a steps array.', draft: null, droppedIds: [] };
+    return { ok: false, error: 'Workflow file is missing a steps array.', draft: null, droppedIds: [], resetChildIds: [] };
   }
 
   const droppedIds = [];
+  const resetChildIds = [];
   const acceptedDepth = new Map();
   const steps = [];
 
@@ -274,6 +277,12 @@ export function parseImportedWorkflowJson(rawText) {
     if (customTitle && customTitle !== baseSec.title) {
       entry.title = customTitle;
     }
+    if (rawStep.workflow_id && baseSec.kind === 'workflow') {
+      const childBase = id === 'wildcard-workflow' ? 'wildcard' : 'url';
+      const child = knownWorkflows.find((w) => w.id === rawStep.workflow_id && w.base === childBase);
+      if (child) entry.workflow_id = child.id;
+      else resetChildIds.push(id);
+    }
     steps.push(entry);
   }
 
@@ -281,6 +290,7 @@ export function parseImportedWorkflowJson(rawText) {
     ok: true,
     error: null,
     droppedIds,
+    resetChildIds,
     draft: { name, base, steps },
   };
 }

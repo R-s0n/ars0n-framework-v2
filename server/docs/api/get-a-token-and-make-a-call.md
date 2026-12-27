@@ -14,8 +14,8 @@ summary: Create a token, choose read or write, send one request.
 
 ### 1. Mint a personal API token
 
-1. Click your account name in the top-right corner and open **Account & Security**.
-2. Go to the **API Tokens** tab and click **Create token**.
+1. Click your account name in the top-right corner and open **Account security**.
+2. Go to the **Tokens** tab and click **Create token**.
 3. Choose **Command line** (`api`) as the client type, enter a clear name (for example `Daily target sync`), choose an expiration (default `90` days), and pick the smallest scopes needed:
    - **`api:read`:** Read-only `GET` endpoints across targets you can access.
    - **`api:write`:** Mutating `POST`, `PUT`, `PATCH`, and `DELETE` endpoints (plus legacy mutating scan triggers) on targets where you have edit permission.
@@ -66,7 +66,7 @@ console.log(resp.status, await resp.json());
 
 ## If something goes wrong
 
-- **`401 unauthorized`:** Confirm you sent `Authorization: Bearer <token>` with no trailing newline or typo, and verify the token has not been revoked or expired under **Account & Security**.
+- **`401 unauthorized`:** Confirm you sent `Authorization: Bearer <token>` with no trailing newline or typo, and verify the token has not been revoked or expired under **Account security**.
 - **`403 admin_required`:** The endpoint is an instance-administration route (such as `/api/api-keys`, `/admin/users`, or `/api/database-export`), which requires an `admin` account.
 - **`403 target_access_denied`:** Your account does not have read or write access on that restricted target.
 

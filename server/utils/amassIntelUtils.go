@@ -50,22 +50,17 @@ type IntelASNResponse struct {
 
 func RunAmassIntelScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		CompanyName       string  `json:"company_name" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id"`
+		CompanyName       string  `json:"company_name"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.CompanyName == "" {
-		http.Error(w, "Invalid request body. `company_name` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `company_name`.", http.StatusBadRequest)
 		return
 	}
 
-	companyName := payload.CompanyName
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
-	var requestID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&requestID)
-	if err != nil {
-		log.Printf("[ERROR] No matching company scope target found for company %s", companyName)
-		http.Error(w, "No matching company scope target found.", http.StatusBadRequest)
+	requestID, companyName, ok := companyRunTarget(w, r, payload.ScopeTargetID, payload.CompanyName)
+	if !ok {
 		return
 	}
 
@@ -79,7 +74,7 @@ func RunAmassIntelScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO amass_intel_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, companyName, "pending", requestID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create amass intel scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -118,7 +113,7 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 		return
 	}
 
-	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
+	runCtx, runCancel := RunWithTimeLimit(ctx, amassIntelRunLimit(settings))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
@@ -138,24 +133,28 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 	// byte-identical to before.
 	storedStderr := companySettingsPreamble(tool, scopeTargetID, settings, notes) + stderr.String()
 
-	if cause, ok := ScanStopCauseOf(runCtx); ok && cause.By == "limit" {
-		RecordScanStop(context.Background(), "amass_intel", scanID, cause)
-		UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
-		return
-	}
 	if ScanStopped(ctx, "amass_intel", scanID) {
 		UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
 		return
 	}
 
+	// The time limit is the normal end of a long run, because amass ignores -timeout on intel.
+	result, limited := stdout.String(), false
 	if err != nil {
+		result, limited = resultsAtTimeLimit(ctx, runCtx, "amass_intel", scanID, result)
+		if limited && result == "" {
+			UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), execTime)
+			return
+		}
+	}
+
+	if err != nil && !limited {
 		log.Printf("[ERROR] Amass Intel scan failed for %s: %v", companyName, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
 		UpdateIntelScanStatus(scanID, "error", "", storedStderr, cmd.String(), execTime)
 		return
 	}
 
-	result := stdout.String()
 	log.Printf("[INFO] Amass Intel scan completed in %s for company %s", execTime, companyName)
 	log.Printf("[DEBUG] Raw output length: %d bytes", len(result))
 
@@ -178,49 +177,48 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 func ParseAndStoreIntelNetworkResults(scanID, companyName, result string) {
 	log.Printf("[INFO] Starting to parse Intel network results for scan %s on company %s", scanID, companyName)
 
-	lines := strings.Split(result, "\n")
-	log.Printf("[INFO] Processing %d lines of Intel output", len(lines))
-
-	asnPattern := regexp.MustCompile(`^ASN:\s*(\d+)\s*-\s*(.+?)\s*-\s*(.+)$`)
-	cidrPattern := regexp.MustCompile(`^\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2})\s*$`)
-
-	var currentASN, currentDescription, currentOrganization string
-
-	for lineNum, line := range lines {
-		originalLine := line
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		log.Printf("[DEBUG] Processing line %d: %s", lineNum+1, line)
-
-		if asnPattern.MatchString(line) {
-			matches := asnPattern.FindStringSubmatch(line)
-			if len(matches) == 4 {
-				currentASN = matches[1]
-				currentDescription = strings.TrimSpace(matches[2])
-				currentOrganization = strings.TrimSpace(matches[3])
-
-				InsertIntelASNData(scanID, currentASN, currentOrganization, currentDescription, "")
-				log.Printf("[DEBUG] Parsed ASN: AS%s, Org: %s, Desc: %s", currentASN, currentOrganization, currentDescription)
-			}
-		} else if cidrPattern.MatchString(originalLine) {
-			matches := cidrPattern.FindStringSubmatch(originalLine)
-			if len(matches) == 2 {
-				cidrBlock := matches[1]
-
-				asn := ""
-				if currentASN != "" {
-					asn = "AS" + currentASN
-				}
-
-				InsertIntelNetworkRange(scanID, cidrBlock, asn, currentOrganization, currentDescription, "")
-				log.Printf("[DEBUG] Parsed network range: %s, ASN: %s, Org: %s", cidrBlock, asn, currentOrganization)
-			}
-		}
+	asns, ranges := parseIntelNetworkResults(result)
+	for _, asn := range asns {
+		InsertIntelASNData(scanID, asn.ASNNumber, asn.Organization, asn.Description, "")
+	}
+	for _, r := range ranges {
+		InsertIntelNetworkRange(scanID, r.CIDRBlock, r.ASN, r.Organization, r.Description, "")
 	}
 	log.Printf("[INFO] Completed parsing Intel network results for scan %s", scanID)
+}
+
+var (
+	intelASNLine  = regexp.MustCompile(`^ASN:\s*(\d+)(?:\s+-\s+(.+))?$`)
+	intelCIDRLine = regexp.MustCompile(`^\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2})\s*$`)
+)
+
+// parseIntelNetworkResults reads Amass Intel output: an ASN line followed by its ranges. The ASN line
+// is "ASN: number - name" or "ASN: number - name - owner".
+func parseIntelNetworkResults(result string) (asns []IntelASNResponse, ranges []IntelNetworkRangeResponse) {
+	var current IntelASNResponse
+	for _, line := range strings.Split(result, "\n") {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "ASN:") {
+			// Reset first, so ranges below a line that cannot be read are not filed under the ASN before it.
+			current = IntelASNResponse{}
+			if m := intelASNLine.FindStringSubmatch(trimmed); m != nil {
+				current.ASNNumber = m[1]
+				current.Organization = strings.TrimSpace(m[2])
+				if name, owner, two := strings.Cut(current.Organization, " - "); two {
+					current.Description, current.Organization = strings.TrimSpace(name), strings.TrimSpace(owner)
+				}
+				asns = append(asns, current)
+			}
+			continue
+		}
+		if m := intelCIDRLine.FindStringSubmatch(line); m != nil {
+			r := IntelNetworkRangeResponse{CIDRBlock: m[1], Organization: current.Organization, Description: current.Description}
+			if current.ASNNumber != "" {
+				r.ASN = "AS" + current.ASNNumber
+			}
+			ranges = append(ranges, r)
+		}
+	}
+	return asns, ranges
 }
 
 func InsertIntelNetworkRange(scanID, cidrBlock, asn, organization, description, country string) {
@@ -247,8 +245,9 @@ func InsertIntelASNData(scanID, asnNumber, organization, description, country st
 
 func UpdateIntelScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Intel scan status for %s to %s", scanID, status)
-	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5,
+		error = CASE WHEN $1 = 'error' THEN NULLIF($3, '') ELSE error END WHERE scan_id = $6` + scanStatusGuardParam
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Intel scan status for %s: %v", scanID, err)
 	} else {
@@ -448,15 +447,13 @@ func DeleteIntelNetworkRange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `DELETE FROM intel_network_ranges WHERE id = $1`
-	result, err := dbPool.Exec(context.Background(), query, networkRangeID)
+	rowsAffected, err := trimNetworkRange(context.Background(), amassIntelRangeSource, networkRangeID)
 	if err != nil {
 		log.Printf("[AMASS-INTEL] [ERROR] Failed to delete network range %s: %v", networkRangeID, err)
 		http.Error(w, "Failed to delete network range", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	if rowsAffected == 0 {
 		http.Error(w, "Network range not found", http.StatusNotFound)
 		return
@@ -479,15 +476,13 @@ func DeleteAllIntelNetworkRanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `DELETE FROM intel_network_ranges WHERE scan_id = $1`
-	result, err := dbPool.Exec(context.Background(), query, scanID)
+	rowsAffected, err := trimNetworkRangesOfScan(context.Background(), amassIntelRangeSource, scanID)
 	if err != nil {
 		log.Printf("[AMASS-INTEL] [ERROR] Failed to delete all network ranges for scan %s: %v", scanID, err)
 		http.Error(w, "Failed to delete network ranges", http.StatusInternalServerError)
 		return
 	}
 
-	rowsAffected := result.RowsAffected()
 	log.Printf("[AMASS-INTEL] [INFO] Successfully deleted %d network ranges for scan %s", rowsAffected, scanID)
 
 	w.WriteHeader(http.StatusOK)

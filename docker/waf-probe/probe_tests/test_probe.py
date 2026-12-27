@@ -206,6 +206,8 @@ class TestUtil(unittest.TestCase):
         self.assertEqual(util.classify_response(200, "hello"), "ok")
         self.assertEqual(util.classify_response(429, ""), "rate_limited")
         self.assertEqual(util.classify_response(403, ""), "blocked")
+        self.assertEqual(util.classify_response(401, ""), "auth_required")
+        self.assertFalse(util.is_block_class("auth_required"), "a 401 asks for a sign-in")
         self.assertEqual(util.classify_response(404, ""), "not_found")
         self.assertEqual(util.classify_response(0, ""), "error")
         self.assertEqual(util.classify_response(200, "Just a moment... checking your browser"),
@@ -771,6 +773,135 @@ class TestNewCharacterisationTests(unittest.TestCase):
         out = tests_load.load_scope(ctx)
         self.assertEqual(out["verdict"], "not_applicable")
         self.assertEqual(ctx.sent, [], "attributing a limit that does not exist must cost nothing")
+
+
+class TestUnreachableTarget(unittest.TestCase):
+    """A host that never answers used to cost four minutes and come back as partially defended."""
+
+    def test_the_run_stops_after_the_first_check(self):
+        from probe import http, runner
+        sent = []
+
+        def silent(_self, _method, url, **_kw):
+            sent.append(url)
+            return http.Response(status=0, class_="error", error="connection refused", headers={}, ms=1)
+
+        original = http.Recorder.request
+        http.Recorder.request = silent
+        try:
+            cfg = config.default_config()
+            cfg["target"]["url"] = "https://down.example.test"
+            cfg["global"].update({"cooldown_between_phases_ms": 0, "pin_resolved_ip": False})
+            cfg["tests"]["preflight_baseline"]["interval_ms"] = 0
+            doc = runner.run(cfg, "scan-1")
+        finally:
+            http.Recorder.request = original
+
+        self.assertEqual(sent, ["https://down.example.test/"] * 3)
+        self.assertEqual(doc["run"]["status"], "aborted")
+        self.assertEqual(doc["run"]["abort_reason"]["rule_id"], "target_unreachable")
+        self.assertEqual(doc["verdict"]["posture"], "UNREACHABLE")
+        self.assertIsNone(doc["verdict"]["safe_rps"])
+        self.assertEqual(doc["recommendations"]["by_tool"], {})
+
+
+class TestScope(unittest.TestCase):
+    """The probe asks paths of its own, so it checks each address against the target's scope rules."""
+
+    def test_an_address_out_of_scope_is_not_asked(self):
+        from unittest import mock
+        from probe import governor, http
+
+        cfg = config.default_config()
+        cfg["target"]["url"] = "https://app.example.test/"
+        start = r"(?i)^[a-z]+://(?:[^/?#@]*@)?"
+        cfg["target"]["scope"] = {
+            "allow": start + r"(?:(?:[^/?#:@]+\.)?example\.test(?::[0-9]+)?(?:[/?#]|$))",
+            "deny": start + r"(?:[^/?#]+/+admin(?:[/?#;]|$))",
+        }
+        rec = http.Recorder(cfg, governor.Governor(cfg))
+        answer = mock.Mock(status_code=200, headers={}, content=b"ok", url="", history=[], raw=None)
+        session = mock.Mock()
+        session.request.return_value = answer
+        for url, count in (("https://app.example.test/admin", True), ("https://other.test/", False)):
+            resp = rec.get(url, session=session, count=count)
+            self.assertTrue(util.was_refused(resp), url)
+        session.request.assert_not_called()
+        self.assertEqual(rec.out_of_scope, 2)
+        rec.get("https://app.example.test/administration", session=session)
+        session.request.assert_called_once()
+
+
+class TestCanonicalURL(unittest.TestCase):
+    def canonical(self, configured, answers):
+        from probe import tests_routing
+
+        class _Resp:
+            def __init__(self, status=0, location=""):
+                self.status = status
+                self.headers = {"location": location} if location else {}
+
+        ctx = TestNewCharacterisationTests._Ctx({}, lambda _m, url, _kw: _Resp(*answers.get(url, ())),
+                                                base_url=configured)
+        ctx.cfg["tests"]["redirect_topology"]["seeds"] = ["https_host", "http_host", "https_apex", "http_apex"]
+        out = tests_routing.redirect_topology(ctx)
+        return out["canonical_base_url"], out["configured_is_canonical"]
+
+    def test_only_a_redirect_from_the_configured_url_moves_it(self):
+        app = "https://app.example.test/"
+        self.assertEqual(self.canonical(app, {"https://example.test/": (200,)}), (app, True))
+        self.assertEqual(self.canonical("http://app.example.test/",
+                                        {"http://app.example.test/": (200,), app: (200,)}),
+                         ("http://app.example.test/", True))
+        self.assertEqual(self.canonical("http://app.example.test/",
+                                        {"http://app.example.test/": (301, app), app: (200,)}), (app, False))
+        self.assertEqual(self.canonical(app, {app: (302, "https://gone.example.test/")}), (app, True))
+
+
+class TestTargetHTTP(unittest.TestCase):
+    """The header, User-Agent and rate a person set for the target reach every request."""
+
+    HTTP = {"header_name": "X-Bug-Bounty", "header_value": "tester", "user_agent": "Tester/1", "max_rps": 2}
+
+    def _config(self, **target):
+        http = dict(self.HTTP, **target.pop("http", {}))
+        cfg, warnings = config.merge_config({"target": dict(target, url="https://example.test/", http=http)})
+        return cfg, warnings
+
+    def _headers(self, cfg):
+        from probe import governor, http
+        return http.Recorder(cfg, governor.Governor(cfg)).session().headers
+
+    def test_every_session_carries_them(self):
+        headers = self._headers(self._config()[0])
+        self.assertEqual((headers["X-Bug-Bounty"], headers["User-Agent"]), ("tester", "Tester/1"))
+
+    def test_a_header_of_the_probe_itself_wins(self):
+        cfg, _ = self._config(auth={"headers": [{"name": "x-bug-bounty", "value": "own"}]})
+        self.assertEqual(self._headers(cfg)["X-Bug-Bounty"], "own")
+
+    def test_the_rate_is_only_ever_lowered(self):
+        cfg, warnings = self._config()
+        self.assertEqual((cfg["global"]["max_rps"], cfg["global"]["characterisation_rps"]), (2, 2))
+        self.assertFalse(cfg["tests"]["load_burst"]["enabled"])
+        self.assertTrue(any("2 requests per second" in w for w in warnings), warnings)
+        cfg, _ = self._config(http={"max_rps": 500})
+        self.assertEqual(cfg["global"]["max_rps"], config.default_config()["global"]["max_rps"])
+
+    def test_requests_are_spaced_out(self):
+        from unittest import mock
+        from probe import governor
+        g = governor.Governor(self._config()[0], clock=lambda: 100.0)
+        with mock.patch("probe.governor.time.sleep") as sleep:
+            for _ in range(3):
+                g.wait_for_slot()
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.0, 0.5, 1.0])
+
+    def test_nothing_changes_when_nothing_is_set(self):
+        plain, _ = config.merge_config({"target": {"url": "https://example.test/"}})
+        empty, warnings = self._config(http={"header_name": "", "user_agent": "", "max_rps": 0})
+        self.assertEqual((plain["tests"], warnings), (empty["tests"], []))
+        self.assertNotIn("X-Bug-Bounty", self._headers(empty))
 
 
 class TestRegistryIntegrity(unittest.TestCase):

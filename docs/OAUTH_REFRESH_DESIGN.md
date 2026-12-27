@@ -22,18 +22,18 @@ Phase 6 (BFF/Cloudflare fallback):
   headless, anything else browser_only) and stored on the anchor, so the operator sees whether the container
   can run the refresh or it must go through the browser. Browser-driven refresh is the shipped
   RecaptureSessionToken; auto-refresh eligibility already gates on the refresh flow classifying replay
-  (Phase 3), so a browser_only refresh naturally stays out of the unattended loop. Nebius resolves to
+  (Phase 3), so a browser_only refresh naturally stays out of the unattended loop. Tailspin resolves to
   refresh_flow_id=NULL / browser-recapture, exactly as the design predicted.
 
 Verified: full utils suite green; MCP 349 tests; 15 client modal tests; TestAdoptSetsRefreshTransportHeadless.
-Live on Nebius: capture_oauth no-ops (BFF), candidates carry oauth_role. All three containers rebuilt.
+Live on Tailspin: capture_oauth no-ops (BFF), candidates carry oauth_role. All three containers rebuilt.
 
 Adversarial review (3 dimensions x 3-vote verify) found 3 confirmed findings, all fixed: (1+2, med) both the
 MCP compactToken field and the client "OAuth access" badge read t.credential_kind, but credential_kind was a
 profile-only column (surfaced as profile.kind), never top-level on SessionTokenView, so it never populated;
 fixed by serializing credential_kind top-level (added to sessionTokenCols + SessionToken + scan +
 SessionTokenView + view, read-only), so both the MCP and the client read it unchanged (verified live: all
-Nebius rows now carry credential_kind=opaque_session_id). (3, low) the ManageSessions header expired-count
+Tailspin rows now carry credential_kind=opaque_session_id). (3, low) the ManageSessions header expired-count
 did not apply the refresh-role exclusion the per-row badge uses, so a refresh secret was counted expired but
 not badged; fixed to mirror the badge. Regression coverage via the existing session-token read tests.
 
@@ -62,7 +62,7 @@ SELECTs +the scan extended, or a sidecar map; that is UI-surfacing work and belo
 Verified: pure tests for the three detectors; an end-to-end test (TestAdoptRefreshFlowThenRefresh) that
 adopts a captured refresh request, confirms the templatized body + anchor link, then runs a refresh through
 the adopted flow (Phase 3) and confirms it spends the stored refresh token, mints, and rotates. Live on
-Nebius: 30 of 65 candidates correctly tagged creation_exchange, 0 refresh_request (a BFF has no browser
+Tailspin: 30 of 65 candidates correctly tagged creation_exchange, 0 refresh_request (a BFF has no browser
 refresh request), and refresh-from-captures rejects bad input. Full utils suite green (SSTI oracle gap
 accepted). api rebuilt.
 
@@ -113,7 +113,7 @@ absolute expiry (ttlToExpiry, from the capture's observation time, UTC); a JWT's
 CaptureOAuthTriadForTarget scans the corpus for the freshest access + refresh and promotes them; POST
 /session-tokens/target/{id}/capture-oauth exposes it. The id_token is deliberately deferred (it must
 never go on the wire and its correct non-wired role is a later-phase decision). Verified: full utils
-suite green; live on Nebius the endpoint correctly no-ops (BFF, no browser token).
+suite green; live on Tailspin the endpoint correctly no-ops (BFF, no browser token).
 
 Adversarial review (4 dimensions x 3-vote verify) found 3 confirmed findings, all fixed:
 1. (high) The access-row upsert keyed on credential_kind, which the read-path reprofiler (GetSessionTokens
@@ -154,7 +154,7 @@ CHECK + flow_purpose applied; existing tokens load unchanged).
 ---
 
 Author scope: server (Go), client (React), MCP (Node).
-Standing rules honored throughout: design for ANY app (Nebius is a test case, not the spec);
+Standing rules honored throughout: design for ANY app (Tailspin is a test case, not the spec);
 no scope/exclusion/deny/rate guards on any send/replay/refresh path (the only sanctioned internal
 gate is the opt-in auto-refresh loop); capturing tokens/PII is the point, so values are stored in
 the clear; no emdashes.
@@ -179,7 +179,7 @@ transient in-memory `p.Attributes` and are never persisted). This design capture
 distinct durable rows, links them, splits creation from refresh at the schema level, seeds a stored
 refresh token into a headless refresh request, and writes back a rotated refresh token so the next
 refresh does not fail. It degrades correctly to browser-recapture for confidential-client BFF apps
-(Nebius) that never put a token in the browser.
+(Tailspin) that never put a token in the browser.
 
 ---
 
@@ -217,7 +217,7 @@ because a dead refresh token means the whole session is dead.
     is never wired to a header/cookie/query slot.
   - Validation grading: treat `refresh` like `companion` in the not-graded-as-a-credential path
     (`sessionTokenLooksDead` and the validation verdict), but keep the `expires_at` check live.
-  - `token_role` is not authoritative from a cookie NAME (on Nebius, `cf_clearance` and the CSRF
+  - `token_role` is not authoritative from a cookie NAME (on Tailspin, `cf_clearance` and the CSRF
     cookie are stored as `credential` because a storing path set it explicitly). So the `refresh`
     role is assigned DELIBERATELY at capture time (by the token-response promoter in section 2.1),
     never inferred from a name.
@@ -354,12 +354,12 @@ become durable, linked rows. Reused: `ParseOAuthTokenResponse`, `jsonSeconds`,
 `upsertParsedSessionToken`, `collectJSONStrings`. New: the promoter (~40 lines) and the two
 `credential_kind` writes. Values stored in the clear (capturing them is the point).
 
-### 2.2 BFF / confidential-client apps (Nebius): nothing token-shaped to capture
+### 2.2 BFF / confidential-client apps (Tailspin): nothing token-shaped to capture
 
 Grounded in the corpus (scope_target 313cbc0d-...): 0 response bodies contain `access_token`,
-`refresh_token`, or `id_token`; 0 requests carry `Authorization: Bearer`. Nebius exchanges the code
+`refresh_token`, or `id_token`; 0 requests carry `Authorization: Bearer`. Tailspin exchanges the code
 server-side and the browser holds only the opaque HttpOnly `__Host-app_session` cookie. So
-`captureOAuthTriad` creates NO refresh row for Nebius, and that is correct. The credential is captured
+`captureOAuthTriad` creates NO refresh row for Tailspin, and that is correct. The credential is captured
 off the 864 subsequent request `Cookie` headers, which is exactly what `RecaptureSessionToken`
 (`sessionTokens.go:951`) reads.
 
@@ -368,7 +368,8 @@ Known capture gap (upstream, called out honestly, not fixed by this plan's core)
 `{from, location, statusCode}` with no headers, so all 20 `__Host-app_session` Set-Cookie rows in the
 corpus are deletions. The design reads the credential off subsequent request `Cookie` headers (what
 works) rather than depending on capturing the mint. An OPTIONAL later fix (section 6) promotes
-redirect hops to carry per-hop response headers.
+redirect hops to carry per-hop response headers. Done since: the extension now stores each redirect hop as
+its own request with its own headers, so this gap exists only in older captures.
 
 ### 2.3 Body-aware refresh detection (creation vs refresh)
 
@@ -508,10 +509,10 @@ This is the payoff, and it reuses the shipped capture-to-flow builder:
    (or `replay_request` for a cookie-renew).
 5. The session now has the two-flow shape the user asked for: `auth_flow_id` = the interactive
    creation flow (`browser_only`), `refresh_flow_id` = the headless silent-refresh flow. Refresh uses
-   the latter; when there is none (Nebius), refresh falls back to recapture.
+   the latter; when there is none (Tailspin), refresh falls back to recapture.
 
-For the BFF/opaque-cookie case (Nebius), there is no `grant_type` body and no token in any response,
-so the classifier lands on `session_renew` only if a cookie-renewal request exists, and Nebius exposes
+For the BFF/opaque-cookie case (Tailspin), there is no `grant_type` body and no token in any response,
+so the classifier lands on `session_renew` only if a cookie-renewal request exists, and Tailspin exposes
 none. The correct outcome is `refresh_flow_id=NULL`, `refresh_strategy='browser_recapture'`,
 `refresh_transport='browser_only'`, and refresh routes to `RecaptureSessionToken`. The model allows a
 session whose refresh is recapture-only because every new column is nullable and the recapture path is
@@ -562,14 +563,14 @@ No new warnings or gates: validate over warn per the standing UX rule.
 
 Two facts constrain any correct design, both grounded in the corpus:
 
-1. Nebius is a confidential-client BFF: OAuth tokens NEVER reach the browser (0 bodies with
+1. Tailspin is a confidential-client BFF: OAuth tokens NEVER reach the browser (0 bodies with
    refresh_token/id_token, 0 grant_type in post_data). There is nothing token-shaped to harvest, so
    the refresh legitimately reduces to recapture of the opaque `__Host-app_session` cookie via
    `RecaptureSessionToken`. The model must allow a session whose refresh flow is recapture-only; it
    does (nullable columns, unchanged recapture path).
 2. Cloudflare 403s the framework's datacenter container IPs regardless of a valid session
    (`flowResponseBlocked`, `flowDetectionActive.go:560` already detects this). So ANY headless replay
-   of Nebius (creation or refresh) is transport-blocked, even when the credential is perfectly valid
+   of Tailspin (creation or refresh) is transport-blocked, even when the credential is perfectly valid
    and the refresh endpoint is correctly detected.
 
 `refresh_transport` represents this honestly, as a CAPABILITY fact, not a permission gate:
@@ -583,7 +584,7 @@ Two facts constrain any correct design, both grounded in the corpus:
 
 Three honest fallbacks for `browser_only`, in order of automation:
 1. Browser-recapture (shipped): `RecaptureSessionToken` reads the freshest captured `Cookie` header
-   and upserts the credential and companions. Nebius's only correct renewal; needs a recent live
+   and upserts the credential and companions. Tailspin's only correct renewal; needs a recent live
    capture but no re-login while the session is alive.
 2. Browser-driven refresh (later phase): drive the operator's own browser (the extension auth-recording
    / manual-crawl path) to hit the detected refresh endpoint from the real IP with real Cloudflare
@@ -594,8 +595,8 @@ Three honest fallbacks for `browser_only`, in order of automation:
 
 Verification consequence: the mint-and-rotate path (sections 2.1, 3.1-3.3, and the auto-refresh
 eligibility) MUST be verified end to end against a NON-Cloudflare public-client OAuth app whose token
-endpoint returns JSON. Nebius cannot exercise it (no browser token, transport-blocked) and validates
-only the detection/degradation shapes: it must tag the auth.nebius.com authorize/callback chain
+endpoint returns JSON. Tailspin cannot exercise it (no browser token, transport-blocked) and validates
+only the detection/degradation shapes: it must tag the auth.tailspin.example authorize/callback chain
 `creation_exchange`, find no `grant_type` body, and report refresh as recapture-only rather than
 inventing a token grant.
 
@@ -665,7 +666,7 @@ OAuth Phase 2 (SPA capture). `captureOAuthTriad` upserts access/refresh/id as li
 `expires_in` branch in `DeriveSessionTokenExpiry`. Unit test: a `{access_token, refresh_token,
 id_token, expires_in}` body produces three linked rows with the right roles, kinds, and expiries, and
 the access row's `refresh_token_id` points at the refresh row. This alone makes the currently-transient
-refresh token durable. Verifiable on any JSON-token app; on Nebius it is a correct no-op (no refresh
+refresh token durable. Verifiable on any JSON-token app; on Tailspin it is a correct no-op (no refresh
 row).
 
 OAuth Phase 3 (SPA headless refresh end to end). The `{{token:...}}` seed in `executeSessionRefreshRun`;
@@ -673,12 +674,12 @@ OAuth Phase 3 (SPA headless refresh end to end). The `{{token:...}}` seed in `ex
 `RefreshSessionToken`. Extend `sessionRefreshInteractive_test.go` / `sessionTokens_test.go`: a refresh
 flow with `{{token:refresh_token}}` mints a new access token AND writes back a rotated refresh token;
 `TestExtractRefreshedTokenValue` gains an `expires_in` assertion. Verify end to end on a NON-Cloudflare
-public-client OAuth target (Nebius cannot exercise this).
+public-client OAuth target (Tailspin cannot exercise this).
 
 OAuth Phase 4 (detection + materialize). Body-aware `findRefreshEndpointForFlow`; `classifyFlowOAuthRole`
 + `FlowSummary.OAuthRole`; the two `classifyAuthCapture` categories; the "build refresh flow from
 detected request" wiring via `CreateAuthFlowFromCaptures` (writes `flow_purpose='refresh'`, sets
-`refresh_flow_id`, attaches extractions + `{{token:}}`). Verify against the Nebius corpus: tag the
+`refresh_flow_id`, attaches extractions + `{{token:}}`). Verify against the Tailspin corpus: tag the
 authorize/callback chain `creation_exchange`; with no `grant_type` body, report refresh as
 recapture-only (`session_renew` or none), never invent a grant.
 
@@ -692,7 +693,7 @@ OAuth Phase 6 (BFF / Cloudflare fallback + auto-refresh confirm). `refresh_trans
 a built token-endpoint refresh flow classifies `replay` and becomes `autoRefreshDue`-eligible with the
 existing opt-in gate (no new gate). Optional: per-hop response headers in `redirect_chain`.
 
-Phases 1-3 make the SPA/public-client case fully headless. Phase 6 makes the BFF/Nebius case honest
+Phases 1-3 make the SPA/public-client case fully headless. Phase 6 makes the BFF/Tailspin case honest
 (recapture, browser-driven, or documented-but-blocked) rather than silently failing.
 
 ---
@@ -707,10 +708,10 @@ refresh are distinct on the session (`auth_flow_id` vs `refresh_flow_id`, `flow_
 token is never attached to a resource request (role skip); token grouping is explicit
 (`refresh_token_id`, the first token->token FK).
 
-Cannot be closed here and stated honestly: for a confidential-client BFF (Nebius) no OAuth token ever
+Cannot be closed here and stated honestly: for a confidential-client BFF (Tailspin) no OAuth token ever
 reaches the browser, so refresh legitimately reduces to recapture of the opaque cookie; Cloudflare 403s
-the datacenter container IPs, so any headless replay of Nebius is transport-blocked regardless of
-correctness. The design is validated on Nebius only for the detection and degradation shapes and must
+the datacenter container IPs, so any headless replay of Tailspin is transport-blocked regardless of
+correctness. The design is validated on Tailspin only for the detection and degradation shapes and must
 be validated for the OAuth-refresh-grant path on a non-Cloudflare public-client target. Upstream and
 not fixed by the core: the session-minting `Set-Cookie` is folded into `redirect_chain` with no per-hop
 headers, so the mint stays invisible; the design reads the credential off subsequent request `Cookie`

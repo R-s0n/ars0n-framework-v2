@@ -20,10 +20,15 @@
 // crafts or fuzzes a request; it only lets the unmodified SPA's own calls through.
 
 import { promises as fs } from 'fs';
+import { randomUUID } from 'crypto';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import puppeteer from 'puppeteer';
-import { hostMatches, hostOf, toPuppeteerCookie, accessTokenFromBody, stripBearer, hashInt, validateLoginConfig, buildLoginPlan, loginUrlAllowed } from './keeperLib.mjs';
+import {
+  hostMatches, hostOf, toPuppeteerCookie, accessTokenFromBody, stripBearer, validateLoginConfig,
+  buildLoginPlan, loginUrlAllowed, reloadIntervalMs, setCookieLine, needsReseed, isLoginURL, isAppHost,
+  judgeReload, loginAllowedAt, deniedByScope,
+} from './keeperLib.mjs';
 import { startEgressProxy } from './egressProxy.mjs';
 
 const ROOT = (process.env.ARS0N_KEEPER_IPC_ROOT || '/run/session-keeper').trim() || '/run/session-keeper';
@@ -42,7 +47,6 @@ const RECONCILE_MS = 10_000;        // how often we read desired/ and reconcile
 const MAX_BODY_BYTES = 64 * 1024;   // cap on token-endpoint response bodies we read
 const MAX_KEEPERS = 6;              // concurrency ceiling: one Chromium profile each
 const NAV_TIMEOUT_MS = 45_000;
-const NO_HARVEST_DEADLINE = 2;      // consecutive reloads with no bearer observed -> needs_recapture
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Auto-login (opt-in): when the refresh token itself has expired, log in again with stored creds
@@ -61,6 +65,8 @@ const CHALLENGE_TEXT_HINTS = ['captcha', 'verify you are human', 'are you a robo
 
 // Live keepers, keyed by keeper id.
 const live = new Map();
+// When each keeper logged in, kept outside the keeper's state so a restart does not reset the cap.
+const loginTimes = new Map();
 
 function log(...a) { console.log('[keeper]', ...a); }
 
@@ -78,7 +84,8 @@ async function writeStatus(id, st) {
 
 async function writeHarvest(id, h) {
   try {
-    const name = `${id}-${Date.now()}.json`;
+    // Two harvests can be written in the same millisecond, one per host of a login.
+    const name = `${id}-${Date.now()}-${randomUUID()}.json`;
     const tmp = path.join(HARVEST, name + '.tmp');
     await fs.writeFile(tmp, JSON.stringify(h, null, 2));
     await fs.rename(tmp, path.join(HARVEST, name));
@@ -104,6 +111,7 @@ async function startKeeper(desired) {
     timer: null,
     cadenceMs: 0,
     sawBearerThisCycle: false, // saw ANY live bearer this reload cycle (not just a changed one)
+    usesBearer: false,         // this app has sent a bearer at least once, so a missing one means something
     reloading: false,          // per-keeper mutex preventing overlapping reload() invocations
     closing: false,
     loginAttempts: 0,          // consecutive auto-login tries this container lifetime (lockout cap)
@@ -167,11 +175,13 @@ async function startKeeper(desired) {
     state.page = pages[0] || (await state.browser.newPage());
 
     if (freshProfile && Array.isArray(desired.cookies) && desired.cookies.length) {
-      try {
-        const jar = desired.cookies.map((c) => toPuppeteerCookie(c, desired.target_url));
-        await state.page.setCookie(...jar);
-        log(id, 'seeded', jar.length, 'cookies into a fresh profile');
-      } catch (e) { log(id, 'cookie seed failed', e.message); }
+      // One at a time, so a cookie Chromium refuses does not take the others with it.
+      let seeded = 0;
+      for (const c of desired.cookies) {
+        try { await state.page.setCookie(toPuppeteerCookie(c, desired.target_url)); seeded += 1; }
+        catch (e) { log(id, 'cookie', c.name, 'was not seeded:', e.message); }
+      }
+      log(id, 'seeded', seeded, 'of', desired.cookies.length, 'cookies into a fresh profile');
     }
 
     // The egress gate + harvest taps must cover EVERY page target, not just the first: a window.open()
@@ -201,10 +211,8 @@ async function startKeeper(desired) {
 // notice a cadence change and reschedule without a full restart.
 function scheduleReload(state) {
   if (state.timer) clearInterval(state.timer);
-  const cad = Math.max(120, state.desired.cadence_seconds || 600) * 1000;
-  const jitter = Math.floor((hashInt(state.id) % 1000) * (cad / 20000)) * 1000;
-  state.cadenceMs = cad;
-  state.timer = setInterval(() => { reload(state).catch((e) => log(state.id, 'reload error', e.message)); }, cad + jitter);
+  state.cadenceMs = reloadIntervalMs(state.id, state.desired.cadence_seconds);
+  state.timer = setInterval(() => { reload(state).catch((e) => log(state.id, 'reload error', e.message)); }, state.cadenceMs);
 }
 
 // wirePage applies the fail-closed egress gate and the harvest taps to ONE page, shared by the first
@@ -216,7 +224,7 @@ async function wirePage(state, page) {
   page.on('request', (req) => {
     const d = state.desired;
     const host = hostOf(req.url());
-    if (!hostMatches(host, d.allowlist)) {
+    if (!hostMatches(host, d.allowlist) || deniedByScope(req.url(), d.deny_pattern)) {
       state.abortedSample.add(host);
       req.abort('blockedbyclient').catch(() => {});
       return;
@@ -226,6 +234,7 @@ async function wirePage(state, page) {
     const inScope = hostMatches(host, d.in_scope_hosts);
     if (bearer && inScope) {
       state.sawBearerThisCycle = true; // a live bearer was observed, independent of the write dedup
+      state.usesBearer = true;
       maybeHarvest(state, 'bearer_header', bearer, '', host);
     }
     // Attribution header ONLY on in-scope app hosts and NEVER on an auth host. An auth host can be a
@@ -250,6 +259,7 @@ async function wirePage(state, page) {
       const val = accessTokenFromBody(body);
       if (val) {
         state.sawBearerThisCycle = true; // observed a token-endpoint response
+        state.usesBearer = true;
         maybeHarvest(state, 'oauth_token_response', val, body, host);
       }
     } catch { /* ignore a response we could not read */ }
@@ -283,30 +293,24 @@ async function reload(state) {
   state.sawBearerThisCycle = false;
   state.loginPhase = ''; // cleared each cycle; handleDeadSession sets it only when it drives a login
   try {
-    await state.page.goto(state.desired.target_url, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT_MS });
+    const resp = await openApp(state);
     state.lastReloadAt = new Date().toISOString();
-    state.consecutiveFailures = 0;
-    // Give the SPA a moment to fire its own refresh after bootstrap, then judge.
-    await new Promise((r) => setTimeout(r, 4000));
-    const finalHost = hostOf(state.page.url());
-    const onAppHost = hostMatches(finalHost, state.desired.in_scope_hosts);
-    // Judge liveness on whether a bearer was OBSERVED this cycle, not on whether a NEW one was stored:
-    // a still-valid token the app re-presents unchanged is a live session, not a dead one.
-    if (!state.sawBearerThisCycle) {
-      state.consecutiveNoHarvest += 1;
-    } else {
-      state.consecutiveNoHarvest = 0;
-    }
-    if (!onAppHost || state.consecutiveNoHarvest >= NO_HARVEST_DEADLINE) {
-      // The re-mint path has failed (no bearer this cycle, or we landed off the app): the refresh
-      // token behind the session has expired. If the operator armed auto-login, log in again with the
-      // stored credentials instead of parking; otherwise park needs_recapture exactly as before.
-      await handleDeadSession(state, onAppHost, finalHost);
-    } else {
+    const seen = await observePage(state, resp);
+    state.consecutiveNoHarvest = state.sawBearerThisCycle ? 0 : state.consecutiveNoHarvest + 1;
+    const verdict = judgeReload({ ...seen, missedBearers: state.consecutiveNoHarvest });
+    state.consecutiveFailures = verdict.state === 'error' ? state.consecutiveFailures + 1 : 0;
+    if (verdict.state === 'dead') {
+      // The session has ended. If the operator armed auto-login, log in again with the stored
+      // credentials instead of parking; otherwise park needs_recapture.
+      await handleDeadSession(state, verdict.detail);
+    } else if (verdict.state === 'live') {
       state.loginAttempts = 0;       // a healthy cycle clears the auto-login attempt cap...
       state.autoLoginParked = false; // ...and re-arms auto-login for a future expiry
       state.status = 'live';
-      state.detail = 'Session held; bearer is being kept fresh.';
+      state.detail = verdict.detail;
+    } else {
+      state.status = verdict.state === 'error' ? 'error' : 'seeding';
+      state.detail = verdict.detail;
     }
   } catch (e) {
     state.consecutiveFailures += 1;
@@ -316,6 +320,54 @@ async function reload(state) {
     state.reloading = false;
   }
   await reportStatus(state);
+}
+
+// observePage collects what judgeReload needs to know about the page a navigation ended on.
+async function observePage(state, resp) {
+  const d = state.desired;
+  const url = state.page.url();
+  const finalHost = hostOf(url);
+  const httpStatus = resp ? resp.status() : 0;
+  let blocked = false;
+  if (httpStatus === 403) {
+    blocked = (await resp.text().catch(() => '')).startsWith('Blocked by session-keeper');
+  }
+  const probe = (d.auto_login && d.auto_login.success) || {};
+  return {
+    httpStatus,
+    blocked,
+    finalHost,
+    onAppHost: isAppHost(finalHost, d),
+    onLoginURL: isLoginURL(url, d.auto_login && d.auto_login.login_url, d.target_url),
+    passwordField: await passwordFieldVisible(state.page),
+    sawBearer: state.sawBearerThisCycle,
+    usesBearer: state.usesBearer || d.expects_bearer === true,
+    // A cookie that sits in the browser does not show that the server still accepts it, so a cookie
+    // probe is only used right after a login.
+    probePassed: (probe.kind === 'url' && !!probe.value && url.includes(probe.value)) ||
+      (probe.kind === 'selector' && !!(await state.page.$(probe.value).catch(() => null))),
+  };
+}
+
+async function passwordFieldVisible(page) {
+  try {
+    return await page.evaluate(() => [...document.querySelectorAll('input[type="password"]')]
+      .some((el) => el.getClientRects().length > 0));
+  } catch { return false; }
+}
+
+// appOpensSignedIn loads the app the way a reload does and judges it the same way. It settles a login
+// that showed neither a bearer nor a form.
+async function appOpensSignedIn(state) {
+  const resp = await openApp(state);
+  return judgeReload(await observePage(state, resp)).state === 'live';
+}
+
+async function openApp(state) {
+  const resp = await state.page.goto(state.desired.target_url, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT_MS });
+  // Give the SPA a moment to fire its own refresh after bootstrap.
+  await new Promise((r) => setTimeout(r, 4000));
+  return resp;
 }
 
 async function reportStatus(state) {
@@ -351,24 +403,31 @@ function autoLoginEnabled(d) {
   return !!(d && d.auto_login) || cfg.enabled === true;
 }
 
-// handleDeadSession decides what to do when a reload found no live session and the refresh re-mint
-// failed. Three cases, matching the Go reconcile's intent:
-//   - auto-login NOT armed            -> park needs_recapture, UNCHANGED from before.
+// handleDeadSession decides what to do when a reload showed that the session has ended. Three cases,
+// matching the Go reconcile's intent:
+//   - auto-login NOT armed            -> park needs_recapture.
 //   - auto-login armed, under the cap -> log in again with the stored credentials (performLogin).
 //   - auto-login armed, cap reached   -> park error and stop, so a bad password never locks the account.
-async function handleDeadSession(state, onAppHost, finalHost) {
+async function handleDeadSession(state, reason) {
   const d = state.desired;
   const creds = loginCreds(d);
   const eligible = autoLoginEnabled(d) && !!creds.username && !!creds.password && !state.autoLoginParked;
 
   if (!eligible) {
-    // UNCHANGED behaviour: with no armed auto-login, park needs_recapture exactly as the keeper always has.
     state.status = 'needs_recapture';
-    state.detail = onAppHost
-      ? `No fresh bearer after ${state.consecutiveNoHarvest} reload(s); the IdP session has likely expired. Re-capture it in the browser.`
-      : `A reload landed on ${finalHost}, outside the app - the IdP session has expired. Re-capture it in the browser.`;
+    state.detail = `${reason} The session has likely expired. Log in in your browser and capture it again.`;
     return;
   }
+
+  const now = Date.now();
+  const allowedAt = loginAllowedAt(loginTimes.get(state.id), now);
+  if (allowedAt > now) {
+    state.status = 'error';
+    state.detail = `${reason} The keeper has logged in too often in the last hour, so the session does not ` +
+      `last. It tries again after ${new Date(allowedAt).toISOString().slice(11, 16)} UTC.`;
+    return;
+  }
+  loginTimes.set(state.id, [...(loginTimes.get(state.id) || []).filter((t) => now - t < 60 * 60 * 1000), now]);
 
   // ONE attempt per dead-session cycle. Cycles are the reload cadence apart (>= 120s), so even a
   // failing login is never hammered. After MAX_LOGIN_ATTEMPTS we park for good (lockout safety).
@@ -376,7 +435,7 @@ async function handleDeadSession(state, onAppHost, finalHost) {
   state.loginPhase = 'logging_in';
   state.lastLoginAttemptAt = new Date().toISOString();
   state.status = 'logging_in';
-  state.detail = 'The IdP session expired; logging in again with the stored credentials.';
+  state.detail = `${reason} Logging in again with the stored credentials.`;
   await reportStatus(state);
 
   let res;
@@ -391,15 +450,10 @@ async function handleDeadSession(state, onAppHost, finalHost) {
     state.loginPhase = 'login_ok';
     state.loginAttempts = 0;
     state.autoLoginParked = false;
-    await reseedFromBrowser(state);                 // refresh the Go-side seed to the account just logged into
-    await new Promise((r) => setTimeout(r, 2000));  // let the SPA bootstrap and mint its bearer
-    if (state.sawBearerThisCycle) {
-      state.status = 'live';
-      state.detail = 'Logged in again with the stored credentials; the session is restored.';
-    } else {
-      state.status = 'seeding';
-      state.detail = 'Logged in; waiting for the app to mint its bearer on the next reload.';
-    }
+    state.consecutiveNoHarvest = 0;
+    await reseedFromBrowser(state); // refresh the Go-side seed to the account just logged into
+    state.status = 'live';
+    state.detail = 'Logged in again with the stored credentials. The session is restored.';
     return;
   }
 
@@ -455,8 +509,9 @@ async function performLogin(state, page) {
   if (await loginChallengePresent(page)) {
     return { ok: false, reason: 'a CAPTCHA or MFA/OTP prompt is on the login page', challenge: true };
   }
+  state.sawBearerThisCycle = false; // only a bearer sent after the login proves the login
 
-  for (const instr of plan) {
+  for (const [i, instr] of plan.entries()) {
     try {
       if (instr.op === 'type') {
         await page.waitForSelector(instr.selector, { timeout: LOGIN_STEP_TIMEOUT_MS });
@@ -477,6 +532,8 @@ async function performLogin(state, page) {
         await nav;
       }
     } catch (e) {
+      // An app that is still signed in sends its login page on to the app, so there is no form to fill.
+      if (i === 0 && await appOpensSignedIn(state).catch(() => false)) return { ok: true };
       // instr.label names the field (e.g. "type password into #pass"), never the typed value.
       return { ok: false, reason: `login ${instr.label} failed: ${e.message}` };
     }
@@ -530,7 +587,8 @@ async function loginSucceeded(state, page, probe) {
       }
       await new Promise((r) => setTimeout(r, 400));
     }
-    if (kind === 'bearer') return !!state.sawBearerThisCycle;
+    // The bearer probe is the default, and an app that works with cookies never sends one.
+    if (kind === 'bearer') return !!state.sawBearerThisCycle || await appOpensSignedIn(state);
     if (kind === 'url') return (page.url() || '').includes(val);
     return false;
   } catch { return false; }
@@ -551,19 +609,18 @@ async function reseedFromBrowser(state) {
       const host = String(c.domain || '').replace(/^\./, '').toLowerCase();
       if (!hostMatches(host, d.allowlist)) continue; // never harvest an off-scope cookie
       const arr = byHost.get(host) || [];
-      arr.push(`${c.name}=${c.value}`);
+      arr.push(setCookieLine(c));
       byHost.set(host, arr);
     }
-    for (const [host, pairs] of byHost) {
-      if (!pairs.length) continue;
-      writeHarvest(state.id, {
+    for (const [host, lines] of byHost) {
+      await writeHarvest(state.id, {
         keeper_id: state.id,
         name: d.name,
         host,
         observed_at: new Date().toISOString(),
         kind: 'cookie',
         body: '',
-        value: pairs.join('; '),
+        value: lines.join('\n'),
       });
     }
   } catch (e) { log(state.id, 'post-login cookie reseed skipped', e.message); }
@@ -583,8 +640,8 @@ async function stopKeeper(id) {
   log(id, 'stopped');
 }
 
-// reconcile reads desired/ and makes live match it: start new keepers, restart ones whose seed
-// generation changed, and stop ones whose desired file is gone.
+// reconcile reads desired/ and makes live match it: start new keepers, restart ones that were given a
+// new session, and stop ones whose desired file is gone.
 async function reconcile() {
   let names = [];
   try { names = (await fs.readdir(DESIRED)).filter((n) => n.endsWith('.json')); } catch { return; }
@@ -623,18 +680,16 @@ async function reconcile() {
       }
       continue;
     }
-    // A changed seed generation (target or cookies) means re-seed: restart the profile cleanly.
-    if (state.desired.generation !== d.generation) {
-      log(id, 'generation changed, restarting');
+    if (needsReseed(state.desired, d)) {
+      log(id, 'a new session or target was set, restarting with a fresh profile');
       await stopKeeper(id);
       try { await startKeeper(d); } catch (e) { log(id, 'restart failed', e.message); }
       continue;
     }
-    // Same generation: pick up allowlist / header changes live (the handlers read state.desired), and
+    // Same session: pick up allowlist / header changes live (the handlers read state.desired), and
     // reschedule the reload timer if the cadence changed, all without a restart.
-    const newCad = Math.max(120, d.cadence_seconds || 600) * 1000;
     state.desired = d;
-    if (newCad !== state.cadenceMs) {
+    if (reloadIntervalMs(id, d.cadence_seconds) !== state.cadenceMs) {
       log(id, 'cadence changed, rescheduling reload');
       scheduleReload(state);
     }

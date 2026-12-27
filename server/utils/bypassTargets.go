@@ -30,12 +30,12 @@ import (
 //
 // WHAT THIS REPLACED, AND WHY. The judgement used to be a comparison of the LAST TWO LABELS of the
 // hostname, with a comment saying it "deliberately errs towards INCLUDING rather than excluding". On
-// a real engagement whose scope target is app.staging-v2.tradetalk.us, that admitted every
-// *.tradetalk.us host: authx, data, wallet-api, paper-api, api-wallet-alpacax and stream.data were
+// a real engagement whose scope target is app.staging-v2.northwind.example, that admitted every
+// *.northwind.example host: authx, data, wallet-api, paper-api, api-wallet-partnerx and stream.data were
 // all handed to the operator badged in_scope=true, and none of them is in the programme's scope.
 // Three operator overrides already said so and all three were invisible to that comparison:
 //
-//	scope_rules              - one enabled rule, "=app.staging-v2.tradetalk.us", exact host, and
+//	scope_rules              - one enabled rule, "=app.staging-v2.northwind.example", exact host, and
 //	                           because rules REPLACE the legacy boundary every other host is
 //	                           default_deny. The framework's own answer was already exact.
 //	scope_target_scope_hosts - authx, data and cognito-idp all stored at in_scope=false.
@@ -102,7 +102,7 @@ func (j bypassScopeJudge) InScope(rawURL string) bool {
 	if host == "" {
 		return false
 	}
-	return bypassHostAllowed(j.scope, j.denied, host)
+	return bypassHostAllowed(j.scope, j.denied, host, rawURL)
 }
 
 // Describe renders the boundary the badges were judged against, so "why is this marked out of
@@ -132,7 +132,7 @@ func (j bypassScopeJudge) Describe() string {
 // A nil ScanScope means no boundary was established. ScanScope.Allows answers true for a nil
 // receiver, which is right for a caller that opted out of scoping and wrong for every caller here,
 // so it is refused explicitly rather than by omission.
-func bypassHostAllowed(scope *ScanScope, denied map[string]bool, host string) bool {
+func bypassHostAllowed(scope *ScanScope, denied map[string]bool, host, rawURL string) bool {
 	if host == "" || scope == nil {
 		return false
 	}
@@ -143,7 +143,8 @@ func bypassHostAllowed(scope *ScanScope, denied map[string]bool, host string) bo
 	// which send on the order of a thousand malformed requests per URL, so a host the operator named
 	// must not carry its whole registrable domain in with it. See AllowsNarrow for why Allows itself
 	// cannot be narrowed instead.
-	return scope.AllowsNarrow(host)
+	// A rule can name a port or a path, which the host alone cannot answer.
+	return scope.AllowsNarrow(strings.TrimSpace(rawURL))
 }
 
 // splitURLParts pulls a URL apart into the pieces vectorRow keeps them in.

@@ -26,8 +26,12 @@ const REJECTED_STATUSES = new Set([
   'unauthorized',
   'rejected',
   'failed',
+  'login_failed',
   'revoked',
 ]);
+
+// The flow a refresh replays: the dedicated refresh flow when there is one, else the login flow.
+const refreshFlowOf = (t) => t.refresh_flow_id || t.auth_flow_id || '';
 
 function statusTagTone(status) {
   const s = String(status || '').toLowerCase();
@@ -106,6 +110,7 @@ export default function RefreshSessionModal({
   show,
   handleClose,
   onHide,
+  onManageSessions = null,
   scopeTargetId,
   scopeTargetUrl,
 }) {
@@ -176,7 +181,7 @@ export default function RefreshSessionModal({
 
   useEffect(() => {
     if (!show) return;
-    const flowIds = [...new Set(tokens.map((t) => t.auth_flow_id).filter(Boolean))];
+    const flowIds = [...new Set(tokens.map(refreshFlowOf).filter(Boolean))];
     flowIds.forEach(async (fid) => {
       if (flowClass[fid]) return;
       try {
@@ -427,7 +432,7 @@ export default function RefreshSessionModal({
   const staleTokens = useMemo(() => tokens.filter(isExpired), [tokens]);
 
   const refreshAllExpired = async () => {
-    const eligible = staleTokens.filter((t) => t.auth_flow_id);
+    const eligible = staleTokens.filter(refreshFlowOf);
     const skipped = staleTokens.length - eligible.length;
     if (eligible.length === 0) {
       setNotice(
@@ -662,6 +667,7 @@ export default function RefreshSessionModal({
       onHide={closeFn}
       size="xl"
       title="Refresh sessions"
+      dirty={[pasteText, ...Object.values(refreshInput)].some((text) => String(text || '').trim() !== '')}
       lead={targetHost || 'Validate active credentials and renew expired sessions'}
       headerActions={
         <Button
@@ -742,7 +748,12 @@ export default function RefreshSessionModal({
           ) : tokens.length === 0 ? (
             <EmptyState
               title="No session tokens yet"
-              description="Create a session token or paste a raw cookie in Manage Sessions, then return here to validate and refresh it."
+              description="Add a token or paste a cookie under Manage sessions first. Then you can check and refresh it here."
+              action={onManageSessions ? (
+                <Button tier="primary" size="sm" onClick={onManageSessions}>
+                  Manage sessions
+                </Button>
+              ) : null}
             />
           ) : (
             <div className="af-a5-stack">
@@ -801,19 +812,22 @@ export default function RefreshSessionModal({
                             {t.refresh_transport ? ` (${t.refresh_transport === 'browser_only' ? 'browser only' : t.refresh_transport})` : ''}
                           </div>
                         )}
-                        {t.auth_flow_id ? (
+                        {refreshFlowOf(t) ? (
                           <div className="af-a5-inline">
                             <span className="af-a5-hint">
-                              Flow: {t.auth_flow_name || 'linked'}
+                              Flow: {t.auth_flow_name || (t.refresh_flow_id ? 'refresh flow' : 'linked')}
                             </span>
-                            {flowClass[t.auth_flow_id] && flowClass[t.auth_flow_id].kind !== 'replay' && (
-                              <span className="af-a5-tag is-warning" title={flowClass[t.auth_flow_id].note}>
-                                {flowClass[t.auth_flow_id].kind === 'browser_only'
-                                  ? 'browser-only'
-                                  : 'needs a code on refresh'}
-                              </span>
+                            {flowClass[refreshFlowOf(t)] && flowClass[refreshFlowOf(t)].kind !== 'replay' && (
+                              <>
+                                <span className="af-a5-tag is-warning">
+                                  {flowClass[refreshFlowOf(t)].kind === 'browser_only'
+                                    ? 'browser-only'
+                                    : 'needs your input'}
+                                </span>
+                                <span className="af-a5-hint">{flowClass[refreshFlowOf(t)].note}</span>
+                              </>
                             )}
-                            {flowClass[t.auth_flow_id] && flowClass[t.auth_flow_id].kind === 'replay' && (
+                            {flowClass[refreshFlowOf(t)] && flowClass[refreshFlowOf(t)].kind === 'replay' && (
                               <Form.Check
                                 type="switch"
                                 id={`auto-refresh-${t.id}`}
@@ -830,6 +844,7 @@ export default function RefreshSessionModal({
                             No flow linked; refresh by pasting a fresh value.
                           </div>
                         )}
+                        {t.auto_refresh_stopped && <Callout tone="warning">{t.auto_refresh_stopped}</Callout>}
                       </div>
 
                       <div className="af-a5-inline">
@@ -846,7 +861,7 @@ export default function RefreshSessionModal({
                           tier="secondary"
                           size="sm"
                           busy={busyWhat === 'refresh'}
-                          disabled={anyBusy || !t.auth_flow_id}
+                          disabled={anyBusy || !refreshFlowOf(t)}
                           onClick={() => refreshOne(t.id)}
                         >
                           Refresh

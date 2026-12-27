@@ -180,7 +180,7 @@ func TestNoHashRoutingMeansNoFragmentGap(t *testing.T) {
 
 // And where a fragment WAS observed, the zero is a real gap and is raised in its own words.
 //
-// This is the privatealps.net state, measured the same day: 7 observations, 0 fragment vectors,
+// This is the lucerne.example state, measured the same day: 7 observations, 0 fragment vectors,
 // because consolidation had not been run since the fragment point existed.
 func TestAnObservedFragmentWithNoVectorIsAGap(t *testing.T) {
 	s := TargetState{
@@ -235,7 +235,7 @@ func TestAnUnreadableFragmentCountRaisesNothing(t *testing.T) {
 // the fragment is a gap in coverage, beside a why saying zero there is usually the truth.
 func TestTheFragmentConsequenceDoesNotContradictItsOwnReason(t *testing.T) {
 	c := insertionPointGapConsequence("fragment")
-	if strings.Contains(c, "every tool in every section") {
+	if strings.Contains(c, "no tool tests") {
 		t.Errorf("only domdig reaches a fragment, so this is false: %s", c)
 	}
 	if !strings.Contains(c, "domdig") {
@@ -247,7 +247,7 @@ func TestTheFragmentConsequenceDoesNotContradictItsOwnReason(t *testing.T) {
 		t.Logf("consequence: %s", c)
 	}
 	for _, point := range []string{"query", "header", "cookie", "path", "body"} {
-		if !strings.Contains(insertionPointGapConsequence(point), "every tool in every section") {
+		if !strings.Contains(insertionPointGapConsequence(point), "no tool tests "+point+" input") {
 			t.Errorf("%s is a SENT point and its zero really is that gap: %s",
 				point, insertionPointGapConsequence(point))
 		}

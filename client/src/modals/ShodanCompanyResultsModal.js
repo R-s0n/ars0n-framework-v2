@@ -3,8 +3,9 @@ import {
   AppModal,
   DataTable,
   EmptyState,
-  ErrorBanner,
+  RunErrorNote,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   standardRowActions,
 } from '../components/ui';
@@ -29,17 +30,9 @@ export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
     []
   );
 
-  const friendlyError = scan?.error
-    ? scan.error.includes('rate limit') || scan.error.includes('429')
-      ? 'Shodan API rate limit exceeded. Try again later or check your Shodan plan.'
-      : scan.error.includes('API key')
-        ? 'Shodan API key issue detected. Verify your API key in Settings.'
-        : scan.error
-    : null;
-
   const leadParts = [];
   if (scan?.company_name) leadParts.push(scan.company_name);
-  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
+  if (scan?.created_at) leadParts.push(`started ${formatTimestamp(scan.created_at)}`);
 
   return (
     <AppModal
@@ -53,6 +46,7 @@ export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
       showDefaultClose
       footerMeta={scan ? footerMeta : null}
     >
+      <OlderRunNote run={scan} />
       {scan ? (
         <>
           <div className="af-metric-grid mb-3">
@@ -78,7 +72,7 @@ export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
             </div>
           </div>
 
-          {friendlyError && <ErrorBanner error={friendlyError} />}
+          <RunErrorNote run={scan} />
 
           <DataTable
             tableId="shodan-company-domains"

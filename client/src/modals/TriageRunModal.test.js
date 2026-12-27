@@ -17,6 +17,10 @@ import TriageRunModal, {
   triageCardLine,
   normalizeTriageStatus,
   renewalReading,
+  inputLabel,
+  reasonText,
+  reasonWords,
+  runNotes,
 } from './TriageRunModal';
 
 // WHAT THESE TESTS PIN.
@@ -45,7 +49,7 @@ import TriageRunModal, {
 // 32 vectors, 320 pairs, 800 verdict rows, 157 seconds.
 // ------------------------------------------------------------------------------------------------
 
-const TARGET = { id: '1e9b4bec-e8ca-41ac-9da3-744322637f2b' };
+const TARGET = { id: '0a11ce00-e8ca-41ac-9da3-000000000001' };
 
 // GET /api/triage/{id}/run/status -> coverage, verbatim field names (the Go struct has no json
 // tags, so the wire carries the Go spelling).
@@ -361,6 +365,10 @@ test('a run that measured nothing at all is a gap, and a cancelled run certifies
   const declined = blockingReasons({ ...EXAM_COVERAGE, RunError: 'Out of scope, not probed: a.test' });
   expect(declined.map((b) => b.key)).toContain('run_not_certifying');
   expect(declined.find((b) => b.key === 'run_not_certifying').text).toContain('a.test');
+  // The whole text is on the screen already, so the list repeats its first sentence only.
+  const long = blockingReasons({ ...EXAM_COVERAGE, RunStatus: 'incomplete', RunError: 'It stopped early. Second sentence.' });
+  expect(long.find((b) => b.key === 'run_not_certifying').text)
+    .toBe('The run does not count as finished: it stopped before the end, it reported: It stopped early.');
   // An empty coverage object is not a clean bill either.
   expect(blockingReasons(null).length).toBeGreaterThan(0);
 });
@@ -504,6 +512,18 @@ test('the headline leads with progress and findings, and says clean only when th
   expect(runHeadline(normalizeTriageStatus({ ...perfect, renders_as_clean: false })).kind)
     .toBe('finished');
   expect(runHeadline(normalizeTriageStatus({ run: null })).kind).toBe('no_run');
+
+  const stopped = runHeadline(normalizeTriageStatus({
+    ...EXAM_STATUS,
+    run: {
+      ...EXAM_STATUS.run,
+      status: 'incomplete',
+      error: 'The run stopped early because the target stopped answering. 8 of 16 questions were not asked.',
+    },
+  }));
+  expect(stopped.title).toMatch(/^Not complete: /);
+  expect(stopped.detail).toMatch(/^The run stopped early because the target stopped answering\. ?/);
+  expect(stopped.detail).not.toMatch(/8 of 16/);
 });
 
 test('the lede says what triage is for without naming a single internal state', () => {
@@ -540,7 +560,7 @@ test('normalizeTriageStatus keeps a missing run distinct from a finished one', (
 test('the card line says what a run has not answered, and says so loudest when none has run', () => {
   const never = triageCardLine(normalizeTriageStatus({ run: null }));
   expect(never.unknown).toBe(true);
-  expect(never.text).toMatch(/has not run its classifier pass|never/i);
+  expect(never.text).toMatch(/have not run on this target yet/i);
   expect(never.text).toMatch(/gap in coverage, not a clean result/i);
 
   const running = triageCardLine(normalizeTriageStatus({
@@ -553,8 +573,7 @@ test('the card line says what a run has not answered, and says so loudest when n
 
   const done = triageCardLine(normalizeTriageStatus(EXAM_STATUS));
   expect(done.unknown).toBe(true);
-  expect(done.text).toContain('676');
-  expect(done.text).toMatch(/not knowing is not clean/i);
+  expect(done.text).toBe('Finished: 28 worth scanning, 96 ruled out, 676 without an answer.');
   expect(triageCardLine(null)).toBe(null);
 });
 
@@ -636,6 +655,46 @@ const click = async (el) => {
 // found nothing because it has barely started says THAT rather than showing two zeroes.
 // ------------------------------------------------------------------------------------------------
 
+test('the run names the rate it keeps and where that rate comes from', async () => {
+  serve({ status: { ...LIVE_STATUS, rate: { requests_per_second: 1.499, from: 'the WAF probe' } }, verdicts: [] });
+  const body = await mount();
+  expect(body.textContent).toContain('at most 1.5 requests per second (from the WAF probe)');
+});
+
+test('a poll reads the status only, one at a time, and the verdicts are read again when the run ends', async () => {
+  vi.useFakeTimers();
+  try {
+    const count = (part) => requested.filter((u) => u.includes(part)).length;
+    serve({ status: LIVE_STATUS, verdicts: [] });
+    await mount();
+    expect(count('/run/verdicts')).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(count('/run/status')).toBe(4);
+    expect(count('/run/verdicts')).toBe(1);
+
+    // A slow answer does not pile up polls behind it.
+    const answer = global.fetch;
+    let release;
+    global.fetch = vi.fn((url) => {
+      requested.push(String(url));
+      return new Promise((resolve) => { release = () => resolve(answer(url)); });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(count('/run/status')).toBe(5);
+    global.fetch = answer;
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(0); });
+
+    serve({ status: EXAM_STATUS });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await settle();
+    expect(count('/run/verdicts')).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(count('/run/verdicts')).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('the first thing on the screen is what triage is for, not what it cannot certify', async () => {
   serve({ status: LIVE_STATUS, verdicts: [] });
   await mount();
@@ -688,7 +747,7 @@ test('the probes that never left the process are counted in plain words', async 
   expect(wire.textContent).toContain('7,425');
   expect(wire.textContent).toContain('93%');
   expect(wire.textContent).toContain('999');
-  expect(wire.textContent).toMatch(/never reached the target|onto the wire/i);
+  expect(wire.textContent).toMatch(/never reached the target/i);
   // And it says what that MEANS, which is that those questions were not asked at all.
   expect(wire.textContent).toMatch(/not asked/i);
 });
@@ -704,13 +763,13 @@ test('the honesty is one short line beside the number, and the full reasoning is
 
   // The clause-by-clause reasoning is still there in full, and still mirrors the server. It is
   // just not the first thing anyone reads.
-  expect(document.body.textContent).not.toMatch(/were never measured/i);
+  expect(document.body.textContent).not.toMatch(/were never asked/i);
   const toggle = document.querySelector('[data-triage-why-toggle]');
   expect(toggle).toBeTruthy();
   await click(toggle);
   const why = document.querySelector('[data-triage-why]');
-  expect(why.textContent).toMatch(/34400 of 34500 eligible pairs were never measured/i);
-  expect(why.textContent).toMatch(/not knowing is not clean/i);
+  expect(why.textContent).toMatch(/34400 of 34500 questions were never asked/i);
+  expect(why.textContent).toMatch(/no answer is not a clean answer/i);
 });
 
 test('the blocks that exist only to report waste disappear when there is none', async () => {
@@ -761,12 +820,14 @@ test('the named reason is readable, and opening a class shows the reason buckets
   const cmdi = document.querySelector('[data-triage-class="CMDI"]');
   await click(cmdi);
   const text = document.body.textContent;
-  expect(text).toContain('no_oob_endpoint');
+  // The code is for the program. The person reads what it means.
+  expect(text).toContain('Needs a callback server');
+  expect(text).not.toContain('no_oob_endpoint');
   // The bucket opens onto the pairs it covers, named by slot.
   const bucket = document.querySelector('[data-triage-reason="no_oob_endpoint"]');
   expect(bucket).toBeTruthy();
   await click(bucket);
-  expect(document.body.textContent).toContain('query:id');
+  expect(document.body.textContent).toContain('Query: id');
   // The class's own sentence is readable, not truncated to the code.
   expect(document.body.textContent).toContain('Point commix at it');
 });
@@ -821,7 +882,7 @@ test('this screen offers no way to start the classifiers, because Investigate ow
 test('a target that has never run the classifiers is told so, not shown an empty table', async () => {
   serve({ status: { run: null, note: 'No triage run has ever been started for this target.' }, verdicts: [] });
   const body = await mount();
-  expect(body.textContent).toMatch(/no triage run on this target yet/i);
+  expect(body.textContent).toMatch(/has not tested this target yet/i);
   expect(body.textContent).toMatch(/gap in coverage, not a clean result/i);
   // No table of zeroes: a row of zeroes reads as "nothing found" and nothing was asked.
   expect(document.querySelectorAll('[data-triage-class]')).toHaveLength(0);
@@ -953,8 +1014,10 @@ test('the screen says what the renewal driver decided, and a stopped schedule na
   expect(el.getAttribute('data-triage-renewal')).toBe('stopped');
   expect(body.textContent).toMatch(/THE SCHEDULE THEN STOPPED/);
   expect(body.textContent).toMatch(/pacing budget aborted/i);
-  // The attempt's own reason is on the screen, not only folded into the summary.
-  expect(body.textContent).toMatch(/renewal_stopped_pacing/);
+  // The attempt has its own line, and its code stays reachable without being read out.
+  const attempt = document.querySelector('[data-triage-renewal-attempt="withdrawn"]');
+  expect(attempt.textContent).toMatch(/Stopped: renewal stopped because/);
+  expect(attempt.querySelector('[title="renewal_stopped_pacing"]')).toBeTruthy();
 });
 
 test('a run that renewed nothing says so on the screen instead of saying nothing', async () => {
@@ -1023,7 +1086,7 @@ test('a run still in flight does not present its renewal record as a final accou
   serve({ status: { ...LIVE_STATUS, session_renewal: renewalRecord() }, verdicts: [] });
   const body = await mount();
   expect(document.querySelector('[data-triage-renewal-partial]')).toBeTruthy();
-  expect(body.textContent).toMatch(/still going, so the account above/i);
+  expect(body.textContent).toMatch(/still going, so this can change/i);
 
   // And a finished run carries no such hedge: a line on every screen says nothing on any of them.
   if (root) act(() => { root.unmount(); });
@@ -1087,4 +1150,35 @@ test('renewal that was refused every time is not rendered as a quiet run with no
   expect(refusedTwice.tone).not.toBe(nothingDue.tone);
   expect(refusedTwice.loud).toBe(true);
   expect(refusedTwice.title).toMatch(/refused before anything was sent/);
+});
+
+test('a reason is shown as a sentence, without the code in front of it', () => {
+  const said = (Reason) => reasonText({ Verdict: { Reason } });
+  expect(said('baseline_unstable (status_flap): the normal response changes on every visit.'))
+    .toBe('The normal response changes on every visit.');
+  expect(said('session_expired (401_credential_not_accepted): the target refused the session, '
+    + 'in all 5 normal requests (401 with WWW-Authenticate: Bearer).'))
+    .toBe('The target refused the session, in all 5 normal requests (401 with WWW-Authenticate: Bearer).');
+  expect(said('write_not_allowed: this request may change data.')).toBe('This request may change data.');
+  // A sentence without a code keeps every word, also when it has a colon.
+  expect(said('Only one part changed: the date.')).toBe('Only one part changed: the date.');
+  expect(said('')).toBe('No reason was recorded.');
+});
+
+test('a code without its own words is still readable, and never lost', () => {
+  expect(reasonWords('rate_limited')).toBe('Too many requests');
+  expect(reasonWords('some_new_code')).toBe('Some new code');
+  expect(inputLabel('query:id')).toBe('Query: id');
+  expect(inputLabel('fragment:tab')).toBe('Hash: tab');
+  expect(inputLabel('')).toBe('Unknown input');
+});
+
+test('what the run says about itself is not repeated under the headline that already shows it', () => {
+  const error = 'The run reached its limit of 4000 requests, so only 100 of 600 questions were tested (16%). '
+    + 'Raise "Requests per run" to test the rest.';
+  const run = { ...EXAM_STATUS.run, status: 'incomplete', error };
+  const status = normalizeTriageStatus({ ...EXAM_STATUS, run });
+  expect(runHeadline(status).detail).toContain('The run reached its limit of 4000 requests');
+  expect(runNotes(status)).toBe('Raise "Requests per run" to test the rest.');
+  expect(runNotes(normalizeTriageStatus({ ...EXAM_STATUS, run: { ...run, status: 'completed' } }))).toBe(error);
 });

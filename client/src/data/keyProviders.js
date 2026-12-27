@@ -22,10 +22,11 @@ export const KEY_PROVIDERS = Object.freeze([
     store: 'api-keys',
     toolName: 'Censys',
     fields: [
-      { name: 'app_id', label: 'App ID', secret: false, required: true },
-      { name: 'app_secret', label: 'App secret', secret: true, required: true },
+      { name: 'api_key', label: 'Personal access token', secret: true, required: true },
+      { name: 'organization_id', label: 'Organization ID', secret: false, required: true },
     ],
-    docsUrl: 'https://search.censys.io/account/api',
+    note: 'Censys only lets paid plans search, from Starter up. A free account has no organization ID, so its token does not work here.',
+    docsUrl: 'https://accounts.censys.io/settings/personal-access-tokens',
     paid: true,
   },
   {
@@ -35,6 +36,7 @@ export const KEY_PROVIDERS = Object.freeze([
     store: 'api-keys',
     toolName: 'Shodan',
     fields: [{ name: 'api_key', label: 'API key', secret: true, required: true }],
+    note: 'Shodan only lets a membership or a paid plan search by organization. The key of a free account is refused.',
     docsUrl: 'https://account.shodan.io/',
     paid: true,
   },

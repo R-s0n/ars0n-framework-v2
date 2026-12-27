@@ -127,8 +127,8 @@ type FlowDetectionConfig struct {
 	SendRecordedBodies *bool `json:"send_recorded_bodies"`
 
 	// OFF by default (plain bool: omitted == false == excluded). A request whose method or endpoint
-	// name reads as a mutation - PUT/PATCH/DELETE, or an RPC method beginning create/update/delete/set/
-	// register/... - is NOT replayed unless this is on. Detect Flows discovers routing; replaying a
+	// name reads as a mutation is NOT replayed unless this is on: PUT, PATCH, DELETE, every POST that
+	// is not clearly a read, or an RPC method beginning create/update/delete/set/register/... Detect Flows discovers routing; replaying a
 	// recorded createDefault or registerUser body against a live programme can seed a resource or send
 	// a verification mail, and on a VDP whose rule is "only interact with accounts you own" that is not
 	// a default worth having. The skip is reported in the plan with reason "write_op", never silent, so
@@ -239,7 +239,7 @@ type FlowDetectionPlan struct {
 	Config FlowDetectionConfig `json:"config"`
 
 	// Engagement is the programme's rules for this target and where each field came from, so the dry
-	// run can say "sending X-HackerOne-DailyPay-Research, set for this target" rather than leaving
+	// run can say "sending X-HackerOne-Wingtip-Research, set for this target" rather than leaving
 	// the operator to trust that it happened.
 	Engagement *ResolvedEngagementConfig `json:"engagement,omitempty"`
 
@@ -502,13 +502,156 @@ var flowDetectWriteVerbs = []string{
 	"upload", "cancel", "approve", "reject", "put", "patch",
 }
 
-// flowDetectIsWrite reports whether replaying this request would likely change server state: an
-// HTTP write verb, or an RPC/gateway method whose name begins with a mutating verb.
-func flowDetectIsWrite(method, path string) bool {
-	switch strings.ToUpper(strings.TrimSpace(method)) {
-	case http.MethodPut, http.MethodPatch, http.MethodDelete:
-		return true
+// flowDetectReadWords are the first words of an endpoint name that make a POST clearly a read:
+// /users/search, /listProjects, /_search, users:batchGet.
+var flowDetectReadWords = wordSet("search find list get fetch lookup filter query count autocomplete suggest describe")
+
+// flowDetectWriteReason says why replaying this request would likely change something on the server,
+// or returns "" when it would not. A POST counts as a write unless it is clearly a read, because a
+// recorded checkout, sign-up or password reset looks like any other POST.
+func flowDetectWriteReason(method, path, body string) string {
+	if why := requestWriteReason(method, path, body); why != "" {
+		return why + ` Turn on "Replay recorded writes" to send it.`
 	}
+	return ""
+}
+
+// requestWriteReason is the same without the setting to change, which Investigate has its own one for.
+func requestWriteReason(method, path, body string) string {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if flowDetectNamesAWrite(path) {
+		return "The endpoint name says it changes something."
+	}
+	switch method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, "PROPFIND", "REPORT", "SEARCH", "QUERY":
+		return ""
+	case http.MethodPost:
+		if flowDetectPostIsRead(path, body) {
+			return ""
+		}
+		return "A POST usually changes something, and this one is not clearly a search, a list or a GraphQL query."
+	}
+	return method + " changes something on the server."
+}
+
+// flowDetectPostIsRead reports whether a POST only reads: a GraphQL query, or an endpoint named like
+// a search or a list with no changing word in the same name.
+func flowDetectPostIsRead(path, body string) bool {
+	if isQuery, isGraphQL := graphQLBodyOnlyReads(body); isGraphQL {
+		return isQuery
+	}
+	seg := strings.TrimRight(path, "/")
+	seg = seg[strings.LastIndexAny(seg, "/:")+1:]
+	words := secretNameWords(seg)
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		for _, verb := range flowDetectWriteVerbs {
+			if w == verb {
+				return false // getOrCreate, searchAndDelete
+			}
+		}
+	}
+	if words[0] == "batch" && len(words) > 1 {
+		words = words[1:]
+	}
+	// A bare /query may run any statement it is given.
+	return flowDetectReadWords[words[0]] && !(words[0] == "query" && len(words) == 1)
+}
+
+// graphQLBodyOnlyReads reports whether a JSON body is a GraphQL request, and whether every operation
+// in it is a query. A batch is a read only when all of its operations are.
+func graphQLBodyOnlyReads(body string) (onlyReads, isGraphQL bool) {
+	type operation struct {
+		Query string `json:"query"`
+	}
+	var batch []operation
+	trimmed := strings.TrimSpace(body)
+	if strings.HasPrefix(trimmed, "[") {
+		if json.Unmarshal([]byte(trimmed), &batch) != nil {
+			return false, false
+		}
+	} else {
+		var one operation
+		if json.Unmarshal([]byte(trimmed), &one) != nil {
+			return false, false
+		}
+		batch = []operation{one}
+	}
+	onlyReads = len(batch) > 0
+	for _, op := range batch {
+		words := graphQLTopLevelWords(op.Query)
+		if len(words) == 0 {
+			onlyReads = false
+			continue
+		}
+		switch words[0] {
+		case "{", "query", "fragment", "mutation", "subscription":
+			isGraphQL = isGraphQL || strings.Contains(op.Query, "{")
+		default:
+			onlyReads = false
+		}
+		for _, w := range words {
+			if w == "mutation" || w == "subscription" {
+				onlyReads = false
+			}
+		}
+	}
+	return onlyReads && isGraphQL, isGraphQL
+}
+
+// graphQLTopLevelWords lists the names outside every selection set, with "{" for each set that
+// starts. Text in strings and comments is not a name.
+func graphQLTopLevelWords(doc string) []string {
+	var words []string
+	depth := 0
+	for i := 0; i < len(doc); {
+		c := doc[i]
+		switch {
+		case c == '#':
+			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
+				i++
+			}
+		case strings.HasPrefix(doc[i:], `"""`):
+			end := strings.Index(doc[i+3:], `"""`)
+			if end < 0 {
+				return words
+			}
+			i += end + 6
+		case c == '"':
+			for i++; i < len(doc) && doc[i] != '"'; i++ {
+				if doc[i] == '\\' {
+					i++
+				}
+			}
+			i++
+		case c == '{' || c == '(':
+			if depth == 0 && c == '{' {
+				words = append(words, "{")
+			}
+			depth++
+			i++
+		case c == '}' || c == ')':
+			depth--
+			i++
+		case c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			start := i
+			for i < len(doc) && (doc[i] == '_' || doc[i] >= 'a' && doc[i] <= 'z' || doc[i] >= 'A' && doc[i] <= 'Z' || doc[i] >= '0' && doc[i] <= '9') {
+				i++
+			}
+			if depth <= 0 {
+				words = append(words, doc[start:i])
+			}
+		default:
+			i++
+		}
+	}
+	return words
+}
+
+// flowDetectNamesAWrite reports whether the last part of the path begins with a changing verb.
+func flowDetectNamesAWrite(path string) bool {
 	seg := strings.TrimRight(path, "/")
 	if i := strings.LastIndex(seg, "/"); i >= 0 {
 		seg = seg[i+1:]
@@ -554,7 +697,7 @@ func flowDetectInfrastructure(rawURL string) (bool, string) {
 
 // flowResponseBlocked reports whether a response is the target REFUSING automated traffic rather than
 // answering: an auth/forbidden/rate/unavailable status, or a bot-management challenge body. It is what
-// lets a run notice it is being uniformly blocked - the console.nebius.com case, where Cloudflare
+// lets a run notice it is being uniformly blocked - the console.tailspin.example case, where Cloudflare
 // 403-challenges every scripted request - instead of recording hundreds of interstitials as if the
 // endpoints had been tested. It is a heuristic for pacing, never a security judgement.
 func flowResponseBlocked(resp ScanResponse) bool {
@@ -983,8 +1126,8 @@ func PlanFlowDetection(scopeTargetID string, cfg FlowDetectionConfig) (*FlowDete
 	// that shows a number on screen and changes nothing on the wire.
 	//
 	// FAIL CLOSED. If the programme's rules cannot be read we do not send. A run that proceeds
-	// without them is a run that sends traffic to DailyPay without the header their brief calls
-	// mandatory, at a rate Assurant caps, and reports success. Same rule as the exclusion list below,
+	// without them is a run that sends traffic to Wingtip without the header their brief calls
+	// mandatory, at a rate Proseware caps, and reports success. Same rule as the exclusion list below,
 	// for the same reason.
 	engagement, err := ResolveEngagementConfig(scopeTargetID)
 	if err != nil {
@@ -1075,9 +1218,9 @@ func PlanFlowDetection(scopeTargetID string, cfg FlowDetectionConfig) (*FlowDete
 	// message becomes a wrong one.
 	if plan.RequestCount == 0 && plan.DeselectedCount > 0 {
 		plan.Warning = fmt.Sprintf(
-			"Nothing would be sent. %d endpoint(s) are deselected for this target; the rest were "+
-				"filtered out by the method, scope or exclusion rules listed above. Open Configure "+
-				"to select the endpoints you want detection to reach.", plan.DeselectedCount)
+			"Nothing would be sent. Endpoints that are not selected for this target: %d. The method, "+
+				"scope or exclusion rules above leave out the rest. Open Configure to select "+
+				"endpoints.", plan.DeselectedCount)
 	}
 
 	return plan, nil
@@ -1154,7 +1297,7 @@ func buildFlowDetectionPlan(
 			})
 			continue
 		}
-		if !scope.Allows(host) {
+		if !scope.AllowsURL(sendable) {
 			plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
 				URL: sendable, Method: method, Reason: "out_of_scope",
 				Detail: fmt.Sprintf("%s is outside this target's boundary (%s)", host, plan.ScopeBoundary),
@@ -1176,12 +1319,13 @@ func buildFlowDetectionPlan(
 				continue
 			}
 		}
-		if !cfg.IncludeWrites && flowDetectIsWrite(method, parsed.Path) {
-			plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
-				URL: sendable, Method: method, Reason: "write_op",
-				Detail: "looks like a state-changing operation; turn on \"include writes\" to send it",
-			})
-			continue
+		if !cfg.IncludeWrites {
+			if why := flowDetectWriteReason(method, parsed.Path, c.Body); why != "" {
+				plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
+					URL: sendable, Method: method, Reason: "write_op", Detail: why,
+				})
+				continue
+			}
 		}
 
 		target := FlowDetectionTarget{
@@ -1268,22 +1412,18 @@ func flowDetectionBodyNote(plan *FlowDetectionPlan) string {
 		return ""
 	}
 	if !plan.BodiesEnabled {
-		return fmt.Sprintf("%d request(s) use a verb that takes a body, and send_recorded_bodies is "+
-			"off, so all of them go out with an empty body.", plan.BodyTakingCount)
+		return fmt.Sprintf("Requests with an empty body: %d, because sending recorded bodies is off.",
+			plan.BodyTakingCount)
 	}
 	switch {
 	case plan.BodiesEmpty == 0:
-		return fmt.Sprintf("%d request(s) use a verb that takes a body and all of them carry the body "+
-			"recorded for that endpoint.", plan.BodyTakingCount)
+		return fmt.Sprintf("Requests with the body recorded for their endpoint: %d.", plan.BodyTakingCount)
 	case plan.BodiesAttached == 0:
-		return fmt.Sprintf("%d request(s) use a verb that takes a body and NONE of them have one: this "+
-			"target has no recorded bodies for those endpoints. They will be sent empty, which most "+
-			"endpoints answer 400 or 415 regardless of what they do with a real body.",
-			plan.BodyTakingCount)
+		return fmt.Sprintf("Requests with an empty body: %d, because no body was recorded for these "+
+			"endpoints. Most endpoints answer 400 or 415 to an empty body.", plan.BodyTakingCount)
 	default:
-		return fmt.Sprintf("%d of %d body-taking request(s) carry a recorded body; the other %d are sent "+
-			"empty and will mostly answer 400 or 415 whatever the endpoint does with a real body.",
-			plan.BodiesAttached, plan.BodyTakingCount, plan.BodiesEmpty)
+		return fmt.Sprintf("Requests with a recorded body: %d. With an empty body: %d. Most endpoints "+
+			"answer 400 or 415 to an empty body.", plan.BodiesAttached, plan.BodiesEmpty)
 	}
 }
 
@@ -1828,7 +1968,7 @@ func flowRedirectRefusal(rules []FlowExclusion, denied map[string]bool, scope *S
 	if IsDeniedFlowHost(denied, host) {
 		return host + " is marked out of scope for this target"
 	}
-	if !scope.Allows(host) {
+	if !scope.AllowsURL(dest) {
 		return host + " is outside this target's scope boundary"
 	}
 	if d := FirstFlowExclusionMatch(rules, dest); d.Excluded {
@@ -1936,9 +2076,9 @@ func writeFlowDetectionCapture(
 		chainJSON = []byte("[]")
 	}
 
-	host := ""
+	host, endpoint := "", requestURL
 	if parsed, err := url.Parse(requestURL); err == nil {
-		host = strings.ToLower(parsed.Hostname())
+		host, endpoint = strings.ToLower(parsed.Hostname()), firstNonEmpty(parsed.EscapedPath(), "/")
 	}
 	isDirect := targetHost != "" && strings.EqualFold(host, targetHost)
 
@@ -1958,7 +2098,7 @@ func writeFlowDetectionCapture(
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'{}'::jsonb,'{}'::jsonb,$12,
 		        NULL,$13,$14,$15,'',$16,$17,$18,$19,$20,FALSE,$21,$22,'active')`,
 		uuid.New().String(), sessionID, scopeTargetID,
-		sanitizeForPostgres(requestURL), sanitizeForPostgres(requestURL),
+		sanitizeForPostgres(requestURL), sanitizeForPostgres(endpoint),
 		strings.ToUpper(method), resp.Status, requestHeadersJSON, responseHeadersJSON,
 		// post_data and body_type: the request body actually sent, and how it was labelled.
 		// response_body is what came back, whole, sanitised only so a text column can hold it.
@@ -1986,7 +2126,7 @@ func updateFlowDetectionProgress(runID string, sent, errors, redirects int, last
 }
 
 func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError string, sent, errors, redirects int) {
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE flow_detection_runs
 		   SET status = $2, abort_reason = NULLIF($3,''), last_error = $4,
 		       sent_count = $5, error_count = $6, redirect_count = $7,
@@ -1996,7 +2136,7 @@ func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError str
 	}
 	// The session is closed whatever the outcome, including a cancel, so the captures it wrote are a
 	// finished recording rather than one that looks like it is still going.
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE manual_crawl_sessions
 		   SET status = 'completed', ended_at = NOW(),
 		       request_count = (SELECT count(*) FROM manual_crawl_captures WHERE session_id = $1),
@@ -2010,8 +2150,8 @@ func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError str
 // cancel arrived at a different process, or after a restart put the in-memory latch out of reach.
 func flowDetectionRunCancelRequested(runID string) bool {
 	var status string
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM flow_detection_runs WHERE id = $1`, runID).Scan(&status); err != nil {
+	if err := readRunValue(context.Background(),
+		`SELECT status FROM flow_detection_runs WHERE id = $1`, runID, &status); err != nil {
 		return false
 	}
 	return status == "cancelling" || status == flowRunCancelled

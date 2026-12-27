@@ -56,7 +56,7 @@ module.exports = {
     // choose what to run and what to file, and it is inherited by every action of this tool, so
     // eligibility, run and results all carry it without four copies.
     //
-    // MEASURED, live database, scope target 1e9b4bec: 75 cookie and 55 header vectors against 32
+    // MEASURED, live database, scope target 0a11ce00: 75 cookie and 55 header vectors against 32
     // query and 53 path, and zero fragment. The corpus itself points the budget at the one class
     // that is worth nothing until a chain is named.
     rule: 'WEAPONISABLE MEANS THE ATTACKER CONTROLS THE URL, because a URL is what you put in a '
@@ -555,14 +555,14 @@ module.exports = {
     // order is chosen, and it is deliberately a companion to manage_xss's rule rather than a copy
     // of it: that one says what is REPORTABLE, this one says what to spend the budget on first.
     //
-    // MEASURED, live database, scope target 1e9b4bec: avg(array_length(parameters,1)) is 22.1 on
+    // MEASURED, live database, scope target 0a11ce00: avg(array_length(parameters,1)) is 22.1 on
     // the 75 cookie vectors (max 23) against 3.3 on the 32 query vectors, and xssCompose.go:134
     // emits one -p per parameter name, so the cost per cookie vector is roughly seven times the
     // cost per query vector before a single payload is chosen.
     rule: 'SPEND THE BUDGET ON THE URL-BORNE INSERTION POINTS FIRST. query, path and fragment are '
       + 'the ones an attacker can put in a link, so a finding there needs no chain; cookie and '
       + 'header need one named before they are worth reporting. The corpus pushes the other way and '
-      + 'the cost is measured rather than estimated: on scope target 1e9b4bec the 75 cookie vectors '
+      + 'the cost is measured rather than estimated: on scope target 0a11ce00 the 75 cookie vectors '
       + 'carry 22.1 parameters each on average against 3.3 on the 32 query vectors, and one -p is '
       + 'emitted per parameter, so cookie vectors are about 1658 of the roughly 1890 parameter '
       + 'slots in the whole vector list. ORDER the run on this, do not deselect on it: a cookie '
@@ -972,7 +972,8 @@ module.exports = {
       + 'named lead and never a proof of impact until it is reproduced by hand.',
     lies: 'The template set decides what could ever appear here, so an empty result says those '
       + 'templates matched nothing rather than that the target is clean. Rows accumulate across '
-      + 'every successful scan, so a re-run adds to this rather than replacing it.',
+      + 'every scan that saved results, so a re-run adds to this rather than replacing it. partial '
+      + 'means one of them was stopped early.',
     next: 'get_nuclei_finding_summary, list_nuclei_templates, manage_redirect',
     learn: 'kb://reports/rejected/false-positives',
     derived: true,
@@ -980,11 +981,11 @@ module.exports = {
 
   get_nuclei_finding_summary: {
     step: S_SCANNING,
-    tool: 'Severity-grouped counts and entries across every successful nuclei scan on this target.',
+    tool: 'Severity-grouped counts and entries across every nuclei scan of this target that saved '
+      + 'results. partial means one of them was stopped early.',
     vuln: 'The critical and high groups are where a template matched something with a known exploit; '
       + 'the info group is almost always a fingerprint rather than a finding.',
-    lies: 'The counts and the lists are not the same population: info is returned as a count only '
-      + 'and low is capped at 25 entries. The totals aggregate every scan ever run, so they climb on '
+    lies: 'info is returned as a count only. The totals aggregate every scan ever run, so they climb on '
       + 're-runs without the target changing.',
     next: 'query_nuclei_findings, manage_threat_model',
     derived: true,

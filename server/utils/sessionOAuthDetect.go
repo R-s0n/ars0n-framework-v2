@@ -113,7 +113,7 @@ func seedRefreshTokenPlaceholder(body string) (string, bool) {
 }
 
 // oauthResponseExtractions is the declarative capture set attached to a step whose response is an OAuth
-// token response. The OAuth writeback (writebackRefreshResponse) is what actually mints/rotates via
+// token response. The refresh runner (lastTokenResponse, storeRotatedRefreshToken) is what actually mints/rotates via
 // ParseOAuthTokenResponse, so these are for display and the generic single-value fallback; they are
 // Optional so a step whose response is not JSON never refuses.
 func oauthResponseExtractions() []AuthFlowExtraction {
@@ -172,6 +172,7 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	type step struct {
 		name            string
 		rawRequest      string
+		origin          string
 		statusCode      *int
 		responseHeaders map[string][]string
 		responseBody    string
@@ -212,6 +213,7 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		steps = append(steps, step{
 			name:            fmt.Sprintf("%s %s", strings.ToUpper(method), endpoint),
 			rawRequest:      BuildRawHTTPRequest(method, urlStr, headers, seededPost),
+			origin:          urlOrigin(urlStr),
 			statusCode:      statusCode,
 			responseHeaders: expandHeaderMap(flatResp),
 			responseBody:    responseBody,
@@ -234,8 +236,8 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	// category must be one of the valid set (a DB CHECK); the creation/refresh axis is flow_purpose, set
 	// to 'refresh' here (this is the first Go writer of flow_purpose).
 	flowID := uuid.New().String()
-	description := fmt.Sprintf("Adopted as a refresh flow from %d recorded request(s) on %s",
-		len(steps), time.Now().Format("2006-01-02 15:04"))
+	description := fmt.Sprintf("Adopted as a refresh flow from %s on %s",
+		plural(len(steps), "recorded request"), time.Now().Format("2006-01-02 15:04"))
 	if _, err := dbPool.Exec(context.Background(),
 		`INSERT INTO auth_flows (id, scope_target_id, category, name, description, base_url, flow_purpose)
 		 VALUES ($1,$2,'login',$3,$4,$5,'refresh')`,
@@ -253,10 +255,10 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		if _, err := dbPool.Exec(context.Background(),
 			`INSERT INTO auth_flow_steps
 			   (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers,
-			    response_body, extractions)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			    response_body, extractions, recorded_origin)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			uuid.New().String(), flowID, i+1, s.name, s.rawRequest, s.statusCode, respHeadersJSON,
-			s.responseBody, extractionsJSON); err != nil {
+			s.responseBody, extractionsJSON, s.origin); err != nil {
 			log.Printf("[OAUTH-ADOPT] insert step failed: %v", err)
 		}
 	}

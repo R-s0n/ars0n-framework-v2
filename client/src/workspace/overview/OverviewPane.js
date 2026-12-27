@@ -6,10 +6,12 @@ import SectionHeader from '../../shell/SectionHeader';
 import { useScanStoreContext } from '../../scan/ScanStateProvider';
 import { useScanActions, useScanActivity } from '../../scan/useScanState';
 import { useNow } from '../../scan/useNow';
+import { partialTitle } from '../../scan/unprovenRun';
 import { TARGET_TYPES } from '../../data/targetTypes';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { AUTO_SCAN_STEP_SECTION } from '../../utils/autoScanConstants';
 import {
+  countOf,
   formatCount,
   formatElapsedClock,
   formatExactTime,
@@ -18,6 +20,7 @@ import {
 import { useWorkspace } from '../WorkspaceContext';
 import {
   displayIndex,
+  getSection,
   headlineOf,
   isChosen,
   orderSections,
@@ -39,7 +42,7 @@ function buildOverviewLead(workflow, activeTarget, sectionCount) {
   const typeRec = TARGET_TYPES.find((t) => t.id === workflow.type);
   const typeLabel = typeRec ? typeRec.label : workflow.type;
   const targetName = activeTarget?.scope_target || '';
-  const base = `${targetName ? `${targetName} \u00b7 ` : ''}${typeLabel} target \u00b7 ${sectionCount} sections`;
+  const base = `${targetName ? `${targetName} \u00b7 ` : ''}${typeLabel} target \u00b7 ${sectionCount} ${sectionCount === 1 ? 'section' : 'sections'}`;
   if (workflow.workflow === 'company') {
     return `${base}. Every number here comes from the section cards; select a row to open its section.`;
   }
@@ -354,7 +357,7 @@ export default function OverviewPane({
             sectionId: sec.id,
             sectionTitle: sec.title,
             sectionHref: secHref,
-            text: `${label} finished with partial data: ${reason}`,
+            text: `${partialTitle(label, snap.statusLabel)}: ${reason}`,
           });
         }
       }
@@ -408,7 +411,8 @@ export default function OverviewPane({
     }
     const fromIds = resolveFromIds(tile);
     if (fromIds.length === 0) return null;
-    const first = sectionById.get(fromIds[0]);
+    // A custom workflow can leave out the step a number comes from.
+    const first = sectionById.get(fromIds[0]) || getSection(wfKey, fromIds[0]);
     const firstTitle = first?.title || fromIds[0];
     const impactful = typeof tile.impactful === 'function' ? tile.impactful(ws) : 0;
     const fromText =
@@ -491,7 +495,7 @@ export default function OverviewPane({
           return <span className="af-overview-muted">-</span>;
         }
         const impactful = typeof sec.impactfulValue === 'function' ? sec.impactfulValue(ws) : 0;
-        const parts = [`${formatCount(hl.value)} ${hl.unit}`.trim()];
+        const parts = [countOf(hl.value, hl.unit).trim()];
         if (impactful > 0) parts.push(`(${formatCount(impactful)} impactful)`);
         if (st?.stateKey === 'running') parts.push('so far');
         return <span className="af-tabular">{parts.join(' ')}</span>;

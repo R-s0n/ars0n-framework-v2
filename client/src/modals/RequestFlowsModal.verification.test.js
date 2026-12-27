@@ -26,7 +26,7 @@ vi.mock('../components/RequestFlowChart', () => ({ default: () => null }));
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const target = { id: '1e9b4bec-e8ca-41ac-9da3-744322637f2b', scope_target: 'https://app.example.com' };
+const target = { id: '0a11ce00-e8ca-41ac-9da3-000000000001', scope_target: 'https://app.example.com' };
 
 const UNVERIFIED_ID = '3c92191a-739f-4378-b1c6-1a03fdceed28';
 const STALE_ID = '7ea1c83f-6a8e-42d7-8477-04e6703a78c0';
@@ -39,7 +39,7 @@ const builtRow = (id, name, verification, extra = {}) => ({
   root_capture_id: '',
   label: 'Built from captures',
   name,
-  host: 'app.staging-v2.tradetalk.us',
+  host: 'app.staging-v2.northwind.example',
   started_at: '2026-09-08T01:09:06.689239Z',
   ended_at: '2026-09-08T01:09:31.33941Z',
   duration_ms: 0,
@@ -88,7 +88,7 @@ const step = (id, order, name, extra = {}) => ({
   step_order: order,
   name,
   enabled: true,
-  raw_request: `GET /api/v1/accounts/${order}/details HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\n\r\n`,
+  raw_request: `GET /api/v1/accounts/${order}/details HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\n\r\n`,
   ...extra,
 });
 
@@ -97,7 +97,7 @@ const detailFor = (id, steps) => ({
     id,
     scope_target_id: target.id,
     name: 'a built flow',
-    base_url: 'https://app.staging-v2.tradetalk.us',
+    base_url: 'https://app.staging-v2.northwind.example',
     source: 'captures',
     step_count: steps.length,
     enabled_count: steps.length,
@@ -112,13 +112,13 @@ const detailFor = (id, steps) => ({
     // Read off the step's own bytes rather than hardcoded, so a fixture written as a POST is
     // previewed as a POST and the screen is judged on what the server would really send.
     method: String(s.raw_request || '').split(/\s+/, 1)[0] || 'GET',
-    host: 'app.staging-v2.tradetalk.us',
+    host: 'app.staging-v2.northwind.example',
     enabled: s.enabled !== false,
     in_scope: true,
     conditions: 2,
     ...(s.enabled === false ? { refusal: 'not sent: this step is turned off' } : {}),
   })),
-  scope_boundary: 'authored scope rules: =app.staging-v2.tradetalk.us',
+  scope_boundary: 'authored scope rules: =app.staging-v2.northwind.example',
 });
 
 const STALE_STEPS = [
@@ -379,9 +379,9 @@ describe('a built flow\'s map and its verification state', () => {
   test('the list badges every built flow with its verification state', async () => {
     await open();
     const [unverified, stale, verified] = rows();
-    expect(unverified.textContent).toContain('never run');
-    expect(stale.textContent).toContain('stale');
-    expect(verified.textContent).toContain('verified');
+    expect(unverified.textContent).toContain('Never run');
+    expect(stale.textContent).toContain('Out of date');
+    expect(verified.textContent).toContain('Up to date');
   });
 
   test('the zero timestamp an unverified row carries is never rendered as a date', async () => {
@@ -389,11 +389,11 @@ describe('a built flow\'s map and its verification state', () => {
     const [unverified, stale] = rows();
     // Go writes 0001-01-01T00:00:00Z and `omitempty` does not drop it. Rendered naively it becomes a
     // plausible-looking date in the year 1, printed next to "never run".
-    expect(unverified.textContent).not.toContain('1/1/1');
+    expect(unverified.textContent).not.toMatch(/Jan 1|1\/1\/1/);
     expect(unverified.textContent).not.toContain('0001');
-    expect(unverified.textContent).not.toContain('last run');
+    expect(unverified.textContent).not.toContain('Last run');
     // A row that really has run does print one.
-    expect(stale.textContent).toContain('last run');
+    expect(stale.textContent).toContain('Last run');
   });
 
   test('a list where nothing is verified says so at a glance, without opening a row', async () => {
@@ -406,16 +406,13 @@ describe('a built flow\'s map and its verification state', () => {
       })
       : respond({})));
     await open();
-    expect(text()).toContain('Not one of these 3 built flows has a current run.');
-    expect(text()).toContain('3 never run.');
+    expect(text()).toContain('None of the 3 built flows is up to date: 3 never run.');
   });
 
   test('a mixed list counts each state rather than sounding the alarm', async () => {
     await open();
-    expect(text()).toContain('1 of 3 built flows verified.');
-    expect(text()).toContain('1 never run.');
-    expect(text()).toContain('1 stale');
-    expect(text()).not.toContain('Not one of these');
+    expect(text()).toContain('1 of 3 built flows up to date, 1 never run, 1 out of date.');
+    expect(text()).not.toContain('None of the');
   });
 
   test('a build that reports no verification field accuses nothing', async () => {
@@ -428,8 +425,8 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     // Absent is "this build does not say", not "never run". Painting the badge off a missing field
     // would report every flow on an older deployment as unproven.
-    expect(text()).not.toContain('never run');
-    expect(text()).not.toContain('Not one of these');
+    expect(text()).not.toMatch(/never run/i);
+    expect(text()).not.toContain('None of the');
     expect(rows()).toHaveLength(3);
   });
 
@@ -439,11 +436,11 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     await click(rows()[0]);
 
-    expect(text()).toContain('This flow has never been run.');
+    expect(text()).toContain('This flow has never been run');
     expect(text()).toContain('There is no map because nothing has been sent yet.');
     // The old wording asserted a built flow can NEVER have a map. It can, the moment it runs.
     expect(text()).not.toContain('There is no captured graph to draw');
-    expect(button('Run this flow to verify it')).toBeTruthy();
+    expect(button('Run this flow')).toBeTruthy();
   });
 
   test('an unverified flow is not asked for a run it cannot have', async () => {
@@ -460,7 +457,7 @@ describe('a built flow\'s map and its verification state', () => {
     // The dry run arrives with the steps, so there is no preview round trip and no way to press
     // send without the request count and the host already being readable.
     expect(text()).toContain('3 of 3 steps would be sent');
-    expect(text()).toContain('app.staging-v2.tradetalk.us');
+    expect(text()).toContain('app.staging-v2.northwind.example');
     expect(text()).toContain('This sends real requests to the target.');
   });
 
@@ -490,7 +487,7 @@ describe('a built flow\'s map and its verification state', () => {
     const withWrite = [
       step('cccc0000-0000-0000-0000-000000000001', 1, 'Read the account'),
       step('cccc0000-0000-0000-0000-000000000002', 2, 'Update the account', {
-        raw_request: 'POST /api/v1/accounts/2/details HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\n'
+        raw_request: 'POST /api/v1/accounts/2/details HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\n'
           + 'Content-Type: application/json\r\nContent-Length: 21\r\n\r\n{"nickname":"changed"}',
       }),
     ];
@@ -520,7 +517,7 @@ describe('a built flow\'s map and its verification state', () => {
     expect(inputs.some((i) => /skip|arm|state|write/i.test(i.id || ''))).toBe(false);
 
     // The step row is drawn as ON: an "off" badge belongs to the enabled switch, which nobody moved.
-    const rowText = Array.from(document.querySelectorAll('.badge'))
+    const rowText = Array.from(document.querySelectorAll('.af-tag'))
       .map((b) => b.textContent.trim().toLowerCase());
     expect(rowText).not.toContain('off');
     expect(rowText).not.toContain('writes');
@@ -538,10 +535,10 @@ describe('a built flow\'s map and its verification state', () => {
     expect(text()).toContain('Test B cognito details');
 
     // ...and marked, with when it ran and what it no longer describes.
-    expect(text()).toContain('a step has been edited since');
-    expect(text()).toContain('NOT what would be sent now');
-    expect(text()).toContain('Run the flow again to make it current');
-    expect(text()).not.toContain('This flow has never been run.');
+    expect(text()).toContain('A step was edited after this run');
+    expect(text()).toContain('the next run can send something else');
+    expect(text()).toContain('Run the flow again to update the map');
+    expect(text()).not.toContain('This flow has never been run');
   });
 
   test('a stale map is drawn from the STORED run, sending nothing', async () => {
@@ -559,9 +556,9 @@ describe('a built flow\'s map and its verification state', () => {
     expect(body).toContain('404');
     // The edges are the point: the condition that matched, and the action it took.
     expect(body).toContain('status == 404');
-    expect(body).toContain('continue');
+    expect(body).toContain('Continue');
     // A step with no condition match says that, rather than reading as a condition that fired.
-    expect(body).toContain('no condition matched');
+    expect(body).toContain('No condition matched');
     // And the run's own ending, in the server's words.
     expect(body).toContain('the flow ran to the end: 3 executed step(s), 3 request(s) sent.');
   });
@@ -570,9 +567,10 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     await click(rows()[1]);
     expect(text()).toContain('Follow-up read');
-    expect(text()).toContain('is not in this run\'s trace. That is not the same as passing');
+    expect(text()).toContain('Not reached does not mean passed.');
     // ...and the same fact is on the step in the right-hand list, where the steps are read.
-    expect(text()).toContain('not in that run\'s trace. Not the same as passing.');
+    const listed = Array.from(document.querySelectorAll('.af-rq-item.is-static')).find((el) => el.textContent.includes('Follow-up read'));
+    expect(listed.textContent).toContain('Not reached in this run');
   });
 
   /* -------------------------------------------------------------- verified */
@@ -581,8 +579,8 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     await click(rows()[2]);
     expect(text()).toContain('Probe once');
-    expect(text()).not.toContain('a step has been edited since');
-    expect(text()).not.toContain('This flow has never been run.');
+    expect(text()).not.toContain('A step was edited after this run');
+    expect(text()).not.toContain('This flow has never been run');
   });
 
   test('a step entered twice appears twice: a retry is not collapsed away', async () => {
@@ -590,11 +588,9 @@ describe('a built flow\'s map and its verification state', () => {
     await click(rows()[2]);
     // "Escalate" ran at sequence 2 and again at sequence 3. RequestFlowChart would have kept one of
     // them, because it keys nodes by id and counts the second as a duplicate.
-    const cards = Array.from(document.querySelectorAll('div'))
-      .filter((d) => d.className.includes('rounded px-2 py-1 flex-grow-1'));
-    const escalate = cards.filter((c) => c.textContent.includes('Escalate'));
-    expect(escalate).toHaveLength(2);
-    expect(text()).toContain('attempt 2');
+    const names = Array.from(document.querySelectorAll('.af-rq-step .af-rq-name')).map((el) => el.textContent);
+    expect(names.filter((name) => name === 'Escalate')).toHaveLength(2);
+    expect(text()).toContain('Attempt 2');
     expect(text()).toContain('2nd time through');
   });
 
@@ -602,12 +598,12 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     await click(rows()[2]);
     const body = text();
-    expect(body).toContain('goto → Escalate');
-    expect(body).toContain('retry');
-    expect(body).toContain('goto → Read back');
+    expect(body).toContain('Go to Escalate');
+    expect(body).toContain('Retry');
+    expect(body).toContain('Go to Read back');
     // Step 3 jumping to step 2 is a LOOP, and it is the reason the run hit a cap.
-    expect(body).toContain('loops back');
-    expect(body).toContain('run capped');
+    expect(body).toContain('Loops back');
+    expect(body).toContain('Run stopped at a limit');
     expect(body).toContain('hit the per-step execution cap of 10');
     // A run-level warning is surfaced, not swallowed.
     expect(body).toContain('this flow can loop');
@@ -633,8 +629,8 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     await click(rows()[2]);
     const body = text();
-    expect(body).toContain('goto → Read back');
-    expect(body).toContain('loops back');
+    expect(body).toContain('Go to Read back');
+    expect(body).toContain('Loops back');
   });
 
   // "VERIFIED" MEANS THE MAP IS CURRENT, NOT THAT THE FLOW PASSED.
@@ -646,16 +642,16 @@ describe('a built flow\'s map and its verification state', () => {
   test('a verified flow whose run ended badly says both things, in the list', async () => {
     await open();
     const verified = rows()[2];
-    expect(verified.textContent).toContain('verified');
-    expect(verified.textContent).toContain('last run capped');
+    expect(verified.textContent).toContain('Up to date');
+    expect(verified.textContent).toContain('Last run hit a limit');
   });
 
   test('a verified flow whose run ended badly says both things, over the map', async () => {
     await open();
     await click(rows()[2]);
-    expect(text()).toContain('verified');
-    expect(text()).toContain('that run capped');
-    expect(text()).toContain('run capped');
+    expect(text()).toContain('Up to date');
+    expect(text()).toContain('Last run hit a limit');
+    expect(text()).toContain('Run stopped at a limit');
   });
 
   test('a clean completion grows no second badge', async () => {
@@ -664,17 +660,15 @@ describe('a built flow\'s map and its verification state', () => {
     // null on purpose: an outcome badge on every row is a badge nobody reads, and the only ones
     // worth interrupting for are the runs that did not finish cleanly.
     const stale = rows()[1].textContent;
-    expect(stale).not.toContain('last run failed');
-    expect(stale).not.toContain('last run capped');
-    expect(stale).not.toContain('last run stopped');
+    expect(stale).not.toMatch(/Last run (failed|hit a limit|stopped)/);
     // Its timestamp line is still there.
-    expect(stale).toContain('last run 9/8/2026');
+    expect(stale).toMatch(/Last run Sep [89], 2026/);
   });
 
   test('a step that was refused says so instead of showing a status it never got', async () => {
     await open();
     await click(rows()[2]);
-    expect(text()).toContain('not sent');
+    expect(text()).toContain('Not sent');
     expect(text()).toContain('refused: host is on this target\'s deny list');
   });
 
@@ -689,10 +683,10 @@ describe('a built flow\'s map and its verification state', () => {
     };
     await open();
     await click(rows()[0]);
-    expect(text()).toContain('This flow has never been run.');
+    expect(text()).toContain('This flow has never been run');
 
     await act(async () => {
-      button('Run this flow to verify it').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      button('Run this flow').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await settle();
 
@@ -700,9 +694,9 @@ describe('a built flow\'s map and its verification state', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe(`/api/request-flow-builder/flow/${UNVERIFIED_ID}/replay`);
     // The map replaces the "never run" panel, drawn from the response's own trace.
-    expect(text()).not.toContain('This flow has never been run.');
+    expect(text()).not.toContain('This flow has never been run');
     expect(text()).toContain('Control A details');
-    expect(text()).toContain('just ran');
+    expect(text()).toContain('Ran just now');
   });
 
   test('after a run the verification state is refetched, never assumed', async () => {
@@ -715,7 +709,7 @@ describe('a built flow\'s map and its verification state', () => {
     const before = calls.filter((c) => c.url.includes('/flows?')).length;
 
     await act(async () => {
-      button('Run this flow to verify it').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      button('Run this flow').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await settle();
 
@@ -760,14 +754,14 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     await click(rows()[0]);
     await act(async () => {
-      button('Run this flow to verify it').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      button('Run this flow').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await settle();
 
     // The map is drawn - it is the best evidence there is - and it is marked stale anyway.
     expect(text()).toContain('Control A details');
-    expect(text()).toContain('a step has been edited since');
-    expect(text()).toContain('stale');
+    expect(text()).toContain('A step was edited after this run');
+    expect(text()).toContain('Out of date');
   });
 
   test('a replay that fails says so and does not invent a map', async () => {
@@ -785,12 +779,12 @@ describe('a built flow\'s map and its verification state', () => {
     await open();
     await click(rows()[0]);
     await act(async () => {
-      button('Run this flow to verify it').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      button('Run this flow').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await settle();
 
     expect(text()).toContain('A run is already in progress on this target.');
-    expect(text()).toContain('This flow has never been run.');
+    expect(text()).toContain('This flow has never been run');
   });
 
   test('a map is never left on screen under the next flow\'s name', async () => {
@@ -799,6 +793,6 @@ describe('a built flow\'s map and its verification state', () => {
     expect(text()).toContain('Control A details');
     await click(rows()[0]);
     expect(text()).not.toContain('Control A details');
-    expect(text()).toContain('This flow has never been run.');
+    expect(text()).toContain('This flow has never been run');
   });
 });

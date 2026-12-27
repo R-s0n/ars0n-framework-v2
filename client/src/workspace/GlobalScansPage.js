@@ -15,6 +15,7 @@ import { NucleiFindingsTable } from '../modals/NucleiResultsModal';
 import { useWorkspace } from './WorkspaceContext';
 import { AUTO_SCAN_STEP_CONFIG_KEY, AUTO_SCAN_STEP_LABELS } from '../utils/autoScanConstants';
 import { formatCount, formatElapsedClock } from '../utils/formatters';
+import { testHackerOneKey } from '../utils/hackerOne';
 
 async function fetchStatsForTarget(targetId) {
   const s = { subdomains: 0, webServers: 0, nucleiTotal: 0, nucleiImpactful: 0, autoStatus: null };
@@ -33,13 +34,13 @@ async function fetchStatsForTarget(targetId) {
 
     if (httpxRes?.ok) {
       const data = await httpxRes.json();
-      if (data.scans && data.scans.length > 0) {
-        const latest = data.scans.reduce((a, b) =>
+      // A round that is still running has no servers yet, so the last finished one counts.
+      const finished = (data.scans || []).filter((sc) => !['pending', 'running'].includes(sc.status));
+      if (finished.length > 0) {
+        const latest = finished.reduce((a, b) =>
           new Date(b.created_at) > new Date(a.created_at) ? b : a
         );
-        if (latest.result) {
-          s.webServers = latest.result.split('\n').filter((l) => l.trim()).length;
-        }
+        s.webServers = latest.result_count || 0;
       }
     }
 
@@ -115,12 +116,13 @@ function formatStepName(stepKey, config) {
     }
   }
   if (!stepKey || stepKey === 'idle') return 'Starting';
+  if (stepKey === 'completed') return 'Finished';
   return AUTO_SCAN_STEP_LABELS[stepKey] || stepKey;
 }
 
 const PRESET_COPY = {
-  wildfire: 'Runs Auto scan on each selected Wildcard target in turn. Targets over subdomain or live-server limits skip automatically.',
-  slowburn: 'Uses the HackerOne API to scan random wildcard targets continuously until you cancel it.',
+  wildfire: 'Runs Auto scan on each selected Wildcard target in turn. Targets over subdomain or live-server limits skip automatically. Keep this tab open until the queue finishes.',
+  slowburn: 'Uses the HackerOne API to scan random wildcard targets continuously until you cancel it. Keep this tab open while it runs.',
 };
 
 export default function GlobalScansPage() {
@@ -135,9 +137,6 @@ export default function GlobalScansPage() {
     slowburnProgress = null,
     startSlowburn,
     cancelSlowburn,
-    autoScanCurrentStep = '',
-    consolidatedCount = 0,
-    mostRecentHttpxScan = null,
   } = ws || {};
 
   const [activeTab, setActiveTab] = useState('runs');
@@ -149,6 +148,7 @@ export default function GlobalScansPage() {
   const [autoScanConfig, setAutoScanConfig] = useState(null);
   const [statusChip, setStatusChip] = useState('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [scannedStep, setScannedStep] = useState('');
 
   // Findings tab state
   const [allNucleiFindings, setAllNucleiFindings] = useState([]);
@@ -157,6 +157,7 @@ export default function GlobalScansPage() {
   // Slowburn config state
   const [slowburnApiKey, setSlowburnApiKey] = useState('');
   const [slowburnApiKeyValid, setSlowburnApiKeyValid] = useState(false);
+  const [slowburnApiKeyError, setSlowburnApiKeyError] = useState('');
   const [slowburnApiKeyTesting, setSlowburnApiKeyTesting] = useState(false);
   const [slowburnBountyOnly, setSlowburnBountyOnly] = useState(true);
   const [slowburnLog, setSlowburnLog] = useState([]);
@@ -279,6 +280,44 @@ export default function GlobalScansPage() {
     prevCurrentIndexRef.current = currentIdx;
   }, [wildfireProgress, isWildfireRunning]);
 
+  // Another target can be open while the queue runs, so the page reads the step and the numbers of the
+  // scanned target itself.
+  const scannedTargetId = isWildfireRunning
+    ? wildfireProgress?.currentTarget?.id
+    : isSlowburnRunning ? slowburnProgress?.currentTargetId : null;
+  useEffect(() => {
+    setScannedStep('');
+    if (!scannedTargetId) return undefined;
+    let current = true;
+    let timer = null;
+    let lastStep = null;
+    let started = false;
+    const read = async () => {
+      const state = await fetch(`/api/api/auto-scan-state/${scannedTargetId}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null);
+      if (!current) return;
+      if (state) {
+        const step = state.current_step || '';
+        if (step !== 'completed') started = true;
+        // Until this run starts, the state is still the one of the run before it.
+        setScannedStep(started ? step : '');
+        if (step !== lastStep) {
+          lastStep = step;
+          const stats = await fetchStatsForTarget(scannedTargetId);
+          if (!current) return;
+          setTargetStats((prev) => ({ ...prev, [scannedTargetId]: stats }));
+        }
+      }
+      timer = setTimeout(read, 3000);
+    };
+    read();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [scannedTargetId]);
+
   useEffect(() => {
     if (slowburnProgress?.log && slowburnProgress.log.length > 0) {
       if (slowburnProgress.log.length < prevLogLengthRef.current) {
@@ -303,26 +342,11 @@ export default function GlobalScansPage() {
   const testSlowburnApiKey = async () => {
     if (!slowburnApiKey) return;
     setSlowburnApiKeyTesting(true);
-    try {
-      const res = await fetch('/api/api/hackerone/test-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: slowburnApiKey }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSlowburnApiKeyValid(data.success === true);
-        if (data.success) {
-          showToast({ tone: 'success', title: 'HackerOne API key verified.' });
-        }
-      } else {
-        setSlowburnApiKeyValid(false);
-      }
-    } catch {
-      setSlowburnApiKeyValid(false);
-    } finally {
-      setSlowburnApiKeyTesting(false);
-    }
+    const { success, message } = await testHackerOneKey(slowburnApiKey);
+    setSlowburnApiKeyTesting(false);
+    setSlowburnApiKeyValid(success);
+    setSlowburnApiKeyError(success ? '' : message);
+    if (success) showToast({ tone: 'success', title: 'HackerOne API key verified.' });
   };
 
   const handleStartWildfire = () => {
@@ -365,14 +389,10 @@ export default function GlobalScansPage() {
     }
   };
 
-  const liveServerCount = useMemo(() => {
-    if (!mostRecentHttpxScan?.result?.String) return 0;
-    return mostRecentHttpxScan.result.String.split('\n').filter((l) => l.trim()).length;
-  }, [mostRecentHttpxScan]);
-
+  const scannedStats = targetStats[scannedTargetId] || {};
   const maxSubdomains = autoScanConfig?.maxConsolidatedSubdomains ?? 2500;
   const maxLiveServers = autoScanConfig?.maxLiveWebServers ?? 500;
-  const stepLabel = formatStepName(autoScanCurrentStep, autoScanConfig);
+  const stepLabel = formatStepName(scannedStep, autoScanConfig);
 
   // Build Wildfire target rows (running or idle)
   const wildfireRows = useMemo(() => {
@@ -393,6 +413,8 @@ export default function GlobalScansPage() {
           status = 'queued';
         } else if (wildfireProgress.limitSkipped?.[target.id]) {
           status = 'skipped';
+        } else if (wildfireProgress.startFailed?.[target.id]) {
+          status = 'failed';
         } else {
           status = stats.autoStatus && stats.autoStatus !== 'running' ? stats.autoStatus : 'completed';
         }
@@ -624,11 +646,11 @@ export default function GlobalScansPage() {
                   },
                   {
                     label: 'Subdomains on this target',
-                    value: isWildfireRunning ? `${formatCount(consolidatedCount ?? 0)} / ${formatCount(maxSubdomains)}` : '-',
+                    value: isWildfireRunning ? `${formatCount(scannedStats.subdomains ?? 0)} / ${formatCount(maxSubdomains)}` : '-',
                   },
                   {
                     label: 'Live web servers',
-                    value: isWildfireRunning ? `${formatCount(liveServerCount)} / ${formatCount(maxLiveServers)}` : '-',
+                    value: isWildfireRunning ? `${formatCount(scannedStats.webServers ?? 0)} / ${formatCount(maxLiveServers)}` : '-',
                   },
                   {
                     label: 'Findings so far',
@@ -673,11 +695,11 @@ export default function GlobalScansPage() {
                       { label: 'Current target', value: slowburnProgress.currentTarget || '-' },
                       {
                         label: 'Subdomains on this target',
-                        value: `${formatCount(consolidatedCount ?? 0)} / ${formatCount(maxSubdomains)}`,
+                        value: `${formatCount(scannedStats.subdomains ?? 0)} / ${formatCount(maxSubdomains)}`,
                       },
                       {
                         label: 'Live web servers',
-                        value: `${formatCount(liveServerCount)} / ${formatCount(maxLiveServers)}`,
+                        value: `${formatCount(scannedStats.webServers ?? 0)} / ${formatCount(maxLiveServers)}`,
                       },
                     ]}
                   />
@@ -725,6 +747,7 @@ export default function GlobalScansPage() {
                           onChange={(e) => {
                             setSlowburnApiKey(e.target.value);
                             setSlowburnApiKeyValid(false);
+                            setSlowburnApiKeyError('');
                           }}
                           style={{ maxWidth: '28rem' }}
                         />
@@ -752,8 +775,8 @@ export default function GlobalScansPage() {
                     />
 
                     {slowburnApiKey && !slowburnApiKeyValid && !slowburnApiKeyTesting && (
-                      <Callout tone="warning" compact>
-                        Verify the HackerOne API key before starting Slowburn.
+                      <Callout tone={slowburnApiKeyError ? 'danger' : 'warning'} compact>
+                        {slowburnApiKeyError || 'Verify the HackerOne API key before starting Slowburn.'}
                       </Callout>
                     )}
                   </div>

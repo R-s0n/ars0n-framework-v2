@@ -815,6 +815,7 @@ func importAuthRecordingToFlow(ctx context.Context, recordingID, nameOverride, c
 	type importStep struct {
 		name            string
 		rawRequest      string
+		origin          string
 		responseStatus  *int
 		responseHeaders map[string][]string
 		responseBody    string
@@ -855,6 +856,7 @@ func importAuthRecordingToFlow(ctx context.Context, recordingID, nameOverride, c
 		steps = append(steps, importStep{
 			name:            authStepName(len(steps)+1, method, rawURL, host, baseHost),
 			rawRequest:      rawRequest,
+			origin:          urlOrigin(rawURL),
 			responseStatus:  responseStatus,
 			responseHeaders: authStepResponseHeaders(flatResponseHeaders, setCookies),
 			responseBody:    responseBody,
@@ -866,8 +868,8 @@ func importAuthRecordingToFlow(ctx context.Context, recordingID, nameOverride, c
 		return "", 0, fmt.Errorf("recording has no included requests to import")
 	}
 
-	description := fmt.Sprintf("Recorded in the browser on %s, %d step(s) from recording %q",
-		time.Now().Format("2006-01-02 15:04"), len(steps), recName)
+	description := fmt.Sprintf("Recorded in the browser on %s, %s from recording %q",
+		time.Now().Format("2006-01-02 15:04"), plural(len(steps), "step"), recName)
 
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
@@ -963,11 +965,12 @@ func importAuthRecordingToFlow(ctx context.Context, recordingID, nameOverride, c
 		}
 		if _, sErr := tx.Exec(ctx, `
 			INSERT INTO auth_flow_steps
-			  (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers, response_body, extractions)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			  (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers, response_body,
+			   extractions, recorded_origin)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 			uuid.New().String(), flowID, i+1, sanitizeForPostgres(step.name),
 			sanitizeForPostgres(step.rawRequest), step.responseStatus, headersJSON,
-			sanitizeForPostgres(step.responseBody), extractionsJSON); sErr != nil {
+			sanitizeForPostgres(step.responseBody), extractionsJSON, step.origin); sErr != nil {
 			return "", 0, fmt.Errorf("failed to insert step %d: %w", i+1, sErr)
 		}
 	}

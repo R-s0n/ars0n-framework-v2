@@ -108,6 +108,30 @@ test('the config modal mounts and builds its form from the served vocabulary', a
   expect(screen.getByText('-m')).toBeInTheDocument();
 });
 
+// A hidden option does nothing. It is left out unless a value is stored, so that it can be cleared.
+test('the config modal leaves out hidden options without a stored value', async () => {
+  const served = global.fetch;
+  global.fetch = vi.fn((url) => {
+    if (!String(url).endsWith('/settings')) return served(url);
+    return jsonResponse({
+      tool: 'domdig', tool_name: 'domdig', settings: { stored: true },
+      options: {
+        modes: { kind: 'csv', group: 'Scan modes', label: 'Modes', flag: '-m' },
+        stored: { kind: 'bool', group: 'Scan modes', label: 'Stored one', hidden: true },
+        unused: { kind: 'bool', group: 'Scan modes', label: 'Unused one', hidden: true },
+      },
+      groups: ['Scan modes'],
+      eligibility: STATUS.eligibility,
+    });
+  });
+  render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
+  await waitFor(() => expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: /Options/ }));
+  await waitFor(() => expect(screen.getByText('Modes')).toBeInTheDocument());
+  expect(screen.getByText('Stored one')).toBeInTheDocument();
+  expect(screen.queryByText('Unused one')).not.toBeInTheDocument();
+});
+
 test('the config modal states how much of the vector table the tool can reach', async () => {
   render(<VectorToolConfigModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" />);
   await waitFor(() => expect(screen.getByRole('tab', { name: /Options/ })).toBeInTheDocument());
@@ -126,11 +150,11 @@ test('the vector tab states both counts and the gap between them', async () => {
   expect(scannedLabel).toBeInTheDocument();
   expect(scannedLabel.previousSibling.textContent).toBe('2');
   // What the operator chose, and what they switched off, which is a different number again.
-  expect(screen.getByText(/4 of 5 selected, 1 switched off here\./)).toBeInTheDocument();
+  expect(screen.getByText(/4 of 5 selected, 1 turned off\./)).toBeInTheDocument();
   // The gap. Phrased as the consequence, not as the mechanism: a tool that CAN reach a body vector
   // and simply is not configured to would be libelled by the word "unreachable", and the operator
   // talked out of the setting that fixes it.
-  expect(screen.getByText(/2 selected vectors will not be sent by domdig\. Each one below says why\./))
+  expect(screen.getByText(/domdig cannot test 2 selected vectors\. The list says why\./))
     .toBeInTheDocument();
 });
 
@@ -153,8 +177,8 @@ test('a vector the operator switched off stays switchable, one the tool cannot r
   expect(screen.queryByLabelText('GET http://t/d')).not.toBeInTheDocument();
 
   // And they are labelled as the two different things they are.
-  expect(screen.getByText('switched off')).toBeInTheDocument();
-  expect(screen.getAllByText('not sent')).toHaveLength(2);
+  expect(screen.getByText('Off')).toBeInTheDocument();
+  expect(screen.getAllByText('Not tested')).toHaveLength(2);
 });
 
 // The server writes a reason per vector for the operator to read, so both kinds show theirs. Hiding
@@ -174,7 +198,7 @@ test('the vectors are grouped by insertion point, each group counting both numbe
   expect(screen.getAllByText('1 of 1 selected, 0 will be scanned')).toHaveLength(2);
   // A group the tool cannot reach at all says so on the group, so the fact survives a Deselect all
   // rewriting every row's reason into the operator's own.
-  expect(screen.getByText('domdig cannot reach a body insertion point')).toBeInTheDocument();
+  expect(screen.getByText('domdig cannot test body vectors')).toBeInTheDocument();
 });
 
 test('ticking a switched-off vector back on posts just that vector for just this tool on Save', async () => {
@@ -255,14 +279,14 @@ test('a vector held back by a setting is locked, and nothing calls that unreacha
   // Locked, because no checkbox here sends it. Counted over the vector list alone, for the reason
   // given on the test above.
   expect(within(screen.getByTestId('vector-rows')).getAllByRole('checkbox')).toHaveLength(1);
-  expect(screen.getByText('not sent')).toBeInTheDocument();
+  expect(screen.getByText('Not tested')).toBeInTheDocument();
   // But the row points at the setting that would, and the group is not libelled as out of reach.
   expect(screen.getByText(/Turn on "scanBodyVectors"/)).toBeInTheDocument();
-  expect(screen.queryByText(/cannot reach a body insertion point/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/cannot test body vectors/)).not.toBeInTheDocument();
 });
 
 // An empty vector table has two causes and they need different sentences. Measured against
-// 1e9b4bec, which HAS 215 consolidated vectors: nomore403 still returns total 0, because it works
+// 0a11ce00, which HAS 215 consolidated vectors: nomore403 still returns total 0, because it works
 // from the 4xx responses rather than the vector table, and graphql-cop and git-dumper do the same
 // from endpoints and repositories. Telling that operator to go and consolidate endpoints sends them
 // to redo work already finished, and the promise that every vector produced "will be selected for
@@ -293,9 +317,9 @@ const renderEmpty = async (scanUnit) => {
 test('a tool that does not scan vectors is not told to go and consolidate endpoints', async () => {
   await renderEmpty('URL');
   await waitFor(() => expect(
-    screen.getByText(/does not choose its targets from the attack vector table/),
+    screen.getByText(/builds that list itself/),
   ).toBeInTheDocument());
-  expect(screen.getByText(/It scans by\s+URL/)).toBeInTheDocument();
+  expect(screen.getByText(/nomore403 scans by\s+URL/)).toBeInTheDocument();
   // The instruction that would waste the operator's time must NOT be on screen.
   expect(screen.queryByText(/Consolidate endpoints and build the attack vector table/))
     .not.toBeInTheDocument();
@@ -467,7 +491,7 @@ test('the picker offers endpoints that already denied us, for the bypass section
         by_status: [{ status_code: 403, count: 2 }],
         denied: [
           { url: 'https://x.test/admin', status_code: 403, sources: ['manual-crawl'], in_scope: true, primary: true },
-          { url: 'https://www.transunion.com/x', status_code: 403, sources: ['manual-crawl'], in_scope: false, primary: true },
+          { url: 'https://www.litware.example/x', status_code: 403, sources: ['manual-crawl'], in_scope: false, primary: true },
         ],
       });
     }
@@ -490,5 +514,5 @@ test('the picker offers endpoints that already denied us, for the bypass section
   // The in-scope denial is offered.
   await waitFor(() => expect(screen.getByText(/403 https:\/\/x\.test\/admin/)).toBeInTheDocument());
   // A third party's 403 is not this operator's business, so it is not offered for one-click adding.
-  expect(screen.queryByText(/transunion/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/litware/)).not.toBeInTheDocument();
 });

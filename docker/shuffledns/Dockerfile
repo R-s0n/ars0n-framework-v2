@@ -29,7 +29,7 @@ RUN git init /tmp/massdns && cd /tmp/massdns \
 
 # Build shuffledns v1.2.1 (the latest release) from the committed wrapper module in pin/, which raises
 # the vulnerable dependencies it compiles in: golang.org/x/net v0.60.0, x/crypto v0.57.0,
-# yuin/goldmark v1.7.17 and klauspost/compress v1.18.7. `go install pkg@version` would ignore them.
+# yuin/goldmark v1.7.17 and klauspost/compress v1.20.2. `go install pkg@version` would ignore them.
 COPY pin/ /build/
 WORKDIR /build
 RUN --mount=type=cache,target=/go/pkg/mod \

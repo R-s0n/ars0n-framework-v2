@@ -522,18 +522,31 @@ func HandleDatabaseExport(w http.ResponseWriter, r *http.Request) {
 
 	gzipWriter := gzip.NewWriter(w)
 	meta, err := streamBundleExport(r.Context(), gzipWriter, prep)
-	if err != nil {
-		_ = gzipWriter.Close()
-		log.Printf("[ERROR] Failed while streaming database export %s: %v", filename, err)
-		return
+	if err == nil {
+		err = gzipWriter.Close()
 	}
-	if err := gzipWriter.Close(); err != nil {
-		log.Printf("[ERROR] Failed to finalize gzip stream for %s: %v", filename, err)
-		return
+	if err != nil {
+		log.Printf("[ERROR] Failed while streaming database export %s: %v", filename, err)
+		// The 200 is sent already. Only a cut connection still tells the browser that this download
+		// failed; a normal return would leave a file that looks whole.
+		panic(http.ErrAbortHandler)
 	}
 
 	log.Printf("[INFO] Database export completed successfully. File: %s, Tables: %d, Records: %d, Redacted: %v",
 		filename, len(meta.TablesExported), meta.TotalRecords, meta.Redacted)
+}
+
+// writeImportError answers a failed import, the same way for a file, a URL and the assistant server.
+func writeImportError(w http.ResponseWriter, err error) {
+	log.Printf("[ERROR] Failed to import database data: %v", err)
+	switch {
+	case errors.Is(err, ErrDecompressedLimitExceeded):
+		http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, ErrBundleIncomplete):
+		http.Error(w, "This export file is incomplete, because the export or a download of it broke off. Nothing was imported. Export or download it again, then import the new file.", http.StatusBadRequest)
+	default:
+		http.Error(w, fmt.Sprintf("Failed to import data: %v", err), http.StatusInternalServerError)
+	}
 }
 
 func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
@@ -574,6 +587,10 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 	version, verr := peekBundleVersion(peekGz)
 	peekGz.Close()
 	if verr != nil {
+		if verr = brokenOff(verr); errors.Is(verr, ErrBundleIncomplete) {
+			writeImportError(w, verr)
+			return
+		}
 		log.Printf("[ERROR] Failed to read bundle header: %v", verr)
 		http.Error(w, "Invalid or corrupt .rs0n file", http.StatusBadRequest)
 		return
@@ -604,24 +621,19 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 				return
 			}
-			http.Error(w, "Failed to decompress data", http.StatusInternalServerError)
+			writeImportError(w, brokenOff(rerr))
 			return
 		}
 		scopeTargets, tables, records, failed, skipped, err = processBundleImportJSON(r.Context(), jsonData)
 	}
 	if err != nil {
-		log.Printf("[ERROR] Failed to import database data: %v", err)
-		if errors.Is(err, ErrDecompressedLimitExceeded) {
-			http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, fmt.Sprintf("Failed to import data: %v", err), http.StatusInternalServerError)
+		writeImportError(w, err)
 		return
 	}
 
 	message := "Database import completed successfully"
 	if failed > 0 || skipped > 0 {
-		message = fmt.Sprintf("Database import completed with %d record(s) not loaded: %d failed, %d skipped (tables not in this schema); see server logs", failed+skipped, failed, skipped)
+		message = fmt.Sprintf("Database import completed, but %s not loaded: %d failed, %d skipped because this version has no such table. The server log has the details.", plural(failed+skipped, "record"), failed, skipped)
 	}
 	response := map[string]interface{}{
 		"message":                message,
@@ -636,6 +648,17 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 
 	log.Printf("[INFO] Database import finished. Imported %d scope targets, %d record(s) failed", scopeTargets, failed)
+}
+
+// importDownloadLimit is how long a bundle may take to download. nginx waits a little longer.
+const importDownloadLimit = 30 * time.Minute
+
+// newImportDownloadClient allows 30 seconds to connect and to answer. A client Timeout would also cut
+// off a large file that is still arriving, so the request's context carries the limit for that.
+func newImportDownloadClient() *http.Client {
+	client := NewSafeHTTPClient(30*time.Second, 5)
+	client.Timeout = 0
+	return client
 }
 
 func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
@@ -671,8 +694,10 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[INFO] Downloading file from URL: %s", parsedURL.String())
 
 	// Use SSRF-hardened client with DNS-pinned dialer and redirect re-validation.
-	client := NewSafeHTTPClient(30*time.Second, 5)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, parsedURL.String(), nil)
+	client := newImportDownloadClient()
+	dlCtx, cancel := context.WithTimeout(r.Context(), importDownloadLimit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		log.Printf("[ERROR] Failed to construct download request: %v", err)
 		http.Error(w, "Invalid URL format", http.StatusBadRequest)
@@ -711,7 +736,11 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("[ERROR] Failed to read downloaded file: %v", err)
-		http.Error(w, "Failed to read downloaded file", http.StatusInternalServerError)
+		if errors.Is(err, context.DeadlineExceeded) {
+			http.Error(w, "The download took longer than 30 minutes. Download the file yourself, then import it from your computer", http.StatusGatewayTimeout)
+			return
+		}
+		http.Error(w, "The download stopped before the file was complete. Try again, or download the file yourself and import it from your computer", http.StatusBadGateway)
 		return
 	}
 
@@ -725,7 +754,11 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 			return
 		}
-		if errors.Is(err, gzip.ErrHeader) || errors.Is(err, gzip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			writeImportError(w, brokenOff(err))
+			return
+		}
+		if errors.Is(err, gzip.ErrHeader) || errors.Is(err, gzip.ErrChecksum) {
 			http.Error(w, "Invalid file format", http.StatusBadRequest)
 			return
 		}
@@ -735,14 +768,13 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 
 	scopeTargets, tables, records, failed, skipped, err := processBundleImportJSON(r.Context(), jsonData)
 	if err != nil {
-		log.Printf("[ERROR] Failed to import database data: %v", err)
-		http.Error(w, fmt.Sprintf("Failed to import data: %v", err), http.StatusInternalServerError)
+		writeImportError(w, err)
 		return
 	}
 
 	message := "Database import from URL completed successfully"
 	if failed > 0 || skipped > 0 {
-		message = fmt.Sprintf("Database import from URL completed with %d record(s) not loaded: %d failed, %d skipped (tables not in this schema); see server logs", failed+skipped, failed, skipped)
+		message = fmt.Sprintf("Database import from URL completed, but %s not loaded: %d failed, %d skipped because this version has no such table. The server log has the details.", plural(failed+skipped, "record"), failed, skipped)
 	}
 	response := map[string]interface{}{
 		"message":                message,
@@ -784,20 +816,23 @@ func HandleDatabaseImportBase64(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Decompressed file exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 			return
 		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			writeImportError(w, brokenOff(err))
+			return
+		}
 		http.Error(w, "Invalid file format (expected gzip .rs0n)", http.StatusBadRequest)
 		return
 	}
 
 	scopeTargets, tables, records, failed, skipped, err := processBundleImportJSON(r.Context(), jsonData)
 	if err != nil {
-		log.Printf("[ERROR] Failed to import database data: %v", err)
-		http.Error(w, fmt.Sprintf("Failed to import data: %v", err), http.StatusInternalServerError)
+		writeImportError(w, err)
 		return
 	}
 
 	message := "Database import completed successfully"
 	if failed > 0 || skipped > 0 {
-		message = fmt.Sprintf("Database import completed with %d record(s) not loaded: %d failed, %d skipped (tables not in this schema); see server logs", failed+skipped, failed, skipped)
+		message = fmt.Sprintf("Database import completed, but %s not loaded: %d failed, %d skipped because this version has no such table. The server log has the details.", plural(failed+skipped, "record"), failed, skipped)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -1201,7 +1236,7 @@ func importScopeTargets(tx pgx.Tx, scopeTargets []map[string]interface{}) error 
 			return fmt.Errorf("failed to insert scope target: %v", err)
 		}
 	}
-	return nil
+	return lowercaseWildcardTargets(context.Background(), tx)
 }
 
 func importTableData(tx pgx.Tx, schema *bundleSchema, tableData map[string][]map[string]interface{}) (imported, tables, failed, skipped int) {

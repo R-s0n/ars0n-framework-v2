@@ -405,7 +405,7 @@ func TestLFImapSaysWhenItHasNoCredentials(t *testing.T) {
 		InsertionPoint: "query", Parameters: []string{"file"},
 	}
 	_, warnings := ComposeLFImap(v, map[string]any{}, "/tmp/rep")
-	if !strings.Contains(strings.Join(warnings, " "), "NO CREDENTIALS") {
+	if !strings.Contains(strings.Join(warnings, " "), "ran without a login") {
 		t.Errorf("an anonymous LFImap run must say so: %v", warnings)
 	}
 }
@@ -480,7 +480,7 @@ func TestLFImapAbortWithNoPayloadSentIsUntestedNotClean(t *testing.T) {
 	if !strings.Contains(why, "401") {
 		t.Errorf("the reason must name the status that caused it: %q", why)
 	}
-	if !strings.Contains(why, "Session Manager") {
+	if !strings.Contains(why, "Capture a session") {
 		t.Errorf("a 401 abort must point at the credential that would fix it: %q", why)
 	}
 
@@ -556,7 +556,7 @@ func TestLFImapSaysWhatItsZeroDoesNotCover(t *testing.T) {
 	}
 	_, warnings := ComposeLFImap(v, map[string]any{}, "/tmp/rep")
 	joined := strings.Join(warnings, " ")
-	if !strings.Contains(joined, "APPLICATION file") {
+	if !strings.Contains(joined, "source code of the application") {
 		t.Errorf("a zero that only covers operating system file reads must say so next to the "+
 			"result: %v", warnings)
 	}
@@ -565,7 +565,7 @@ func TestLFImapSaysWhatItsZeroDoesNotCover(t *testing.T) {
 	}
 
 	tool, _ := VectorToolByKey("lfimap")
-	for _, phrase := range []string{"30 fixed strings", "%2500", "1055"} {
+	for _, phrase := range []string{"well-known system files", "path vectors"} {
 		if !strings.Contains(tool.Limitation, phrase) {
 			t.Errorf("the card's limitation text omits %q, so an operator cannot tell what a zero "+
 				"from this tool covers", phrase)
@@ -587,16 +587,16 @@ func TestLFIHuntSaysItCannotBeAuthenticated(t *testing.T) {
 	}
 	_, warnings := ComposeLFIHunt(v, map[string]any{}, "/tmp/rep")
 	joined := strings.Join(warnings, " ")
-	if !strings.Contains(joined, "CANNOT be authenticated") {
+	if !strings.Contains(joined, "cannot log in") {
 		t.Errorf("an LFIHunt run is always anonymous and has to say so: %v", warnings)
 	}
-	if !strings.Contains(joined, "session_manager") {
+	if !strings.Contains(joined, "saved session") {
 		t.Errorf("when the framework HOLDS a credential it could not pass on, the result must name "+
 			"it rather than reading like an ordinary zero: %v", warnings)
 	}
 
 	tool, _ := VectorToolByKey("lfihunt")
-	if !strings.Contains(tool.Limitation, "CANNOT BE AUTHENTICATED") {
+	if !strings.Contains(tool.Limitation, "cannot send a session") {
 		t.Error("the card's limitation text must say LFIHunt has no way to carry a session")
 	}
 }
@@ -613,5 +613,40 @@ func TestLFImapShellOptionsAreNotSettable(t *testing.T) {
 		if meta.Flag == "-x" || meta.Flag == "--lhost" || meta.Flag == "--lport" {
 			t.Errorf("%s (%s) opens a reverse shell and must not be settable", key, meta.Flag)
 		}
+	}
+}
+
+// A file parameter answers 404 to a file called PWN, and LFImap stopped there without one payload.
+func TestLFImapGoesOnAfterNoSuchFile(t *testing.T) {
+	v := VectorInput{Scheme: "http", Domain: "app.example.com", Path: "/file", Method: "GET",
+		InsertionPoint: "query", Parameters: []string{"name"}}
+	args, _ := ComposeLFImap(v, map[string]any{"httpOk": "400, 500"}, "/tmp/rep")
+	for _, status := range []string{"200", "302", "404", "400", "500"} {
+		if !argsContainPair(args, "--http-ok", status) {
+			t.Errorf("%s is not accepted: %v", status, args)
+		}
+	}
+	args, _ = ComposeLFImap(v, map[string]any{}, "/tmp/rep")
+	for _, status := range []string{"400", "401", "403", "500"} {
+		if argsContainPair(args, "--http-ok", status) {
+			t.Errorf("%s to the first request must still stop the run and say so: %v", status, args)
+		}
+	}
+}
+
+func TestLFIHuntWithoutAnAnswerIsUntested(t *testing.T) {
+	clean := "Running EnvironChecker |#####| 1/1 [100%]\nRunning LFIChecker...\nScanning... 100% 0:00:00\n"
+	found := "Vulnerable URL: http://app.example.com/file?name=x | Parameter: name | Checker: LFIChecker\n"
+	if got := lfihuntIncomplete(clean, ""); got != "" {
+		t.Errorf("a finished run is a result: %q", got)
+	}
+	if got := lfihuntIncomplete(clean+"Request Failed (possible WAF block)...\n", ""); got == "" {
+		t.Error("a target that did not answer reads as clean")
+	}
+	if got := lfihuntIncomplete("Running EnvironChecker...\n", ""); got == "" {
+		t.Error("a run that never reached path traversal reads as clean")
+	}
+	if got := lfihuntIncomplete(clean+"Request Failed (possible WAF block)...\n", found); got != "" {
+		t.Errorf("a run that found something ran: %q", got)
 	}
 }

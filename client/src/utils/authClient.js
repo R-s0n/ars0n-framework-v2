@@ -4,6 +4,9 @@ let originalFetch = null;
 let installed = false;
 let currentCsrfToken = '';
 let onUnauthorizedCallback = null;
+let onDatabaseDownCallback = null;
+
+export const DATABASE_DOWN_TEXT = 'The database is not answering. Try again in a moment.';
 
 const PUBLIC_AUTH_PATHS = [
   '/api/auth/status',
@@ -78,8 +81,24 @@ function isPublicAuthPath(path) {
   return PUBLIC_AUTH_PATHS.some((p) => path === p || path.startsWith(p + '?'));
 }
 
-export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
+// Only the api's own sign-in check ends the session. A 401 with another code is about something else,
+// such as a key for an outside service, and signing out would throw away unsaved work.
+async function saysSignedOut(response) {
+  const code = await errorCode(response);
+  return code === 'unauthorized' || code === 'unauthenticated';
+}
+
+async function errorCode(response) {
+  try {
+    return (await response.clone().json())?.error;
+  } catch {
+    return undefined;
+  }
+}
+
+export function installAuthFetchInterceptor({ onUnauthorized, onDatabaseDown } = {}) {
   onUnauthorizedCallback = typeof onUnauthorized === 'function' ? onUnauthorized : null;
+  onDatabaseDownCallback = typeof onDatabaseDown === 'function' ? onDatabaseDown : null;
   if (installed || typeof window === 'undefined' || typeof window.fetch !== 'function') {
     return;
   }
@@ -121,8 +140,14 @@ export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
     }
 
     if (response && response.status === 401 && !isPublicAuthPath(path)) {
-      if (typeof onUnauthorizedCallback === 'function') {
+      if (typeof onUnauthorizedCallback === 'function' && (await saysSignedOut(response))) {
         onUnauthorizedCallback();
+      }
+    }
+
+    if (response && response.status === 503 && onDatabaseDownCallback) {
+      if ((await errorCode(response)) === 'database_unavailable') {
+        onDatabaseDownCallback();
       }
     }
 
@@ -138,13 +163,32 @@ export function uninstallAuthFetchInterceptor() {
   originalFetch = null;
   installed = false;
   onUnauthorizedCallback = null;
+  onDatabaseDownCallback = null;
 }
 
 // --- WebAuthn / Passkey Helpers ---
 
+// A passkey belongs to a hostname, and browsers refuse to make one for an IP address.
+function isIPAddressHost() {
+  const host = typeof window === 'undefined' ? '' : window.location.hostname;
+  return /^\d+(\.\d+){3}$/.test(host) || host.includes(':');
+}
+
+// passkeyBlocker says why passkeys do not work on this page, or returns '' when they do.
+export function passkeyBlocker() {
+  if (isIPAddressHost()) {
+    const { hostname, port } = window.location;
+    return hostname.startsWith('127.') || hostname === '[::1]'
+      ? `Passkeys need a hostname. Open http://localhost${port ? `:${port}` : ''} instead.`
+      : 'Passkeys need a hostname. Open the framework by its name instead of its IP address.';
+  }
+  return isWebAuthnSupported() ? '' : 'Passkeys need HTTPS or localhost, and a browser that supports them.';
+}
+
 export function isWebAuthnSupported() {
   return (
     typeof window !== 'undefined' &&
+    !isIPAddressHost() &&
     typeof window.PublicKeyCredential !== 'undefined' &&
     typeof navigator !== 'undefined' &&
     Boolean(navigator.credentials) &&
@@ -177,7 +221,7 @@ export function bufferToBase64Url(buf) {
 
 export async function registerPasskey(label) {
   if (!isWebAuthnSupported()) {
-    throw new Error('Passkeys are not supported in this browser or context (HTTPS or localhost required).');
+    throw new Error(passkeyBlocker());
   }
   const beginRes = await fetch('/api/auth/webauthn/register/begin', {
     method: 'POST',
@@ -232,7 +276,7 @@ export async function registerPasskey(label) {
 
 export async function loginWithPasskey(email = '') {
   if (!isWebAuthnSupported()) {
-    throw new Error('Passkeys are not supported in this browser or context (HTTPS or localhost required).');
+    throw new Error(passkeyBlocker());
   }
   const beginRes = await fetch('/api/auth/webauthn/login/begin', {
     method: 'POST',

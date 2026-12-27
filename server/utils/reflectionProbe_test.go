@@ -468,25 +468,30 @@ func TestQueryVectorProbesEachParameterOnce(t *testing.T) {
 	}
 }
 
-// TestPathVectorAimsAtTheLastSegment, with the templated segments made concrete first.
-//
-// Sent literally, /rest/products/{id}/reviews is a route the application does not have: it answers
-// 404 or a catch-all page and the probe measures the error page instead of the endpoint.
-func TestPathVectorAimsAtTheLastSegment(t *testing.T) {
+// TestPathVectorAimsAtTheIdentifier: the canary replaces the templated segment, because that is the
+// input, and the last segment when nothing was templated. In /rest/products/{id}/reviews the word
+// "reviews" is a route name: replacing it measures the not-found page.
+func TestPathVectorAimsAtTheIdentifier(t *testing.T) {
 	cases := []struct {
-		name, path, wantPrefix string
+		name, path, evidence, wantPrefix, wantSuffix string
 	}{
-		{"plain path", "/users/profile", "https://app.example.test/users/"},
+		{"plain path", "/users/profile", "", "https://app.example.test/users/", ""},
 		{"templated segment earlier in the path", "/rest/products/{id}/reviews",
-			"https://app.example.test/rest/products/" + VectorCanary + "/"},
-		{"trailing slash does not swallow the payload", "/users/profile/",
-			"https://app.example.test/users/"},
+			"https://app.example.test/rest/products/41/reviews?page=2",
+			"https://app.example.test/rest/products/rs0nR", "/reviews?page=2"},
+		{"the other identifier keeps the value that was seen", "/orgs/{id}/users/{id}",
+			"https://app.example.test/orgs/7/users/41",
+			"https://app.example.test/orgs/rs0nR", "/users/41"},
+		{"trailing slash does not swallow the payload", "/users/profile/", "",
+			"https://app.example.test/users/", ""},
+		{"the root", "/", "", "https://app.example.test/rs0nR", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			v := VectorInput{
 				VectorID: "p-" + tc.name, Method: "GET", Scheme: "https",
 				Domain: "app.example.test", Path: tc.path, InsertionPoint: "path",
+				EvidenceURL: tc.evidence,
 			}
 			targets := BuildReflectionProbeTargets(v, false)
 			if len(targets) != 1 {
@@ -503,6 +508,9 @@ func TestPathVectorAimsAtTheLastSegment(t *testing.T) {
 			}
 			if !strings.HasPrefix(got.URL, tc.wantPrefix) {
 				t.Fatalf("probe URL = %q, want it to start with %q", got.URL, tc.wantPrefix)
+			}
+			if !strings.HasSuffix(got.URL, tc.wantSuffix) {
+				t.Fatalf("probe URL = %q, want it to end with %q", got.URL, tc.wantSuffix)
 			}
 			if !strings.Contains(got.URL, got.Token) {
 				t.Fatalf("probe URL %q does not carry its canary %q", got.URL, got.Token)
@@ -564,6 +572,35 @@ func TestReflectionCanaryTokenIsStableAndUnique(t *testing.T) {
 	// counted as a surviving character.
 	if payload := ReflectionCanaryPayload(a); payload != a+`<>"'`+reflectionCanarySentinel {
 		t.Fatalf("payload = %q, want the token, the four probe characters, then the sentinel", payload)
+	}
+}
+
+// An input that decides where the browser goes is worth a look. One that the site only passes on, as
+// a sign-in page does, is not, and that answer stays unknown.
+func TestARedirectToTheCanaryIsNotTheSameAsOneThatCarriesIt(t *testing.T) {
+	for location, want := range map[string]string{
+		testCanary:                    ReflectionInLocation,
+		"https://" + testCanary + "/": ReflectionInLocation,
+		"//" + testCanary:             ReflectionInLocation,
+		"https://" + testCanary + ".example.test/a?b=1":  ReflectionInLocation,
+		"/login?next=" + testCanary:                      ReflectionBlocked,
+		"/" + testCanary:                                 ReflectionBlocked,
+		"https://app.example.test/" + testCanary:         ReflectionBlocked,
+		"https://app.example.test/?u=//" + testCanary:    ReflectionBlocked,
+		"/login?next=https://" + testCanary + "/account": ReflectionBlocked,
+		"/login": ReflectionBlocked,
+		"":       ReflectionBlocked,
+	} {
+		target := ReflectionProbeTarget{
+			VectorID: "v1", InsertionPoint: "query", Method: "GET", Parameter: "to",
+			Token: testCanary, URL: "https://app.example.test/jump?to=" + testCanary,
+		}
+		sender := &countingSender{reply: func(ScanRequest) ScanResponse {
+			return ScanResponse{Status: 302, Location: location}
+		}}
+		if got := ProbeReflection(context.Background(), sender, target, nil); got.Status != want {
+			t.Errorf("Location %q: status %q, want %q", location, got.Status, want)
+		}
 	}
 }
 
@@ -1342,5 +1379,17 @@ func TestQueryPathAndFragmentBehaviourIsUnchanged(t *testing.T) {
 	if len(fragSender.calls) != 0 || got.Status != ReflectionNeedsBrowser {
 		t.Fatalf("fragment sent %d requests with status %q, want 0 and %q",
 			len(fragSender.calls), got.Status, ReflectionNeedsBrowser)
+	}
+}
+
+// Both passes describe one input, so they have to agree on which segment that is.
+func TestThePassivePassReadsTheSegmentTheProbeReplaces(t *testing.T) {
+	const observed = "/orgs/84213/users/55170"
+	templated, _ := templateVectorPath(observed)
+	v := VectorInput{VectorID: "p", Scheme: "https", Domain: "app.example.test", Path: templated,
+		InsertionPoint: "path", EvidenceURL: "https://app.example.test" + observed}
+	id := passivePathIdentifier(observed)
+	if id == "" || strings.Contains(BuildReflectionProbeTargets(v, false)[0].URL, id) {
+		t.Errorf("the passive pass reads %q, which the probe leaves in place", id)
 	}
 }

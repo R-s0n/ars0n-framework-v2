@@ -8,10 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/gorilla/mux"
+
+	"github.com/google/uuid"
 )
 
 // Where the GraphQL section gets its targets.
@@ -107,18 +111,34 @@ func graphqlEndpointsFor(ctx context.Context, scopeTargetID, toolKey string) []s
 	return out
 }
 
+// A comma or semicolon is legal inside a URL (/a;v=1, ?ids=1,2), so it only ends an address when
+// another one follows it. Between plain host names it always does.
+var (
+	endpointListBreak = regexp.MustCompile(`[,;]+(https?://)`)
+	bareEndpointBreak = regexp.MustCompile(`^([^?]*?)[,;]+((?:[\w-]+\.)+[a-zA-Z]{2,}(?::\d+)?/.*)$`)
+	bareHostListBreak = regexp.MustCompile(`^([\w.:-]+)[,;]+([\w.:-]+(?:[,;].*)?)$`)
+)
+
 // splitEndpointList turns whatever the operator typed into a clean list of URLs.
 func splitEndpointList(raw string) []string {
-	fields := strings.FieldsFunc(raw, func(r rune) bool {
-		// ";" is in here as well as the whitespace and comma separators, so a list that has already
-		// been flattened by stringifySetting somewhere upstream still splits correctly rather than
-		// leaving the separator glued to the end of every URL but the last.
-		return r == '\n' || r == '\r' || r == ',' || r == ' ' || r == '\t' || r == ';'
-	})
+	var fields []string
+	for _, piece := range strings.Fields(endpointListBreak.ReplaceAllString(raw, "\n$1")) {
+		for {
+			match := bareHostListBreak.FindStringSubmatch(piece)
+			if match == nil {
+				match = bareEndpointBreak.FindStringSubmatch(piece)
+			}
+			if match == nil {
+				break
+			}
+			fields, piece = append(fields, match[1]), match[2]
+		}
+		fields = append(fields, piece)
+	}
 	seen := map[string]bool{}
 	var out []string
 	for _, field := range fields {
-		field = strings.TrimSpace(field)
+		field = strings.Trim(field, ",;")
 		if field == "" {
 			continue
 		}
@@ -143,11 +163,17 @@ func splitEndpointList(raw string) []string {
 // interpret.
 func graphqlRowSource(toolKey string) func(context.Context, string) ([]vectorRow, error) {
 	return func(ctx context.Context, scopeTargetID string) ([]vectorRow, error) {
+		// Only the GraphQL tools send a body. The others fetch the address, and their results are
+		// checked again with this method.
+		method := "GET"
+		if slices.Contains(graphqlSectionTools, toolKey) {
+			method = "POST"
+		}
 		var out []vectorRow
 		for _, endpoint := range graphqlEndpointsFor(ctx, scopeTargetID, toolKey) {
 			row := vectorRow{
 				ID:              graphqlEndpointID(scopeTargetID, toolKey, endpoint),
-				Method:          "POST",
+				Method:          method,
 				InsertionPoint:  "body",
 				EvidenceURL:     endpoint,
 				IsGraphQLTarget: true,
@@ -209,7 +235,8 @@ func GraphQLKnownEndpoints(w http.ResponseWriter, r *http.Request) {
 // hand, with the operator still deciding.
 func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Host string `json:"host"`
+		Host          string `json:"host"`
+		ScopeTargetID string `json:"scope_target_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Host) == "" {
 		http.Error(w, "host is required", http.StatusBadRequest)
@@ -229,9 +256,37 @@ func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tool, _ := VectorToolByKey("graphw00f")
-	cmd := exec.CommandContext(r.Context(), "docker", "exec", tool.Container,
-		"graphw00f-batch", "-d", "-t", target)
-	output, err := cmd.CombinedOutput()
+	source := newTargetHTTPSource(body.ScopeTargetID)
+	engagement, err := source.get()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var inScope []string
+	if body.ScopeTargetID != "" {
+		scope := LoadScanScope(body.ScopeTargetID)
+		target = strings.TrimRight(siteInScope(WithTargetHTTP(r.Context(), body.ScopeTargetID), target, scope), "/")
+		if !scope.AllowsURL(target + "/graphql") {
+			http.Error(w, "Not sent: "+scope.WhyNot(target+"/graphql"), http.StatusConflict)
+			return
+		}
+		var list string
+		if inScope, list, err = graphqlPathsInScope(r.Context(), scope, tool.Container, target); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if list != "" {
+			defer exec.CommandContext(context.WithoutCancel(r.Context()), "docker", "exec", tool.Container, "rm", "-f", list).Run()
+		}
+	}
+	args := append([]string{"exec", tool.Container, "graphw00f-batch", "-d", "-t", target}, inScope...)
+	if engagement.HeaderName != "" {
+		args = append(args, "-H", engagement.headerLine())
+	}
+	if engagement.UserAgent != "" {
+		args = append(args, "-u", engagement.UserAgent)
+	}
+	output, err := exec.CommandContext(r.Context(), "docker", args...).CombinedOutput()
 
 	found := ParseGraphw00fDetect(string(output))
 
@@ -243,6 +298,26 @@ func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 		"error":    errText(err),
 		"searched": "graphw00f's own list of common GraphQL paths",
 	})
+}
+
+// graphqlPathsInScope keeps graphw00f in scope: it follows no redirect, and when a scope rule names a path
+// it gets a list of its own paths without those out of scope. The caller removes that list.
+func graphqlPathsInScope(ctx context.Context, scope *ScanScope, container, target string) (args []string, list string, err error) {
+	args = []string{"-r"}
+	if !scope.hasPathRules(extractDomain(target)) {
+		return args, "", nil
+	}
+	out, err := exec.CommandContext(ctx, "docker", "exec", "-w", "/opt/graphw00f", container, "python", "-c",
+		"from graphw00f.helpers import possible_graphql_paths; print('\\n'.join(possible_graphql_paths()))").Output()
+	if err != nil {
+		return nil, "", fmt.Errorf("the paths to try could not be checked against the scope rules: %w", err)
+	}
+	kept, _ := KeepInScope(scope, strings.Fields(string(out)), func(path string) string { return target + path })
+	if len(kept) == 0 {
+		return nil, "", nothingInScope{scope}
+	}
+	list = "/tmp/graphql-" + uuid.New().String() + ".txt"
+	return append(args, "-w", list), list, writeContainerFile(ctx, container, list, strings.Join(kept, "\n")+"\n")
 }
 
 // ParseGraphw00fDetect pulls the endpoints out of graphw00f's detect output.
@@ -449,6 +524,7 @@ func GitCandidateEndpoints(w http.ResponseWriter, r *http.Request) {
 		JOIN vector_scans s ON s.id = f.scan_id
 		WHERE s.scope_target_id = $1
 		  AND f.triage <> 'dismissed'
+		  AND NOT (`+controlURLSQL("f.url")+`)
 		  AND (f.kind IN ('leak-git_dir', 'leak-svn_dir') OR f.url ILIKE '%/.git/%')
 		ORDER BY f.url`, scopeTargetID)
 	if err != nil {

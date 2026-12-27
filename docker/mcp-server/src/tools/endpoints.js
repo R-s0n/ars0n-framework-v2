@@ -116,7 +116,8 @@ const getEndpointScanResultsSchema = z.object({
       'establish, and why each verdict was reached. Start here. ' +
       'validation: per-endpoint verdicts with the reason, confidence and falsifier. ' +
       'investigation: per-endpoint enrichment and signals. ' +
-      'findings: only the target-level findings and the endpoints carrying signals.'),
+      'findings: only the endpoints carrying signals of their own. ' +
+      'In both, what most endpoints of a host share is said once, under hosts.'),
   status: z.enum(VERDICTS).optional().describe('validation section: only this verdict'),
   reason_code: z.string().optional().describe(
     'validation section: only this reason code, e.g. ruled_out.catch_all'),
@@ -124,11 +125,13 @@ const getEndpointScanResultsSchema = z.object({
   min_severity: z.enum(['p0', 'p1', 'p2', 'p3']).optional().describe(
     'investigation/findings: drop signals less severe than this'),
   detail: z.enum(['compact', 'full']).optional().describe(
-    'compact (default) returns the fields the results screen shows. full adds everything the ' +
-    'investigation recorded per endpoint: cookies, forms, input fields, discovered API paths, ' +
-    'comments, secrets, misconfigurations, framework fingerprints, redirects and the complete ' +
-    'security header set. Verbose, so narrow with pattern or max_results first.'),
-  max_results: z.number().optional().describe('Maximum rows (default 50, max 1000)'),
+    'compact (default) returns each endpoint with the signals of its own, and the text about a ' +
+    'signal once per kind. full puts every signal on its endpoint and adds everything the ' +
+    'investigation recorded: cookies, forms, input fields, discovered API paths, comments, ' +
+    'secrets, misconfigurations, framework fingerprints, redirects and the complete security ' +
+    'header set. Verbose, so narrow with pattern or max_results first.'),
+  max_results: z.number().optional().describe(
+    'Maximum rows (default 15 for investigation and findings, 50 for validation, max 1000)'),
 });
 
 async function getEndpointScanResults(params) {
@@ -272,6 +275,92 @@ function validationSection(run, data, params) {
 }
 
 const SEVERITY_RANK = { p0: 0, p1: 1, p2: 2, p3: 3 };
+const DEFAULT_INVESTIGATION_ROWS = 15;
+
+function hostOf(url) {
+  try { return new URL(url).host; } catch { return ''; }
+}
+
+const HOST_FIELDS = ['technologies', 'missing_security_headers', 'authenticated', 'auth_source'];
+const signalKey = (s) => [s.kind, s.title, s.evidence].join('\n');
+
+// What most endpoints of a host share is one fact about the host. Repeated on every row it was most of
+// the answer: the same server banner and missing headers, once per endpoint. Takes those out of the
+// rows and returns them per host.
+function takeOutHostFacts(endpoints) {
+  const byHost = new Map();
+  for (const e of endpoints) {
+    const host = hostOf(e.url);
+    if (!byHost.has(host)) byHost.set(host, []);
+    byHost.get(host).push(e);
+  }
+  const hosts = new Map();
+  for (const [host, rows] of byHost) {
+    const facts = { host, endpoints: rows.length };
+    if (rows.length > 1) {
+      for (const field of HOST_FIELDS) {
+        const value = JSON.stringify(rows[0][field]);
+        if (value === undefined || !rows.every((e) => JSON.stringify(e[field]) === value)) continue;
+        facts[field] = rows[0][field];
+        for (const e of rows) delete e[field];
+      }
+    }
+    const counts = new Map();
+    for (const e of rows) {
+      for (const key of new Set(e.signals.map(signalKey))) counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const shared = [];
+    for (const [key, count] of counts) {
+      if (count < 3 || count <= rows.length / 2) continue;
+      const signal = rows.flatMap((e) => e.signals).find((s) => signalKey(s) === key);
+      shared.push({ ...signal, on_endpoints: count });
+      for (const e of rows) e.signals = e.signals.filter((s) => signalKey(s) !== key);
+    }
+    if (shared.length > 0) {
+      facts.signals = shared.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3));
+    }
+    hosts.set(host, facts);
+  }
+  return hosts;
+}
+
+// The explanation of a signal is the same for a whole kind, except for the few kinds that put a value
+// in it. Those keep it on the row.
+function takeOutDetails(signals) {
+  const details = new Map();
+  for (const s of signals) {
+    if (!details.has(s.kind)) details.set(s.kind, new Set());
+    details.get(s.kind).add(s.detail);
+  }
+  const byKind = {};
+  for (const s of signals) {
+    if (!s.detail || details.get(s.kind).size > 1) continue;
+    byKind[s.kind] = s.detail;
+    delete s.detail;
+  }
+  return Object.keys(byKind).length > 0 ? byKind : undefined;
+}
+
+function hostNote(hosts, rows) {
+  if (hosts.length === 0) return undefined;
+  if (rows > 0) {
+    return 'hosts holds what most endpoints of a host share, so it is not repeated on the rows. detail '
+      + '"full" shows it on every endpoint.';
+  }
+  return hosts.some((h) => h.signals)
+    ? 'No endpoint has a signal of its own. hosts holds the signals they share.' : undefined;
+}
+
+function shortSignal(s) {
+  return {
+    severity: s.severity,
+    kind: s.kind,
+    title: s.title,
+    detail: s.detail,
+    evidence: s.evidence || undefined,
+    confidence: s.confidence === 'measured' ? undefined : s.confidence,
+  };
+}
 
 function investigationSection(run, data, params, section) {
   const inv = data.investigation || {};
@@ -301,8 +390,9 @@ function investigationSection(run, data, params, section) {
     technologies: (e.technologies || []).length ? e.technologies : undefined,
     missing_security_headers: (e.security_headers?.missing || []).length
       ? e.security_headers.missing : undefined,
-    cors: full ? e.cors || undefined : (e.cors && e.cors.misconfigured ? e.cors : undefined),
-    signals: (e.signals || []).filter(keep).map(compactSignal),
+    // A misconfigured CORS answer is also one of the signals, with the explanation.
+    cors: full ? e.cors || undefined : undefined,
+    signals: (e.signals || []).filter(keep).map(full ? compactSignal : shortSignal),
 
     // Everything else the investigation recorded. The results screen does not show all of it, but
     // the Manage Endpoints screen does, and "what a user can see" is the bar here.
@@ -324,22 +414,33 @@ function investigationSection(run, data, params, section) {
     } : {}),
   }));
 
+  // Before the filters, so that a host fact is the same whatever part of the host is asked for.
+  const hostFacts = full ? null : takeOutHostFacts(endpoints);
+
   if (params.pattern) {
     const needle = params.pattern.replace(/\*/g, '').toLowerCase();
     endpoints = endpoints.filter((e) => (e.url || '').toLowerCase().includes(needle));
   }
+  const hosts = hostFacts
+    ? [...new Set(endpoints.map((e) => hostOf(e.url)))].map((host) => hostFacts.get(host)) : undefined;
   if (section === 'findings') {
     endpoints = endpoints.filter((e) => e.signals.length > 0);
   }
   endpoints.sort((a, b) => (b.interest_score || 0) - (a.interest_score || 0));
 
+  const page = limitResults(endpoints, clampLimit(params.max_results, DEFAULT_INVESTIGATION_ROWS));
+  // Anything true of most of the corpus is one fact about the application, not one finding per
+  // endpoint, so it is reported here and stripped from the endpoints below.
+  const targetFindings = (inv.target_findings || []).filter(keep).map(full ? compactSignal : shortSignal);
   return {
     run,
-    // Anything true of most of the corpus is one fact about the application, not one finding per
-    // endpoint, so it is reported here and stripped from the endpoints below.
-    target_findings: (inv.target_findings || []).filter(keep).map(compactSignal),
+    target_findings: targetFindings,
     tier1_notes: inv.tier1_notes || [],
-    ...limitResults(endpoints, clampLimit(params.max_results)),
+    hosts,
+    signal_details: full ? undefined : takeOutDetails(
+      [...hosts.flatMap((h) => h.signals || []), ...page.data.flatMap((e) => e.signals)]),
+    ...page,
+    note: full ? undefined : hostNote(hosts, page.total),
   };
 }
 

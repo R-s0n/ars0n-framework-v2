@@ -14,16 +14,40 @@ export function hostMatches(host, suffixes) {
   });
 }
 
+// deniedByScope reports whether a scope rule shuts an address out. The pattern comes from the server and
+// starts with (?i), which JavaScript writes as a flag. A pattern that cannot be read shuts out everything.
+let denyRule = { pattern: '', test: () => false };
+export function deniedByScope(address, pattern) {
+  pattern = String(pattern || '');
+  if (denyRule.pattern !== pattern) {
+    denyRule = { pattern, test: () => pattern !== '' };
+    try {
+      const re = new RegExp(pattern.replace(/^\(\?i\)/, ''), 'i');
+      denyRule.test = (a) => re.test(a);
+    } catch { /* stays closed */ }
+  }
+  return pattern !== '' && denyRule.test(String(address || ''));
+}
+
 export function hostOf(u) {
   try { return new URL(u).hostname.toLowerCase(); } catch { return ''; }
 }
 
-// toPuppeteerCookie maps a stored cookie into puppeteer's setCookie shape. Omits sameSite unless it is
-// a value Chromium accepts, and supplies a url fallback so a domainless cookie still lands.
+// toPuppeteerCookie maps a stored cookie into puppeteer's setCookie shape. A domain with a leading dot
+// covers its subdomains. A plain host is passed as a url, because Chromium keeps a cookie on that one
+// host only when no domain is given. Omits sameSite unless it is a value Chromium accepts.
 export function toPuppeteerCookie(c, targetURL) {
   const out = { name: c.name, value: c.value, path: c.path || '/' };
-  if (c.domain) out.domain = String(c.domain).replace(/^\./, '');
-  else { try { out.url = new URL(targetURL).origin; } catch { /* no url */ } }
+  const domain = String(c.domain || '');
+  if (domain.startsWith('.')) out.domain = domain;
+  else {
+    try {
+      const target = new URL(targetURL);
+      // Chromium refuses a Secure cookie on an http url.
+      const scheme = c.secure ? 'https:' : target.protocol;
+      out.url = `${scheme}//${domain || target.hostname}/`;
+    } catch { /* no url */ }
+  }
   if (c.secure) out.secure = true;
   if (c.httpOnly) out.httpOnly = true;
   const ss = String(c.sameSite || '').toLowerCase();
@@ -54,6 +78,91 @@ export function hashInt(s) {
   for (let i = 0; i < String(s).length; i++) h = (h * 31 + String(s).charCodeAt(i)) | 0;
   return Math.abs(h);
 }
+
+// reloadIntervalMs is the time between two reloads: the cadence plus up to 5% per keeper, so several
+// keepers do not all reload in the same second.
+export function reloadIntervalMs(id, cadenceSeconds) {
+  const cadence = Math.max(120, cadenceSeconds || 600) * 1000;
+  return cadence + Math.floor(((hashInt(id) % 1000) / 1000) * cadence * 0.05);
+}
+
+// setCookieLine writes a browser cookie as the Set-Cookie header that would create it, so its domain,
+// path and flags reach the framework together with the value.
+export function setCookieLine(c) {
+  const parts = [`${c.name}=${c.value}`, `Path=${c.path || '/'}`];
+  if (String(c.domain || '').startsWith('.')) parts.push(`Domain=${c.domain.slice(1)}`);
+  if (Number.isFinite(c.expires) && c.expires > 0) parts.push(`Expires=${new Date(c.expires * 1000).toUTCString()}`);
+  if (c.secure) parts.push('Secure');
+  if (c.httpOnly) parts.push('HttpOnly');
+  if (c.sameSite) parts.push(`SameSite=${c.sameSite}`);
+  return 'Set-Cookie: ' + parts.join('; ');
+}
+
+// needsReseed reports whether a new desired state holds a session the running browser does not have.
+// Only then is the profile thrown away. Cookies the keeper harvested itself came out of that browser,
+// so they are never a reason, or every auto-login would restart the keeper.
+export function needsReseed(prev, next) {
+  if (prev.target_url !== next.target_url) return true;
+  const before = prev.cookies || [];
+  const after = next.cookies || [];
+  const isNew = (c) => !before.some((p) => p.name === c.name && p.value === c.value && p.domain === c.domain);
+  if (after.some((c) => !c.harvested && isNew(c))) return true;
+  // After its first own harvest a keeper is no longer sent the pasted cookies, so they may go missing
+  // without anyone having removed them.
+  if (after.some((c) => c.harvested)) return false;
+  return before.some((p) => !after.some((c) => c.name === p.name));
+}
+
+/* ------------------------------------------------------------------ is the session alive */
+
+const LOGIN_PATH_RE = /^(log-?_?in|log-?_?on|sign-?_?in|signin-oidc|sso|authorize)(\.\w+)?$/i;
+
+// isLoginURL tells a login page by its address: the configured login URL, or a path segment such as
+// /login. The configured URL is ignored when it is also the page the keeper loads, because then the
+// address says nothing.
+export function isLoginURL(pageURL, loginURL, targetURL) {
+  let page;
+  try { page = new URL(pageURL); } catch { return false; }
+  const place = (raw) => {
+    try { const u = new URL(raw); return u.origin + u.pathname.replace(/\/+$/, ''); } catch { return ''; }
+  };
+  const login = place(loginURL);
+  if (login && login !== place(targetURL) && login === place(pageURL)) return true;
+  return (page.pathname + page.hash.split('?')[0]).split(/[/#]/).some((part) => LOGIN_PATH_RE.test(part));
+}
+
+// isAppHost reports whether a host is the application rather than its login provider. A login host can
+// be a subdomain of an in-scope domain, so the auth side is excluded unless the keeper loads it itself.
+export function isAppHost(host, desired) {
+  if (host && host === hostOf(desired.target_url)) return true;
+  return hostMatches(host, desired.in_scope_hosts) && !hostMatches(host, desired.auth_hosts);
+}
+
+// judgeReload decides what one reload showed: live, dead (log in again or re-capture), waiting (nothing
+// proven yet) or error (the page itself failed). A bearer token is required only from an app that has
+// been seen to send one, because most server-rendered apps never do.
+export function judgeReload(seen) {
+  const { httpStatus = 0, blocked = false, finalHost = '', onAppHost = false, onLoginURL = false,
+    passwordField = false, sawBearer = false, usesBearer = false, missedBearers = 0, probePassed = false } = seen;
+  if (blocked) {
+    return { state: 'error', detail: 'The keeper blocked this address. A private address needs ' +
+      'ARS0N_ALLOW_PRIVATE_TARGETS=true, and any other host has to be in scope.' };
+  }
+  if (httpStatus === 401) return { state: 'dead', detail: 'The page answered 401.' };
+  if (httpStatus >= 400) return { state: 'error', detail: `The page answered ${httpStatus}, so no session could be checked.` };
+  if (!onAppHost) return { state: 'dead', detail: `The reload ended on ${finalHost || 'an empty page'}, outside the app.` };
+  if (onLoginURL) return { state: 'dead', detail: 'The reload ended on the login page.' };
+  if (sawBearer) return { state: 'live', detail: 'The app loaded and sent its bearer token.' };
+  if (probePassed) return { state: 'live', detail: 'The app loaded and the success probe passed.' };
+  if (passwordField) return { state: 'dead', detail: 'The reload ended on a page that asks for a password.' };
+  if (usesBearer) {
+    return missedBearers >= NO_BEARER_DEADLINE
+      ? { state: 'dead', detail: `The app sent no bearer token in ${missedBearers} reloads.` }
+      : { state: 'waiting', detail: 'The page loaded, but no session is confirmed yet. The app sent no bearer token.' };
+  }
+  return { state: 'live', detail: 'The app loaded without asking for a login.' };
+}
+const NO_BEARER_DEADLINE = 2;
 
 /* ------------------------------------------------------------------ auto-login (headless) */
 // The keeper's standard job is to re-mint the short-lived bearer from the IdP refresh token. When the
@@ -148,6 +257,16 @@ export function buildLoginPlan(cfg, creds) {
     if (s && s.action === 'waitFor' && Number.isFinite(s.timeout_ms)) instr.timeout_ms = s.timeout_ms;
     return instr;
   });
+}
+
+// loginAllowedAt caps auto-logins per hour, the successful ones included. A session that dies right
+// after every login would otherwise submit the password again on each reload. Returns 0 when a login
+// may run now, otherwise the time in ms from which one may.
+export const MAX_LOGINS_PER_HOUR = 4;
+export function loginAllowedAt(times, now) {
+  const hour = 60 * 60 * 1000;
+  const recent = (times || []).filter((t) => now - t < hour).sort((a, b) => a - b);
+  return recent.length < MAX_LOGINS_PER_HOUR ? 0 : recent[recent.length - MAX_LOGINS_PER_HOUR] + hour;
 }
 
 // loginUrlAllowed is the fail-closed egress check for the login navigation: the login_url host must be

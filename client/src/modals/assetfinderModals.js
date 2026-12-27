@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, DataTable, OlderRunNote, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const AssetfinderResultsModal = ({
@@ -29,7 +29,7 @@ export const AssetfinderResultsModal = ({
   );
 
   const lead = assetfinderResults?.created_at
-    ? `completed ${formatTimestamp(assetfinderResults.created_at)}`
+    ? `started ${formatTimestamp(assetfinderResults.created_at)}`
     : null;
 
   return (
@@ -44,6 +44,7 @@ export const AssetfinderResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={assetfinderResults} />
       <DataTable
         tableId="assetfinder-results"
         noun={{ one: 'subdomain', many: 'subdomains' }}

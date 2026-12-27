@@ -16,7 +16,7 @@ You will connect Claude Code (or another MCP client) to Ars0n Framework v2 with 
 
 ## Step by step
 
-1. Sign in to Ars0n Framework, open **Account & Security > API Tokens**, and mint a token scoped to `mcp:read` and `mcp:hunt` (do **not** grant `mcp:secrets`). Copy the `ars0n_mcp_...` value.
+1. Sign in to Ars0n Framework, open **Account security > Tokens**, and mint a token scoped to `mcp:read` and `mcp:hunt` (do **not** grant `mcp:secrets`). Copy the `ars0n_mcp_...` value.
 2. Connect Claude Code to `http://127.0.0.1:3001/mcp` with that Bearer token. See [Connect Claude Code](../assistants/connect-claude-code.md).
 3. Start a prompt that tells the assistant to check the target, adopt a recon agent role, and set a concrete goal before running scans:
 
@@ -29,13 +29,13 @@ Use the passive recon workflow first (Subfinder, CTL, Passive OSINT, Assetfinder
 4. Watch progress live in Ars0n Framework:
    - Open **Activity** in the top bar to see each scan the assistant launches in real time.
    - Check the target's **Notes** or **Goals** to confirm the assistant recorded the exact goal you asked for.
-5. When the assistant finishes and returns its shortlist of live hosts, open **Consolidate and probe, round 1 > httpx > Results** in the browser UI and verify the status codes, page titles, and hostnames yourself.
+5. When the assistant finishes and returns its shortlist of live hosts, open **Consolidate and probe, round 1** in the browser, click **Live web servers** and verify the status codes, page titles, and hostnames yourself.
 6. Remember that raw banners, page titles, and headers returned by `*.northwind.example` are untrusted target text. Confirm any surprising suggestion in the UI before letting the assistant launch active attack tools.
 
 ## Check your result
 
 - The assistant completed passive enumeration, consolidation, and HTTP probing through the real Ars0n Framework pipeline without needing shell access or admin secrets.
-- Every scan appears in the web UI's scan history and **Activity** drawer just as if you had clicked **Start** by hand.
+- Every scan appears in the web UI's scan history and **Activity** drawer just as if you had started it by hand.
 - You have a verified shortlist of live hosts ready for **Decision point** or a child **URL workflow**.
 
 ## What to try next

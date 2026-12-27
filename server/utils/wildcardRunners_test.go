@@ -96,27 +96,21 @@ func gospiderDefaultArgv(url string) []string {
 func TestGoSpiderWildcardDefaultCommandIsUnchanged(t *testing.T) {
 	tool := wildcardTestTool(t, "gospider")
 
-	argv, notes := buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, map[string]any{})
+	argv, notes := buildGoSpiderWildcardCommand("https://www.example.com", tool, map[string]any{})
 	assertArgv(t, argv, gospiderDefaultArgv("https://www.example.com"))
 	if len(notes) != 0 {
 		t.Errorf("an unconfigured scan should produce no notes, got %v", notes)
 	}
 
 	// nil, not just empty: a target whose settings row does not exist at all.
-	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, nil)
+	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", tool, nil)
 	assertArgv(t, argv, gospiderDefaultArgv("https://www.example.com"))
-
-	// And with the global custom HTTP settings populated, which is the other shape this runner has
-	// always produced.
-	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", "ars0n/1.0", "X-Bug-Bounty: rs0n", tool, nil)
-	assertArgv(t, argv, append(gospiderDefaultArgv("https://www.example.com"),
-		"--user-agent", "ars0n/1.0", "--header", "X-Bug-Bounty: rs0n"))
 }
 
 func TestGoSpiderWildcardSettingReachesTheCommandLine(t *testing.T) {
 	tool := wildcardTestTool(t, "gospider")
 
-	argv, _ := buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, map[string]any{
+	argv, _ := buildGoSpiderWildcardCommand("https://www.example.com", tool, map[string]any{
 		"concurrent": 30,
 		"depth":      1,
 		"proxy":      "http://10.0.0.5:8080",
@@ -148,7 +142,7 @@ func TestGoSpiderWildcardSettingReachesTheCommandLine(t *testing.T) {
 func TestGoSpiderWildcardDefaultsTrueSwitchesAreNegated(t *testing.T) {
 	tool := wildcardTestTool(t, "gospider")
 
-	argv, notes := buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, map[string]any{
+	argv, notes := buildGoSpiderWildcardCommand("https://www.example.com", tool, map[string]any{
 		"js":     false,
 		"robots": false,
 	})
@@ -166,7 +160,7 @@ func TestGoSpiderWildcardDefaultsTrueSwitchesAreNegated(t *testing.T) {
 	}
 
 	// A switch whose tool default is FALSE is turned off by removing the flag, not by negating it.
-	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, map[string]any{
+	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", tool, map[string]any{
 		"sitemap":     false,
 		"otherSource": false,
 	})
@@ -177,7 +171,7 @@ func TestGoSpiderWildcardDefaultsTrueSwitchesAreNegated(t *testing.T) {
 		t.Errorf("otherSource off should drop -a: %s", strings.Join(argv, " "))
 	}
 	// Turning it back on puts it back exactly once.
-	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, map[string]any{"sitemap": true})
+	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", tool, map[string]any{"sitemap": true})
 	if n := strings.Count(strings.Join(argv, " "), "--sitemap"); n != 1 {
 		t.Errorf("sitemap on should appear exactly once, got %d: %s", n, strings.Join(argv, " "))
 	}
@@ -189,13 +183,13 @@ func TestGoSpiderWildcardDefaultsTrueSwitchesAreNegated(t *testing.T) {
 func TestGoSpiderWildcardInvalidRegexIsDroppedNotSent(t *testing.T) {
 	tool := wildcardTestTool(t, "gospider")
 
-	argv, notes := buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, map[string]any{
+	argv, notes := buildGoSpiderWildcardCommand("https://www.example.com", tool, map[string]any{
 		"blacklist": "[",
 	})
 	if argvValue(argv, "--blacklist") == "[" {
 		t.Fatalf("an uncompilable regex reached the command line: %s", strings.Join(argv, " "))
 	}
-	if len(notes) == 0 || !strings.Contains(strings.Join(notes, " "), "DROPPED") {
+	if len(notes) == 0 || !strings.Contains(strings.Join(notes, " "), "blacklist was left out") {
 		t.Errorf("dropping a setting must be reported, got %v", notes)
 	}
 	// The runner's own blacklist is still there: dropping the operator's value must not disarm the
@@ -205,42 +199,11 @@ func TestGoSpiderWildcardInvalidRegexIsDroppedNotSent(t *testing.T) {
 	}
 
 	// A valid one goes straight through and replaces the runner's.
-	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, map[string]any{
+	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", tool, map[string]any{
 		"blacklist": `\.(png|jpg)$`,
 	})
 	if got := argvValue(argv, "--blacklist"); got != `\.(png|jpg)$` {
 		t.Errorf("a valid blacklist did not reach the command line: %q", got)
-	}
-}
-
-// Two screens must not be able to disagree about one flag. The per-target setting wins and the
-// global is not sent at all, so the stored command shows one value for one flag.
-func TestGoSpiderWildcardPerTargetSettingBeatsTheGlobalHTTPSettings(t *testing.T) {
-	tool := wildcardTestTool(t, "gospider")
-
-	argv, notes := buildGoSpiderWildcardCommand("https://www.example.com", "global-agent", "X-Global: 1", tool,
-		map[string]any{"userAgent": "mobi", "headers": "Authorization: Bearer t"})
-
-	if argvHas(argv, "--user-agent") {
-		t.Errorf("the global User-Agent was still sent: %s", strings.Join(argv, " "))
-	}
-	if argvHas(argv, "--header") {
-		t.Errorf("the global custom header was still sent: %s", strings.Join(argv, " "))
-	}
-	if got := argvValue(argv, "-u"); got != "mobi" {
-		t.Errorf("the per-target userAgent did not reach the command line: %q", got)
-	}
-	if got := argvValue(argv, "-H"); got != "Authorization: Bearer t" {
-		t.Errorf("the per-target header did not reach the command line: %q", got)
-	}
-	if len(notes) < 2 {
-		t.Errorf("displacing a global setting must be reported, got %v", notes)
-	}
-
-	// With nothing per-target stored the globals are sent exactly as they always were.
-	argv, _ = buildGoSpiderWildcardCommand("https://www.example.com", "global-agent", "X-Global: 1", tool, nil)
-	if argvValue(argv, "--user-agent") != "global-agent" || argvValue(argv, "--header") != "X-Global: 1" {
-		t.Errorf("the globals stopped working when nothing was configured: %s", strings.Join(argv, " "))
 	}
 }
 
@@ -256,21 +219,23 @@ func subdomainizerDefaultArgv(url string) []string {
 		"python3", "SubDomainizer.py",
 		"-u", url,
 		"-k",
-		"-o", "/tmp/subdomainizer-mounts/output.txt",
-		"-sop", "/tmp/subdomainizer-mounts/secrets.txt",
+		"-o", subdomainizerTestMount + "/output.txt",
+		"-sop", subdomainizerTestMount + "/secrets.txt",
 	}
 }
+
+var subdomainizerTestMount = subdomainizerWildcardMount("scan-1")
 
 func TestSubdomainizerWildcardDefaultCommandIsUnchanged(t *testing.T) {
 	tool := wildcardTestTool(t, "subdomainizer")
 
-	argv, notes := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{})
+	argv, notes := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{})
 	assertArgv(t, argv, subdomainizerDefaultArgv("https://www.example.com"))
 	if len(notes) != 0 {
 		t.Errorf("an unconfigured scan should produce no notes, got %v", notes)
 	}
 
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, nil)
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, nil)
 	assertArgv(t, argv, subdomainizerDefaultArgv("https://www.example.com"))
 }
 
@@ -290,7 +255,7 @@ func TestSubdomainizerWildcardVerifyTLSIsTheInverseOfItsFlag(t *testing.T) {
 		{"verification off keeps -k", map[string]any{"verifyTls": false}, true},
 		{"verification on removes -k", map[string]any{"verifyTls": true}, false},
 	} {
-		argv, _ := buildSubdomainizerWildcardCommand("https://www.example.com", tool, tc.settings)
+		argv, _ := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, tc.settings)
 		if got := argvHas(argv, "-k"); got != tc.wantK {
 			t.Errorf("%s: -k present = %v, want %v (%s)", tc.name, got, tc.wantK, strings.Join(argv, " "))
 		}
@@ -304,18 +269,18 @@ func TestSubdomainizerWildcardVerifyTLSIsTheInverseOfItsFlag(t *testing.T) {
 func TestSubdomainizerWildcardGitScanWithoutATokenIsRefused(t *testing.T) {
 	tool := wildcardTestTool(t, "subdomainizer")
 
-	argv, notes := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, notes := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"gitScan": true,
 	})
 	if argvHas(argv, "-g") {
 		t.Fatalf("-g was sent with no token, which exits 1 on every host: %s", strings.Join(argv, " "))
 	}
-	if !strings.Contains(strings.Join(notes, " "), "gitScan was DROPPED") {
+	if !strings.Contains(strings.Join(notes, " "), "GitHub search was left out") {
 		t.Errorf("dropping gitScan must be reported, got %v", notes)
 	}
 
 	// With a token it goes through.
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"gitScan":  true,
 		"gitToken": "ghp_example",
 	})
@@ -327,7 +292,7 @@ func TestSubdomainizerWildcardGitScanWithoutATokenIsRefused(t *testing.T) {
 func TestSubdomainizerWildcardSettingsReachTheCommandLine(t *testing.T) {
 	tool := wildcardTestTool(t, "subdomainizer")
 
-	argv, _ := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"extraDomains": "iana.org,example.net",
 		"sanMode":      "same",
 		"cookie":       "session=abc",
@@ -350,23 +315,23 @@ func TestSubdomainizerWildcardCollectSwitchesOwnTheirPaths(t *testing.T) {
 
 	// Secret extraction is paid for on every run today. Turning it off is the one thing that changes
 	// the command line as things stand.
-	argv, _ := buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ := buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectSecrets": false,
 	})
 	if argvHas(argv, "-sop") {
 		t.Errorf("collectSecrets off should drop -sop: %s", strings.Join(argv, " "))
 	}
 
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectCloudAssets": true,
 	})
-	if argvValue(argv, "-cop") != subdomainizerWildcardCloudPath {
+	if argvValue(argv, "-cop") != subdomainizerTestMount+"/cloud.txt" {
 		t.Errorf("collectCloudAssets did not add -cop with the runner's own path: %s", strings.Join(argv, " "))
 	}
 
 	// -gop is only meaningful with a working git scan, and a git scan without a token is refused, so
 	// this must not produce a -gop for a scan that will not run a GitHub search at all.
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectGithubSecrets": true,
 		"gitScan":              true,
 	})
@@ -374,12 +339,12 @@ func TestSubdomainizerWildcardCollectSwitchesOwnTheirPaths(t *testing.T) {
 		t.Errorf("-gop was added for a gitScan that was refused for having no token: %s", strings.Join(argv, " "))
 	}
 
-	argv, _ = buildSubdomainizerWildcardCommand("https://www.example.com", tool, map[string]any{
+	argv, _ = buildSubdomainizerWildcardCommand(subdomainizerTestMount, "https://www.example.com", tool, map[string]any{
 		"collectGithubSecrets": true,
 		"gitScan":              true,
 		"gitToken":             "ghp_example",
 	})
-	if argvValue(argv, "-gop") != subdomainizerWildcardGithubSecret {
+	if argvValue(argv, "-gop") != subdomainizerTestMount+"/github-secrets.txt" {
 		t.Errorf("collectGithubSecrets did not add -gop: %s", strings.Join(argv, " "))
 	}
 }
@@ -423,38 +388,32 @@ func nucleiScreenshotDefaultArgv() []string {
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
 		"-list", "/urls.txt",
 		"-headless",
-		"-c", "25",
-		"-rl", "150",
+		"-hbs", "5",
 		"-timeout", "10",
 		"-retries", "1",
-		"-bs", "25",
 	}
 }
 
-func TestNucleiScreenshotDefaultCommandIsUnchanged(t *testing.T) {
+func TestNucleiScreenshotDefaultCommand(t *testing.T) {
 	tool := wildcardTestTool(t, "nuclei-screenshot")
 
-	argv, notes := buildNucleiScreenshotCommand("", "", tool, map[string]any{})
+	argv, notes := buildNucleiScreenshotCommand(tool, map[string]any{})
 	assertArgv(t, argv, nucleiScreenshotDefaultArgv())
 	if len(notes) != 0 {
 		t.Errorf("an unconfigured scan should produce no notes, got %v", notes)
 	}
-
-	argv, _ = buildNucleiScreenshotCommand("ars0n/1.0", "X-Bug-Bounty: rs0n", tool, nil)
-	assertArgv(t, argv, append(nucleiScreenshotDefaultArgv(),
-		"-H", "X-Bug-Bounty: rs0n", "-H", "User-Agent: ars0n/1.0"))
 }
 
 func TestNucleiScreenshotSettingReachesTheCommandLine(t *testing.T) {
 	tool := wildcardTestTool(t, "nuclei-screenshot")
 
-	argv, _ := buildNucleiScreenshotCommand("", "", tool, map[string]any{
-		"concurrency":  5,
+	argv, _ := buildNucleiScreenshotCommand(tool, map[string]any{
+		"concurrency":  8,
 		"rateLimit":    20,
 		"systemChrome": true,
 	})
-	if got := argvValue(argv, "-c"); got != "5" {
-		t.Errorf("concurrency did not reach the command line: -c is %q", got)
+	if got := argvValue(argv, "-hbs"); got != "8" {
+		t.Errorf("concurrency did not reach the command line: -hbs is %q", got)
 	}
 	if got := argvValue(argv, "-rl"); got != "20" {
 		t.Errorf("rateLimit did not reach the command line: -rl is %q", got)
@@ -462,13 +421,19 @@ func TestNucleiScreenshotSettingReachesTheCommandLine(t *testing.T) {
 	if !argvHas(argv, "-sc") {
 		t.Errorf("systemChrome did not reach the command line: %s", strings.Join(argv, " "))
 	}
-	if strings.Count(strings.Join(argv, " "), " -c ") != 1 {
-		t.Errorf("the runner's hardcoded -c survived alongside the setting: %s", strings.Join(argv, " "))
+	if strings.Count(strings.Join(argv, " "), " -hbs ") != 1 {
+		t.Errorf("the runner's hardcoded -hbs survived alongside the setting: %s", strings.Join(argv, " "))
 	}
-	// bulkSize was not configured, so the runner's own value is still there. Wiring one option must
+	// retries was not configured, so the runner's own value is still there. Wiring one option must
 	// not disturb the others.
-	if got := argvValue(argv, "-bs"); got != "25" {
-		t.Errorf("an unconfigured flag changed: -bs is %q, want the runner's 25", got)
+	if got := argvValue(argv, "-retries"); got != "1" {
+		t.Errorf("an unconfigured flag changed: -retries is %q, want the runner's 1", got)
+	}
+
+	// A value stored before the limit existed may be far above what the container can hold.
+	argv, notes := buildNucleiScreenshotCommand(tool, map[string]any{"concurrency": 90})
+	if got := argvValue(argv, "-hbs"); got != "20" || len(notes) == 0 {
+		t.Errorf("-hbs is %q with notes %v, want it lowered to 20 and said", got, notes)
 	}
 }
 
@@ -499,7 +464,7 @@ func TestNucleiWildcardDefaultCommandIsUnchanged(t *testing.T) {
 }
 
 // If nuclei_configs won this contest the Wildcard rate limit could never take effect under any
-// circumstances, because the runner emits -rl on EVERY scan whether or not anything is stored. That
+// circumstances, because the runner emits these flags on EVERY scan whether or not anything is stored. That
 // is the difference between a setting and a decoration.
 func TestNucleiWildcardSettingBeatsTheAdvancedConfigValue(t *testing.T) {
 	tool := wildcardTestTool(t, "nuclei")
@@ -624,9 +589,9 @@ func TestWildcardOverlayIsDeterministic(t *testing.T) {
 		"concurrent": 12, "depth": 4, "delay": 2, "proxy": "http://10.0.0.5:8080",
 		"cookie": "a=b", "headers": []string{"X-One: 1", "X-Two: 2"}, "subs": true,
 	}
-	first, _ := buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, settings)
+	first, _ := buildGoSpiderWildcardCommand("https://www.example.com", tool, settings)
 	for i := 0; i < 25; i++ {
-		next, _ := buildGoSpiderWildcardCommand("https://www.example.com", "", "", tool, settings)
+		next, _ := buildGoSpiderWildcardCommand("https://www.example.com", tool, settings)
 		assertArgv(t, next, first)
 	}
 }

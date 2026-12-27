@@ -48,13 +48,17 @@ export function HelpPanelProvider({ children }) {
     setOpenPersisted(false);
   }, [setOpenPersisted]);
 
-  const openStepHelp = useCallback(() => {
+  const resetToStep = useCallback(() => {
     setOverrideDocPath(null);
     setSelectedToolKey(null);
     setSelectedErrorId(null);
     setTab('step');
+  }, []);
+
+  const openStepHelp = useCallback(() => {
+    resetToStep();
     setOpenPersisted(true);
-  }, [setOpenPersisted]);
+  }, [resetToStep, setOpenPersisted]);
 
   const openToolHelp = useCallback(
     (toolKey) => {
@@ -105,6 +109,7 @@ export function HelpPanelProvider({ children }) {
       overrideDocPath,
       toggleHelp,
       closeHelp,
+      resetToStep,
       openStepHelp,
       openToolHelp,
       openErrorFix,
@@ -119,6 +124,7 @@ export function HelpPanelProvider({ children }) {
       overrideDocPath,
       toggleHelp,
       closeHelp,
+      resetToStep,
       openStepHelp,
       openToolHelp,
       openErrorFix,

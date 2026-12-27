@@ -1618,10 +1618,9 @@ func TestRFIIsDegradedRatherThanUnavailableSoItsInBandTierRuns(t *testing.T) {
 					"settings screen grep for to mark a class as not runnable",
 					triageClassUnavailableReason)
 			}
-			if !strings.Contains(entry.Reason, "oob_half_missing") {
-				t.Error("the reason does not name oob_half_missing, which is the annotation every " +
-					"row this class writes has to carry for an aggregate to know the in-band tier " +
-					"cannot answer the inclusion question")
+			if !strings.Contains(entry.Reason, "callback server that also serves content") {
+				t.Error("the reason does not say what the class is missing, so a reader takes the " +
+					"in-band tier for a complete remote file inclusion test")
 			}
 		})
 	}
@@ -1855,7 +1854,7 @@ func TestAPairThatNoEncoderCanReachIsNotApplicableAndSaysSo(t *testing.T) {
 		ServerReachable: false, Constraints: triage.NewSlotConstraints(),
 	}
 	spec := triage.ProbeSpec{ID: "X-1", Encoders: []triage.EncoderMode{triage.EncodeQuery}}
-	reason := triageSlotTakesNoProbeFrom([]triage.ProbeSpec{spec}, frag)
+	reason := triageSlotTakesNoProbeFrom(func() []triage.ProbeSpec { return []triage.ProbeSpec{spec} }, frag)
 	if reason == "" {
 		t.Fatal("a slot no declared encoder and no default can reach was reported as plannable")
 	}
@@ -1867,7 +1866,7 @@ func TestAPairThatNoEncoderCanReachIsNotApplicableAndSaysSo(t *testing.T) {
 	// one declared mode misses it, because the default encoder gets there.
 	body := runTestBodySlot()
 	iis := triage.ProbeSpec{ID: "X-2", Encoders: []triage.EncoderMode{triage.EncodeIISUnicode}}
-	if reason := triageSlotTakesNoProbeFrom([]triage.ProbeSpec{iis}, body); reason != "" {
+	if reason := triageSlotTakesNoProbeFrom(func() []triage.ProbeSpec { return []triage.ProbeSpec{iis} }, body); reason != "" {
 		t.Errorf("a reachable slot was written off as not_applicable: %q", reason)
 	}
 }
@@ -1956,13 +1955,13 @@ func TestATemplatedPathIsResolvedFromTheVectorsOwnEvidence(t *testing.T) {
 	row := triageVectorRow{
 		ID: "v1", Method: http.MethodPost,
 		ComposedURL: "https://app.example.test/api/v1/accounts/{uuid}/orders",
-		EvidenceURL: "https://app.example.test/api/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08/orders",
+		EvidenceURL: "https://app.example.test/api/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001/orders",
 	}
 	tmpl := triageRunTemplateFor(row)
 	if strings.ContainsAny(tmpl.URL, "{}") {
 		t.Fatalf("the request template still carries an unresolved template: %q. Every probe against every slot of this vector is refused before it reaches the wire", tmpl.URL)
 	}
-	if !strings.Contains(tmpl.URL, "edd0edb9-7562-4c9f-a5cb-5c70d5996c08") {
+	if !strings.Contains(tmpl.URL, "0acc0000-7562-4c9f-a5cb-000000000001") {
 		t.Errorf("the template was resolved to something other than the identifier the crawl actually observed: %q", tmpl.URL)
 	}
 
@@ -2238,7 +2237,7 @@ func TestTheOldEncoderChoiceStillReproducesTheRefusalsItCaused(t *testing.T) {
 	row := triageVectorRow{
 		ID: "v1", Method: http.MethodPost,
 		ComposedURL: "https://app.example.test/api/v1/accounts/{uuid}/orders?x=hello",
-		EvidenceURL: "https://app.example.test/api/v1/accounts/edd0edb9-7562-4c9f-a5cb-5c70d5996c08/orders?x=hello",
+		EvidenceURL: "https://app.example.test/api/v1/accounts/0acc0000-7562-4c9f-a5cb-000000000001/orders?x=hello",
 	}
 	before := EncodeSlotInto(RequestTemplate{Method: row.Method, URL: row.ComposedURL},
 		encTestSlot(triage.KindQuery), triage.EncodeQuery, []byte("payload"), triage.SlotOverrides{})
@@ -2517,13 +2516,13 @@ func TestABudgetCutReportsHowMuchOfThePlanItBoughtAndWhatItMissed(t *testing.T) 
 
 	s := cut.Sentence()
 	for _, want := range []string{
-		"BUDGET TRUNCATED AT 16% OF THE PLAN",
-		"per-run cap of 4000 probes",
-		"100 of 600 probeable pairs",
+		"(16%)",
+		"limit of 4000 requests",
+		"only 100 of 600 questions were tested",
 		"cookie (0 of 300)",
 		"query (0 of 100)",
 		"body 100 of 200",
-		"never clean",
+		"never as clean",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the truncation sentence does not carry %q.\nGot: %s", want, s)
@@ -2534,7 +2533,7 @@ func TestABudgetCutReportsHowMuchOfThePlanItBoughtAndWhatItMissed(t *testing.T) 
 	if strings.Contains(s, "body (0 of") {
 		t.Errorf("body was measured and must not be listed as blind: %s", s)
 	}
-	if !strings.Contains(s, "Classes that got no probe at all") || !strings.Contains(s, "SSTI") {
+	if !strings.Contains(s, "Attack classes that were not tested at all: SSTI") {
 		t.Errorf("a class that got nothing has to be named: %s", s)
 	}
 }
@@ -2995,6 +2994,7 @@ func TestTheStrongestNoSQLOracleActuallyReachesTheWire(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	rr := triageUnitRunner(t, triage.ClassNoSQL)
+	rr.budget.AllowWrites = true
 	rr.settings.Tier = string(triage.TierOptIn)
 	cs := rr.settings.Classes[TriageClassKey(triage.ClassNoSQL)]
 	cs.Enabled, cs.Tier, cs.MaxRisk = true, string(triage.TierOptIn), string(triage.RiskR3)
@@ -3189,6 +3189,35 @@ func TestTheFilterRootSiblingPlacementAddsTheOperatorBesideTheSlot(t *testing.T)
 		}
 	}
 
+	// An object for a query or a form goes out in brackets, which is what turns back into an object.
+	for payload, want := range map[string]string{
+		`{"$ne":"x"}`:       "a=1&q%5B%24ne%5D=x",
+		`{"$mod":[8123,5]}`: "a=1&q%5B%24mod%5D%5B%5D=8123&q%5B%24mod%5D%5B%5D=5",
+		`{"$zqj":{}}`:       "a=1&q%5B%24zqj%5D=",
+		`["x","y"]`:         "a=1&q%5B%5D=x&q%5B%5D=y",
+		`8123`:              "a=1&q=8123",
+	} {
+		q := triage.Slot{Kind: triage.KindQuery, Key: "query:q", Name: "q", SegmentIndex: -1, ServerReachable: true,
+			Origin: triage.SlotObserved, Constraints: triage.NewSlotConstraints()}
+		f := q
+		f.Kind, f.BodyMedia = triage.KindBody, triage.BodyForm
+		for _, s := range []triage.Slot{q, f} {
+			req := RequestTemplate{Method: "POST", URL: "https://app.example.test/x?a=1&q=hello", Body: []byte("a=1&q=hello")}
+			placed, why, detail := triagePlaceProbe(req, s, triagePlaceBracket, triage.EncodeNameSlot, []byte(payload))
+			if why != "" {
+				t.Fatalf("%s in a %s was refused: %s %s", payload, s.Kind, why, detail)
+			}
+			enc := EncodeSlotInto(placed.Template, placed.Slot, placed.Mode, placed.Logical, triage.SlotOverrides{})
+			got := string(enc.Req.Body)
+			if s.Kind == triage.KindQuery {
+				_, got, _ = strings.Cut(enc.Req.URL, "?")
+			}
+			if got != want || !enc.Wire.Survived.Proven() {
+				t.Errorf("%s in a %s went out as %q (%s), want %q", payload, s.Kind, got, enc.Wire.Survived, want)
+			}
+		}
+	}
+
 	// An unknown placement is refused rather than ignored. A placement the runner silently drops
 	// is the same defect with a different name.
 	if _, got, _ := triagePlaceProbe(tmpl, slot, "somewhere_else", triage.EncodeJSONNodeReplace, payload); got != "placement_unknown" {
@@ -3308,7 +3337,7 @@ func TestARunThatLeftPairsUndecidedDoesNotReportItselfCompleted(t *testing.T) {
 		t.Errorf("a budget-truncated run that reached none of its plan called itself completed")
 	}
 	if short != "" {
-		t.Errorf("the budget cut grew a second voice beside the truncation sentence: %q. The truncation sentence already says BUDGET TRUNCATED AT n%% OF THE PLAN with the same numbers.", short)
+		t.Errorf("the budget cut grew a second voice beside the truncation sentence: %q. The truncation sentence already says how much of the plan was tested with the same numbers.", short)
 	}
 }
 
@@ -3434,8 +3463,8 @@ func TestADeselectedVectorLeavesOneRowAndNotOnePerPair(t *testing.T) {
 	if p.Class != triage.ClassSSTI {
 		t.Errorf("the record is filed under %s; it must be the lowest enabled class id so the choice is deterministic across runs, which is %s here", p.Class, triage.ClassSSTI)
 	}
-	if !strings.Contains(p.Excluded, p.Class.String()) {
-		t.Errorf("the record does not say which class it is filed under, so it reads as a statement about that class alone: %q", p.Excluded)
+	if !strings.Contains(p.Excluded, "stands for all of its questions") {
+		t.Errorf("the record does not say that it stands for every class, so it reads as a statement about the one it is filed under: %q", p.Excluded)
 	}
 	if strings.TrimSpace(p.ReachReason) == "" {
 		t.Error("the record carries reach never with no reason, which RecordTriageCoverage refuses")
@@ -3619,7 +3648,7 @@ func TestTheTruncationSentenceCountsOnlyWhatTheBudgetCouldHaveBought(t *testing.
 
 	s := cut.Sentence()
 	t.Logf("sentence: %s", s)
-	for _, want := range []string{"BUDGET TRUNCATED AT 25% OF THE PLAN", "1 of 4", "per-run cap of 4000 probes"} {
+	for _, want := range []string{"(25%)", "1 of 4", "limit of 4000 requests"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the truncation sentence does not carry %q.\nGot: %s", want, s)
 		}
@@ -3628,14 +3657,14 @@ func TestTheTruncationSentenceCountsOnlyWhatTheBudgetCouldHaveBought(t *testing.
 	if strings.Contains(s, "cookie (0 of") {
 		t.Errorf("an insertion point that exists only on a DESELECTED vector is listed as one the budget never reached: %s", s)
 	}
-	if !strings.Contains(strings.ToLower(s), "deselect") {
+	if !strings.Contains(s, "1 attack vector that you switched off") {
 		t.Errorf("the sentence never mentions the vectors the operator switched off, so their absence from the report has no explanation at all: %s", s)
 	}
-	if !strings.Contains(s, "refused before the run") {
+	if !strings.Contains(s, "2 questions left out before the run") {
 		t.Errorf("the pairs no probe could ever have reached are neither counted nor named: %s", s)
 	}
 	// AND THE BLIND LINE STILL WORKS FOR A KIND THE BUDGET REALLY DID MISS.
-	if !strings.Contains(s, "Classes that got no probe at all") || !strings.Contains(s, "SSTI") {
+	if !strings.Contains(s, "Attack classes that were not tested at all: SSTI") {
 		t.Errorf("SSTI got nothing on the live vector and is not named: %s", s)
 	}
 }
@@ -3824,7 +3853,7 @@ func TestNoClassMayConcludeFromAnAuthRefusalOnACredentialVector(t *testing.T) {
 			named = true
 			// THE CLASS'S OWN SENTENCE SURVIVES. It is the only description of what the probes
 			// actually did, and the gate is not entitled to delete it.
-			if !strings.Contains(v.Verdict.Reason, "ORIGINAL VERDICT") {
+			if !strings.Contains(v.Verdict.Reason, "The check itself said (") {
 				t.Errorf("the gate threw away the class's own sentence: %s", v.Verdict.Reason)
 			}
 		}
@@ -3978,13 +4007,13 @@ func TestTheAuthenticationWallIsSaidOnceAtRunLevelAndBlocksTheCertificate(t *tes
 
 	s := w.Sentence()
 	t.Logf("sentence: %s", s)
-	for _, want := range []string{"AUTHENTICATION WALL", "2 of 3", "401_credential_not_accepted x2", "session_expired", "re-capture"} {
+	for _, want := range []string{"The target refused the sign-in of this run", "2 of 3", triageAuthRefusalWords(triageAuthUnauthorized) + ": 2", "never as clean", "Sign in again"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the run-level sentence does not carry %q.\nGot: %s", want, s)
 		}
 	}
 	// SAID ONCE. Not the phrase per pair: the count is the whole point of saying it at run level.
-	if n := strings.Count(s, "AUTHENTICATION WALL"); n != 1 {
+	if n := strings.Count(s, "The target refused the sign-in of this run"); n != 1 {
 		t.Errorf("the sentence says its headline %d times, want once", n)
 	}
 
@@ -4371,7 +4400,7 @@ func TestAWallThatRefusesEveryoneIsNotReportedAsOurOwnDeadSession(t *testing.T) 
 		t.Fatal("the walled vector produced no row at all, which is the silent zero this layer exists to replace")
 	}
 	for _, v := range rr.verdicts {
-		if strings.Contains(v.Verdict.Reason, "session_expired") || strings.Contains(v.Verdict.Reason, "re-capture") {
+		if strings.Contains(v.Verdict.Reason, "session_expired") || strings.Contains(v.Verdict.Reason, "The recorded session has ended") {
 			t.Errorf("AN ANALYTICS COOKIE WAS READ AS OUR SESSION: %s\nThis endpoint refuses everyone. Reporting it as our own dead session sends the operator to re-capture a session that was never the problem and converts a target-side fact into a tooling excuse.", v.Verdict.Reason)
 		}
 	}
@@ -4464,7 +4493,7 @@ func TestAClassThatIsReachableAndNeverExercisedIsNamedAtRunLevel(t *testing.T) {
 
 	said := triageRunLevelSay(rr)
 	t.Logf("run level: %s", said)
-	for _, want := range []string{"CORS", "3 reachable", "0 exercised", "deselected"} {
+	for _, want := range []string{"CORS", "left out all 3 questions", "switched off"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("nothing this run says at run level carries %q.\nGot: %s\nOn the card that class is 3 rows of not_applicable with nothing saying why.", want, said)
 		}
@@ -4485,7 +4514,7 @@ func TestAClassThatCanNeverReachAnythingIsNamedOnceAtRunLevel(t *testing.T) {
 
 	said := triageRunLevelSay(rr)
 	t.Logf("run level: %s", said)
-	for _, want := range []string{"PP-SERVER", "0 of 4", "not_applicable"} {
+	for _, want := range []string{"PP-SERVER", "none of the 4 inputs", "cannot apply here"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("nothing this run says at run level carries %q.\nGot: %s", want, said)
 		}
@@ -4504,7 +4533,7 @@ func TestARunWhoseClassesWereAllExercisedReportsNoSilentClass(t *testing.T) {
 	triageCoverageRowFor(rr, "v2", "header:origin", triage.ClassCORS, triage.ReachAlways, false, "")
 
 	said := triageRunLevelSay(rr)
-	if strings.Contains(said, "exercised") || strings.Contains(said, "reachable") {
+	if strings.Contains(said, "tested nothing") || strings.Contains(said, "left out all") {
 		t.Errorf("a run that exercised every class still reports a silent class: %s", said)
 	}
 }
@@ -4560,7 +4589,7 @@ func TestTheConclusionGateNamesWhichOfTheTwoCausesFired(t *testing.T) {
 		if !strings.Contains(out.Reason, c.wantReason) {
 			t.Errorf("%s: the gate named a cause it did not observe.\nGot: %s\nWant it to lead with %q", c.name, out.Reason, c.wantReason)
 		}
-		if !strings.Contains(out.Reason, "ORIGINAL VERDICT") {
+		if !strings.Contains(out.Reason, "The check itself said (clean): no_header_was_created") {
 			t.Errorf("%s: the gate threw away the class own sentence: %s", c.name, out.Reason)
 		}
 		if got := out.Annotations["auth_wall_our_problem"]; got != c.wantOurs {
@@ -4591,11 +4620,11 @@ func TestAReadingThatFiredOnShapeAloneSaysSoOnTheRow(t *testing.T) {
 
 	st := &triageAuthState{Credential: shape.Summary(), ShapeOnly: true, Samples: 5,
 		Kind: triageAuthUnauthorized, Evidence: "401 with no WWW-Authenticate challenge"}
-	if reason := triageStaleSessionReason(st); !strings.Contains(reason, "SHAPE alone") {
+	if reason := triageStaleSessionReason(st); !strings.Contains(reason, "This is a guess") {
 		t.Errorf("a shape-only reading produces a row that does not say so:\n%s", reason)
 	}
 	st.ShapeOnly = false
-	if reason := triageStaleSessionReason(st); strings.Contains(reason, "SHAPE alone") {
+	if reason := triageStaleSessionReason(st); strings.Contains(reason, "This is a guess") {
 		t.Errorf("a reading that matched a name still carries the shape-only caveat:\n%s", reason)
 	}
 }
@@ -4987,10 +5016,10 @@ func TestTheWallReasonSaysWhichCredentialWasRefusedAndPrintsIt(t *testing.T) {
 			Status: triageFreshCredStatus{Host: "app.example.test", Fresh: 1}},
 	}
 	got := triageStaleSessionReason(substituted)
-	if strings.Contains(got, "re-capture this vector") {
+	if strings.Contains(got, "record this request again") {
 		t.Errorf("the row still sends the operator to re-capture a corpus that is not the problem:\n%s", got)
 	}
-	for _, want := range []string{"substituted", "manual_crawl_captures", cred.Fingerprint, secret} {
+	for _, want := range []string{"was replaced before sending", "from a recorded request", cred.Fingerprint, secret} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the row does not say %q, so what went on the wire is not auditable from it:\n%s", want, got)
 		}
@@ -5005,7 +5034,7 @@ func TestTheWallReasonSaysWhichCredentialWasRefusedAndPrintsIt(t *testing.T) {
 			Note: "2 stored credential(s) for this host were read and every one of them has already expired; nothing newer has been captured", Expired: 2}},
 	}
 	got = triageStaleSessionReason(replayed)
-	if !strings.Contains(got, "re-capture this vector") {
+	if !strings.Contains(got, "record this request again") {
 		t.Errorf("a vector whose captured bytes really did go out lost the advice that fits it:\n%s", got)
 	}
 	if !strings.Contains(got, "already expired") {
@@ -5069,7 +5098,7 @@ func TestTheRunNoticesWhenNoFreshCredentialIsArriving(t *testing.T) {
 	}
 	w := rr.authWall()
 	w.Stale = 1
-	if !strings.Contains(w.Sentence(), "CREDENTIAL SUPPLY RAN OUT DURING THE RUN") {
+	if !strings.Contains(w.Sentence(), "The session ran out during the run") {
 		t.Errorf("the run's own sentence does not say the credential supply ran out:\n%s", w.Sentence())
 	}
 
@@ -5208,13 +5237,13 @@ func TestTheSecondExhaustionIsNeverDescribedAsTheFirst(t *testing.T) {
 		Wire: triageCredWire{Status: unverifiable}}
 	advice := triageRefusedCredentialAdvice(st)
 	t.Logf("advice under the second exhaustion: %s", advice)
-	for _, forbidden := range []string{"cannot now", "capture stream stopped"} {
+	for _, forbidden := range []string{"has none now", "had it until"} {
 		if strings.Contains(advice, forbidden) {
 			t.Errorf("the row says %q about a source that is still handing out %d credential(s) for this host. Nothing on this branch read ExhaustionKind, so it states the empty exhaustion about the unverifiable one:\n%s",
 				forbidden, unverifiable.Fresh, advice)
 		}
 	}
-	if !strings.Contains(advice, "UNMEASURED") {
+	if !strings.Contains(advice, "it is not known if the run is signed in") {
 		t.Errorf("the row does not say that the authentication state here is unmeasured, which is the only thing this branch actually read:\n%s", advice)
 	}
 
@@ -5222,7 +5251,7 @@ func TestTheSecondExhaustionIsNeverDescribedAsTheFirst(t *testing.T) {
 	emptyAdvice := triageRefusedCredentialAdvice(&triageAuthState{
 		Credential: "the Cookie header", Kind: triageAuthUnauthorized, Samples: 1,
 		Wire: triageCredWire{Status: empty}})
-	if !strings.Contains(emptyAdvice, "upstream of the runner") {
+	if !strings.Contains(emptyAdvice, "has none now") || !strings.Contains(emptyAdvice, "Sign in again in the browser") {
 		t.Errorf("the empty exhaustion lost the advice that fits it:\n%s", emptyAdvice)
 	}
 
@@ -5233,13 +5262,13 @@ func TestTheSecondExhaustionIsNeverDescribedAsTheFirst(t *testing.T) {
 	w.Stale = 1
 	sentence := w.Sentence()
 	t.Logf("run sentence under the second exhaustion: %s", sentence)
-	for _, forbidden := range []string{"held nothing usable for them by the end", "No fresher session was captured"} {
+	for _, forbidden := range []string{"The session ran out during the run", "now there is none"} {
 		if strings.Contains(sentence, forbidden) {
 			t.Errorf("the run note says %q about a host whose source is still handing out %d credential(s):\n%s",
 				forbidden, unverifiable.Fresh, sentence)
 		}
 	}
-	if !strings.Contains(sentence, "UNMEASURED") {
+	if !strings.Contains(sentence, "It is no longer known if the run is signed in") {
 		t.Errorf("the run note does not report the state that actually fired:\n%s", sentence)
 	}
 
@@ -5252,7 +5281,7 @@ func TestTheSecondExhaustionIsNeverDescribedAsTheFirst(t *testing.T) {
 	if !strings.Contains(both, "app.example.test") || !strings.Contains(both, "other.example.test") {
 		t.Errorf("a run with one host of each kind does not name both:\n%s", both)
 	}
-	if strings.Contains(both, "2 host(s)") {
+	if strings.Contains(both, "2 hosts") {
 		t.Errorf("two different facts were rolled into one count, which is the thing the two kinds exist to prevent:\n%s", both)
 	}
 }
@@ -5306,10 +5335,10 @@ func TestARunWhoseCredentialSupplyDiedIsNeverRecordedCompletedAndSilent(t *testi
 		t.Errorf("the run note never names the host this run stopped being able to authenticate to:\n%s", said)
 	}
 	// AND IT MUST NOT INVENT A WALL IT DID NOT MEASURE. Not one row here was refused.
-	if strings.Contains(said, "THIS RUN MEASURED AN AUTHENTICATION WALL") {
+	if strings.Contains(said, "The target refused the sign-in of this run") {
 		t.Errorf("the run note claims this run measured an authentication wall on a corpus where every request was answered:\n%s", said)
 	}
-	if strings.Contains(said, "Not one of these rows is clean") {
+	if strings.Contains(said, "None of this is a clean result") {
 		t.Errorf("the run note asserts something about rows that do not exist: no pair here was refused:\n%s", said)
 	}
 }
@@ -5362,7 +5391,7 @@ func TestAHeldBackCredentialSlotProbeDoesNotOverwriteASubstitutingWire(t *testin
 	}
 	advice := triageRefusedCredentialAdvice(st)
 	t.Logf("advice: %s", advice)
-	if !strings.Contains(advice, "refused THAT as well") {
+	if !strings.Contains(advice, "refused that session as well") {
 		t.Errorf("the row lost the substitution reading:\n%s", advice)
 	}
 
@@ -5442,14 +5471,14 @@ func TestNoSentenceClaimsATargetEverAcceptedACredential(t *testing.T) {
 					site.what, forbidden, site.got)
 			}
 		}
-		if !strings.Contains(site.got, "HELD") {
+		if !strings.Contains(site.got, "This run had a session for") {
 			t.Errorf("%s no longer says what it actually read, which is that this run HELD a credential for the host:\n%s", site.what, site.got)
 		}
 		if !strings.Contains(site.got, stamp) {
 			t.Errorf("%s says the run held one earlier and does not quote LastFreshAt (%s), which is the one figure behind the word 'earlier':\n%s",
 				site.what, stamp, site.got)
 		}
-		if !strings.Contains(site.got, "ACCEPTED") {
+		if !strings.Contains(site.got, "not known if the target ever accepted it") {
 			t.Errorf("%s never says that acceptance is unrecorded, so a reader has no way to tell holding a credential from being authenticated by one:\n%s", site.what, site.got)
 		}
 	}
@@ -5546,10 +5575,10 @@ func TestARunThatCouldNeverMeasureItsSessionIsNotSilentInTheRunRecord(t *testing
 	if !strings.Contains(said, host) {
 		t.Errorf("the run note never names the host this run could not measure its authentication state for:\n%s", said)
 	}
-	if !strings.Contains(said, "NEVER") {
+	if !strings.Contains(said, "ever showed when it expires") {
 		t.Errorf("the run note does not report the state that actually fired, which is that no credential for this host ever carried a lifetime this run could read:\n%s", said)
 	}
-	if !strings.Contains(said, "UNMEASURED") {
+	if !strings.Contains(said, "not known if") {
 		t.Errorf("the run note does not say that the authentication state on that host is unmeasured, which is the whole reason this line exists:\n%s", said)
 	}
 	if !strings.Contains(said, st.Note) {
@@ -5558,10 +5587,10 @@ func TestARunThatCouldNeverMeasureItsSessionIsNotSilentInTheRunRecord(t *testing
 	// AND IT MUST NOT INVENT EITHER OF THE TWO NEIGHBOURING FACTS. Not one row here was refused,
 	// and nothing here changed state: a supply that was never measurable did not run out.
 	for _, forbidden := range []string{
-		"THIS RUN MEASURED AN AUTHENTICATION WALL",
-		"Not one of these rows is clean",
-		"CHANGED STATE WHILE IT WAS RUNNING",
-		"CREDENTIAL SUPPLY RAN OUT DURING THE RUN",
+		"The target refused the sign-in of this run",
+		"None of this is a clean result",
+		"The session changed during this run",
+		"The session ran out during the run",
 	} {
 		if strings.Contains(said, forbidden) {
 			t.Errorf("the run note says %q about a run where every request was answered and nothing transitioned:\n%s", forbidden, said)

@@ -23,20 +23,24 @@ git clone https://github.com/R-s0n/ars0n-framework-v2.git
 cd ars0n-framework-v2
 ```
 
-2. Pull the prebuilt images and start the stack:
+2. Tell Compose to use the ready-made images, then download and start them. The two `COMPOSE_` lines go into the file `.env`, so later commands and updates use the same images.
 
 ```tabs:os
 === Windows
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+Add-Content .env "COMPOSE_PATH_SEPARATOR=,"
+Add-Content .env "COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml"
+docker compose pull
+docker compose up -d
 === macOS and Linux
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+echo "COMPOSE_PATH_SEPARATOR=," >> .env
+echo "COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml" >> .env
+docker compose pull
+docker compose up -d
 ```
 
-To pin a specific release tag (for example `v2.0.0-rc.1`), set `ARS0N_IMAGE_TAG=v2.0.0-rc.1` before running `pull` and `up`.
+This gets the tag `latest`, which is always the newest version, betas included. To stay on one version, use the files and the images of that version: run `git checkout <version>` and add the line `ARS0N_IMAGE_TAG=<version>` to `.env` before you download, for example `v2.0.0-beta.1`. All versions are on the [releases page](https://github.com/R-s0n/ars0n-framework-v2/releases).
 
-If your computer has 8 GB of RAM or less, add `-f docker-compose.profiles.yml` so only core services stay running until you need a scanner. See [Use less memory](../run/use-less-memory.md).
+If your computer has 8 GB of RAM or less, let only the core run until you need a scanner. See [Use less memory](../run/use-less-memory.md).
 
 ### Option B: Build from source
 
@@ -58,7 +62,6 @@ cd ars0n-framework-v2
 === Windows
 powershell -ExecutionPolicy Bypass -File build.ps1
 === macOS and Linux
-chmod +x build.sh
 ./build.sh
 ```
 
@@ -84,7 +87,7 @@ curl -sS http://localhost/api/version
 
 - **`image "...": already exists` or `parent snapshot does not exist`:** You ran a parallel Compose build. Switch to `build.ps1` or `build.sh`.
 - **`429 toomanyrequests`:** Docker Hub rate-limited anonymous pulls. Run `docker login` and retry, or switch to Option A (`docker-compose.ghcr.yml`).
-- **`port is already allocated`:** Another program is listening on port `80`. Stop it or remap `nginx` in a local override file.
+- **`port is already allocated`:** Another program uses port `80`. Stop it, or put `ARS0N_HTTP_PORT=8080` in `.env`, run `docker compose up -d` and open `http://localhost:8080`.
 - See [Install and build](../fix/install-and-build.md) and [Find your error message](../fix/find-your-error-message.md) for more fixes.
 
 ## Related pages

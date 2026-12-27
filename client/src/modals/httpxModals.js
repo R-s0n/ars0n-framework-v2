@@ -4,12 +4,14 @@ import {
   Button,
   DataTable,
   MetricGrid,
+  OlderRunNote,
   StatusPill,
   showToast,
   standardRowActions,
 } from '../components/ui';
+import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
-import { formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
+import { countOf, formatCount, formatDuration, formatRelativeTime } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 function parseHttpxResults(results) {
@@ -91,7 +93,7 @@ export const HttpxResultsModal = ({
   const existingUrlSet = useMemo(() => {
     const s = new Set();
     for (const t of existingScopeTargets) {
-      if (t.type === 'URL' && t.scope_target) s.add(t.scope_target);
+      if (t.type === 'URL' && t.scope_target) s.add(urlTargetKey(t.scope_target));
     }
     return s;
   }, [existingScopeTargets]);
@@ -99,17 +101,18 @@ export const HttpxResultsModal = ({
   const ws = useOptionalWorkspace();
 
   const handleAddAsScopeTarget = async (row) => {
-    if (!row?.url || addingUrls.has(row.url) || existingUrlSet.has(row.url)) return;
+    if (!row?.url || addingUrls.has(row.url) || existingUrlSet.has(urlTargetKey(row.url))) return;
     setAddingUrls((prev) => new Set(prev).add(row.url));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId: ws?.activeTarget?.id || null,
         type: 'URL',
         value: row.url,
       });
       await fetchExistingScopeTargets();
       await ws?.fetchScopeTargets?.();
-      showToast(`Added ${row.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${row.url} as a URL scope target`, 'success');
+      else showToast(`${row.url} is already a URL scope target`, 'info');
     } catch (error) {
       showToast(`Failed to add ${row.url} as scope target: ${error.message}`, 'danger');
     } finally {
@@ -259,7 +262,7 @@ export const HttpxResultsModal = ({
         copy: (r) => r.url,
         url: (r) => r.url,
         onAddScopeTarget: (r) => {
-          if (existingUrlSet.has(r.url)) {
+          if (existingUrlSet.has(urlTargetKey(r.url))) {
             showToast(`${r.url} is already a URL scope target`, 'info');
             return;
           }
@@ -328,8 +331,9 @@ export const HttpxResultsModal = ({
         />
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(parsedRows.length)} live web servers`}
+      footerMeta={footerMeta || countOf(parsedRows.length, 'live web servers')}
     >
+      <OlderRunNote run={httpxResults} />
       <DataTable
         tableId="httpx-results"
         noun={{ one: 'web server', many: 'web servers' }}

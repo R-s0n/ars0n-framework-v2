@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  Button, Form, InputGroup, Spinner, Badge, OverlayTrigger, Tooltip,
-} from 'react-bootstrap';
-import { confirmDialog as openConfirmDialog } from './ui';
-import QueryLanguageHelp from './QueryLanguageHelp';
+  Button, Callout, FilterBar, HttpStatusCode, SegmentedControl, Spin, TreeGuides,
+  confirmDialog as openConfirmDialog,
+} from './ui';
+import { applyTextEdit, indentJsonText } from '../utils/rawRequestText';
+import { countOf } from '../utils/formatters';
+import { computeTreeGuides } from '../workspace/sections/derive';
+import RequestOptions from './RequestOptions';
 
 // Single Request: a repeater over the requests the manual crawl already recorded.
 //
@@ -21,9 +24,8 @@ import QueryLanguageHelp from './QueryLanguageHelp';
 //      pretty-prints, re-orders headers or trims whitespace. The one exception is the line
 //      terminator, and only because a browser textarea forces it: the HTML spec normalises every
 //      terminator in a textarea's value to a bare LF, so an edit anywhere in a CRLF document would
-//      silently strip every CR. handleRequestChange puts them back to match the terminator style
-//      the document was loaded with, and the EOL selector is how an operator changes that style
-//      deliberately rather than by accident.
+//      silently strip every CR. applyTextEdit keeps the line breaks that were not touched, and the
+//      EOL selector is how an operator changes them deliberately rather than by accident.
 //
 //   2. Syntax colour and the line-ending display toggle are display only. They render a coloured copy
 //      of the buffer (renderHttpNodes) into a mirror element behind the textarea. That copy is never
@@ -43,13 +45,10 @@ import QueryLanguageHelp from './QueryLanguageHelp';
 //        a <pre> and to nothing else), with a Raw/Pretty toggle because sometimes the exact bytes are
 //        the finding.
 //
-//      The request body IS pretty-printed by default, unlike the response's display-only path, because
-//      the request pane is editable and the buffer has to BE what is shown -- so prettifyRequestJson
-//      folds the formatting into the loaded bytes on load and recomputes Content-Length. It only ever
-//      touches a JSON body (whitespace-insensitive), leaves everything else byte-exact, matches the
-//      "Format JSON body" button's own logic, and Raw mode still sends the buffer byte for byte. This
-//      is the deliberate reversal of the old "never reformat the request" rule, at the user's request,
-//      to match how Burp and Caido show a request by default.
+//        THE FORMATTED VIEW OF A JSON REQUEST BODY is display only too, although the request pane is
+//        editable. The buffer keeps the bytes that were loaded and the pane shows an indented copy of
+//        them. An edit of the headers changes the headers only. An edit of the formatted body makes
+//        the buffer that copy, and a note says that the layout of the body changed with it.
 //
 //   3. Nothing the operator typed disappears without them being told. Before this file had
 //      versions, that was one confirm on every path that replaced the buffer. It still is, but the
@@ -87,19 +86,10 @@ const RESULT_LIMIT = 50000;
 // the column promises.
 const AUTOSAVE_IDLE_MS = 3000;
 
-// Display glyphs for the line-ending view. Chosen from the Unicode control pictures block so they
-// cannot be confused with anything that appears in a real request.
-const GLYPH_CR = '␍';
-const GLYPH_LF = '␊';
-
-function statusVariant(status) {
-  const code = Number(status);
-  if (!code) return 'secondary';
-  if (code < 300) return 'success';
-  if (code < 400) return 'info';
-  if (code < 500) return 'warning';
-  return 'danger';
-}
+// How the line-ending view writes a line break. The Unicode pictures of CR and LF are too small to
+// read, and many fonts do not have them.
+const GLYPH_CR = '\\r';
+const GLYPH_LF = '\\n';
 
 // Splits a capture url into the pieces the tree is built from. A capture with a url the browser
 // cannot parse still has to appear, because a request that vanishes from the sitemap looks
@@ -220,14 +210,6 @@ function headerValueFrom(head, name) {
   return '';
 }
 
-// JSON.stringify emits \n and nothing else for its own line breaks, and escapes any newline inside a
-// string value as the two characters \ and n. So rewriting every \n to \r\n retargets the
-// indentation and cannot reach the data.
-function formatJsonText(value, newline) {
-  const text = JSON.stringify(value, null, 2);
-  return newline === '\r\n' ? text.replace(/\n/g, '\r\n') : text;
-}
-
 // Rewrites the Content-Length of a header block, or adds one. Returns null rather than guessing when
 // the block declares Content-Length twice: that disagreement is a smuggling probe often enough that
 // silently collapsing it would delete the test.
@@ -246,7 +228,7 @@ function withContentLength(head, length, newline) {
 // The one hard rule: highlighting NEVER changes a character. It wraps the exact bytes in coloured
 // spans and nothing else, because the request mirror sits pixel-for-pixel behind an editable
 // textarea and a single added or dropped character walks the caret off the text. Pretty-printing a
-// JSON body is a separate, explicit step (prettifyRequestJson / the response Pretty toggle) that
+// JSON body is a separate, explicit step (formattedRequest / the response Pretty toggle) that
 // happens BEFORE this runs; by the time the colouriser sees the text, what it is given is what it
 // paints. Palette is VS Code Dark+, which is the dark-repeater look these tools share.
 const HL = {
@@ -380,7 +362,7 @@ function httpSegments(text) {
 // The background a highlighted parameter token gets in the request mirror. An rgba fill with alpha,
 // so the syntax colour underneath still reads through. It is a PAINT-only property, exactly like a
 // text colour, so it moves no glyph - see splitHighlightRuns and renderHttpNodes for why that matters.
-const HL_MATCH_BG = 'var(--syn-highlight-danger)';
+const HL_MATCH_BG = 'var(--af-mark-bg)';
 
 // Partitions one already-coloured content chunk into runs, flagging the whole-token occurrences of
 // any highlight term. "Whole token" means bounded by a non-[A-Za-z0-9_] character or a string end,
@@ -427,16 +409,19 @@ function renderHttpNodes(segments, showEol, highlightTerms) {
   // A non-empty term list turns parameter highlighting on; an absent or empty one is the exact prior
   // behaviour. responseNodes calls this with two args, so its third arg is undefined and it takes the
   // old path unchanged - the response mirror never highlights.
-  const terms = highlightTerms && highlightTerms.length ? highlightTerms : null;
+  // A term is a name, or { name, inHeader } to look for it only in the headers or only outside them.
+  const all = highlightTerms || [];
   let key = 0;
   segments.forEach((seg) => {
     const color = HL[seg.cls] || HL.plain;
+    const inHeader = seg.cls === 'headerName' || seg.cls === 'headerValue';
+    const terms = all.filter((t) => typeof t === 'string' || t.inHeader === inHeader).map((t) => t.name || t);
     const parts = seg.text.split(/(\r\n|\n|\r)/);
     for (let i = 0; i < parts.length; i += 2) {
       const content = parts[i];
       const term = parts[i + 1];
       if (content) {
-        if (terms) {
+        if (terms.length > 0) {
           // One span per run. A highlighted run adds ONLY backgroundColor + borderRadius on top of the
           // SAME base colour; it sets nothing - no width, padding, margin, border, font, letter-spacing
           // or display - that could change a glyph's advance, and the runs concatenate back to `content`
@@ -478,24 +463,33 @@ function renderHttpNodes(segments, showEol, highlightTerms) {
   return nodes;
 }
 
-// Pretty-prints a JSON request body and fixes its Content-Length, or returns the request unchanged
-// when there is nothing safe to do: no body, a chunked body, a body that is not JSON, one already
-// formatted this way, or a request that declares Content-Length twice (a smuggling shape we must not
-// collapse). This runs on load so a JSON request reads formatted by default, the way Burp and Caido
-// show it; non-JSON bodies are never touched, and Raw mode still sends the buffer byte for byte.
-function prettifyRequestJson(raw, newline) {
+// The request with its JSON body indented, for reading. The headers stay as they are, Content-Length
+// too, because the bytes that are sent do not change. Anything without a JSON body comes back as it is.
+function formattedRequest(raw) {
   const parts = splitHttpMessage(raw);
-  if (!parts.found || parts.body.trim() === '') return raw;
-  if (/^\s*transfer-encoding\s*:.*chunked/im.test(parts.head)) return raw;
-  const trimmed = parts.body.trim();
-  if (!(trimmed.startsWith('{') || trimmed.startsWith('['))) return raw;
-  let value;
-  try { value = JSON.parse(parts.body); } catch (err) { return raw; }
-  const formatted = formatJsonText(value, newline);
-  if (formatted === parts.body) return raw;
-  const head = withContentLength(parts.head, byteLength(formatted), newline);
-  if (head === null) return raw;
-  return head + newline + newline + formatted;
+  if (!/^\s*[{[]/.test(parts.body)) return raw;
+  const body = indentJsonText(parts.body, parts.separator === '\r\n\r\n' ? '\r\n' : '\n');
+  return body === null ? raw : parts.head + parts.separator + body;
+}
+
+// The recorder keeps a body that is not text as "base64," and the bytes in base64. The server turns it
+// back into the bytes when it sends the request (decodeBinaryBody), and has to agree on what counts.
+function isBinaryBody(raw) {
+  const { body } = splitHttpMessage(raw);
+  if (!/^base64,[A-Za-z0-9+/]+={0,2}$/.test(body)) return false;
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(body.slice(7)), (c) => c.charCodeAt(0));
+  } catch (err) {
+    return false;
+  }
+  if (bytes.includes(0)) return true;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return false;
+  } catch (err) {
+    return true;
+  }
 }
 
 // Builds the sitemap. Hosts at the top, then one node per path segment, leaves are individual
@@ -755,10 +749,10 @@ function buildTree(rows, variantMeta, avIndex = null) {
 // One text style, shared by the textarea and the mirror behind it. Any divergence between the two
 // shows up immediately as glyphs drifting out of line, so they read from the same object.
 const MONO_STYLE = {
-  fontFamily: 'Menlo, Consolas, "Courier New", monospace',
-  fontSize: '0.78rem',
-  lineHeight: '1.35',
-  padding: '0.5rem',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--font-size-12)',
+  lineHeight: '1.45',
+  padding: 'var(--space-3)',
   margin: 0,
   border: 'none',
   letterSpacing: 'normal',
@@ -783,7 +777,7 @@ const rawHandoverBytes = (payload) => (
 );
 
 export const SingleRequestPane = ({
-  activeTarget, loadCaptureId, loadRawRequest, onLoadedCapture,
+  activeTarget, loadCaptureId, loadRawRequest, onLoadedCapture, onUnsavedChange,
 }) => {
   const targetId = activeTarget && activeTarget.id;
 
@@ -840,6 +834,10 @@ export const SingleRequestPane = ({
   // A recorded response next to a request the operator has since edited is flagged, because at that
   // point the two no longer belong together.
   const [responseSource, setResponseSource] = useState(null);
+  // When the response shown was saved with its version, the time it arrived.
+  const [savedAt, setSavedAt] = useState('');
+  // Goes up whenever the response pane is given something new, so a slow load cannot overwrite it.
+  const responseSeq = useRef(0);
 
   // The redirect chain, when one was followed. Every hop, in order, the last of which is the final
   // response. hopIndex is which one the response pane is showing.
@@ -864,12 +862,21 @@ export const SingleRequestPane = ({
   // What the Format JSON body button did, or why it declined. Not an alert: it sits under the
   // button, and the operator is looking at the button.
   const [formatNote, setFormatNote] = useState('');
+  // Whether a JSON request body is shown indented, once a person has chosen. Sticky, like responseFormat.
+  const [formattedChoice, setFormattedChoice] = useState(null);
+  // Set by the first edit: from then on the pane shows the buffer itself, or the formatter would move
+  // the text under the cursor. Holds the text the edit was made in and the bytes behind it, so taking
+  // the edit back brings the recorded bytes back too.
+  const [editedFrom, setEditedFrom] = useState(null);
+  const [bodyCut, setBodyCut] = useState(false);
 
   // Where the bytes in the editor came from, when they did not come from the corpus. Empty for
   // everything the sitemap loaded, because for those the selected row already says it. Non-empty
   // means the request was handed over from somewhere else -- a tool finding, today -- and it is
   // shown next to REQUEST and again in the versions column, which cannot version it.
   const [handoverNote, setHandoverNote] = useState('');
+  // A tool hands over the exact bytes it sent, so those open as they are.
+  const formattedView = formattedChoice ?? handoverNote === '';
 
   const askConfirm = useCallback((opts) => openConfirmDialog({
     title: (opts && opts.title) || 'Are you sure?',
@@ -1124,6 +1131,8 @@ export const SingleRequestPane = ({
     setHopIndex(0);
     setRedirectCapped(false);
     setFormatNote('');
+    setEditedFrom(null);
+    setBodyCut(false);
     setHandoverNote('');
     setShowEol(false);
     setRawMode(false);
@@ -1203,16 +1212,19 @@ export const SingleRequestPane = ({
     return matchAttackVectors(avIndex, parts[0], parts[1], parts.slice(2).join('\u0000'));
   }, [selectedId, avIndex]);
 
-  // The distinct parameter names to highlight, in first-seen order. The server sends parameters as a
+  // The distinct parameter names to highlight, in first-seen order, and where to look for them: the
+  // query parameter q is not the q in "Accept-Language: en;q=0.9". The server sends parameters as a
   // string[], but we read defensively so a future object shape cannot throw here. Blank names drop.
   const highlightTerms = useMemo(() => {
     const seen = new Set();
     const out = [];
     selectedVectors.forEach((v) => {
+      const inHeader = v.insertion_point === 'header' || v.insertion_point === 'cookie';
       (v.parameters || []).forEach((raw) => {
         const name = typeof raw === 'string' ? raw : (raw && (raw.name || raw.param || raw.key));
         const term = typeof name === 'string' ? name.trim() : '';
-        if (term && !seen.has(term)) { seen.add(term); out.push(term); }
+        const key = `${inHeader} ${term}`;
+        if (term && !seen.has(key)) { seen.add(key); out.push({ name: term, inHeader }); }
       });
     });
     return out;
@@ -1228,7 +1240,8 @@ export const SingleRequestPane = ({
       if (p && !points.includes(p)) points.push(p);
     });
     const where = points.join(', ');
-    return where ? `${where} ${highlightTerms.join(', ')}` : highlightTerms.join(', ');
+    const names = [...new Set(highlightTerms.map((t) => t.name))].join(', ');
+    return where ? `${where} ${names}` : names;
   }, [selectedVectors, highlightTerms]);
 
   // v1, v2, v3 down the column. Numbered by position rather than stored, because the number is a
@@ -1265,6 +1278,27 @@ export const SingleRequestPane = ({
   // Versions
   // ---------------------------------------------------------------------------
 
+  // Shows the last response this version got. Skipped when the pane has moved on to something else
+  // while it was loading.
+  const showSavedResponse = useCallback(async (version) => {
+    const seq = responseSeq.current;
+    try {
+      const res = await fetch(`/api/replay-request/versions/${version.id}/response`);
+      const data = JSON.parse(await res.text());
+      if (seq !== responseSeq.current) return;
+      if (!res.ok) throw new Error((data && data.message) || `Framework returned ${res.status}`);
+      setRawResponse(data.raw_response || '');
+      setRespStatus(data.status || null);
+      setRespBytes(pickNumber(data, ['size_bytes']));
+      setRespMs(pickNumber(data, ['time_ms']));
+      setRespNote(data.note || '');
+      setSavedAt(data.received_at || '');
+      setResponseSource('saved');
+    } catch (err) {
+      if (seq === responseSeq.current) setRespNote(`Could not load the saved response: ${err.message}`);
+    }
+  }, []);
+
   // The list for one capture. The GET materialises the original if it is not there yet, so this is
   // also what puts the observed request at the top of the column the first time a capture is
   // opened; there is no separate "start versioning" call to forget to make.
@@ -1272,6 +1306,7 @@ export const SingleRequestPane = ({
     const target = targetIdRef.current;
     if (!target || !captureId) return;
     const selectOriginal = !!(options && options.selectOriginal);
+    const responseAtStart = responseSeq.current;
     const seq = versionsSeq.current + 1;
     versionsSeq.current = seq;
     setVersionsLoading(true);
@@ -1310,6 +1345,10 @@ export const SingleRequestPane = ({
         const next = original ? original.id : null;
         setActiveVersionId(next);
         activeVersionRef.current = next;
+        // The crawl has no response for this request, but an earlier replay got one.
+        if (options.showSaved && original && original.response_status && responseAtStart === responseSeq.current) {
+          showSavedResponse(original);
+        }
       }
     } catch (err) {
       if (seq === versionsSeq.current) {
@@ -1318,7 +1357,7 @@ export const SingleRequestPane = ({
     } finally {
       if (seq === versionsSeq.current) setVersionsLoading(false);
     }
-  }, []);
+  }, [showSavedResponse]);
 
   // The buffer becomes the new baseline. Written to the ref as well as to state, because a second
   // save can be decided in the same tick and would otherwise still see the old baseline and send
@@ -1391,8 +1430,8 @@ export const SingleRequestPane = ({
           return { saved: false, wasDirty: true };
         }
 
-        // Not a failure. The server compares normalised bytes, so an edit that only changed line
-        // terminators or trailing newlines has nothing to record. Refusing to accept the buffer
+        // Not a failure. The server compares normalised bytes, so an edit that only changed the line
+        // endings of the headers has nothing to record. Refusing to accept the buffer
         // afterwards would leave it permanently "edited" and re-offer the same no-op on every
         // action, so the parent is adopted as what the pane is holding.
         if (res.status === 409 && data && data.error === 'identical_to_parent') {
@@ -1457,10 +1496,15 @@ export const SingleRequestPane = ({
   // changes identity, so this cleanup runs on unmount and at no other time.
   useEffect(() => () => { saveVersionIfDirty(); }, [saveVersionIfDirty]);
 
+  // A request typed from nothing belongs to no capture, so it cannot be saved as a version.
+  const unsaved = dirty && !versionCaptureId && rawRequest.trim() !== '';
+  useEffect(() => { onUnsavedChange?.(unsaved); }, [onUnsavedChange, unsaved]);
+
   // Puts a stored version into the editor. The response pane is cleared for the same reason a
   // capture load clears it: a response sitting next to bytes that did not produce it is a claim
-  // about a request nobody sent.
+  // about a request nobody sent. The response this version got itself is loaded in its place.
   const applyVersion = useCallback((version) => {
+    responseSeq.current += 1;
     const raw = typeof version.raw_request === 'string' ? version.raw_request : '';
     setRawRequest(raw);
     setLoadedRequest(raw);
@@ -1486,8 +1530,10 @@ export const SingleRequestPane = ({
     setHopIndex(0);
     setRedirectCapped(false);
     setFormatNote('');
+    setEditedFrom(null);
     setVersionNote('');
-  }, []);
+    if (version.response_status) showSavedResponse(version);
+  }, [showSavedResponse]);
 
   const selectVersion = async (version) => {
     if (!version || !version.id) return;
@@ -1587,6 +1633,7 @@ export const SingleRequestPane = ({
 
   const loadCapture = useCallback(async (captureId) => {
     requestedCaptureRef.current = captureId;
+    responseSeq.current += 1;
     setLoadingCapture(true);
     try {
       const res = await fetch(`/api/replay-request/capture/${captureId}/raw`);
@@ -1606,19 +1653,15 @@ export const SingleRequestPane = ({
         const url = pickString(data, ['url']) || '';
         try { base = new URL(url).origin; } catch (err) { base = ''; }
       }
-      // A JSON body is pretty-printed on load, so a sitemap click reads formatted by default the way
-      // Burp and Caido show it. It is folded into the loaded bytes rather than left as a separate view
-      // because the request pane is editable: the buffer has to BE what is shown. baseline is set to
-      // the same value, so this normalisation does not read as an unsaved edit. Non-JSON bodies are
-      // returned untouched, and Raw mode still sends the buffer byte for byte.
-      const shown = prettifyRequestJson(raw, raw.includes('\r\n') ? '\r\n' : '\n');
-      setRawRequest(shown);
-      setLoadedRequest(shown);
+      setRawRequest(raw);
+      setLoadedRequest(raw);
       // Both refs move now rather than on the next render, so an auto-save decided between here
       // and that render compares against the request that was just loaded.
-      bufferRef.current = shown;
-      baselineRef.current = shown;
-      setEol(shown.includes('\r\n') ? 'CRLF' : 'LF');
+      bufferRef.current = raw;
+      baselineRef.current = raw;
+      setEditedFrom(null);
+      setBodyCut(Boolean(data && data.request_body_truncated));
+      setEol(raw.includes('\r\n') ? 'CRLF' : 'LF');
       setBaseUrl(base);
       baseUrlRef.current = base;
 
@@ -1656,11 +1699,9 @@ export const SingleRequestPane = ({
         );
         setRespNote(
           bodyTruncated
-            ? 'Recorded response. The crawl truncated the stored body, so it is shorter than what the '
-              + 'server returned - replay to fetch the whole of it.'
+            ? 'The crawl kept only part of this response body. Replay to get all of it.'
             : (!haveBody && headersSayBody)
-              ? 'Recorded response headers. The crawl did not store this response’s body - '
-                + 'replay to fetch it.'
+              ? 'The crawl kept the headers of this response, but not the body. Replay to get it.'
               : ''
         );
         setResponseSource('recorded');
@@ -1683,7 +1724,9 @@ export const SingleRequestPane = ({
       setVersionNote('');
       setRenamingId(null);
       setHandoverNote('');
-      if (versionsAvailableRef.current) loadVersions(captureId, { selectOriginal: true });
+      if (versionsAvailableRef.current) {
+        loadVersions(captureId, { selectOriginal: true, showSaved: originalRaw.trim() === '' });
+      }
 
       if (onLoadedRef.current) onLoadedRef.current(captureId);
     } catch (err) {
@@ -1736,6 +1779,7 @@ export const SingleRequestPane = ({
   // list that fired a request because a button was clicked in it would be a scan nobody asked for.
   const loadRawBytes = useCallback((payload) => {
     requestedRawRef.current = payload;
+    responseSeq.current += 1;
     // The capture id this pane last fetched is no longer what is on screen. Left set, a later
     // handover of that same capture would be skipped as "already loaded" and the button that sent
     // it would do nothing.
@@ -1773,6 +1817,8 @@ export const SingleRequestPane = ({
     setHopIndex(0);
     setRedirectCapped(false);
     setFormatNote('');
+    setEditedFrom(null);
+    setBodyCut(false);
 
     // Versioning is OFF for these bytes, and that is not an oversight. A version tree is rooted in
     // the request as the crawl recorded it; there is no such row here, so inventing one would put a
@@ -1804,7 +1850,7 @@ export const SingleRequestPane = ({
       if (result.wasDirty && !result.saved
         && !(await askConfirm({
           title: 'Discard unsaved edits?',
-          body: 'The request pane has unsaved edits. Discard them and load the request that was handed over?',
+          body: 'The request pane has unsaved edits. Discard them and load the new request?',
           confirmLabel: 'Discard & load',
         }))) {
         return;
@@ -1840,7 +1886,7 @@ export const SingleRequestPane = ({
     }
     setSelectedId(leaf.key);
     if (!primary || primary.id == null) {
-      setRawResponse('That capture has no id, so the framework cannot fetch its raw request.');
+      setRawResponse('This request has no id, so it cannot be loaded.');
       setResponseSource(null);
       return;
     }
@@ -1868,15 +1914,35 @@ export const SingleRequestPane = ({
     loadCapture(variant.id);
   };
 
-  // The browser hands back an LF-only value no matter what the buffer held, so the CRs go back in
-  // to match the terminator style the document was loaded with. Without this, the first keystroke
-  // in a CRLF request silently rewrites every line ending in it.
+  // What the request pane shows. Raw mode is for the exact bytes, so it never shows a formatted copy.
+  const requestView = useMemo(
+    () => (formattedView && !rawMode && !editedFrom ? formattedRequest(rawRequest) : rawRequest),
+    [rawRequest, formattedView, rawMode, editedFrom]
+  );
+  const layoutChanged = Boolean(editedFrom && editedFrom.view !== editedFrom.raw);
+  const bodyIsBinary = useMemo(() => isBinaryBody(rawRequest), [rawRequest]);
+
+  // The browser gives every line break back as \n. applyTextEdit puts the edit into the text it was
+  // made in, so nothing changes except what was typed.
   const handleRequestChange = (event) => {
-    const typed = event.target.value;
+    const typed = event.target.value.replace(/\r\n|\r/g, '\n');
     setFormatNote('');
-    setRawRequest(eol === 'CRLF'
-      ? typed.replace(/\r\n|\r|\n/g, '\r\n')
-      : typed.replace(/\r\n|\r/g, '\n'));
+    if (editedFrom && typed === editedFrom.view.replace(/\r\n|\r/g, '\n')) {
+      setRawRequest(editedFrom.raw);
+      setEditedFrom(null);
+      return;
+    }
+    const edited = applyTextEdit(requestView, typed, eol === 'CRLF' ? '\r\n' : '\n');
+    if (!editedFrom) {
+      // An edit of the headers leaves the body as it was recorded.
+      const [before, after] = [splitHttpMessage(requestView), splitHttpMessage(edited)];
+      if (before.separator === after.separator && before.body === after.body) {
+        setRawRequest(after.head + after.separator + splitHttpMessage(rawRequest).body);
+        return;
+      }
+      setEditedFrom({ view: requestView, raw: rawRequest });
+    }
+    setRawRequest(edited);
   };
 
   // The one thing in this file that rewrites the request on purpose.
@@ -1900,15 +1966,14 @@ export const SingleRequestPane = ({
       setFormatNote('The body is chunked. Reformatting it would break the chunk framing, so it was left alone.');
       return;
     }
-    let value;
     try {
-      value = JSON.parse(parts.body);
+      JSON.parse(parts.body);
     } catch (err) {
       setFormatNote(`The body did not parse as JSON, so nothing was changed: ${err.message}`);
       return;
     }
     const newline = eol === 'CRLF' ? '\r\n' : '\n';
-    const formatted = formatJsonText(value, newline);
+    const formatted = indentJsonText(parts.body, newline);
     if (formatted === parts.body) {
       setFormatNote('The body was already formatted this way, so nothing changed.');
       return;
@@ -1920,6 +1985,7 @@ export const SingleRequestPane = ({
         + 'point, so the body was left alone rather than collapsing it.');
       return;
     }
+    setEditedFrom(null);
     setRawRequest(head + newline + newline + formatted);
     setFormatNote(`Body reformatted as indented JSON. Content-Length is now ${length.toLocaleString()}.`);
   };
@@ -1929,6 +1995,7 @@ export const SingleRequestPane = ({
     // Changing the terminator changes the byte count of every line, so any Content-Length the format
     // button just reported no longer describes the buffer.
     setFormatNote('');
+    setEditedFrom(null);
     setRawRequest((prev) => (next === 'CRLF'
       ? prev.replace(/\r\n|\r|\n/g, '\r\n')
       : prev.replace(/\r\n|\r/g, '\n')));
@@ -1942,9 +2009,9 @@ export const SingleRequestPane = ({
     mirror.scrollLeft = area.scrollLeft;
   };
 
-  useEffect(() => { syncMirrorScroll(); }, [showEol, wrapText, rawRequest]);
+  useEffect(() => { syncMirrorScroll(); }, [showEol, wrapText, requestView]);
 
-  const replay = async () => {
+  const replay = async (sendOutOfScope = false) => {
     if (!rawRequest.trim()) {
       setRawResponse('Nothing to send. The request pane is empty.');
       setHasReplayed(false);
@@ -1956,6 +2023,10 @@ export const SingleRequestPane = ({
     // to send them because a bookkeeping row could not be written would be the framework deciding
     // it matters more than the test. The failure shows in the versions column.
     await saveVersionIfDirty();
+    // The response is saved with the open version, but only when these are the bytes it holds.
+    const versionId = versionsAvailableRef.current && rawRequest === baselineRef.current
+      ? activeVersionRef.current : null;
+    responseSeq.current += 1;
 
     setReplaying(true);
     setHops([]);
@@ -1973,6 +2044,9 @@ export const SingleRequestPane = ({
           raw_mode: rawMode,
           follow_redirects: followRedirects,
           max_redirects: maxRedirects,
+          ...(targetIdRef.current ? { scope_target_id: targetIdRef.current } : {}),
+          ...(versionId ? { version_id: versionId } : {}),
+          ...(sendOutOfScope === true ? { send_out_of_scope: true } : {}),
         }),
       });
       const body = await res.text();
@@ -1994,6 +2068,13 @@ export const SingleRequestPane = ({
         setRespStatus(null);
         setHasReplayed(true);
         setResponseSource('live');
+        return;
+      }
+
+      if (data && data.out_of_scope && await askConfirm({
+        title: 'Send this out of scope?', body: pickString(data, ['error']), confirmLabel: 'Send anyway',
+      })) {
+        await replay(true);
         return;
       }
 
@@ -2019,8 +2100,12 @@ export const SingleRequestPane = ({
       setRespStatus(reportedStatus ? reportedStatus : null);
       setHasReplayed(true);
       setResponseSource('live');
+      if (data && data.version_id) {
+        setVersions((prev) => prev.map((v) => (v && v.id === data.version_id
+          ? { ...v, response_status: reportedStatus } : v)));
+      }
     } catch (err) {
-      setRawResponse(`Transport error.\n\n${err.message}`);
+      setRawResponse(`The framework did not answer, so the request may not have been sent.\n\n${err.message}`);
       setRespBytes(null);
       setRespMs(null);
       setRespStatus(null);
@@ -2041,11 +2126,11 @@ export const SingleRequestPane = ({
 
   // The syntax-coloured rendering that sits behind the editable textarea. Always on now (colour is
   // the readability the request pane exists to give), with the line-ending glyphs folded in when that
-  // view is toggled. It colours the EXACT bytes in the buffer, so it stays character-aligned with the
+  // view is toggled. It colours the exact text the textarea holds, so it stays aligned with the
   // textarea whatever is typed. Line endings do not change the colours, so wrap is not a dependency.
   const requestNodes = useMemo(
-    () => renderHttpNodes(httpSegments(rawRequest), showEol, highlightTerms),
-    [rawRequest, showEol, highlightTerms]
+    () => renderHttpNodes(httpSegments(requestView), showEol, highlightTerms),
+    [requestView, showEol, highlightTerms]
   );
 
   // Which exchange the response pane is describing. With no chain that is simply the response; with
@@ -2066,7 +2151,7 @@ export const SingleRequestPane = ({
   // There is a response worth putting numbers under when one was recorded by the crawl or produced
   // by a live send. An 'unrecorded' capture and a fresh scratch buffer have none, and the footer
   // says so rather than showing a zero.
-  const haveShownResponse = responseSource === 'recorded' || responseSource === 'live';
+  const haveShownResponse = ['recorded', 'live', 'saved'].includes(responseSource);
 
   // Is the response body JSON, and what does it look like formatted?
   //
@@ -2085,10 +2170,11 @@ export const SingleRequestPane = ({
       return { isJson: false, pretty: '', parseError: '' };
     }
     try {
+      JSON.parse(trimmed);
       const newline = parts.separator === '\r\n\r\n' ? '\r\n' : '\n';
       return {
         isJson: true,
-        pretty: parts.head + parts.separator + formatJsonText(JSON.parse(trimmed), newline),
+        pretty: parts.head + parts.separator + indentJsonText(trimmed, newline),
         parseError: '',
       };
     } catch (err) {
@@ -2096,8 +2182,8 @@ export const SingleRequestPane = ({
         isJson: false,
         pretty: '',
         parseError: claimsJson
-          ? `The content-type says JSON but the body did not parse (${err.message}). Showing it raw.`
-          : `That body starts like JSON but did not parse (${err.message}). Showing it raw.`,
+          ? `The content type says JSON, but the body is not valid JSON (${err.message}). It is shown as it arrived.`
+          : `The body starts like JSON but is not valid JSON (${err.message}). It is shown as it arrived.`,
       };
     }
   }, [shownRaw]);
@@ -2113,7 +2199,7 @@ export const SingleRequestPane = ({
     const limit = 500000;
     const source = showingPretty ? responseJson.pretty : shownRaw;
     return source.length > limit
-      ? `${source.slice(0, limit)}\n\n[display truncated at ${limit.toLocaleString()} characters. The size below is the full response.]`
+      ? `${source.slice(0, limit)}\n\n[Only the first ${limit.toLocaleString()} characters are shown. The size below is that of the whole response.]`
       : source;
   }, [shownRaw, showingPretty, responseJson]);
 
@@ -2124,200 +2210,145 @@ export const SingleRequestPane = ({
     [responseText, showEol]
   );
 
-  const renderLeaf = (leaf, depth) => {
-    const active = leaf.key === selectedId;
-    // ONE status only: the primary variant's. The endpoint may have several recorded variants with
-    // several statuses, but the sitemap shows the one the operator chose as representative (or the
-    // newest, absent a choice). The rest are in the variants column.
-    const primaryStatus = leaf.primaryStatus != null ? leaf.primaryStatus : leaf.status;
-    // An endpoint the attack-vector model knows about is drawn red - the way the rest of the
-    // framework flags a modelled vector - and carries a bullseye whose hover lists each vector's
-    // insertion point and parameters. A leaf with no modelled vector is untouched and reads exactly
-    // as before (hasAttackVector is false and attackVectors is [] when the model is not loaded).
-    const hasAv = !!leaf.hasAttackVector;
-    const avTitle = hasAv
-      ? `Attack vector${leaf.attackVectors.length === 1 ? '' : 's'}:\n${leaf.attackVectors
-          .map((v) => {
-            const params = (v.parameters || []).filter(Boolean);
-            return params.length ? `${v.insertion_point}: ${params.join(', ')}` : v.insertion_point;
-          })
-          .join('\n')}`
-      : undefined;
-    const labelClass = hasAv ? 'text-danger' : (active ? 'text-light' : 'text-white-50');
+  // The rows of the site map in reading order, so the guide lines and the arrow keys use one list.
+  const siteMapRows = useMemo(() => {
+    const rows = [];
+    const walk = (node, parent, depth) => {
+      const open = attackVectorsOnly || isOpen(node.key, depth);
+      rows.push({ id: node.key, parent, depth, node, open });
+      if (!open) return;
+      node.children
+        .filter((child) => !attackVectorsOnly || child.attackVectorCount > 0)
+        .forEach((child) => walk(child, node.key, depth + 1));
+      node.leaves
+        .filter((leaf) => (attackVectorsOnly ? leaf.hasAttackVector : (showHiddenVariants || leaf.hasVisible)))
+        .forEach((leaf) => rows.push({ id: `leaf-${leaf.key}`, parent: node.key, depth: depth + 1, leaf }));
+    };
+    tree.filter((node) => !attackVectorsOnly || node.attackVectorCount > 0)
+      .forEach((node) => walk(node, null, 0));
+    return rows;
+  }, [tree, attackVectorsOnly, showHiddenVariants, isOpen]);
+  const siteMapGuides = useMemo(() => computeTreeGuides(siteMapRows), [siteMapRows]);
+  const selectedRowShown = siteMapRows.some((row) => row.leaf && row.leaf.key === selectedId);
+
+  const activateRow = (row) => {
+    if (row.leaf) selectLeaf(row.leaf);
+    else toggleNode(row.node.key, row.depth);
+  };
+
+  // The keys of a tree: up and down move, right opens a folder, left closes it or goes to its parent.
+  const onRowKeyDown = (event, row, index) => {
+    const { key } = event;
+    if (!['Enter', ' ', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    if (key === 'Enter' || key === ' ' || (row.node && key === (row.open ? 'ArrowLeft' : 'ArrowRight'))) {
+      activateRow(row);
+      return;
+    }
+    let to = index;
+    if (key === 'ArrowDown' || key === 'ArrowRight') to = index + 1;
+    else if (key === 'ArrowUp') to = index - 1;
+    else if (key === 'ArrowLeft') to = siteMapRows.findIndex((r) => r.id === row.parent);
+    else if (key === 'Home') to = 0;
+    else to = siteMapRows.length - 1;
+    const next = event.currentTarget.parentElement.children[to];
+    if (next) next.focus();
+  };
+
+  const renderSiteMapRow = (row, index) => {
+    const { node, leaf } = row;
+    const { guides = [], hasChildren = false } = siteMapGuides.get(row.id) || {};
+    const active = Boolean(leaf) && leaf.key === selectedId;
+    // One quiet sign marks what the attack vector list knows. Its title names the inputs.
+    let vectorTitle = '';
+    if (leaf && leaf.hasAttackVector) {
+      vectorTitle = `${leaf.attackVectors.length === 1 ? 'Attack vector' : 'Attack vectors'}:\n${leaf.attackVectors
+        .map((v) => {
+          const params = (v.parameters || []).filter(Boolean);
+          return params.length ? `${v.insertion_point}: ${params.join(', ')}` : v.insertion_point;
+        })
+        .join('\n')}`;
+    } else if (node && node.attackVectorCount > 0) {
+      vectorTitle = `${countOf(node.attackVectorCount, 'endpoints')} in here with an attack vector`;
+    }
+    let title;
+    if (leaf) {
+      title = leaf.variantCount > 1
+        ? `${leaf.url}\n${leaf.variantCount} variants from ${countOf(leaf.captureCount, 'requests')}`
+        : leaf.url;
+    }
     return (
       <div
-        key={`leaf-${leaf.key}`}
-        onClick={() => selectLeaf(leaf)}
-        title={leaf.variantCount > 1
-          ? `${leaf.url}\n${leaf.variantCount} variants from ${leaf.captureCount} captures`
-          : leaf.url}
-        className={`d-flex align-items-center py-1 pe-2 ${active ? 'bg-secondary bg-opacity-25' : ''}`}
-        style={{ cursor: 'pointer', paddingLeft: `${8 + depth * 14}px` }}
+        key={row.id}
+        role="treeitem"
+        aria-level={row.depth + 1}
+        aria-expanded={node ? row.open : undefined}
+        aria-selected={active}
+        tabIndex={active || (!selectedRowShown && index === 0) ? 0 : -1}
+        className={`af-rq-tree-row${active ? ' is-active' : ''}`}
+        title={title}
+        onClick={() => activateRow(row)}
+        onKeyDown={(event) => onRowKeyDown(event, row, index)}
       >
-        <Badge
-          bg="dark"
-          className={`border ${hasAv ? 'border-danger text-danger' : 'border-secondary text-white-50'} me-2`}
-          style={{ fontSize: 'var(--font-size-12)', minWidth: '42px' }}
-        >
-          {leaf.method}
-        </Badge>
-        <code
-          className={`flex-grow-1 text-truncate ${labelClass}`}
-          style={{ fontSize: 'var(--font-size-12)' }}
-        >
-          {leaf.label}{leaf.hasQuery ? '?' : ''}
-        </code>
-        {hasAv && (
-          <i
-            className="bi bi-bullseye text-danger ms-1"
-            style={{ fontSize: 'var(--font-size-12)' }}
-            title={avTitle}
-          />
+        <TreeGuides guides={guides} stem={Boolean(node) && row.open && hasChildren} />
+        {node ? (
+          <>
+            <i className={`bi ${row.open ? 'bi-chevron-down' : 'bi-chevron-right'}`} aria-hidden="true" />
+            <span className="af-rq-tree-name af-rq-clip af-rq-strong">{node.name}</span>
+          </>
+        ) : (
+          <>
+            <span className="af-rq-method">{leaf.method}</span>
+            <span className="af-rq-tree-name af-rq-clip af-rq-mono">{leaf.label}{leaf.hasQuery ? '?' : ''}</span>
+          </>
         )}
-        {primaryStatus != null && (
-          <Badge
-            bg={statusVariant(primaryStatus)}
-            className="ms-1"
-            style={{ fontSize: 'var(--font-size-12)' }}
-            title={leaf.variantCount > 1 ? 'status of the primary variant' : undefined}
-          >
-            {primaryStatus || '?'}
-          </Badge>
-        )}
-      </div>
-    );
-  };
-
-  const renderNode = (node, depth) => {
-    // With the attack-vectors-only filter on, every node is forced open so the matches are always
-    // visible, and its children and leaves are pruned to only those carrying a modelled vector. With
-    // the filter off this is byte-for-byte the previous behaviour.
-    const open = attackVectorsOnly ? true : isOpen(node.key, depth);
-    const children = attackVectorsOnly
-      ? node.children.filter((child) => child.attackVectorCount > 0)
-      : node.children;
-    const leaves = attackVectorsOnly
-      ? node.leaves.filter((leaf) => leaf.hasAttackVector)
-      : node.leaves.filter((leaf) => showHiddenVariants || leaf.hasVisible);
-    return (
-      <div key={node.key}>
-        <div
-          onClick={() => toggleNode(node.key, depth)}
-          className="d-flex align-items-center py-1 pe-2"
-          style={{ cursor: 'pointer', paddingLeft: `${8 + depth * 14}px` }}
-        >
-          <i
-            className={`bi ${open ? 'bi-chevron-down' : 'bi-chevron-right'} text-white-50 me-1`}
-            style={{ fontSize: '0.75rem' }}
-          />
-          <i className={`bi ${depth === 0 ? 'bi-hdd-network' : 'bi-folder'} text-danger me-2`} style={{ fontSize: 'var(--font-size-12)' }} />
-          <span
-            className={`flex-grow-1 text-truncate ${node.attackVectorCount > 0 ? 'text-danger fw-semibold' : 'text-light'}`}
-            style={{ fontSize: '0.75rem' }}
-            title={node.attackVectorCount > 0
-              ? `Contains ${node.attackVectorCount} endpoint${node.attackVectorCount === 1 ? '' : 's'} with a modelled attack vector - dig in`
-              : undefined}
-          >
-            {node.name}
-          </span>
-          <Badge bg="dark" className="border border-secondary text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-            {node.count}
-          </Badge>
-          {node.attackVectorCount > 0 && (
-            <Badge
-              bg="dark"
-              className="border border-danger text-danger ms-1"
-              style={{ fontSize: 'var(--font-size-12)' }}
-              title={`${node.attackVectorCount} endpoint${node.attackVectorCount === 1 ? '' : 's'} with a modelled attack vector`}
-            >
-              <i className="bi bi-bullseye me-1" />{node.attackVectorCount}
-            </Badge>
+        <span className="af-rq-tree-side">
+          {vectorTitle && (
+            <i className="bi bi-bullseye af-rq-vector" role="img" aria-label="Attack vector" title={vectorTitle} />
           )}
-        </div>
-        {open && (
-          <div>
-            {children.map((child) => renderNode(child, depth + 1))}
-            {leaves.map((leaf) => renderLeaf(leaf, depth + 1))}
-          </div>
-        )}
+          {node && <span className="af-rq-meta">{node.count.toLocaleString()}</span>}
+          {leaf && leaf.primaryStatus > 0 && <HttpStatusCode code={leaf.primaryStatus} />}
+        </span>
       </div>
     );
   };
 
-  // One hop of a redirect chain. The status and the Location are on the row itself rather than only
-  // in the response below it, because the whole reason for showing a chain is that "302 to /login"
-  // is the observation. Clicking a row puts that exchange in the pane.
+  // One exchange of a redirect chain. The row is a selector: the pane below shows the exchange it names.
   const renderHopRow = (hop, index) => {
     const active = index === hopIndex;
     const status = Number(hop && hop.status) || 0;
     const select = () => setHopIndex(index);
     return (
-      <div key={`hop-${index}`}>
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={select}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
-          }}
-          className="srp-hop-row d-flex align-items-center px-2 py-1"
-          title={hop.url}
-          style={{
-            cursor: 'pointer',
-            borderLeft: `3px solid ${active ? 'var(--flow-cyan)' : 'transparent'}`,
-            backgroundColor: active ? 'var(--flow-card-bg-alt)' : 'transparent',
-          }}
-        >
-          <span
-            className="text-white-50 me-2"
-            style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: 'var(--font-size-12)', minWidth: '12px' }}
-          >
-            {index + 1}
-          </span>
-          <Badge
-            bg={status ? statusVariant(status) : 'secondary'}
-            style={{ fontSize: 'var(--font-size-12)', minWidth: '36px' }}
-          >
-            {status || 'ERR'}
-          </Badge>
-          <code className="ms-2 text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>{hop.method || '?'}</code>
-          <code
-            className={`ms-2 flex-grow-1 text-truncate ${active ? 'text-light' : 'text-white-50'}`}
-            style={{ fontSize: '0.75rem' }}
-          >
-            {hop.url}
-          </code>
-          <span
-            className="text-white-50 ms-2"
-            style={{ fontSize: 'var(--font-size-12)', whiteSpace: 'nowrap' }}
-          >
-            {Math.round(Number(hop.time_ms) || 0).toLocaleString()} ms
-          </span>
+      <div
+        key={`hop-${index}`}
+        role="button"
+        tabIndex={0}
+        onClick={select}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+        }}
+        className={`af-rq-item${active ? ' is-active' : ''}`}
+        title={hop.url}
+      >
+        <div className="af-rq-line is-tight">
+          <span className="af-rq-meta">{index + 1}</span>
+          {status ? <HttpStatusCode code={status} /> : <span className="af-rq-error">Failed</span>}
+          <span className="af-rq-mono">{hop.method || '?'}</span>
+          <span className="af-rq-mono af-rq-clip">{hop.url}</span>
+          <span className="af-rq-meta af-rq-end">{Math.round(Number(hop.time_ms) || 0).toLocaleString()} ms</span>
         </div>
-
-        {/* Verbatim, as the server wrote it. A relative Location and an absolute one to another host
-            are different findings, so this is not normalised into the resolved URL; that is in the
-            tooltip, where it belongs. */}
+        {/* As the server wrote it. A relative Location and an absolute one to another host are
+            different findings, so the resolved address is only in the title. */}
         {hop.location && (
           <div
-            className="text-truncate"
-            style={{ fontSize: 'var(--font-size-12)', paddingLeft: '2.1rem', paddingRight: '0.5rem', paddingBottom: '0.2rem' }}
-            title={hop.resolved_url ? `resolved to ${hop.resolved_url}` : hop.location}
+            className="af-rq-meta af-rq-clip"
+            title={hop.resolved_url ? `Goes to ${hop.resolved_url}` : hop.location}
           >
-            <span className="text-info">Location:</span>{' '}
-            <code className="text-white-50">{hop.location}</code>
+            Location: <span className="af-rq-mono">{hop.location}</span>
           </div>
         )}
-        {hop.note && (
-          <div className="text-warning" style={{ fontSize: 'var(--font-size-12)', padding: '0 0.5rem 0.25rem 2.1rem' }}>
-            {hop.note}
-          </div>
-        )}
-        {hop.error && (
-          <div className="text-danger" style={{ fontSize: 'var(--font-size-12)', padding: '0 0.5rem 0.25rem 2.1rem' }}>
-            {hop.error}
-          </div>
-        )}
+        {hop.note && <div className="af-rq-warn">{hop.note}</div>}
+        {hop.error && <div className="af-rq-error">{hop.error}</div>}
       </div>
     );
   };
@@ -2338,57 +2369,27 @@ export const SingleRequestPane = ({
           if (renaming) return;
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectVersion(version); }
         }}
-        className="srp-version-row px-2 py-2 border-bottom border-secondary"
-        title={`${label}\n${version.summary || ''}\nSaved ${formatVersionTimestamp(version.created_at)}`}
-        style={{
-          cursor: 'pointer',
-          borderLeft: `3px solid ${active ? 'var(--danger-icon)' : 'transparent'}`,
-          backgroundColor: active ? 'var(--flow-card-bg-alt)' : 'transparent',
-        }}
+        className={`srp-version-row af-rq-item${active ? ' is-active' : ''}`}
+        title={isOriginal
+          ? 'The request as the crawl recorded it. It cannot be changed: every edit is saved as a new version below it.'
+          : `${label}\n${version.summary || ''}\nSaved ${formatVersionTimestamp(version.created_at)}`}
       >
-        <div className="d-flex align-items-center mb-1">
+        <div className="af-rq-line">
           {isOriginal ? (
-            <OverlayTrigger
-              placement="left"
-              overlay={(
-                <Tooltip>
-                  The request exactly as the crawl recorded it. It cannot be renamed, edited or
-                  deleted: every edit is saved as a new version below it, so this row is always the
-                  way back to what the target actually sent.
-                </Tooltip>
-              )}
-            >
-              <Badge bg="danger" style={{ fontSize: 'var(--font-size-12)' }}>
-                <i className="bi bi-lock-fill me-1" />
-                ORIGINAL
-              </Badge>
-            </OverlayTrigger>
+            <i className="bi bi-lock af-rq-meta" aria-hidden="true" />
           ) : (
-            <span
-              className="text-white-50"
-              style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: 'var(--font-size-12)' }}
-            >
-              v{ordinal}
-            </span>
+            <span className="af-rq-mono">v{ordinal}</span>
           )}
-          {active && (
-            <Badge
-              bg="dark"
-              className="border border-danger text-danger ms-2"
-              style={{ fontSize: 'var(--font-size-12)' }}
-            >
-              open
-            </Badge>
-          )}
-          <span className="text-white-50 ms-auto" style={{ fontSize: 'var(--font-size-12)' }}>
-            {formatVersionTime(version.created_at)}
-          </span>
+          {active && <span className="af-tag">Open</span>}
+          <span className="af-rq-meta af-rq-end">{formatVersionTime(version.created_at)}</span>
         </div>
 
         {renaming ? (
-          <Form.Control
-            size="sm"
+          <input
+            type="text"
+            className="af-rq-field"
             autoFocus
+            aria-label="Name of this version"
             value={renameText}
             onChange={(e) => setRenameText(e.target.value)}
             onClick={(e) => e.stopPropagation()}
@@ -2398,53 +2399,36 @@ export const SingleRequestPane = ({
               if (e.key === 'Enter') { e.preventDefault(); commitRename(version); }
               if (e.key === 'Escape') { e.preventDefault(); setRenamingId(null); }
             }}
-            placeholder="Empty restores the automatic label"
+            placeholder="Leave empty for the automatic name"
             spellCheck={false}
-            style={{ fontSize: 'var(--font-size-12)' }}
-            data-bs-theme="dark"
           />
         ) : (
-          <div
-            className={active ? 'text-light' : 'text-white-50'}
-            style={{ fontSize: 'var(--font-size-12)', wordBreak: 'break-word' }}
-          >
-            {label || 'no label'}
-          </div>
+          <div className="af-rq-name">{label || 'No name'}</div>
         )}
 
-        <div
-          className="text-white-50 text-truncate"
-          style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.75rem' }}
-        >
-          {version.summary || ''}
-        </div>
+        {version.summary && <div className="af-rq-mono af-rq-meta af-rq-clip">{version.summary}</div>}
 
-        <div className="d-flex align-items-center mt-1">
-          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-            {Number(version.size_bytes || 0).toLocaleString()} bytes
-          </span>
-          {/* Nothing to press on the original. The handlers refuse it as well, because a render
-              condition is not a guarantee. */}
+        <div className="af-rq-line">
+          <span className="af-rq-meta">{Number(version.size_bytes || 0).toLocaleString()} bytes</span>
+          {/* Nothing to press on the original. The handlers refuse it as well. */}
           {!isOriginal && !renaming && (
-            <span className="ms-auto d-flex gap-2">
-              <button
-                type="button"
-                className="btn btn-link p-0 text-white-50"
+            <span className="af-rq-line af-rq-end">
+              <Button
+                tier="ghost"
+                size="sm"
+                icon="bi-pencil"
+                aria-label="Rename this version"
                 title="Rename this version"
                 onClick={(e) => { e.stopPropagation(); beginRename(version); }}
-                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
-              >
-                <i className="bi bi-pencil" />
-              </button>
-              <button
-                type="button"
-                className="btn btn-link p-0 text-white-50"
+              />
+              <Button
+                tier="ghost"
+                size="sm"
+                icon="bi-trash"
+                aria-label="Delete this version"
                 title="Delete this version"
                 onClick={(e) => { e.stopPropagation(); deleteVersion(version); }}
-                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
-              >
-                <i className="bi bi-trash" />
-              </button>
+              />
             </span>
           )}
         </div>
@@ -2452,19 +2436,17 @@ export const SingleRequestPane = ({
     );
   };
 
-  // One recorded variant of the selected endpoint as a selectable row. Clicking it loads that
-  // recording's request AND its recorded response. It carries a NAME (the operator's, or the source
-  // default), a PRIMARY star that makes it the one the sitemap shows, and a rename pencil. Its own
-  // manual edits are the "Edits" section below, not here: a variant is the recording, an edit is a
-  // change to it.
-  const renderVariantRow = (variant, index) => {
+  // One variant (one distinct recorded request and response) of the selected endpoint. Several can come
+  // from the same crawl, so the time, the query and the size are shown to tell them apart.
+  const renderVariantRow = (variant) => {
     const active = variant.id === versionCaptureId;
     const renaming = variantRenamingId === variant.id;
-    const sizeTxt = variant.size != null ? `${Number(variant.size).toLocaleString()} B` : '';
-    // What tells this variant from its siblings: a query string for a GET, otherwise the mime.
-    const detail = variant.query
-      ? variant.query
-      : (variant.mime || 'recorded request');
+    const detail = variant.query || variant.mime || '';
+    const facts = [
+      variant.size != null ? `${Number(variant.size).toLocaleString()} bytes` : '',
+      variant.mime && variant.query ? variant.mime : '',
+      variant.count > 1 ? `${variant.count} requests` : '',
+    ].filter(Boolean).join(' \u00b7 ');
     return (
       <div
         key={`variant-${variant.id}`}
@@ -2472,57 +2454,26 @@ export const SingleRequestPane = ({
         tabIndex={0}
         onClick={() => loadVariant(variant)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); loadVariant(variant); } }}
-        className="srp-version-row px-2 py-2 border-bottom border-secondary"
+        className={`srp-version-row af-rq-item${active ? ' is-active' : ''}${variant.hidden ? ' is-hidden' : ''}`}
         title={variant.url}
-        style={{
-          cursor: 'pointer',
-          borderLeft: `3px solid ${active ? 'var(--danger-icon)' : 'transparent'}`,
-          backgroundColor: active ? 'var(--flow-card-bg-alt)' : 'transparent',
-          opacity: variant.hidden ? 0.5 : 1,
-        }}
       >
-        <div className="d-flex align-items-center mb-1">
-          {/* Primary star: filled and red (the framework accent) when this is the endpoint's primary,
-              hollow grey otherwise. Clicking a hollow one makes this the primary. A hidden variant can
-              never be primary, so it shows a muted "hidden" tag in the star's place instead. */}
-          {variant.hidden ? (
-            <span
-              className="me-2 text-white-50"
-              style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.03em' }}
-              title="Hidden from the list. The recording is still in the corpus for every other tool."
-            >
-              <i className="bi bi-eye-slash" style={{ fontSize: 'var(--font-size-12)' }} />
+        <div className="af-rq-line">
+          {variant.status > 0 && <HttpStatusCode code={variant.status} />}
+          {active && <span className="af-tag">Open</span>}
+          {variant.hidden && (
+            <span className="af-tag" title="Hidden from this list. The recorded request is kept for every other tool.">
+              Hidden
             </span>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-link p-0 me-2"
-              style={{ lineHeight: 1, color: variant.isPrimary ? 'var(--danger-icon)' : 'var(--border-control)' }}
-              title={variant.isPrimary
-                ? 'Primary variant. This is the one the sitemap shows and a leaf click opens.'
-                : 'Make this the primary variant (shown in the sitemap).'}
-              onClick={(e) => { e.stopPropagation(); setPrimaryVariant(variant); }}
-            >
-              <i className={`bi ${variant.isPrimary ? 'bi-star-fill' : 'bi-star'}`} style={{ fontSize: 'var(--font-size-12)' }} />
-            </button>
           )}
-          <Badge bg={statusVariant(variant.status)} style={{ fontSize: 'var(--font-size-12)' }}>
-            {variant.status || '?'}
-          </Badge>
-          {active && (
-            <Badge bg="dark" className="border border-danger text-danger ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
-              open
-            </Badge>
-          )}
-          <span className="text-white-50 ms-auto" style={{ fontSize: 'var(--font-size-12)' }}>
-            {formatVersionTime(variant.timestamp)}
-          </span>
+          <span className="af-rq-meta af-rq-end">{formatVersionTime(variant.timestamp)}</span>
         </div>
 
         {renaming ? (
-          <Form.Control
-            size="sm"
+          <input
+            type="text"
+            className="af-rq-field"
             autoFocus
+            aria-label="Name of this variant"
             value={variantRenameText}
             onChange={(e) => setVariantRenameText(e.target.value)}
             onClick={(e) => e.stopPropagation()}
@@ -2532,71 +2483,62 @@ export const SingleRequestPane = ({
               if (e.key === 'Enter') { e.preventDefault(); commitVariantRename(variant); }
               if (e.key === 'Escape') { e.preventDefault(); setVariantRenamingId(null); }
             }}
-            placeholder="Empty restores the source name"
+            placeholder="Leave empty for the automatic name"
             spellCheck={false}
-            style={{ fontSize: 'var(--font-size-12)' }}
-            data-bs-theme="dark"
           />
         ) : (
-          <div
-            className={active ? 'text-light' : 'text-white'}
-            style={{ fontSize: 'var(--font-size-12)', wordBreak: 'break-word' }}
-          >
-            {variant.name}
-            {!variant.nameCustom && (
-              <span className="text-white-50 fst-italic ms-1" style={{ fontSize: 'var(--font-size-12)' }}>default</span>
+          <div className="af-rq-name">{variant.name}</div>
+        )}
+
+        {detail && <div className="af-rq-mono af-rq-meta af-rq-clip" title={detail}>{detail}</div>}
+        {facts && <div className="af-rq-meta">{facts}</div>}
+
+        {!renaming && (
+          <div className="af-rq-line is-tight">
+            {/* The primary variant is the one that the site map shows and opens. A hidden one can
+                never be primary, so it has no star. */}
+            {!variant.hidden && (
+              <Button
+                tier="ghost"
+                size="sm"
+                icon={variant.isPrimary ? 'bi-star-fill' : 'bi-star'}
+                aria-pressed={variant.isPrimary}
+                aria-label={variant.isPrimary ? 'Primary variant' : 'Make this the primary variant'}
+                title={variant.isPrimary
+                  ? 'Primary variant. The site map shows it and opens it.'
+                  : 'Make this the primary variant. The site map then shows it and opens it.'}
+                onClick={(e) => { e.stopPropagation(); setPrimaryVariant(variant); }}
+              />
+            )}
+            <Button
+              tier="ghost"
+              size="sm"
+              icon="bi-pencil"
+              aria-label="Rename this variant"
+              title="Rename this variant"
+              onClick={(e) => { e.stopPropagation(); beginVariantRename(variant); }}
+            />
+            {variant.hidden ? (
+              <Button
+                tier="ghost"
+                size="sm"
+                icon="bi-eye"
+                aria-label="Show this variant again"
+                title="Show this variant again"
+                onClick={(e) => { e.stopPropagation(); unhideVariant(variant); }}
+              />
+            ) : (
+              <Button
+                tier="ghost"
+                size="sm"
+                icon="bi-eye-slash"
+                aria-label="Hide this variant"
+                title="Hide this variant from the list. The recorded request is kept, and you can show it again."
+                onClick={(e) => { e.stopPropagation(); hideVariant(variant); }}
+              />
             )}
           </div>
         )}
-
-        <div
-          className="text-white-50 text-truncate mt-1"
-          style={{ fontSize: '0.75rem', fontFamily: MONO_STYLE.fontFamily }}
-          title={detail}
-        >
-          {detail}
-        </div>
-        <div className="d-flex align-items-center mt-1">
-          <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>
-            {sizeTxt}
-            {variant.mime && variant.query ? ` · ${variant.mime}` : ''}
-            {variant.count > 1 ? ` · ×${variant.count} captures` : ''}
-          </span>
-          {!renaming && (
-            <span className="ms-auto d-flex gap-2">
-              <button
-                type="button"
-                className="btn btn-link p-0 text-white-50"
-                title="Rename this variant"
-                onClick={(e) => { e.stopPropagation(); beginVariantRename(variant); }}
-                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
-              >
-                <i className="bi bi-pencil" />
-              </button>
-              {variant.hidden ? (
-                <button
-                  type="button"
-                  className="btn btn-link p-0 text-white-50"
-                  title="Restore this variant to the list"
-                  onClick={(e) => { e.stopPropagation(); unhideVariant(variant); }}
-                  style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
-                >
-                  <i className="bi bi-arrow-counterclockwise" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-link p-0 text-white-50"
-                  title="Remove this variant from the list. It stays in the scan results and every other tool; use the toggle above to restore it."
-                  onClick={(e) => { e.stopPropagation(); hideVariant(variant); }}
-                  style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
-                >
-                  <i className="bi bi-trash" />
-                </button>
-              )}
-            </span>
-          )}
-        </div>
       </div>
     );
   };
@@ -2604,66 +2546,42 @@ export const SingleRequestPane = ({
   const renderVersionsBody = () => {
     if (!versionsAvailable) {
       return (
-        <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
-          This framework build does not serve the version endpoints, so edits are not being saved.
-          The repeater itself is unaffected: what goes out is still exactly what is in the request
-          pane, and switching request still asks before discarding an edit.
-        </div>
+        <p className="af-rq-text af-rq-pad">
+          This server cannot save versions, so your edits are not kept. Replay still sends exactly what
+          is in the request pane.
+        </p>
       );
     }
     if (!targetId) {
-      return <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>No target selected.</div>;
+      return <p className="af-rq-text af-rq-pad">Pick a scope target first.</p>;
     }
 
-    // A selected endpoint: its distinct variants, each nameable and one primary, with the open
-    // variant's own manual edits below them. One row per variant even when there is only one, so the
-    // model reads the same whether an endpoint was recorded once or forty times.
+    // An endpoint of the site map is selected: its recorded variants come first, the primary one on
+    // top. The edits of the open variant follow below them.
     if (endpointVariants.length >= 1) {
       const edits = versions.filter((v) => v && !v.is_original);
       const hiddenInEndpoint = endpointVariants.filter((v) => v.hidden).length;
-      const visibleVariants = endpointVariants.filter((v) => !v.hidden);
-      const shownSource = showHiddenVariants ? endpointVariants : visibleVariants;
-      // Primary first, the rest keeping their newest-first order (stable sort). The primary is the one
-      // the sitemap shows and a click opens, so it belongs at the top of the column too.
-      const orderedVariants = [...shownSource].sort((a, b) => {
-        if (a.isPrimary && !b.isPrimary) return -1;
-        if (b.isPrimary && !a.isPrimary) return 1;
-        return 0;
-      });
+      const shownSource = showHiddenVariants ? endpointVariants : endpointVariants.filter((v) => !v.hidden);
+      // Stable sort, so the others stay newest first.
+      const orderedVariants = [...shownSource].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
       return (
         <>
-          <div
-            className="px-2 py-1 border-bottom border-secondary d-flex align-items-center"
-            style={{ fontSize: 'var(--font-size-12)', letterSpacing: '0.04em' }}
-          >
-            <span
-              className="text-white-50"
-              style={{ textTransform: 'uppercase' }}
-              title="One row per distinct recorded request/response for this endpoint. Duplicates were collapsed. The starred one is primary and shown first."
-            >
-              Variants ({visibleVariants.length})
-            </span>
-            {hiddenInEndpoint > 0 && (
-              <button
-                type="button"
-                className="btn btn-link p-0 ms-auto text-white-50"
-                style={{ fontSize: 'var(--font-size-12)', lineHeight: 1 }}
-                onClick={() => setShowHiddenVariants((s) => !s)}
-                title="Hidden variants are removed from the list but kept in the scan results. Show them to restore."
+          {orderedVariants.map(renderVariantRow)}
+          {hiddenInEndpoint > 0 && (
+            <div className="af-rq-bar">
+              <Button
+                tier="link"
+                size="sm"
+                onClick={() => setShowHiddenVariants((shown) => !shown)}
+                title="Hidden variants are kept. Show them to bring one back."
               >
-                {showHiddenVariants ? 'hide' : 'show'} {hiddenInEndpoint} hidden
-              </button>
-            )}
-          </div>
-          {orderedVariants.map((v, i) => renderVariantRow(v, i))}
+                {showHiddenVariants ? 'Hide' : 'Show'} {hiddenInEndpoint} hidden
+              </Button>
+            </div>
+          )}
           {edits.length > 0 && (
             <>
-              <div
-                className="px-2 py-1 border-bottom border-secondary text-white-50"
-                style={{ fontSize: 'var(--font-size-12)', textTransform: 'uppercase', letterSpacing: '0.04em' }}
-              >
-                Edits of the open variant
-              </div>
+              <h4 className="af-rq-group">Edits of the open variant</h4>
               {edits.map(renderVersionRow)}
             </>
           )}
@@ -2673,655 +2591,452 @@ export const SingleRequestPane = ({
 
     if (!versionCaptureId) {
       return (
-        <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
-          Open a request from the sitemap. The version it was recorded as is kept here, and every
-          edit you make becomes a new version next to it rather than replacing anything.
-          <div className="text-warning mt-2">
-            {handoverNote
-              // Named rather than lumped in with a typed request, because the operator did not type
-              // this and would otherwise be told it is unversioned with no explanation of why.
-              ? `These bytes were handed over from ${handoverNote}. They are not in the capture `
-                + 'corpus, so there is no recorded version for them to descend from and edits here '
-                + 'are not saved.'
-              : 'A request typed straight into the pane has no recorded version to descend from, so '
-                + 'it is not versioned. Load one from the sitemap to keep a history.'}
-          </div>
-        </div>
+        <p className="af-rq-text af-rq-pad">
+          {handoverNote
+            ? `This request came from ${handoverNote}. The crawl did not record it, so edits here are not saved.`
+            : 'Open a request in the site map. Every edit you make is then saved here as a new version. '
+              + 'A request that you write yourself is not saved.'}
+        </p>
       );
     }
     if (versions.length === 0) {
       return (
-        <div className="text-white-50 p-3" style={{ fontSize: 'var(--font-size-12)' }}>
-          {versionsLoading ? 'Loading versions.' : 'No versions recorded for this request yet.'}
-        </div>
+        <p className="af-rq-text af-rq-pad">
+          {versionsLoading ? 'Loading versions.' : 'No versions of this request yet.'}
+        </p>
       );
     }
     return versions.map(renderVersionRow);
   };
 
-  return (
-    <div
-      className="d-flex flex-column p-2"
-      data-bs-theme="dark"
-      style={{ height: '100%', flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}
+  const shownVariantCount = endpointVariants.filter((v) => !v.hidden).length || versions.length;
+
+  const vectorSwitch = (
+    <button
+      type="button"
+      id="replay-av-only"
+      className={`af-chip${attackVectorsOnly ? ' is-active' : ''}`}
+      aria-pressed={attackVectorsOnly}
+      // It can always be turned off again, so an empty list never hides the site map for good.
+      disabled={avEndpointCount === 0 && !attackVectorsOnly}
+      onClick={() => setAttackVectorsOnly((on) => !on)}
+      title={avEndpointCount === 0
+        ? 'This target has no attack vectors yet.'
+        : 'Show only the endpoints that have an attack vector.'}
     >
-      <QueryLanguageHelp onExample={setQuery} />
+      <i className="bi bi-bullseye" aria-hidden="true" />
+      Attack vectors only
+      <span className="af-chip-n">{avEndpointCount.toLocaleString()}</span>
+    </button>
+  );
+  const matchedRequests = Math.max(total, leafCount);
+  const requestNotes = [
+    formatNote,
+    layoutChanged && 'You edited the formatted view, so the body is now sent with the line breaks and '
+      + 'indents you see. Undo the edit to get the recorded layout back.',
+    bodyIsBinary && (rawMode
+      ? 'This body is binary and shown as base64. Raw mode sends the base64 text, so turn it off to '
+        + 'send the binary body.'
+      : 'This body is binary. It is shown as base64 and sent as the original bytes.'),
+    bodyCut && 'The crawl kept only the first part of this body, so only that part is sent.',
+  ].filter(Boolean);
 
-      <div className="d-flex flex-grow-1" style={{ minHeight: 0 }}>
-        {/* Left: search and the sitemap. */}
-        <div className="d-flex flex-column border border-secondary rounded me-2"
-             style={{ width: '25%', minWidth: '260px', minHeight: 0 }}>
-          <div className="p-2 border-bottom border-secondary">
-            <InputGroup size="sm">
-              <InputGroup.Text className="bg-dark border-secondary text-white-50">
-                {searching ? <Spinner animation="border" size="sm" variant="danger" /> : <i className="bi bi-search" />}
-              </InputGroup.Text>
-              <Form.Control
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="method = POST AND status >= 400"
-                spellCheck={false}
-                style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: '0.75rem' }}
-                data-bs-theme="dark"
-              />
-              {query !== '' && (
-                <Button variant="secondary" onClick={() => setQuery('')} title="Clear the query">
-                  <i className="bi bi-x" />
-                </Button>
-              )}
-            </InputGroup>
-            {/* Narrow the sitemap to endpoints the attack-vector model knows about. Disabled only
-                when the target has none modelled AND the filter is off, so the switch can always be
-                turned back off and can never blank the tree out from under the operator. */}
-            <Form.Check
-              type="switch"
-              id="replay-av-only"
-              className="text-white-50 mt-2"
-              style={{ fontSize: 'var(--font-size-12)' }}
-              checked={!!attackVectorsOnly}
-              disabled={avEndpointCount === 0 && !attackVectorsOnly}
-              onChange={(e) => setAttackVectorsOnly(e.target.checked)}
-              label={(
-                <span>
-                  <i className="bi bi-bullseye text-danger me-1" />
-                  Attack vectors only
-                  <span className="ms-1">({avEndpointCount.toLocaleString()})</span>
-                </span>
-              )}
-              title={avEndpointCount === 0
-                ? 'No endpoints on this target have a modelled attack vector yet.'
-                : `Show only the ${avEndpointCount.toLocaleString()} endpoint${avEndpointCount === 1 ? '' : 's'} with a modelled attack vector.`}
-            />
-            {queryError && (
-              <div className="text-danger mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-                <i className="bi bi-exclamation-triangle me-1" />
-                {queryError}
-              </div>
-            )}
-            <div className="text-white-50 mt-1" style={{ fontSize: 'var(--font-size-12)' }}>
-              {leafCount.toLocaleString()} {leafCount === 1 ? 'endpoint' : 'endpoints'}
-              <span className="ms-1">
-                from {Math.max(total, leafCount).toLocaleString()} {total === 1 ? 'capture' : 'captures'} matched
+  return (
+    <div className="af-rq">
+      <div className="af-rq-top">
+        <FilterBar
+          preset="query"
+          placeholder="method = POST AND status >= 400"
+          queryLanguage={{ value: query, onChange: setQuery, error: queryError, presets: [] }}
+          extraActions={(
+            <>
+              {searching && <Spin size={14} />}
+              <span className="af-filter-meta-count" aria-live="polite">
+                {countOf(leafCount, 'endpoints')} from {matchedRequests.toLocaleString()}
+                {corpusTotal != null && corpusTotal !== matchedRequests
+                  ? ` of ${corpusTotal.toLocaleString()}` : ''} captured requests
               </span>
-              {corpusTotal != null && (
-                <span className="ms-1">({corpusTotal.toLocaleString()} recorded)</span>
-              )}
-              {truncated && (
-                <span className="text-warning ms-1">
-                  (more than {RESULT_LIMIT.toLocaleString()} matched, the ceiling one search can scan; narrow the query to see the rest)
-                </span>
-              )}
-            </div>
-          </div>
+              {vectorSwitch}
+            </>
+          )}
+        />
+        {truncated && (
+          <p className="af-rq-warn mb-0 mt-2">
+            More than {RESULT_LIMIT.toLocaleString()} requests match, and the rest are not shown. Narrow the
+            query to see them.
+          </p>
+        )}
+      </div>
 
-          <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
-            {!targetId ? (
-              <div className="text-white-50 small p-3">No target selected.</div>
-            ) : tree.length === 0 ? (
-              <div className="text-white-50 small p-3">
-                {searching ? 'Searching.' : 'Nothing matched. Captures come from the manual crawl, so run one first if this target has none.'}
+      <div className="af-rq-panes af-rq-panes--replay">
+        <section className="af-rq-pane is-side" aria-label="Site map">
+          <div className="af-rq-head">
+            <h3 className="af-rq-title">Site map</h3>
+          </div>
+          <div className="af-rq-scroll">
+            {siteMapRows.length > 0 ? (
+              <div className="af-rq-tree" role="tree" aria-label="Site map">
+                {siteMapRows.map(renderSiteMapRow)}
               </div>
             ) : (
-              (() => {
-                const shown = tree.filter((node) => !attackVectorsOnly || node.attackVectorCount > 0);
-                if (attackVectorsOnly && shown.length === 0) {
-                  return (
-                    <div className="text-white-50 small p-3">
-                      No endpoints with a modelled attack vector match the current query.
-                    </div>
-                  );
-                }
-                return shown.map((node) => renderNode(node, 0));
-              })()
+              <p className="af-rq-text af-rq-pad">
+                {!targetId && 'Pick a scope target first.'}
+                {targetId && searching && 'Searching.'}
+                {targetId && !searching && (tree.length > 0
+                  ? 'No endpoint with an attack vector matches this query.'
+                  : 'No request matches. Requests come from the manual crawl, so run it first if this target has none.')}
+              </p>
             )}
           </div>
-        </div>
+        </section>
 
-        {/* Middle: request on the left half, response on the right half. */}
-        <div className="d-flex flex-grow-1 me-2" style={{ minWidth: 0 }}>
-          <div className="d-flex flex-column border border-secondary rounded me-2"
-               style={{ width: '50%', minWidth: 0, minHeight: 0 }}>
-            <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary">
-              <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>REQUEST</span>
-              {/* Provenance, next to the bytes. Nothing in the sitemap is highlighted for a handed
-                  over request, so without this the pane silently claims a request nobody can trace
-                  back to a row. */}
-              {handoverNote && (
-                <span className="text-info ms-2 text-truncate" style={{ fontSize: '0.75rem', maxWidth: '260px' }}
-                  title={`Loaded from ${handoverNote}. Not sent yet.`}>
-                  from {handoverNote}
-                </span>
-              )}
-              {dirty && <span className="text-warning ms-2" style={{ fontSize: '0.75rem' }}>edited</span>}
-              {loadingCapture && <Spinner animation="border" size="sm" variant="danger" className="ms-2" />}
-              {highlightTerms.length > 0 && (
-                <Badge
-                  bg="danger"
-                  className="ms-2 text-truncate d-inline-flex align-items-center"
-                  style={{ fontSize: 'var(--font-size-12)', fontWeight: 'normal', maxWidth: '320px' }}
-                  title={`Highlighted in the request below: ${highlightLegend}`}
-                >
-                  <i className="bi bi-bullseye me-1" />
-                  Attack vector: {highlightLegend}
-                </Badge>
-              )}
-              <div className="ms-auto d-flex align-items-center">
-                <span className="text-white-50 me-1" style={{ fontSize: '0.75rem' }}>Base URL</span>
-                <Form.Control
-                  size="sm"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://host"
-                  spellCheck={false}
-                  style={{ fontFamily: MONO_STYLE.fontFamily, fontSize: 'var(--font-size-12)', width: '250px' }}
-                  data-bs-theme="dark"
+        <section className="af-rq-pane" aria-label="Request to send">
+          <div className="af-rq-head">
+            <h3 className="af-rq-title">Request</h3>
+            {rawRequest !== '' && (
+              <span className="af-rq-meta">{byteLength(rawRequest).toLocaleString()} bytes</span>
+            )}
+            {/* Nothing in the site map is selected for a request that another window handed over, so
+                the head says where it came from. */}
+            {handoverNote && (
+              <span className="af-rq-meta af-rq-clip" title={`From ${handoverNote}. Not sent yet.`}>
+                from {handoverNote}
+              </span>
+            )}
+            {dirty && <span className="af-tag">Edited</span>}
+            {loadingCapture && <Spin size={14} />}
+            {highlightTerms.length > 0 && (
+              <span className="af-tag af-rq-clip af-rq-end" title={`Marked in the request below: ${highlightLegend}`}>
+                <i className="bi bi-bullseye me-1" aria-hidden="true" />
+                <span className="af-rq-clip">Attack vector: {highlightLegend}</span>
+              </span>
+            )}
+          </div>
+          <div className="af-rq-bar">
+            <label className="af-rq-label" htmlFor="replay-base-url">Base URL</label>
+            <input
+              type="text"
+              id="replay-base-url"
+              className="af-rq-field is-mono is-grow"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://example.com"
+              spellCheck={false}
+            />
+          </div>
+
+          <div className="af-rq-code">
+            {/* The coloured text lies behind the text box, whose own text is transparent: colours and
+                line-ending signs come from here, the caret and the editing from there. Both use
+                MONO_STYLE and the same wrapping, so they stay aligned. */}
+            <pre
+              ref={mirrorRef}
+              aria-hidden="true"
+              style={{
+                ...MONO_STYLE,
+                ...(wrapText ? WRAP_ON : WRAP_OFF),
+                position: 'absolute',
+                inset: 0,
+                overflow: 'hidden',
+                pointerEvents: 'none',
+              }}
+            >
+              {requestNodes}
+            </pre>
+            <textarea
+              ref={textareaRef}
+              value={requestView}
+              aria-label="Request"
+              onChange={handleRequestChange}
+              onScroll={syncMirrorScroll}
+              // Soft, never hard. A soft wrap is a rendering decision; a hard one puts newlines into
+              // the value, which is exactly what this control promises not to do.
+              wrap={wrapText ? 'soft' : 'off'}
+              spellCheck={false}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              placeholder="Open a request in the site map, or write one here."
+              className="af-rq-editor"
+              style={{ ...MONO_STYLE, ...(wrapText ? WRAP_ON : WRAP_OFF) }}
+            />
+          </div>
+
+          <div className="af-rq-foot">
+            <Button
+              tier="primary"
+              size="sm"
+              icon="bi-send"
+              onClick={replay}
+              disabled={!rawRequest}
+              busy={replaying}
+              busyLabel="Sending"
+            >
+              Replay
+            </Button>
+            <RequestOptions>
+              <label className="af-rq-option" htmlFor="replay-formatted-view">
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  id="replay-formatted-view"
+                  checked={formattedView && !rawMode && !layoutChanged}
+                  disabled={rawMode}
+                  onChange={(e) => {
+                    setEditedFrom(null);
+                    setFormattedChoice(e.target.checked);
+                  }}
                 />
-              </div>
-            </div>
-
-            <div className="flex-grow-1" style={{ position: 'relative', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
-              {/* The syntax-coloured rendering, always behind the textarea now. The textarea paints a
-                  transparent glyph layer of its own (caret and selection) over this, so the colour and
-                  the line-ending glyphs come from here and the editing comes from there. They share
-                  MONO_STYLE and the wrap setting, so they lay out identically and stay aligned. */}
-              <pre
-                ref={mirrorRef}
-                aria-hidden="true"
-                style={{
-                  ...MONO_STYLE,
-                  ...(wrapText ? WRAP_ON : WRAP_OFF),
-                  position: 'absolute',
-                  top: 0, left: 0, right: 0, bottom: 0,
-                  overflow: 'hidden',
-                  pointerEvents: 'none',
-                }}
-              >
-                {requestNodes}
-              </pre>
-              <textarea
-                ref={textareaRef}
-                value={rawRequest}
-                onChange={handleRequestChange}
-                onScroll={syncMirrorScroll}
-                // "soft" and never "hard". A soft wrap is defined to leave the element's value
-                // alone; a hard wrap inserts the line breaks it drew into the value a form submits.
-                wrap={wrapText ? 'soft' : 'off'}
-                spellCheck={false}
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                placeholder="Select a request in the sitemap, or type one here."
-                style={{
-                  ...MONO_STYLE,
-                  ...(wrapText ? WRAP_ON : WRAP_OFF),
-                  position: 'absolute',
-                  top: 0, left: 0, right: 0, bottom: 0,
-                  width: '100%',
-                  height: '100%',
-                  resize: 'none',
-                  outline: 'none',
-                  overflow: 'auto',
-                  backgroundColor: 'transparent',
-                  // The characters come from the coloured mirror behind this element; the textarea
-                  // paints only its caret and selection. The value it holds is untouched.
-                  color: 'transparent',
-                  caretColor: 'var(--syn-caret)',
-                }}
-              />
-            </div>
-
-            <div className="d-flex align-items-center gap-2 px-2 py-2 border-top border-secondary flex-wrap">
-              <Button variant="light" className="af-btn-primary" size="sm" onClick={replay} disabled={replaying || !rawRequest}>
-                {replaying ? (
-                  <>
-                    <Spinner animation="border" size="sm" className="me-2" />
-                    Sending
-                  </>
-                ) : (
-                  <>
-                    <i className="bi bi-send me-2" />
-                    Replay
-                  </>
-                )}
-              </Button>
-
-              <OverlayTrigger
-                placement="top"
-                overlay={(
-                  <Tooltip>
-                    Shows every line terminator as a glyph, {GLYPH_CR}{GLYPH_LF} for CRLF and {GLYPH_LF} for a
-                    bare LF. Display only. It never changes the bytes that get sent.
-                  </Tooltip>
-                )}
-              >
-                <span>
-                  <Form.Check
-                    type="switch"
-                    id="replay-eol-toggle"
-                    className="text-white-50"
-                    style={{ fontSize: '0.75rem' }}
-                    label={`${GLYPH_CR}${GLYPH_LF} line endings`}
-                    checked={showEol}
-                    onChange={(e) => setShowEol(e.target.checked)}
-                  />
+                <span>Formatted view</span>
+                <span className="af-rq-meta">
+                  Shows a JSON body with indents. It is sent as it was recorded, unless you edit it in this view.
                 </span>
-              </OverlayTrigger>
-
-              <OverlayTrigger
-                placement="top"
-                overlay={(
-                  <Tooltip>
-                    Wraps long lines in both panes instead of scrolling sideways. Display only: it is
-                    CSS and a soft wrap, which never puts a line break into the bytes.
-                  </Tooltip>
-                )}
-              >
-                <span>
-                  <Form.Check
-                    type="switch"
-                    id="replay-wrap-toggle"
-                    className="text-white-50"
-                    style={{ fontSize: '0.75rem' }}
-                    label="Wrap lines"
-                    checked={wrapText}
-                    onChange={(e) => setWrapText(e.target.checked)}
-                  />
-                </span>
-              </OverlayTrigger>
-
-              <OverlayTrigger
-                placement="top"
-                overlay={(
-                  <Tooltip>
-                    Sends the request each Location names, up to the hop limit, and lists every
-                    exchange. Off sends one request and shows the 3xx itself.
-                  </Tooltip>
-                )}
-              >
-                <span>
-                  <Form.Check
-                    type="switch"
-                    id="replay-follow-redirects"
-                    className={followRedirects ? 'text-info' : 'text-white-50'}
-                    style={{ fontSize: '0.75rem' }}
-                    label="Follow redirects"
-                    checked={followRedirects}
-                    onChange={(e) => setFollowRedirects(e.target.checked)}
-                  />
-                </span>
-              </OverlayTrigger>
-
-              {followRedirects && (
-                <OverlayTrigger
-                  placement="top"
-                  overlay={<Tooltip>How many redirects may be followed in one send.</Tooltip>}
+              </label>
+              <label className="af-rq-option" htmlFor="replay-wrap-toggle">
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  id="replay-wrap-toggle"
+                  checked={wrapText}
+                  onChange={(e) => setWrapText(e.target.checked)}
+                />
+                <span>Wrap lines</span>
+                <span className="af-rq-meta">Only changes the view, in both panes.</span>
+              </label>
+              <label className="af-rq-option" htmlFor="replay-eol-toggle">
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  id="replay-eol-toggle"
+                  checked={showEol}
+                  onChange={(e) => setShowEol(e.target.checked)}
+                />
+                <span>Show line endings</span>
+                <span className="af-rq-meta">Marks every line break as \r\n or \n. Only changes the view.</span>
+              </label>
+              <div className="af-rq-option">
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  id="replay-follow-redirects"
+                  checked={followRedirects}
+                  onChange={(e) => setFollowRedirects(e.target.checked)}
+                />
+                <label htmlFor="replay-follow-redirects">Follow redirects</label>
+                <select
+                  className="af-filter-select"
+                  aria-label="Most redirects to follow"
+                  value={maxRedirects}
+                  disabled={!followRedirects}
+                  onChange={(e) => setMaxRedirects(Number(e.target.value))}
                 >
-                  <Form.Select
-                    size="sm"
-                    value={maxRedirects}
-                    onChange={(e) => setMaxRedirects(Number(e.target.value))}
-                    style={{ width: '105px', fontSize: 'var(--font-size-12)' }}
-                    data-bs-theme="dark"
-                  >
-                    <option value={1}>1 hop</option>
-                    <option value={3}>3 hops</option>
-                    <option value={5}>5 hops</option>
-                    <option value={10}>10 hops</option>
-                    <option value={20}>20 hops</option>
-                  </Form.Select>
-                </OverlayTrigger>
-              )}
-
-              <OverlayTrigger
-                placement="top"
-                overlay={(
-                  <Tooltip>
-                    Raw mode sends the bytes exactly as typed, without recomputing Content-Length or
-                    repairing the headers. Required for request smuggling tests, and wrong for
-                    everything else.
-                  </Tooltip>
-                )}
-              >
-                <span>
-                  <Form.Check
-                    type="switch"
-                    id="replay-raw-mode"
-                    className={rawMode ? 'text-warning' : 'text-white-50'}
-                    style={{ fontSize: '0.75rem' }}
-                    label="Raw mode"
-                    checked={rawMode}
-                    onChange={(e) => setRawMode(e.target.checked)}
-                  />
+                  <option value={1}>At most 1</option>
+                  <option value={3}>At most 3</option>
+                  <option value={5}>At most 5</option>
+                  <option value={10}>At most 10</option>
+                  <option value={20}>At most 20</option>
+                </select>
+                <span className="af-rq-meta">Lists every answer on the way. Turn it off to see the redirect itself.</span>
+              </div>
+              <label className="af-rq-option" htmlFor="replay-raw-mode">
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  id="replay-raw-mode"
+                  checked={rawMode}
+                  onChange={(e) => setRawMode(e.target.checked)}
+                />
+                <span>Raw mode</span>
+                <span className="af-rq-meta">
+                  Sends exactly what you typed and does not correct Content-Length or other headers. Use it for
+                  request smuggling tests.
                 </span>
-              </OverlayTrigger>
-
-              <OverlayTrigger
-                placement="top"
-                overlay={(
-                  <Tooltip>
-                    Rewrites the request body as indented JSON, using the line ending selected here,
-                    and recomputes Content-Length. This one changes the bytes that get sent, which is
-                    why it is a button and not automatic.
-                  </Tooltip>
-                )}
-              >
-                <span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={formatRequestBody}
-                    disabled={!hasRequestBody}
-                    style={{ fontSize: 'var(--font-size-12)' }}
-                  >
-                    <i className="bi bi-braces me-1" />
-                    Format JSON body
-                  </Button>
-                </span>
-              </OverlayTrigger>
-
-              <OverlayTrigger
-                placement="top"
-                overlay={(
-                  <Tooltip>
-                    The terminator every line in this buffer carries. A browser textarea cannot hold a
-                    bare CR, so edits are written back in the style chosen here. Switch to LF only when
-                    you mean to send LF terminated lines.
-                  </Tooltip>
-                )}
-              >
-                <Form.Select
-                  size="sm"
+              </label>
+              <div className="af-rq-option">
+                <label className="af-rq-option-name" htmlFor="replay-eol">Line endings</label>
+                <select
+                  id="replay-eol"
+                  className="af-filter-select"
                   value={eol}
                   onChange={(e) => changeEol(e.target.value)}
-                  style={{ width: '95px', fontSize: 'var(--font-size-12)' }}
-                  data-bs-theme="dark"
                 >
                   <option value="CRLF">CRLF</option>
                   <option value="LF">LF</option>
-                </Form.Select>
-              </OverlayTrigger>
+                </select>
+                <span className="af-rq-meta">
+                  Changing this rewrites every line break in the request, the body too.
+                </span>
+              </div>
+            </RequestOptions>
+            <Button
+              tier="secondary"
+              size="sm"
+              icon="bi-braces"
+              onClick={formatRequestBody}
+              disabled={!hasRequestBody}
+              title="Rewrites the body with indents and corrects Content-Length. This changes what is sent."
+            >
+              Format JSON body
+            </Button>
+            {rawMode && <span className="af-tag">Raw mode</span>}
+          </div>
 
-              <span className="text-white-50 ms-auto" style={{ fontSize: '0.75rem' }}>
-                {byteLength(rawRequest).toLocaleString()} bytes
+          {requestNotes.map((note) => (
+            <div key={note} className="af-rq-note">
+              <Callout tone="info" compact>{note}</Callout>
+            </div>
+          ))}
+          <p className="af-a6-d14-hint af-rq-hint">
+            This is your own request, so cookies and tokens are shown in full. History, What runs and copied
+            commands mask them.
+          </p>
+        </section>
+
+        <section className="af-rq-pane" aria-label="Response">
+          <div className="af-rq-head">
+            <h3 className="af-rq-title">Response</h3>
+            {shownStatus != null && <HttpStatusCode code={shownStatus} />}
+            {/* Whose response this is. After an edit it no longer belongs to the request beside it. */}
+            {responseSource === 'recorded' && (
+              <span
+                className={`af-rq-clip ${dirty ? 'af-rq-warn' : 'af-rq-meta'}`}
+                title={dirty
+                  ? 'The crawl recorded this response before you edited the request. Replay to get a new one.'
+                  : 'The crawl recorded this response. Replay to get a new one.'}
+              >
+                {dirty ? 'Recorded before your edit' : 'Recorded'}
+              </span>
+            )}
+            {responseSource === 'saved' && (
+              <span
+                className={`af-rq-clip ${dirty ? 'af-rq-warn' : 'af-rq-meta'}`}
+                title={dirty
+                  ? 'You edited the request after this response arrived. Replay to get a new one.'
+                  : 'The last response to this version. Replay to get a new one.'}
+              >
+                Saved {savedAt ? new Date(savedAt).toLocaleString() : ''}{dirty ? ', before your edit' : ''}
+              </span>
+            )}
+            {activeHop && hops.length > 1 && (
+              <span className="af-rq-meta">{hopIndex + 1} of {hops.length}</span>
+            )}
+            {/* Only when the body is JSON. The exact bytes are sometimes the finding, so there is always
+                a way back to them. */}
+            {responseJson.isJson && (
+              <span className="af-rq-end">
+                <SegmentedControl
+                  ariaLabel="Response view"
+                  value={responseFormat}
+                  onChange={setResponseFormat}
+                  options={[
+                    { value: 'pretty', label: 'Formatted' },
+                    { value: 'raw', label: 'Raw' },
+                  ]}
+                />
+              </span>
+            )}
+          </div>
+
+          {respNote && (
+            <div className="af-rq-note">
+              <Callout tone="warning" compact>{respNote}</Callout>
+            </div>
+          )}
+          {responseJson.parseError && (
+            <div className="af-rq-note">
+              <Callout tone="info" compact>{responseJson.parseError}</Callout>
+            </div>
+          )}
+
+          {/* Every step of a redirect chain is a row, so the 302 can still be read after the 200. */}
+          {hops.length > 1 && (
+            <div className="af-rq-hops">
+              {hops.map((hop, index) => renderHopRow(hop, index))}
+              {redirectCapped && (
+                <p className="af-rq-warn af-rq-pad mb-0">
+                  Stopped after {countOf(maxRedirects, 'redirects')}. The target still wanted to redirect, so the
+                  response below is not the last one.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="af-rq-code">
+            {replaying ? (
+              <div className="af-rq-pad af-rq-line"><Spin size={16} /><span className="af-rq-text">Sending</span></div>
+            ) : responseText ? (
+              <pre style={{ ...MONO_STYLE, ...(wrapText ? WRAP_ON : WRAP_OFF), color: HL.plain }}>
+                {responseNodes}
+              </pre>
+            ) : (
+              <p className="af-rq-text af-rq-pad">
+                {responseSource === 'unrecorded'
+                  ? 'The manual crawl did not store a response to this request. Select Replay to send it now.'
+                  : 'No response yet. Open a request in the site map or write one, then select Replay.'}
+              </p>
+            )}
+          </div>
+
+          {haveShownResponse && (
+            <div className="af-rq-foot">
+              {hops.length > 1 && (
+                <span className="af-rq-meta">
+                  {countOf(hops.length, 'requests')}, {Math.round(totalMs).toLocaleString()} ms in total
+                </span>
+              )}
+              <span className="af-rq-meta af-rq-end">
+                {shownBytes == null ? 'Size unknown' : `${shownBytes.toLocaleString()} bytes`}
+              </span>
+              <span className="af-rq-meta">
+                {shownMs == null ? 'Time unknown' : `${Math.round(shownMs).toLocaleString()} ms`}
               </span>
             </div>
+          )}
+        </section>
 
-            {formatNote && (
-              <div
-                className="text-info px-2 pb-2"
-                style={{ fontSize: '0.75rem' }}
-              >
-                <i className="bi bi-info-circle me-1" />
-                {formatNote}
-              </div>
-            )}
-            <div className="af-a6-d14-hint px-2 pb-2">
-              Captured headers stay visible here because this is your own request to edit. Masking applies to History, What runs and copied commands.
-            </div>
-          </div>
-
-          <div className="d-flex flex-column border border-secondary rounded"
-               style={{ width: '50%', minWidth: 0, minHeight: 0 }}>
-            <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary">
-              <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>RESPONSE</span>
-              {shownStatus != null && (
-                <Badge bg={statusVariant(shownStatus)} className="ms-2" style={{ fontSize: 'var(--font-size-12)' }}>
-                  {shownStatus}
-                </Badge>
-              )}
-              {/* Says whose response this is. A recorded one is the crawl's, shown on load; once the
-                  operator edits the request it no longer belongs to these bytes, so it says so. */}
-              {responseSource === 'recorded' && (
-                <span
-                  className={`ms-2 ${dirty ? 'text-warning' : 'text-white-50'}`}
-                  style={{ fontSize: '0.75rem' }}
-                  title={dirty
-                    ? 'The response the crawl recorded for this request. You have edited the request since, so it is no longer this request’s answer - replay to get a fresh one.'
-                    : 'The response the crawl recorded for this request. Replay to send it again and get a fresh one.'}
-                >
-                  <i className="bi bi-record-circle me-1" />
-                  {dirty ? 'recorded · request edited since' : 'recorded'}
-                </span>
-              )}
-              {activeHop && hops.length > 1 && (
-                <span className="text-info ms-2" style={{ fontSize: '0.75rem' }}>
-                  hop {hopIndex + 1} of {hops.length}
-                </span>
-              )}
-              {rawMode && (
-                <span className="text-warning ms-2" style={{ fontSize: '0.75rem' }}>
-                  <i className="bi bi-exclamation-triangle me-1" />
-                  raw mode
-                </span>
-              )}
-
-              {/* Raw or pretty, and only when the body actually parsed as JSON. The exact bytes are
-                  sometimes the finding, so there is always a way back to them. */}
-              {responseJson.isJson && (
-                <div className="ms-auto d-flex align-items-center gap-1">
-                  <OverlayTrigger
-                    placement="top"
-                    overlay={<Tooltip>Indented copy of the JSON body. The headers are untouched.</Tooltip>}
-                  >
-                    <Button
-                      variant={responseFormat === 'pretty' ? 'secondary' : 'dark'}
-                      size="sm"
-                      className="py-0"
-                      style={{ fontSize: '0.75rem' }}
-                      onClick={() => setResponseFormat('pretty')}
-                    >
-                      Pretty
-                    </Button>
-                  </OverlayTrigger>
-                  <OverlayTrigger
-                    placement="top"
-                    overlay={<Tooltip>The response exactly as it arrived, byte for byte.</Tooltip>}
-                  >
-                    <Button
-                      variant={responseFormat === 'raw' ? 'secondary' : 'dark'}
-                      size="sm"
-                      className="py-0"
-                      style={{ fontSize: '0.75rem' }}
-                      onClick={() => setResponseFormat('raw')}
-                    >
-                      Raw
-                    </Button>
-                  </OverlayTrigger>
-                </div>
-              )}
-            </div>
-
-            {respNote && (
-              <div
-                className="text-warning px-2 py-1 border-bottom border-secondary"
-                style={{ fontSize: 'var(--font-size-12)', backgroundColor: 'var(--flow-warn-surface)' }}
-              >
-                <i className="bi bi-exclamation-triangle me-1" />
-                {respNote}
-              </div>
-            )}
-
-            {/* A body that claimed to be JSON and was not. Said once, quietly, next to the raw bytes
-                it is explaining rather than instead of them. */}
-            {responseJson.parseError && (
-              <div
-                className="text-white-50 px-2 py-1 border-bottom border-secondary"
-                style={{ fontSize: '0.75rem' }}
-              >
-                <i className="bi bi-info-circle me-1" />
-                {responseJson.parseError}
-              </div>
-            )}
-
-            {/* The chain. Every hop is a row: what was sent, what came back, and where it was sent
-                next. Clicking one shows that exchange in the pane below, so the 302 is still there to
-                read after the 200 arrives. */}
-            {hops.length > 1 && (
-              <div
-                className="border-bottom border-secondary"
-                style={{ maxHeight: '34%', overflowY: 'auto', backgroundColor: 'var(--flow-card-bg)' }}
-              >
-                {hops.map((hop, index) => renderHopRow(hop, index))}
-                {redirectCapped && (
-                  <div className="text-warning px-2 py-1" style={{ fontSize: '0.75rem' }}>
-                    <i className="bi bi-exclamation-triangle me-1" />
-                    Stopped at the {maxRedirects} hop limit. The chain was still redirecting, so the
-                    response below is not the end of it.
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex-grow-1" style={{ overflow: 'auto', minHeight: 0, backgroundColor: 'var(--flow-editor-bg)' }}>
-              {replaying ? (
-                <div className="text-center py-5"><Spinner animation="border" variant="danger" /></div>
-              ) : responseText ? (
-                <pre style={{ ...MONO_STYLE, ...(wrapText ? WRAP_ON : WRAP_OFF), color: HL.plain }}>
-                  {responseNodes}
-                </pre>
-              ) : responseSource === 'unrecorded' ? (
-                <div className="text-white-50 p-3" style={{ fontSize: '0.75rem' }}>
-                  The manual crawl did not store a response for this request. Hit Replay to send it
-                  now and see a fresh one.
-                </div>
-              ) : (
-                <div className="text-white-50 p-3" style={{ fontSize: '0.75rem' }}>
-                  No response yet. Pick a request from the sitemap, or edit one and hit Replay.
-                </div>
-              )}
-            </div>
-
-            <div className="d-flex align-items-center justify-content-end gap-3 px-2 py-2 border-top border-secondary">
-              {haveShownResponse ? (
-                <>
-                  {hops.length > 1 && (
-                    <span className="text-white-50 me-auto" style={{ fontSize: 'var(--font-size-12)' }}>
-                      {hops.length} hops, {Math.round(totalMs).toLocaleString()} ms in total
-                    </span>
-                  )}
-                  <span className="text-light" style={{ fontSize: 'var(--font-size-12)' }}>
-                    {shownBytes == null ? 'size not reported' : `${shownBytes.toLocaleString()} bytes`}
-                  </span>
-                  <span className="text-light" style={{ fontSize: 'var(--font-size-12)' }}>
-                    {shownMs == null ? 'time not reported' : `${Math.round(shownMs).toLocaleString()} ms`}
-                  </span>
-                </>
-              ) : (
-                <span className="text-muted" style={{ fontSize: 'var(--font-size-12)' }}>
-                  {responseSource === 'unrecorded' ? 'no response recorded' : 'no response yet'}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Far right: the variants of the selected endpoint, the primary first-class among them, with
-            the open variant's edits below. */}
-        <div
-          className="d-flex flex-column border border-secondary rounded"
-          style={{ width: '19%', minWidth: '215px', minHeight: 0 }}
-        >
-          <div className="d-flex align-items-center px-2 py-1 border-bottom border-secondary">
-            <span className="text-white-50" style={{ fontSize: 'var(--font-size-12)' }}>VARIANTS</span>
-            {versionsLoading && <Spinner animation="border" size="sm" variant="danger" className="ms-2" />}
-            {(endpointVariants.length >= 1
-              ? endpointVariants.filter((v) => !v.hidden).length
-              : versions.length) > 0 && (
-              <Badge
-                bg="dark"
-                className="border border-secondary text-white-50 ms-2"
-                style={{ fontSize: 'var(--font-size-12)' }}
-                title={endpointVariants.length >= 1 ? 'variants of this endpoint' : 'edits of this request'}
-              >
-                {endpointVariants.length >= 1
-                  ? endpointVariants.filter((v) => !v.hidden).length
-                  : versions.length}
-              </Badge>
-            )}
+        <section className="af-rq-pane is-side" aria-label="Variants and edits">
+          <div className="af-rq-head">
+            <h3 className="af-rq-title">Variants</h3>
+            {shownVariantCount > 0 && <span className="af-rq-meta">{shownVariantCount.toLocaleString()}</span>}
+            {versionsLoading && <Spin size={14} />}
             {versionCaptureId && versionsAvailable && (
-              <button
-                type="button"
-                className="btn btn-link p-0 ms-auto text-white-50"
-                title="Reload the version list"
+              <Button
+                tier="ghost"
+                size="sm"
+                className="af-rq-end"
+                icon="bi-arrow-clockwise"
+                aria-label="Load the list again"
+                title="Load the list again"
                 onClick={() => loadVersions(versionCaptureId)}
-                style={{ fontSize: '0.75rem', lineHeight: 1 }}
-              >
-                <i className="bi bi-arrow-clockwise" />
-              </button>
+              />
             )}
           </div>
 
           {versionsError && (
-            <div
-              className="text-danger px-2 py-1 border-bottom border-secondary"
-              style={{ fontSize: '0.75rem' }}
-            >
-              <i className="bi bi-exclamation-triangle me-1" />
-              {versionsError}
+            <div className="af-rq-note">
+              <Callout tone="danger" compact>{versionsError}</Callout>
             </div>
           )}
-
-          {/* The server refusing a save because the bytes were already recorded is not an error and
-              must not be painted as one, or the operator learns to ignore this strip. */}
+          {/* A save that the server refused because the bytes are the same is not an error. */}
           {versionNote && (
-            <div
-              className="text-info px-2 py-1 border-bottom border-secondary"
-              style={{ fontSize: '0.75rem' }}
-            >
-              <i className="bi bi-info-circle me-1" />
-              {versionNote}
+            <div className="af-rq-note">
+              <Callout tone="info" compact>{versionNote}</Callout>
             </div>
           )}
 
-          <div className="flex-grow-1" style={{ overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
-            {renderVersionsBody()}
-          </div>
+          <div className="af-rq-scroll">{renderVersionsBody()}</div>
 
           {versionCaptureId && versionsAvailable && (
-            <div
-              className="px-2 py-1 border-top border-secondary"
-              style={{ fontSize: '0.75rem', backgroundColor: dirty ? 'var(--flow-warn-surface)' : 'transparent' }}
-            >
-              {savingVersion ? (
-                <span className="text-warning">
-                  <Spinner animation="border" size="sm" className="me-2" />
-                  Saving a new version
-                </span>
-              ) : dirty ? (
-                <span className="text-warning">
-                  <i className="bi bi-pencil-fill me-1" />
-                  Edited. Saved as a new version when you replay, open another version, load another
-                  request, or stop typing for {Math.round(AUTOSAVE_IDLE_MS / 1000)}s.
-                </span>
-              ) : (
-                <span className="text-white-50">
-                  Every edit becomes a new version of the one it was made from. Nothing here is
-                  overwritten.
-                </span>
-              )}
+            <div className="af-rq-foot">
+              <span className="af-rq-meta">
+                {savingVersion && 'Saving a new version.'}
+                {!savingVersion && dirty && 'Edited. This is saved as a new version when you replay, open '
+                  + `something else, or stop typing for ${Math.round(AUTOSAVE_IDLE_MS / 1000)} seconds.`}
+                {!savingVersion && !dirty && 'Every edit is saved as a new version. Nothing is overwritten.'}
+              </span>
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

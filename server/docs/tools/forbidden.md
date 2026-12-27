@@ -28,46 +28,46 @@ summary: 4xx bypasses through protocols, methods and malformed requests.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Allow state-changing requests (THIS WRITES TO THE TARGET): lets this tool send POST, PUT, PATCH, DELETE and method-override requests. Those CREATE, CHANGE and DELETE data in the application you are scanning. A measured run with these on created 24 rows in a live target. Leave it off unless you have permission to write. | Tool default | On or off | Passed to tool runner. |
-| Basic authentication | Tool default | On or off | Passed to tool runner. |
-| Bearer authentication | Tool default | On or off | Passed to tool runner. |
-| Extra content lengths to filter out ("initial", this target's denial, and "path", the accessible page, are always sent) (`-l`) | 1934 | string | 1934 |
-| Cookie (`-b`) | Tool default | string | Passed to tool runner. |
-| Debug output (`-dbg`) | Tool default | On or off | Passed to tool runner. |
-| Encodings | Tool default | On or off | Passed to tool runner. |
-| URLs to test (one per line) | https://target/admin | csv | https://target/admin |
-| Collaborator URL for host-override and redirect tests (`-e`) | https://github.com | string | https://github.com |
-| Extra header (`-H`) | Authorization: Bearer ... | string | Authorization: Bearer ... |
-| Force HTTP method (GET, HEAD, OPTIONS or TRACE unless state-changing requests are allowed) (`-f`) | GET | string | GET |
-| Header injection | Tool default | On or off | Passed to tool runner. |
-| Host override headers | Tool default | On or off | Passed to tool runner. |
-| Host values in headers | Tool default | On or off | Passed to tool runner. |
-| Regex filtering out fake 200s (`-i`) | Access Denied | string | Access Denied |
-| Ignore the query string and fragment (`-ip`) | Tool default | On or off | Passed to tool runner. |
-| Use PycURL rather than Requests (`-ir`) | Tool default | On or off | Passed to tool runner. |
-| IP values in headers | Tool default | On or off | Passed to tool runner. |
-| Method override headers. WRITES TO THE TARGET: it smuggles 45 verbs, DELETE, MOVE and MKCOL among them, through _method query parameters, override headers and a request body, and its third record set hardcodes POST so forcing a method does not stop it. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
-| HTTP methods. WRITES TO THE TARGET: it sends every method the endpoint's own OPTIONS Allow header advertises, which on a typical application includes POST, PUT, PATCH and DELETE. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
-| Parser confusion | Tool default | On or off | Passed to tool runner. |
-| Accessible path the path-override tests request (defaults to the site root, which is what lets their results be compared against it) (`-p`) | / | string | / |
-| Path override headers (X-Original-URL and friends) | Tool default | On or off | Passed to tool runner. |
-| Path mutations (cluster bomb) | Tool default | On or off | Passed to tool runner. |
-| Path mutations (battering ram) | Tool default | On or off | Passed to tool runner. |
-| Port override headers | Tool default | On or off | Passed to tool runner. |
-| Protocols (http/https downgrade and upgrade) | Tool default | On or off | Passed to tool runner. |
-| Proxy (`-x`) | Tool default | string | Passed to tool runner. |
-| Redirects | Tool default | On or off | Passed to tool runner. |
-| Request timeout (s) (`-rt`) | 60 | int | 60 |
-| Scheme override headers | Tool default | On or off | Passed to tool runner. |
-| Sleep before each request (ms) (`-s`) | Tool default | int | Passed to tool runner. |
-| Status codes to include (`-sc`) | 2xx,3xx | string | 2xx,3xx |
-| Threads (`-th`) | 5 | int | 5 |
-| Uploads. WRITES TO THE TARGET: it sends PUT /pentest.txt with the body "pentest" once for every directory in the URL path. This writes a file to the target and is not a read at all. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
-| URL values in headers | Tool default | On or off | Passed to tool runner. |
-| User-Agent (`-a`) | Forbidden/13.4 | string | Forbidden/13.4 |
-| Header values to test (file or single value) (`-v`) | Tool default | string | Passed to tool runner. |
+| Allow state-changing requests | off | On or off | Lets this tool send POST, PUT, PATCH and DELETE requests. They can create, change and delete data in the application. Turn it on only if you have permission for that. |
+| Basic login | Tool default | On or off | Tries common user names and passwords. This can lock accounts. |
+| Bearer tokens | Tool default | On or off | Tries empty and invalid tokens. |
+| Leave out these page sizes (`-l`) | 1934 | string | In bytes, with commas between them. The size of the normal denial and of the open page are always left out. |
+| Cookies (`-b`) | name=value | string | Sent with every request. |
+| Detailed output (`-dbg`) | Tool default | On or off | Passed to tool runner. |
+| URL encoding | Tool default | On or off | Encodes the host name and the path in different ways. |
+| URLs to test | https://example.com/admin | csv | One per line. Only these URLs are tested. |
+| Callback URL (`-e`) | https://github.com | string | Used in the header, host, redirect and bearer tests. Set a URL you control to see callbacks. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
+| HTTP method (`-f`) | GET | string | GET, HEAD, OPTIONS or TRACE. Other methods need state-changing requests to be allowed. |
+| Header injection | Tool default | On or off | Adds client address headers with IP addresses, host names and URLs. |
+| Host headers | Tool default | On or off | Sends another host name in headers. |
+| Host names in headers | Tool default | On or off | Passed to tool runner. |
+| Leave out pages that match (`-i`) | Access Denied | string | A regex for pages that deny access but answer 200. |
+| Leave out the query string (`-ip`) | Tool default | On or off | Passed to tool runner. |
+| Use PycURL (`-ir`) | Tool default | On or off | Sends unusual requests exactly as they are written. |
+| IP addresses in headers | Tool default | On or off | Passed to tool runner. |
+| Method override headers | Tool default | On or off | This can change data on the target: it sends POST requests that ask for 45 other methods, such as DELETE. It runs only if state-changing requests are allowed. |
+| HTTP methods | Tool default | On or off | This can change data on the target: it sends every method the page says it accepts, often also POST, PUT and DELETE. It runs only if state-changing requests are allowed. |
+| URL parsing | Tool default | On or off | Checks if parts of the application read the same URL differently. |
+| Page that everyone can open (`-p`) | / | string | The path override tests ask for this page. It must answer with a 2xx status. |
+| Path headers | Tool default | On or off | Asks for an open page and names the protected path in headers such as X-Original-URL. |
+| Path changes | Tool default | On or off | Adds text before and after the path in every combination. Sends many requests. |
+| Path changes, short list | Tool default | On or off | Adds the same text before and after the path. |
+| Port headers | Tool default | On or off | Tells the application that the request used another port. |
+| HTTP and HTTPS | Tool default | On or off | Asks for the same page over the other protocol. |
+| Proxy (`-x`) | http://127.0.0.1:8080 | string | Use an address the Forbidden container can reach. |
+| Redirects | Tool default | On or off | Checks if the application redirects to your callback URL. |
+| Request timeout (`-rt`) | 60 seconds | int | 60 seconds |
+| Scheme headers | Tool default | On or off | Tells the application that the request used HTTP or HTTPS. |
+| Pause before each request (`-s`) | Tool default | int | In milliseconds. |
+| Status codes to report (`-sc`) | 2xx,3xx | string | 2xx,3xx |
+| Requests at the same time (`-th`) | 5 | int | 5 |
+| File uploads | Tool default | On or off | This can change data on the target: it tries to write a file named pentest.txt to every folder of the URL. It runs only if state-changing requests are allowed. |
+| URLs in headers | Tool default | On or off | Passed to tool runner. |
+| User agent (`-a`) | Forbidden/13.4 | string | Forbidden/13.4 |
+| Header values to test (`-v`) | Tool default | string | One value, or a file inside the Forbidden container. |
 <!-- /generated -->
 
 ## Read the results

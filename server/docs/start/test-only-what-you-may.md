@@ -26,7 +26,7 @@ Following a program's rules also protects your standing as a researcher:
 
 Ars0n Framework gives you several built-in guardrails to keep scans inside your permission boundary:
 
-- **Scope rules:** Set explicit include and exclude rules on every target before running crawlers, the browser extension, or the session keeper. See [Set scope rules](../guides/set-scope-rules.md).
+- **Scope rules:** Deny the hosts and paths you must not touch before you start a scan. A URL target covers its whole domain until a rule such as `=app.northwind.example` limits it to one host. Every tool, the browser extension and the session keeper follow these rules, and rules on a Company or Wildcard also apply to the targets below it. See [Set scope rules](../guides/set-scope-rules.md).
 - **Rate limits:** Lower global or per-tool request rates in **Settings > Rate limits**, or run the [Routing and WAF probe](../tools/routing-and-waf-probe.md) first to find a safe speed. See [Slow down or speed up](../guides/slow-down-or-speed-up.md).
 - **Custom HTTP headers:** Configure required program attribution headers and user-agent strings once in **Settings > Custom HTTP**. The session keeper attaches attribution headers only to in-scope app hosts and never leaks them to third-party identity providers. See [Send your own headers](../guides/send-your-own-headers.md).
 - **Private-IP and cloud metadata blocking:** By default, the API and session keeper block loopback, RFC1918 private addresses, and cloud metadata (`169.254.169.254`) so targets cannot trick your own scanners into hitting internal infrastructure.

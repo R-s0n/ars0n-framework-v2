@@ -720,6 +720,16 @@ export const TOOL_NAMES = Object.freeze({
     kind: 'investigate',
     configKey: null,
   }),
+  'investigate-fqdns': Object.freeze({
+    ...TOOLS.investigate,
+    id: 'investigate-fqdns',
+    name: 'Investigate domains',
+    oneLine: 'DNS, certificate, owner and web server of every known domain.',
+    cancel: CANCEL_KEEP_TARGET,
+    toolKey: 'investigate-fqdns',
+    kind: 'investigate_fqdns',
+    configKey: null,
+  }),
   'amass-enum-company': Object.freeze({
     ...TOOLS['amass-enum'],
     cancel: CANCEL_KEEP_NOW,
@@ -1032,6 +1042,21 @@ const DEFAULT_SECTION_TITLES = Object.freeze({
   'wildcard/consolidate-round-3': 'Consolidate and probe, round 3',
 });
 
+// Words of a section key that are not written like a normal word.
+const SECTION_WORDS = Object.freeze({
+  xss: 'XSS',
+  sqli: 'SQL injection',
+  cmdi: 'command injection',
+  lfi: 'LFI',
+  ssrf: 'SSRF',
+  graphql: 'GraphQL',
+  git: 'Git',
+  js: 'JavaScript',
+  url: 'URL',
+  dns: 'DNS',
+  api: 'API',
+});
+
 export function defaultSectionLabelFor(sectionKey) {
   if (!sectionKey) return '';
   if (sectionKey === 'global-scans') return 'Global scans';
@@ -1039,7 +1064,10 @@ export function defaultSectionLabelFor(sectionKey) {
   if (DEFAULT_SECTION_TITLES[sectionKey]) return DEFAULT_SECTION_TITLES[sectionKey];
   const slug = sectionKey.includes('/') ? sectionKey.split('/').slice(1).join('/') : sectionKey;
   if (!slug) return '';
-  const words = slug.replace(/-/g, ' ');
+  const words = slug
+    .split('-')
+    .map((word) => SECTION_WORDS[word] || word)
+    .join(' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

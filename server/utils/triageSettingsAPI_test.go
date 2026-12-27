@@ -290,7 +290,7 @@ func TestTriageCeilingBelowSomeOfAClassesProbesIsSaidOutLoud(t *testing.T) {
 	if p.Field != "classes."+c.Key+".max_risk" {
 		t.Fatalf("the warning is not addressed at the control that caused it: %q", p.Field)
 	}
-	if !strings.Contains(p.Message, c.Risks[1]) {
+	if !strings.Contains(p.Message, triageRiskWords(triage.RiskTier(c.Risks[1]))) {
 		t.Fatalf("the warning does not name the tier being refused: %q", p.Message)
 	}
 	// It must not read as clean, and the message has to say which way it goes.
@@ -321,7 +321,7 @@ func TestTriageCeilingBelowEveryProbeSaysTheClassWouldSendNothing(t *testing.T) 
 	s.Classes[c.Key] = cs
 
 	p := hasProblem(t, ValidateTriageSettings(s).Warnings, "risk_ceiling_refuses_every_probe")
-	if !strings.Contains(p.Message, "would send nothing") {
+	if !strings.Contains(p.Message, "sends nothing") {
 		t.Fatalf("a class that is on and can send nothing must say so: %q", p.Message)
 	}
 }
@@ -646,7 +646,7 @@ func TestTriagePacingRefusals(t *testing.T) {
 	s := TriageSettingsDefaults()
 	s.Pacing.RequestsPerSecond = 0
 	s.Pacing.Concurrency = 0
-	s.Pacing.MutatingAllowance = -1
+	s.Pacing.BrowserAllowance = -1
 	v := ValidateTriageSettings(s)
 	hasProblem(t, v.Errors, "rate_not_positive")
 	hasProblem(t, v.Errors, "concurrency_not_positive")
@@ -804,7 +804,9 @@ func triageDeliveryRow(t *testing.T, c TriagePayloadCheck, point, media string) 
 // right trade and it is completely invisible from the modal: the payload is saved asking for a
 // prefix marker and goes out with none, so nothing it provokes can be attributed to it.
 func TestTriageAPayloadWhoseMarkerWillBeDroppedSaysSo(t *testing.T) {
-	v := ValidateTriageSettings(settingsWith(aJSONNodePayload()))
+	p := aJSONNodePayload()
+	p.MarkerPos = "prefix"
+	v := ValidateTriageSettings(settingsWith(p))
 	if !v.OK {
 		t.Fatalf("a deliverable JSON operator object was refused: %v", v.Errors)
 	}
@@ -840,7 +842,7 @@ func TestTriageReflectOnAPayloadThatLosesItsMarkerIsRefused(t *testing.T) {
 // the marker's own bytes in it.
 func TestTriageTheEncoderIsHandedTheMarkedBytes(t *testing.T) {
 	p := aValidPayload()
-	p.Points = []string{"cookie"}
+	p.Points, p.MarkerPos = []string{"cookie"}, "prefix"
 
 	v := ValidateTriageSettings(settingsWith(p))
 	row := triageDeliveryRow(t, v.Payloads[0], "cookie", "")
@@ -854,7 +856,9 @@ func TestTriageTheEncoderIsHandedTheMarkedBytes(t *testing.T) {
 }
 
 func TestTriageWireLengthIsReportedAndItIncludesTheMarker(t *testing.T) {
-	v := ValidateTriageSettings(settingsWith(aValidPayload()))
+	p := aValidPayload()
+	p.MarkerPos = "prefix"
+	v := ValidateTriageSettings(settingsWith(p))
 	c := v.Payloads[0]
 	if c.LogicalLen != len(aValidPayload().Payload) {
 		t.Fatalf("logical_len is %d, want %d", c.LogicalLen, len(aValidPayload().Payload))
@@ -1157,7 +1161,7 @@ func TestRenewalIsNotOfferableWhenARefreshMechanismMerelyExists(t *testing.T) {
 	// The advice has to name a control that RECORDS A PROOF. The Session Manager's Refresh button
 	// is not one: it records kind=refresh status=refreshed, and the proof is read from
 	// status=success.
-	for _, want := range []string{"NEVER been exercised", "the proof button on this screen"} {
+	for _, want := range []string{"but not tested", "the button on this screen"} {
 		if !strings.Contains(o.Reason, want) {
 			t.Errorf("the refusal does not say %q, so it does not tell the operator what would lift it: %s", want, o.Reason)
 		}
@@ -1174,7 +1178,7 @@ func TestRenewalIsOfferableOnceARefreshWasPerformedAndADifferentCredentialCameBa
 	if !o.Usable || o.Code != TriageRenewalProven {
 		t.Fatalf("usable=%v code=%q, want true and %q: %s", o.Usable, o.Code, TriageRenewalProven, o.Reason)
 	}
-	if !strings.Contains(o.Reason, "DIFFERENT working credential") {
+	if !strings.Contains(o.Reason, "different working credential") {
 		t.Errorf("the reason does not say what was proven: %s", o.Reason)
 	}
 }
@@ -1282,7 +1286,7 @@ func TestAProofThatHasBrokenSinceTakesTheControlAway(t *testing.T) {
 	if o.Code != TriageRenewalProofBroken {
 		t.Fatalf("code = %q, want %q: %s", o.Code, TriageRenewalProofBroken, o.Reason)
 	}
-	for _, want := range []string{"replay_failed", "step 2", "until a refresh succeeds again"} {
+	for _, want := range []string{"replay_failed", "step 2", "test the renewal again"} {
 		if !strings.Contains(o.Reason, want) {
 			t.Errorf("the refusal does not carry %q: %s", want, o.Reason)
 		}
@@ -1374,7 +1378,7 @@ func TestWithOnlyAFloorTheProofIsHeldToTheFloor(t *testing.T) {
 	if o.Usable {
 		t.Fatalf("a proof older than the observed floor was accepted: %s", o.Reason)
 	}
-	if !strings.Contains(o.ProofWindowBasis, "lower bound") {
+	if !strings.Contains(o.ProofWindowBasis, "Its real life is not known") {
 		t.Errorf("the window does not say the span it used is a lower bound and not a lifetime: %s", o.ProofWindowBasis)
 	}
 }
@@ -1415,7 +1419,7 @@ func TestTheIntervalIsHalfTheMeasuredLifetimeAndSaysWhichLifetime(t *testing.T) 
 	if !o.IntervalKnown || o.IntervalSeconds != 450 {
 		t.Fatalf("interval = %ds (known=%v), want 450s, half of the measured 900s", o.IntervalSeconds, o.IntervalKnown)
 	}
-	for _, want := range []string{"half of the measured", "15m", "parsed", "exp minus iat", "retry window"} {
+	for _, want := range []string{"half of", "15m", "parsed", "exp minus iat", "can be tried again"} {
 		if !strings.Contains(o.IntervalBasis, want) {
 			t.Errorf("the basis does not carry %q, so the operator cannot audit the number: %s", want, o.IntervalBasis)
 		}
@@ -1435,10 +1439,10 @@ func TestAnUnmeasuredLifetimeYieldsNoIntervalRatherThanADefault(t *testing.T) {
 	if o.IntervalKnown || o.IntervalSeconds != 0 {
 		t.Fatalf("an interval of %ds was produced for a credential whose lifetime was never measured", o.IntervalSeconds)
 	}
-	if !strings.Contains(o.IntervalBasis, "no interval can be derived from a measurement") {
+	if !strings.Contains(o.IntervalBasis, "not known how long this credential lives") {
 		t.Errorf("the basis does not say the lifetime was never measured: %s", o.IntervalBasis)
 	}
-	if !triageAnyContains(o.Warnings, "never been measured") {
+	if !triageAnyContains(o.Warnings, "not known how long this credential lives") {
 		t.Errorf("no warning says the lifetime is unmeasured at the point of configuration: %v", o.Warnings)
 	}
 }
@@ -1456,10 +1460,10 @@ func TestAnUpperBoundLifetimeIsFlaggedWhereTheIntervalIsChosen(t *testing.T) {
 	if !o.TTLIsUpperBound {
 		t.Fatal("a lifetime the profiler itself called an upper bound was not flagged as one")
 	}
-	if !strings.Contains(o.IntervalBasis, "UPPER BOUND") {
+	if !strings.Contains(o.IntervalBasis, "can expire earlier than that") {
 		t.Errorf("the interval basis does not say it rests on an upper bound: %s", o.IntervalBasis)
 	}
-	if !triageAnyContains(o.Warnings, "fire after the credential is already dead") {
+	if !triageAnyContains(o.Warnings, "a renewal can come too late") {
 		t.Errorf("no warning says what an upper bound costs: %v", o.Warnings)
 	}
 }
@@ -1482,7 +1486,7 @@ func TestAFloorMayDriveTheIntervalButIsNeverCalledALifetime(t *testing.T) {
 	if o.TTLKnown {
 		t.Fatal("the floor was reported as a measured lifetime")
 	}
-	if !strings.Contains(o.IntervalBasis, "LOWER BOUND") || !strings.Contains(o.IntervalBasis, "not a TTL") {
+	if !strings.Contains(o.IntervalBasis, "was seen to work") || !strings.Contains(o.IntervalBasis, "Its real life is not known") {
 		t.Errorf("the basis lets a floor read as a lifetime: %s", o.IntervalBasis)
 	}
 }
@@ -1492,12 +1496,12 @@ func TestTheEstimatedRunLengthIsTheRunsOwnBudgetAtItsOwnRate(t *testing.T) {
 	if d != 300*time.Second {
 		t.Fatalf("estimate = %v, want 300s (1200 probes at 4 per second)", d)
 	}
-	for _, want := range []string{"estimated", "1200 probes", "4.00 per second"} {
+	for _, want := range []string{"about 5m", "1200 requests", "4.00 per second"} {
 		if !strings.Contains(basis, want) {
 			t.Errorf("the basis does not show the arithmetic (%q): %s", want, basis)
 		}
 	}
-	if _, basis := TriageEstimatedRunDuration(TriagePacing{}); !strings.Contains(basis, "cannot be estimated") {
+	if _, basis := TriageEstimatedRunDuration(TriagePacing{}); !strings.Contains(basis, "length of the run is unknown") {
 		t.Errorf("an unpaced run produced an estimate instead of saying it could not: %s", basis)
 	}
 }
@@ -1552,7 +1556,7 @@ func TestEnablingRenewalOnACredentialTheGateRefusesIsRefused(t *testing.T) {
 		t.Fatal("the settings document stored renewal on for a session the framework has never refreshed")
 	}
 	p := hasProblem(t, v.Errors, "renewal_"+TriageRenewalNeverProven)
-	if !strings.Contains(p.Message, "the proof button on this screen") {
+	if !strings.Contains(p.Message, "the button on this screen") {
 		t.Errorf("the refusal does not say what would lift it: %s", p.Message)
 	}
 	if p.Field != "session_renewal.enabled" {
@@ -1616,7 +1620,7 @@ func TestAnIntervalWithNothingToDeriveItFromIsRefusedRatherThanDefaulted(t *test
 		t.Fatal("renewal was enabled with no interval and nothing to derive one from, so the schedule is whatever the runner decides and the operator cannot see it")
 	}
 	pr := hasProblem(t, v.Errors, "renewal_interval_not_derivable")
-	if !strings.Contains(pr.Message, "your figure") {
+	if !strings.Contains(pr.Message, "Enter one yourself") {
 		t.Errorf("the refusal does not say that a typed interval would be labelled as the operator's: %s", pr.Message)
 	}
 }
@@ -1668,7 +1672,7 @@ func TestTheRunnerHelperIsFailClosedWhenTheProofGoesStale(t *testing.T) {
 	if on {
 		t.Fatal("the runner kept renewing on a document saved when the proof was current, after the proof aged out. A setting that was true once and stays true forever is exactly the stale proof this gate refuses.")
 	}
-	if !strings.Contains(why, "no longer permitted") {
+	if !strings.Contains(why, "no longer possible") {
 		t.Errorf("the runner cannot say why it stopped renewing: %s", why)
 	}
 }
@@ -1681,11 +1685,11 @@ func TestTheRunnerHelperSaysWhyOnEveryPath(t *testing.T) {
 		gate TriageRenewalGate
 		want string
 	}{
-		{"off", TriageSettingsDefaults(), proven, "switched off"},
-		{"no gate", settingsRenewing("tok-1", 0), TriageRenewalGate{}, "not evaluated"},
-		{"no token", settingsRenewing("", 0), proven, "names no credential"},
+		{"off", TriageSettingsDefaults(), proven, "is off"},
+		{"no gate", settingsRenewing("tok-1", 0), TriageRenewalGate{}, "could not be checked"},
+		{"no token", settingsRenewing("", 0), proven, "no credential is selected"},
 		{"gone", settingsRenewing("tok-gone", 0), proven, "no longer has"},
-		{"operator interval", settingsRenewing("tok-1", 120), proven, "the interval you set"},
+		{"operator interval", settingsRenewing("tok-1", 120), proven, "as you set it"},
 	}
 	for _, tc := range cases {
 		_, _, why := TriageRenewalEffective(tc.s, tc.gate, renewalNow)
@@ -1897,7 +1901,7 @@ func TestTheRunnerHelperAlsoRefusesAnIntervalLongerThanTheLifetime(t *testing.T)
 	if on {
 		t.Fatal("the runner accepted an interval equal to the measured lifetime, so its first renewal fires after the credential has already expired while the run reports that it renews")
 	}
-	if !strings.Contains(why, "already expired") {
+	if !strings.Contains(why, "come too late") {
 		t.Errorf("the refusal does not say what is wrong with the interval: %s", why)
 	}
 }
@@ -1950,10 +1954,10 @@ func TestAProbedFloorDrivesTheIntervalBecauseEveryEventBehindItWasAttributed(t *
 	if !known || interval != 2*time.Hour+59*time.Minute+30*time.Second {
 		t.Fatalf("interval = %s (known=%v), want half of the 5h59m probed floor: %s", interval, known, basis)
 	}
-	if !strings.Contains(basis, "PROBED LOWER BOUND") {
+	if !strings.Contains(basis, string(ProvProbed)) {
 		t.Errorf("the basis does not name the kind of floor it halved: %s", basis)
 	}
-	if !strings.Contains(basis, "not a TTL") {
+	if !strings.Contains(basis, "Its real life is not known") {
 		t.Errorf("the basis lets a floor read as a measured lifetime: %s", basis)
 	}
 
@@ -1972,7 +1976,7 @@ func TestAProbedFloorHoldsTheProofWindowToo(t *testing.T) {
 	if o.ProofWindowSeconds != 21540 {
 		t.Fatalf("the proof window is %ds, want the 21540s probed floor: %s", o.ProofWindowSeconds, o.ProofWindowBasis)
 	}
-	if !strings.Contains(strings.ToLower(o.ProofWindowBasis), "probed lower bound") {
+	if !strings.Contains(o.ProofWindowBasis, "(probed)") {
 		t.Errorf("the window basis does not say which clock it used: %s", o.ProofWindowBasis)
 	}
 }
@@ -2083,8 +2087,8 @@ func TestNoRefusalTellsTheOperatorToPressAButtonThatRecordsNoProof(t *testing.T)
 					t.Errorf("the operator is sent to a button that records no proof: %s", sentence)
 				}
 			}
-			if !strings.Contains(o.Reason, "proof") {
-				t.Errorf("the refusal does not name the proof it wants: %s", o.Reason)
+			if !strings.Contains(o.Reason, "with the button on this screen") {
+				t.Errorf("the refusal does not name the test it wants: %s", o.Reason)
 			}
 			if !strings.Contains(strings.ToLower(g.Reason), "on this screen") {
 				t.Errorf("the target-level advice does not name the control that records the proof: %s", g.Reason)
@@ -2107,10 +2111,10 @@ func TestAnIntervalBelowTheRenewalFloorIsHeldToItAtTheSaveAsWellAsAtTheRun(t *te
 		t.Fatalf("a 30s renewal schedule was refused at the save, and the runner clamps it to the floor and renews, so the two surfaces disagree: %v", triageProblemCodes(v.Errors))
 	}
 	p := hasProblem(t, v.Warnings, "renewal_interval_clamped_to_floor")
-	if !strings.Contains(p.Message, "authentication burst") {
+	if !strings.Contains(p.Message, "signs in again each time") {
 		t.Errorf("the warning does not say why the floor exists: %s", p.Message)
 	}
-	for _, want := range []string{"30s", "1m", "CLAMPED"} {
+	for _, want := range []string{"30s", "1m", "instead"} {
 		if !strings.Contains(p.Message, want) {
 			t.Errorf("the warning does not say %q, so the operator cannot tell the schedule is not the one they set: %s", want, p.Message)
 		}
@@ -2235,20 +2239,19 @@ func TestAProbedFloorIsNeverRenderedAsAnObservedOne(t *testing.T) {
 		t.Fatalf("interval = %ds (known=%v), want 3150s, half of the 1h45m probed floor: %s",
 			o.IntervalSeconds, o.IntervalKnown, o.IntervalBasis)
 	}
-	if !strings.Contains(o.IntervalBasis, "PROBED LOWER BOUND") {
+	if !strings.Contains(o.IntervalBasis, "(probed: ") {
 		t.Errorf("the interval basis does not name the floor it used as a probed one: %s", o.IntervalBasis)
 	}
-	if strings.Contains(strings.ToLower(o.IntervalBasis), "observed lower bound") ||
-		strings.Contains(strings.ToLower(o.IntervalBasis), "the corpus") {
+	if strings.Contains(o.IntervalBasis, "observed") || strings.Contains(o.IntervalBasis, "captured") {
 		t.Errorf("the interval basis calls a span of the framework's own requests a corpus reading: %s", o.IntervalBasis)
 	}
 	if o.ProofWindowSeconds != 6300 {
 		t.Fatalf("proof window = %ds, want the 6300s probed floor: %s", o.ProofWindowSeconds, o.ProofWindowBasis)
 	}
-	if strings.Contains(strings.ToLower(o.ProofWindowBasis), "observed lower bound") {
+	if strings.Contains(o.ProofWindowBasis, "observed") {
 		t.Errorf("the proof window basis calls a probed floor an observed one: %s", o.ProofWindowBasis)
 	}
-	if !strings.Contains(strings.ToLower(o.ProofWindowBasis), "probed lower bound") {
+	if !strings.Contains(o.ProofWindowBasis, "(probed)") {
 		t.Errorf("the proof window basis does not say which kind of floor it used: %s", o.ProofWindowBasis)
 	}
 
@@ -2256,7 +2259,7 @@ func TestAProbedFloorIsNeverRenderedAsAnObservedOne(t *testing.T) {
 	set.SessionRenewal = TriageSessionRenewal{Enabled: true, TokenID: "tok-1"}
 	v := ValidateTriageSettingsWithRenewal(set, gateFor(c))
 	for _, p := range v.Warnings {
-		if strings.Contains(p.Message, "an observed LOWER BOUND") {
+		if strings.Contains(p.Message, "observed") {
 			t.Errorf("the save warning calls a probed floor an observed one: %s", p.Message)
 		}
 	}
@@ -2267,7 +2270,7 @@ func TestAProbedFloorIsNeverRenderedAsAnObservedOne(t *testing.T) {
 func TestAnObservedFloorIsStillNamedAsOne(t *testing.T) {
 	c := aFloorOnlyCredential(14*time.Minute, ProvObserved, "one value of the sid cookie across 3701 captured requests")
 	o := theOnlyOption(t, gateFor(c))
-	if !strings.Contains(o.IntervalBasis, "OBSERVED LOWER BOUND") {
+	if !strings.Contains(o.IntervalBasis, "(observed: ") {
 		t.Errorf("the observed floor lost its name: %s", o.IntervalBasis)
 	}
 }
@@ -2424,7 +2427,7 @@ func TestTheSaveAndTheRunGiveTheSameAnswerAboutAnIntervalBelowTheFloor(t *testin
 			// refusal was avoiding; the warning has to carry the floor, the figure that was asked
 			// for, and the unauthenticated window of every cycle.
 			p := hasProblem(t, v.Warnings, "renewal_interval_clamped_to_floor")
-			for _, want := range []string{"CLAMPED", "1m", "45s", "15s"} {
+			for _, want := range []string{"instead", "1m", "45s", "15s"} {
 				if !strings.Contains(p.Message, want) {
 					t.Errorf("the save does not tell the operator %q, so the schedule that will actually run is invisible at the point they choose it: %s",
 						want, p.Message)

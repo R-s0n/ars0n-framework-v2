@@ -672,6 +672,17 @@ func TestArjunRateLimitPerVerbOverride(t *testing.T) {
 	}
 }
 
+// paramAuthFixture holds a bearer and a cookie captured on app.example.com, and nothing for any other host.
+func paramAuthFixture() *ScopedAuthContext {
+	return &ScopedAuthContext{
+		byHost: map[string]*ScopedAuthMaterial{"app.example.com": {
+			Host: "app.example.com", Cookies: "session=captured",
+			Headers: map[string]string{"Authorization": "Bearer captured"},
+		}},
+		byDomain: map[string]*ScopedAuthMaterial{},
+	}
+}
+
 // The operator's explicitly configured header must WIN over a stored credential.
 //
 // Arjun and x8 were the only request-issuing tools that never consulted the shared credential
@@ -680,17 +691,15 @@ func TestArjunRateLimitPerVerbOverride(t *testing.T) {
 func TestParamAuthHeadersDoNotOverwriteWhatTheOperatorTyped(t *testing.T) {
 	configured := []map[string]string{
 		{"Authorization": "Bearer OPERATOR-TYPED"},
-		{"X-BUG-BOUNTY": "HackerOne_rs0n2"},
+		{"X-BUG-BOUNTY": "HackerOne_researcher1"},
 	}
-	// Empty scope target id: ScopeTargetBase finds no host, so nothing is overlaid and the
-	// configured set must come back untouched rather than being dropped.
-	got := ParamAuthHeaders("", configured)
+	got := ParamAuthHeaders(paramAuthFixture(), "app.example.com", configured)
 	lines := strings.Join(ParamHeaderLines(got), "\n")
 
 	if !strings.Contains(lines, "Authorization: Bearer OPERATOR-TYPED") {
 		t.Errorf("the operator's Authorization header was lost: %s", lines)
 	}
-	if !strings.Contains(lines, "X-BUG-BOUNTY: HackerOne_rs0n2") {
+	if !strings.Contains(lines, "X-BUG-BOUNTY: HackerOne_researcher1") {
 		t.Errorf("a non-credential header was dropped by the overlay: %s", lines)
 	}
 	if strings.Count(lines, "Authorization:") != 1 {
@@ -701,7 +710,7 @@ func TestParamAuthHeadersDoNotOverwriteWhatTheOperatorTyped(t *testing.T) {
 // A nil configured set must survive the overlay, because that is what a target with no tool config
 // looks like and it must not panic or produce a header with an empty name.
 func TestParamAuthHeadersHandlesNoConfiguredHeaders(t *testing.T) {
-	if got := ParamAuthHeaders("", nil); len(got) != 0 {
+	if got := ParamAuthHeaders(nil, "app.example.com", nil); len(got) != 0 {
 		t.Errorf("expected nothing from an empty config, got %v", got)
 	}
 }
@@ -714,7 +723,7 @@ func TestParamAuthHeadersHandlesNoConfiguredHeaders(t *testing.T) {
 // `command` column. A bearer already authenticates the request, so the jar buys nothing.
 func TestParamAuthHeadersDoNotAttachCookiesAlongsideABearer(t *testing.T) {
 	withBearer := []map[string]string{{"Authorization": "Bearer live-token"}}
-	got := ParamAuthHeaders("", withBearer)
+	got := ParamAuthHeaders(paramAuthFixture(), "app.example.com", withBearer)
 	lines := strings.Join(ParamHeaderLines(got), "\n")
 	if strings.Contains(strings.ToLower(lines), "cookie:") {
 		t.Errorf("a cookie jar was attached next to a bearer: %s", lines)

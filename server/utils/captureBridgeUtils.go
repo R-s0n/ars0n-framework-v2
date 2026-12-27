@@ -398,7 +398,7 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := dbPool.Query(context.Background(), `
 		SELECT id, url, endpoint, method, status_code, headers, response_headers,
-		       COALESCE(post_data,''), COALESCE(response_body,''), timestamp
+		       `+capturePostDataSQL+`, COALESCE(response_body,''), timestamp
 		FROM manual_crawl_captures
 		WHERE scope_target_id = $1 AND id = ANY($2)
 		ORDER BY timestamp ASC`, scopeTargetID, payload.CaptureIDs)
@@ -412,6 +412,7 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	type importStep struct {
 		name            string
 		rawRequest      string
+		origin          string
 		statusCode      *int
 		responseHeaders map[string][]string
 		responseBody    string
@@ -446,6 +447,7 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		steps = append(steps, importStep{
 			name:            fmt.Sprintf("%s %s", strings.ToUpper(method), endpoint),
 			rawRequest:      BuildRawHTTPRequest(method, urlStr, headers, postData),
+			origin:          urlOrigin(urlStr),
 			statusCode:      statusCode,
 			responseHeaders: expandHeaderMap(flatResponseHeaders),
 			responseBody:    responseBody,
@@ -458,8 +460,8 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	}
 
 	flowID := uuid.New().String()
-	description := fmt.Sprintf("Imported from %d recorded request(s) on %s",
-		len(steps), time.Now().Format("2006-01-02 15:04"))
+	description := fmt.Sprintf("Imported from %s on %s",
+		plural(len(steps), "recorded request"), time.Now().Format("2006-01-02 15:04"))
 
 	if _, err := dbPool.Exec(context.Background(),
 		`INSERT INTO auth_flows (id, scope_target_id, category, name, description, auth_type, base_url)
@@ -474,10 +476,11 @@ func CreateAuthFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		headersJSON, _ := json.Marshal(step.responseHeaders)
 		if _, err := dbPool.Exec(context.Background(),
 			`INSERT INTO auth_flow_steps
-			   (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers, response_body)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			   (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers, response_body,
+			    recorded_origin)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			uuid.New().String(), flowID, i+1, step.name, step.rawRequest,
-			step.statusCode, headersJSON, step.responseBody); err != nil {
+			step.statusCode, headersJSON, step.responseBody, step.origin); err != nil {
 			log.Printf("[CAPTURE-BRIDGE] Failed to insert imported step: %v", err)
 		}
 	}

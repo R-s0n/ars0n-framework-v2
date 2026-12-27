@@ -54,14 +54,21 @@ func HandleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	setupRequired := false
 	if dbPool != nil {
 		var count int
-		if err := dbPool.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err == nil {
-			setupRequired = count == 0
+		if err := dbPool.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+			WriteDatabaseError(w, err, "Could not check whether there is an account yet")
+			return
 		}
+		setupRequired = count == 0
 	}
 
 	user := AuthUserFromContext(ctx)
 	if user == nil && dbPool != nil {
-		if u, err := AuthenticateRequest(ctx, r); err == nil && u != nil {
+		u, err := AuthenticateRequest(ctx, r)
+		if errors.Is(err, ErrDatabaseUnavailable) {
+			WriteDatabaseUnavailable(w)
+			return
+		}
+		if err == nil && u != nil {
 			user = u
 		}
 	}
@@ -145,7 +152,7 @@ func HandleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "db_error", "Failed starting setup transaction")
+		WriteDatabaseError(w, err, "Failed starting setup transaction")
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -177,7 +184,7 @@ func HandleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	encTOTP, err := EncryptSecretBytes("users:"+userID+":totp_secret", []byte(totpSecret))
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "crypto_error", "Failed encrypting TOTP secret")
+		WriteSecretNotSaved(w, err)
 		return
 	}
 	if _, err := tx.Exec(ctx, `UPDATE users SET totp_secret_enc = $1 WHERE id = $2`, encTOTP, userID); err != nil {
@@ -261,6 +268,11 @@ func HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		  FROM users
 		 WHERE LOWER(email) = $1
 	`, email).Scan(&userID, &displayName, &role, &pwHash, &totpEnc, &totpEnabled, &recoveryRaw, &disabledAt)
+	// Nobody checked the password then, so it is not a failed attempt.
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		WriteDatabaseError(w, err, "Could not check your password")
+		return
+	}
 	if err != nil || disabledAt != nil || !pwHash.Valid || !VerifyPassword(req.Password, pwHash.String) {
 		loginRateLimiter.recordFailure("ip:"+ip, now)
 		loginRateLimiter.recordFailure("acct:"+email, now)
@@ -283,6 +295,13 @@ func HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		mfaOK := false
 		if totpCode != "" && len(totpEnc) > 0 {
 			secretBytes, derr := DecryptSecretBytes("users:"+userID+":totp_secret", totpEnc)
+			// Without the secret no code can be checked, so this one is not called wrong.
+			if derr != nil && recCode == "" {
+				log.Printf("[SECURITY] The authenticator of user %s cannot be checked: %v", userID, derr)
+				WriteError(w, http.StatusServiceUnavailable, "mfa_unreadable",
+					"The server cannot check authenticator codes, because its encryption key is missing or has changed. Use a recovery code, or ask an admin to put the key back.")
+				return
+			}
 			if derr == nil && VerifyTOTPCode(string(secretBytes), totpCode, now) {
 				mfaOK = true
 			}
@@ -311,7 +330,7 @@ func HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	csrfToken, sessID, serr := createBrowserSession(ctx, w, r, userID)
 	if serr != nil {
-		WriteError(w, http.StatusInternalServerError, "session_error", "Failed to create session")
+		WriteDatabaseError(w, serr, "Failed to create session")
 		return
 	}
 	RecordSecurityAudit(ctx, userID, "login_password", "auth_session", sessID, ip, nil)
@@ -414,7 +433,8 @@ func HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if currentHash.Valid && currentHash.String != "" && !VerifyPassword(req.CurrentPassword, currentHash.String) {
-		WriteError(w, http.StatusUnauthorized, "invalid_password", "Current password is incorrect")
+		// Not a 401: that status means the session is gone, and this one is still good.
+		WriteError(w, http.StatusBadRequest, "invalid_password", "Current password is incorrect")
 		return
 	}
 	newHash, err := HashPassword(req.NewPassword)
@@ -443,10 +463,12 @@ func HandleMFAEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	encSecret, err := EncryptSecretBytes("users:"+u.ID+":totp_secret", []byte(secret))
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "crypto_error", "Failed encrypting TOTP secret")
+		WriteSecretNotSaved(w, err)
 		return
 	}
-	if _, err := dbPool.Exec(r.Context(), `UPDATE users SET totp_secret_enc = $1, updated_at = NOW() WHERE id = $2`, encSecret, u.ID); err != nil {
+	// The new secret waits here until a code from it is confirmed. The current authenticator keeps
+	// working until then, so closing the dialog halfway locks nobody out.
+	if _, err := dbPool.Exec(r.Context(), `UPDATE users SET totp_pending_secret_enc = $1, updated_at = NOW() WHERE id = $2`, encSecret, u.ID); err != nil {
 		WriteError(w, http.StatusInternalServerError, "db_error", "Failed storing TOTP secret")
 		return
 	}
@@ -466,12 +488,27 @@ func HandleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var encSecret []byte
-	if err := dbPool.QueryRow(r.Context(), `SELECT totp_secret_enc FROM users WHERE id = $1`, u.ID).Scan(&encSecret); err != nil || len(encSecret) == 0 {
+	// First-run setup and an accepted invite store their first secret in totp_secret_enc, which is
+	// what a user without a pending one confirms. Once two-factor is on, only a pending secret counts.
+	if err := dbPool.QueryRow(r.Context(), `
+		SELECT COALESCE(totp_pending_secret_enc, CASE WHEN totp_enabled THEN NULL ELSE totp_secret_enc END)
+		  FROM users WHERE id = $1
+	`, u.ID).Scan(&encSecret); err != nil {
+		WriteDatabaseError(w, err, "Failed loading user")
+		return
+	}
+	if len(encSecret) == 0 {
 		WriteError(w, http.StatusBadRequest, "mfa_not_enrolled", "Start MFA enrollment first")
 		return
 	}
 	secretBytes, err := DecryptSecretBytes("users:"+u.ID+":totp_secret", encSecret)
-	if err != nil || !VerifyTOTPCode(string(secretBytes), req.Code, time.Now().UTC()) {
+	if err != nil {
+		log.Printf("[SECURITY] The new authenticator of user %s cannot be checked: %v", u.ID, err)
+		WriteError(w, http.StatusConflict, "mfa_unreadable",
+			"The server cannot check this code, because its encryption key is missing or has changed. Set up the authenticator again once the key works.")
+		return
+	}
+	if !VerifyTOTPCode(string(secretBytes), req.Code, time.Now().UTC()) {
 		WriteError(w, http.StatusBadRequest, "invalid_code", "Invalid 6-digit authenticator code")
 		return
 	}
@@ -481,7 +518,12 @@ func HandleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	recJSON, _ := json.Marshal(recoveryHashes)
-	if _, err := dbPool.Exec(r.Context(), `UPDATE users SET totp_enabled = TRUE, totp_recovery_hashes = $1::jsonb, updated_at = NOW() WHERE id = $2`, string(recJSON), u.ID); err != nil {
+	if _, err := dbPool.Exec(r.Context(), `
+		UPDATE users
+		   SET totp_enabled = TRUE, totp_secret_enc = $1, totp_pending_secret_enc = NULL,
+		       totp_recovery_hashes = $2::jsonb, updated_at = NOW()
+		 WHERE id = $3
+	`, encSecret, string(recJSON), u.ID); err != nil {
 		WriteError(w, http.StatusInternalServerError, "db_error", "Failed enabling MFA")
 		return
 	}
@@ -695,7 +737,7 @@ func HandleExchangeExtensionPairCode(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "db_error", "Failed starting pairing transaction")
+		WriteDatabaseError(w, err, "Failed starting pairing transaction")
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -710,6 +752,10 @@ func HandleExchangeExtensionPairCode(w http.ResponseWriter, r *http.Request) {
 		 WHERE code_hash = $1 AND used_at IS NULL AND expires_at > NOW()
 		RETURNING id::text, user_id::text, name, scopes
 	`, HashSecretToken(code)).Scan(&codeID, &userID, &savedName, &scopes)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		WriteDatabaseError(w, err, "Could not check the pairing code")
+		return
+	}
 	if err != nil {
 		loginRateLimiter.recordFailure("pair:"+ip, now)
 		WriteError(w, http.StatusUnauthorized, "invalid_pair_code", "Pairing code is invalid or expired")
@@ -794,8 +840,11 @@ func HandleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Disabled    *bool   `json:"disabled"`
 		DisplayName *string `json:"display_name"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		WriteError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
+	// A field this cannot change is refused, not ignored: an ignored one looks like it worked.
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_body", "Send only role, disabled or display_name.")
 		return
 	}
 
@@ -992,7 +1041,7 @@ func HandleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "db_error", "Failed starting invite transaction")
+		WriteDatabaseError(w, err, "Failed starting invite transaction")
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -1004,6 +1053,10 @@ func HandleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 		 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
 		 FOR UPDATE
 	`, HashSecretToken(rawTok)).Scan(&inviteID, &invitedEmail, &invitedRole)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		WriteDatabaseError(w, err, "Could not check the invite link")
+		return
+	}
 	if err != nil {
 		loginRateLimiter.recordFailure("invite:"+ip, now)
 		WriteError(w, http.StatusUnauthorized, "invalid_invite", "Invite link is invalid or expired")

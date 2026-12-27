@@ -57,7 +57,7 @@ const NOT_RUN_ALIASES = new Set([
   'ready to scan',
 ]);
 
-const QUEUED_ALIASES = new Set(['queued', 'starting', 'waiting']);
+const QUEUED_ALIASES = new Set(['queued', 'planned', 'starting', 'waiting']);
 
 const RUNNING_ALIASES = new Set([
   'running',
@@ -78,7 +78,7 @@ const RUNNING_ALIASES = new Set([
 
 const CANCELLING_ALIASES = new Set(['cancelling', 'canceling', 'cancel_requested']);
 const COMPLETED_ALIASES = new Set(['success', 'succeeded', 'completed', 'complete', 'done', 'finished']);
-const PARTIAL_ALIASES = new Set(['partial', 'partial_success', 'completed_with_errors']);
+const PARTIAL_ALIASES = new Set(['partial', 'partial_success', 'completed_with_errors', 'incomplete']);
 const CANCELLED_ALIASES = new Set(['cancelled', 'canceled', 'stopped', 'aborted']);
 const FAILED_ALIASES = new Set(['error', 'failed', 'fail', 'timeout', 'timed_out']);
 
@@ -144,6 +144,20 @@ export function formatCount(value, { empty = '-' } = {}) {
     return value.toLocaleString('en-US');
   }
   return String(value);
+}
+
+/**
+ * The noun for a count. Nouns are written in the plural, and 1 takes the singular of the last plural
+ * word: "live web servers" becomes "live web server", "servers profiled" becomes "server profiled".
+ */
+export function nounFor(count, noun) {
+  if (Number(count) !== 1) return noun;
+  return String(noun).replace(/(\w*[^s\s])s(?!.*[^s\s]s\b)\b/, '$1').replace(/(?<!cook)ie\b/, 'y');
+}
+
+/** A count with its noun, such as "1 live web server" or "1,204 endpoints". */
+export function countOf(count, noun) {
+  return `${formatCount(count)} ${nounFor(count, noun)}`;
 }
 
 const compactFormatter = new Intl.NumberFormat('en-US', {
@@ -838,11 +852,19 @@ export function matchesQuery(haystack, query) {
 }
 
 /**
+ * Text from a scanned site can start a spreadsheet formula, so it is quoted with an apostrophe by the
+ * same rule as the server's export (neutralizeCSVFormula). A lone "-" is our own mark for an empty cell.
+ */
+function neutralizeCsvFormula(str) {
+  return str !== '-' && (/^[=+\-@\t\r]/.test(str) || /^[ \t\r\n]+[=+\-@]/.test(str)) ? `'${str}` : str;
+}
+
+/**
  * Escape a single CSV cell safely per RFC 4180.
  */
 function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  const str = typeof value === 'number' ? String(value) : neutralizeCsvFormula(String(value));
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

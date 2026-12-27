@@ -1,9 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Button, Callout, confirmDialog } from '../components/ui';
+import { Button, Callout, TreeGuides, confirmDialog } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
-import { formatCount } from '../utils/formatters';
-import { WORKFLOWS } from './sections';
+import { countOf, formatCount } from '../utils/formatters';
+import { WORKFLOWS, getSection } from './sections';
 import {
   buildDefaultStepsFromBase,
   buildWorkflowExportPayload,
@@ -141,7 +141,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
     setImportNotice('');
     try {
       const text = await file.text();
-      const parsed = parseImportedWorkflowJson(text);
+      const parsed = parseImportedWorkflowJson(text, customWorkflows);
       if (!parsed.ok) {
         setImportError(parsed.error);
         return;
@@ -159,10 +159,18 @@ export default function WorkflowsPage({ onOpenEditor }) {
       const created = await res.json();
       await ws.fetchCustomWorkflows?.();
 
+      const changes = [];
       if (parsed.droppedIds.length > 0) {
-        const droppedText = `Imported "${created.name}". Dropped unknown step IDs: ${parsed.droppedIds.join(', ')}.`;
-        setImportNotice(droppedText);
-        showToast({ variant: 'warning', title: droppedText });
+        changes.push(`Dropped unknown step IDs: ${parsed.droppedIds.join(', ')}.`);
+      }
+      if (parsed.resetChildIds.length > 0) {
+        const titles = parsed.resetChildIds.map((id) => getSection(parsed.draft.base, id)?.title || id);
+        changes.push(`The child workflow is not on this install, so these steps use the default: ${titles.join(', ')}.`);
+      }
+      if (changes.length > 0) {
+        const notice = [`Imported "${created.name}".`, ...changes].join(' ');
+        setImportNotice(notice);
+        showToast({ variant: 'warning', title: notice });
       } else {
         showToast({ variant: 'success', title: `Imported "${created.name}"` });
       }
@@ -242,7 +250,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                         <div className="af-wfcard-tree-parent">{row.label}</div>
                         {row.child && (
                           <div className="af-wfcard-tree-child">
-                            <span className="af-gd af-gd--e af-gd--sm" />
+                            <TreeGuides guides={['e']} />
                             <span>{row.child}</span>
                           </div>
                         )}
@@ -291,7 +299,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
               const usedText =
                 wf.usage_count === 1
                   ? 'used by 1 target'
-                  : `used by ${formatCount(wf.usage_count || 0)} targets`;
+                  : `used by ${countOf(wf.usage_count || 0, 'targets')}`;
               return (
                 <div key={wf.id} className="af-wf-row">
                   <div className="af-wf-row-main">

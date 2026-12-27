@@ -51,6 +51,29 @@ func TestResultsAtTimeLimitIgnoresOtherStops(t *testing.T) {
 	}
 }
 
+// amass ignores -timeout on intel, so the run limit is what makes timeoutMinutes true.
+func TestAmassIntelRunLimitFollowsTheSetting(t *testing.T) {
+	t.Setenv("ARS0N_SCAN_TIMEOUT_MINUTES", "")
+	for _, tc := range []struct {
+		name   string
+		stored map[string]any
+		want   time.Duration
+	}{
+		{"default", nil, 60 * time.Minute},
+		{"longer than an hour", map[string]any{"timeoutMinutes": 300}, 300 * time.Minute},
+		{"short", map[string]any{"timeoutMinutes": 10}, 10 * time.Minute},
+	} {
+		if got := amassIntelRunLimit(roundTripJSON(t, tc.stored)); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
+		}
+	}
+
+	t.Setenv("ARS0N_SCAN_TIMEOUT_MINUTES", "20")
+	if got := amassIntelRunLimit(map[string]any{"timeoutMinutes": 300}); got != 20*time.Minute {
+		t.Errorf("ARS0N_SCAN_TIMEOUT_MINUTES must win: got %s", got)
+	}
+}
+
 // Amass must get to its own -timeout before the framework stops it.
 func TestAmassRunLimitLeavesRoomForItsOwnTimeout(t *testing.T) {
 	t.Setenv("ARS0N_SCAN_TIMEOUT_MINUTES", "")

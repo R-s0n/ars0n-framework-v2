@@ -50,14 +50,14 @@ const ENUMERATION_CAP = 65536;
 const coverageOf = (cidr, perRangeLimit) => {
   const parsed = parseCidr(cidr);
   if (!parsed) {
-    return { usable: 0, scanned: 0, skipped: 0, note: 'Not a CIDR this screen could parse.' };
+    return { usable: 0, scanned: 0, skipped: 0, note: 'This is not a valid network range.' };
   }
   if (parsed.family === 6) {
     return {
       usable: 0,
       scanned: 0,
       skipped: 0,
-      note: 'IPv6: the address generator returns an empty slice for any prefix that is not IPv4, so this range contributes ZERO probed addresses while still counting towards the range total.',
+      note: 'IPv6 ranges are not scanned.',
     };
   }
   const size = Math.pow(2, 32 - parsed.prefix);
@@ -66,13 +66,13 @@ const coverageOf = (cidr, perRangeLimit) => {
   const scanned = perRangeLimit === null ? usable : Math.min(usable, perRangeLimit);
   const notes = [];
   if (usable === 0) {
-    notes.push('The address loop starts at 1 and stops before the last address, so this prefix enumerates ZERO addresses. Nothing in it is ever dialled.');
+    notes.push('This range is too small. The scan leaves out the first and last address.');
   }
   if (size > ENUMERATION_CAP) {
-    notes.push(`Wider than a /16: enumeration stops at ${ENUMERATION_CAP} addresses before the per-range limit is applied, so ${size.toLocaleString()} addresses become ${capped.toLocaleString()}.`);
+    notes.push(`Only the first ${ENUMERATION_CAP.toLocaleString()} addresses of a range this large can be scanned.`);
   }
   if (scanned < usable) {
-    notes.push(`Only the FIRST ${scanned.toLocaleString()} addresses in ascending order are probed. The remaining ${(usable - scanned).toLocaleString()} are never dialled and the scan still reports success.`);
+    notes.push(`The first ${scanned.toLocaleString()} addresses are scanned and ${(usable - scanned).toLocaleString()} are left out. Raise the limit under Options to scan more.`);
   }
   return {
     usable,
@@ -158,7 +158,7 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
       { key: 'organization', label: 'Organization', type: 'text', accessor: (r) => r.organization || '-' },
       {
         key: 'probed',
-        label: 'Probed / held',
+        label: 'Scanned / total',
         type: 'count',
         accessor: (r) => r.coverage.scanned,
         render: (r) =>
@@ -175,7 +175,7 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
       },
       {
         key: 'addresses',
-        label: 'Addresses reached',
+        label: 'Addresses scanned',
         type: 'text',
         wrap: true,
         sortable: false,
@@ -189,7 +189,7 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
             )}
             {r.coverage.skipped > 0 && (
               <div className="af-mono" style={{ color: 'var(--warning-text)' }}>
-                never dialled: {r.coverage.firstSkipped} - {r.coverage.lastUsable}
+                Left out: {r.coverage.firstSkipped} - {r.coverage.lastUsable}
               </div>
             )}
             {r.coverage.note && (
@@ -207,20 +207,14 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
       <CompanyToolStatusStrip ctl={ctl} />
 
       <div className="af-option-help">
-        {ctl.data?.version || 'This scan is first-party Go inside the api container, not a packaged scanner.'}
-        {ctl.data?.invocation ? (
-          <>
-            {' '}Implemented in <code className="af-mono">{ctl.data.invocation}</code>.
-          </>
-        ) : null}{' '}
-        It dials TCP with a plain connect: there is no nmap here, so there are no nmap options to set.
+        The scan first looks for hosts that answer on common ports, then checks each one for web
+        servers. It does not use Nmap.
       </div>
 
       <Callout tone="warning" compact>
-        EVERY consolidated range below is scanned. There is no per-range tick box here because the
-        runner does not read one: it selects every consolidated range for this target, unfiltered.
-        Use <strong>Trim network ranges</strong> (remove ranges at the source, then Consolidate again)
-        or adjust <strong>Maximum addresses probed per network range</strong> under Options.
+        Every range below is scanned. To leave one out, use <strong>Trim network ranges</strong>, then
+        consolidate again. <strong>Addresses to check in each range</strong> under Options limits how many
+        addresses of each range are scanned.
       </Callout>
 
       {rows.length > 0 && (
@@ -228,21 +222,23 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
           <MetricGrid
             metrics={[
               { label: 'Ranges in scope', value: formatCount(rows.length) },
-              { label: 'Addresses held', value: formatCount(totals.usable) },
-              { label: 'Addresses probed', value: formatCount(totals.scanned) },
-              { label: 'Silently skipped', value: formatCount(totals.usable - totals.scanned) },
+              { label: 'Addresses in total', value: formatCount(totals.usable) },
+              { label: 'Addresses scanned', value: formatCount(totals.scanned) },
+              { label: 'Left out', value: formatCount(totals.usable - totals.scanned) },
             ]}
           />
 
           <div className="af-option-note">
-            Per-range limit in effect:{' '}
+            Limit for each range:{' '}
             <strong style={{ color: 'var(--text)' }}>
               {perRangeLimit === null ? 'unknown' : formatCount(perRangeLimit)}
             </strong>
             {usingDefault
-              ? ' (the runner default, because Options leaves it unset)'
-              : ' (from Options, unsaved changes included)'}.
-            {totals.dead > 0 ? ` ${formatCount(totals.dead)} range(s) yield no address at all.` : ''}
+              ? ' (default)'
+              : ' (set under Options)'}.
+            {totals.dead > 0
+              ? ` ${formatCount(totals.dead)} ${totals.dead === 1 ? 'range is' : 'ranges are'} not scanned at all.`
+              : ''}
           </div>
         </>
       )}
@@ -261,7 +257,7 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
         maxHeight="42vh"
         empty={{
           title: 'No consolidated network ranges yet',
-          description: 'Run Amass Intel and Metabigor, then Consolidate, before this scan has anything to probe.',
+          description: 'Run Amass Intel and Metabigor, then consolidate their results.',
         }}
       />
 
@@ -343,7 +339,7 @@ function IPPortScanConfigModal({ show, handleClose, activeTarget, onTrimNetworkR
       metaText={
         ctl.hasVocabulary
           ? `${ctl.configuredCount} of ${ctl.optionCount} options set`
-          : 'No configurable options'
+          : 'No settings'
       }
     />
   );

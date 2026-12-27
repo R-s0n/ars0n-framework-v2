@@ -14,10 +14,11 @@ import {
 import { useToolSettings } from '../components/useToolSettings';
 import { CompanyToolReferencePane } from './CompanyToolSettings';
 import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from '../utils/nucleiDefaults';
-import { formatCount } from '../utils/formatters';
+import { formatCount, formatEstimate } from '../utils/formatters';
+import { nucleiChoices, nucleiEstimateSeconds, nucleiPlanText, useNucleiPlan } from '../hooks/useNucleiPlan';
 
 const DEFAULT_ADVANCED = {
-  rate_limit: 150,
+  rate_limit: null,
   bulk_size: 25,
   concurrency: 25,
   timeout: 10,
@@ -39,7 +40,6 @@ const DEFAULT_ADVANCED = {
   protocol_types: [],
   template_condition: '',
   author_filter: [],
-  system_resolvers: false,
   leave_default_ports: false,
 };
 
@@ -52,7 +52,7 @@ const TEMPLATE_CATEGORIES = [
   { key: 'takeovers', name: 'Takeovers', description: 'Subdomain takeover templates' },
   { key: 'network', name: 'Network', description: 'Network-based templates' },
   { key: 'dns', name: 'DNS', description: 'DNS-related templates' },
-  { key: 'headless', name: 'Headless', description: 'Browser-based templates' },
+  { key: 'headless', name: 'Headless', description: 'Templates that need a browser. Ticking this turns the browser on.' },
   { key: 'custom', name: 'Custom templates', description: 'Upload your own YAML templates' },
 ];
 
@@ -111,20 +111,6 @@ function getAssetDisplayText(asset, isWildcard) {
     default:
       return asset.asset_identifier || '';
   }
-}
-
-function estimateScanTime(targetCount, templateCount, rateLimit) {
-  if (!targetCount || !templateCount) return 'Not estimated';
-  const rps = Math.max(1, Number(rateLimit) || 150);
-  // Rough order-of-magnitude estimate consistent with card summary
-  const approxRequests = targetCount * templateCount * 20;
-  const seconds = Math.max(10, Math.round(approxRequests / rps));
-  if (seconds < 60) return `~ ${seconds}s`;
-  const mins = Math.round(seconds / 60);
-  if (mins < 60) return `~ ${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  const rem = mins % 60;
-  return rem ? `~ ${hrs}h ${rem}m` : `~ ${hrs}h`;
 }
 
 const NucleiConfigModal = ({
@@ -272,10 +258,10 @@ const NucleiConfigModal = ({
       const response = await fetch(`/api/nuclei-config/${targetId}`);
       if (!response.ok) throw new Error('Could not load the Nuclei settings for this target.');
       const config = await response.json();
+      const chosen = [config.templates, config.template_ids, config.uploaded_templates]
+        .some((list) => Array.isArray(list) && list.length > 0);
       const values = {
-        templates: Array.isArray(config.templates) && config.templates.length > 0
-          ? config.templates
-          : [...DEFAULT_NUCLEI_TEMPLATES],
+        templates: chosen ? config.templates || [] : [...DEFAULT_NUCLEI_TEMPLATES],
         severities: Array.isArray(config.severities) && config.severities.length > 0
           ? config.severities
           : [...DEFAULT_NUCLEI_SEVERITIES],
@@ -295,10 +281,12 @@ const NucleiConfigModal = ({
       return { values, defaults: defaultValues, selection: sel };
     },
     validate: ({ values }) => {
-      const cats = Array.isArray(values.templates) ? values.templates : [];
-      const ids = Array.isArray(values.template_ids) ? values.template_ids : [];
-      if (cats.length === 0 && ids.length === 0) {
-        return { blockedReason: 'Select at least one template category or template ID.' };
+      const { categories, own, picked } = nucleiChoices(values);
+      if (categories.length === 0 && own === 0 && picked === 0) {
+        return { blockedReason: 'Tick a template category, or pick or upload a template.' };
+      }
+      if (categories.length > 0 && !(values.severities || []).length) {
+        return { blockedReason: 'Choose at least one severity for the categories.' };
       }
       return { blockedReason: null, fieldErrors: {} };
     },
@@ -425,7 +413,9 @@ const NucleiConfigModal = ({
   }, [allTemplates, selectedBrowserDir]);
 
   const targetCount = draft.selection.size;
-  const templateCount = selectedTemplates.size + selectedTemplateIDs.size;
+  const plan = useNucleiPlan(draft.values, show);
+  const templateCount = plan.total === null ? (plan.failed ? 'Uncounted' : 'Counting') : formatCount(plan.total);
+  const browserOn = Boolean(adv.headless) || plan.browserByChoice;
   const severityCount = selectedSeverities.size;
   const exclusionCount = excludeIDs.length + excludeTags.length;
 
@@ -440,8 +430,8 @@ const NucleiConfigModal = ({
       </span>
       <span aria-hidden="true">{'\u00b7'}</span>
       <span className="af-tabular">
-        <strong style={{ color: 'var(--text)' }}>{formatCount(templateCount)}</strong>{' '}
-        {templateCount === 1 ? 'template group' : 'templates'}
+        <strong style={{ color: 'var(--text)' }}>{templateCount}</strong>{' '}
+        {plan.total === 1 ? 'template' : 'templates'}
       </span>
       <span aria-hidden="true">{'\u00b7'}</span>
       <span className="af-tabular">
@@ -457,7 +447,7 @@ const NucleiConfigModal = ({
       <span className="af-tabular">
         Est. scan time{' '}
         <strong style={{ color: 'var(--text)' }}>
-          {estimateScanTime(targetCount, templateCount, adv.rate_limit)}
+          {formatEstimate(nucleiEstimateSeconds(targetCount, plan.total, adv.rate_limit), { empty: 'Not estimated' })}
         </strong>
       </span>
     </div>
@@ -549,6 +539,13 @@ const NucleiConfigModal = ({
         )}
       </div>
 
+      <Callout tone={plan.failed || plan.idleUploads > 0 ? 'warning' : 'info'} compact>
+        {nucleiPlanText(plan)}
+        {plan.failed && ' They could not be counted. Check that the Nuclei container runs.'}
+        {plan.idleUploads > 0 && ' Your uploaded templates do not run, because Custom templates is not ticked.'}
+        {selectedTemplates.has('custom') && uploadedTemplates.length === 0 && ' Custom templates is ticked, but nothing is uploaded.'}
+      </Callout>
+
       {templateSubView === 'categories' ? (
         <>
           <div>
@@ -631,6 +628,9 @@ const NucleiConfigModal = ({
                   Select none
                 </Button>
               </div>
+            </div>
+            <div className="af-option-note mb-2">
+              Severities and the other filters choose within the categories. Uploaded and picked templates always run.
             </div>
             <div className="d-flex align-items-center gap-2 flex-wrap" role="group" aria-label="Template severities">
               {SEVERITY_OPTIONS.map((sev) => (
@@ -786,7 +786,7 @@ const NucleiConfigModal = ({
           content: (
             <div className="d-flex flex-column gap-2">
               <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-                Skipped even when they match a selected category.
+                Left out of the categories. Templates you picked or uploaded still run.
               </div>
               <InputGroup size="sm" style={{ maxWidth: '32rem' }}>
                 <Form.Control
@@ -838,7 +838,7 @@ const NucleiConfigModal = ({
           content: (
             <div className="d-flex flex-column gap-2">
               <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-                Skip every template carrying any of these tags.
+                Every template with one of these tags is left out of the categories.
               </div>
               <InputGroup size="sm" style={{ maxWidth: '32rem' }}>
                 <Form.Control
@@ -909,8 +909,9 @@ const NucleiConfigModal = ({
                     type="number"
                     size="sm"
                     className="af-option-num-input"
-                    value={adv.rate_limit}
-                    onChange={(e) => updateAdv('rate_limit', parseInt(e.target.value, 10) || 150)}
+                    value={adv.rate_limit || ''}
+                    placeholder="From Settings"
+                    onChange={(e) => updateAdv('rate_limit', parseInt(e.target.value, 10) || null)}
                   />
                   <span className="af-option-unit">requests a second</span>
                 </div>
@@ -1016,38 +1017,27 @@ const NucleiConfigModal = ({
           key: 'http',
           title: 'HTTP configuration',
           setCount: countGroupChanges([
-            'follow_redirects', 'follow_host_redirects', 'max_redirects',
+            'max_redirects',
             'leave_default_ports', 'stop_at_first_match', 'custom_headers',
           ]),
           content: (
             <>
-              <Form.Check
-                type="switch"
-                id="nuclei-fr"
-                label="Follow redirects (-fr)"
-                checked={Boolean(adv.follow_redirects)}
-                onChange={(e) => updateAdv('follow_redirects', e.target.checked)}
-              />
-              <Form.Check
-                type="switch"
-                id="nuclei-fhr"
-                label="Follow host redirects (-fhr)"
-                checked={Boolean(adv.follow_host_redirects)}
-                onChange={(e) => updateAdv('follow_host_redirects', e.target.checked)}
-              />
               <div className="af-option-field">
                 <div className="af-option-label-row">
                   <label htmlFor="nuclei-max-redirects" className="af-option-label">Max redirects</label>
                   <code className="af-option-flag">-mr</code>
                 </div>
-                <Form.Control
-                  id="nuclei-max-redirects"
-                  type="number"
-                  size="sm"
-                  className="af-option-num-input"
-                  value={adv.max_redirects}
-                  onChange={(e) => updateAdv('max_redirects', parseInt(e.target.value, 10) || 10)}
-                />
+                <div className="af-option-num-row">
+                  <Form.Control
+                    id="nuclei-max-redirects"
+                    type="number"
+                    size="sm"
+                    className="af-option-num-input"
+                    value={adv.max_redirects}
+                    onChange={(e) => updateAdv('max_redirects', parseInt(e.target.value, 10) || 10)}
+                  />
+                  <span className="af-option-unit">redirects on the same host, never to another one</span>
+                </div>
               </div>
               <Form.Check
                 type="switch"
@@ -1120,7 +1110,7 @@ const NucleiConfigModal = ({
         {
           key: 'network',
           title: 'Proxy and network',
-          setCount: countGroupChanges(['proxy', 'scan_strategy', 'system_resolvers']),
+          setCount: countGroupChanges(['proxy', 'scan_strategy']),
           content: (
             <>
               <div className="af-option-field">
@@ -1149,13 +1139,6 @@ const NucleiConfigModal = ({
                   options={STRATEGY_OPTIONS}
                 />
               </div>
-              <Form.Check
-                type="switch"
-                id="nuclei-sr"
-                label="Use system resolvers (-sr)"
-                checked={Boolean(adv.system_resolvers)}
-                onChange={(e) => updateAdv('system_resolvers', e.target.checked)}
-              />
             </>
           ),
         },
@@ -1218,9 +1201,15 @@ const NucleiConfigModal = ({
                   type="switch"
                   id="nuclei-headless"
                   label="Enable headless mode (-headless)"
-                  checked={Boolean(adv.headless)}
+                  checked={browserOn}
+                  disabled={plan.browserByChoice}
                   onChange={(e) => updateAdv('headless', e.target.checked)}
                 />
+                <div className="af-option-note">
+                  {plan.browserByChoice
+                    ? 'On, because you chose headless templates.'
+                    : 'Also runs the browser templates of the ticked categories. The category Headless, and templates you pick or upload, turn it on by themselves.'}
+                </div>
               </div>
               <div className="af-option-field">
                 <div className="af-option-label-row">
@@ -1232,7 +1221,7 @@ const NucleiConfigModal = ({
                   type="number"
                   size="sm"
                   className="af-option-num-input"
-                  disabled={!adv.headless}
+                  disabled={!browserOn}
                   value={adv.headless_bulk_size}
                   onChange={(e) => updateAdv('headless_bulk_size', parseInt(e.target.value, 10) || 10)}
                 />
@@ -1247,7 +1236,7 @@ const NucleiConfigModal = ({
                   type="number"
                   size="sm"
                   className="af-option-num-input"
-                  disabled={!adv.headless}
+                  disabled={!browserOn}
                   value={adv.headless_concurrency}
                   onChange={(e) => updateAdv('headless_concurrency', parseInt(e.target.value, 10) || 10)}
                 />
@@ -1366,7 +1355,7 @@ const NucleiConfigModal = ({
         <div>
           Targets: <strong style={{ color: 'var(--text)' }}>{formatCount(targetCount)}</strong>
           {' \u00b7 '}
-          Templates: <strong style={{ color: 'var(--text)' }}>{formatCount(templateCount)}</strong>
+          Templates: <strong style={{ color: 'var(--text)' }}>{templateCount}</strong>
           {' \u00b7 '}
           Severities: <strong style={{ color: 'var(--text)' }}>{[...selectedSeverities].join(', ') || 'none'}</strong>
         </div>

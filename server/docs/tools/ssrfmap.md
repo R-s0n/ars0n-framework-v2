@@ -28,16 +28,16 @@ summary: Port scans and file reads through a confirmed SSRF.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Domain for AXFR (`--ldomain`) | Tool default | string | Passed to tool runner. |
-| Level (`--level`) | 1, and the range is 1-5. It widens the address range portscan and networkscan sweep | int | 1, and the range is 1-5. It widens the address range portscan and networkscan sweep |
-| Modules (`-m`) | portscan. Anything beyond portscan, networkscan and the cloud metadata readers talks to internal services on someone else's network, so choose deliberately | portscan, networkscan, readfiles, aws, gce, alibaba, digitalocean, consul, docker, github, zabbix, memcache, redis, mysql, postgres, fastcgi, tomcat, smtp, axfr, socksproxy, smbhash, custom | portscan. Anything beyond portscan, networkscan and the cloud metadata readers talks to internal services on someone else's network, so choose deliberately |
-| Proxy (`--proxy`) | Tool default | string | Passed to tool runner. |
-| Use HTTPS without verification (`--ssl`) | Tool default | On or off | Passed to tool runner. |
-| Files to read (`--rfiles`) | only used by the readfiles module | string | only used by the readfiles module |
+| Domain for a zone transfer (`--ldomain`) | Tool default | string | Used only by the module axfr. |
+| Level (`--level`) | 1 | int | 1 to 5. A higher level scans more addresses. |
+| What to do with the finding (`-m`) | portscan | portscan, networkscan, readfiles, aws, gce, alibaba, digitalocean, consul, docker, github, zabbix, memcache, redis, mysql, postgres, fastcgi, tomcat, smtp, axfr, socksproxy, smbhash, custom | Aws, gce, alibaba and digitalocean read cloud data. Readfiles reads files. Most others talk to services inside the network and can change them, so choose with care. |
+| Proxy (`--proxy`) | http://127.0.0.1:8080 | string | Use an address the SSRFmap container can reach. |
+| Always use HTTPS (`--ssl`) | off | On or off | An https target already uses it. Certificates are never checked. |
+| Files to read (`--rfiles`) | /etc/passwd | string | Used only by the module readfiles. |
 | User agent (`--uagent`) | Tool default | string | Passed to tool runner. |
-| Verbose (`-v`) | Tool default | On or off | Passed to tool runner. |
+| Detailed output (`-v`) | Tool default | On or off | Passed to tool runner. |
 <!-- /generated -->
 
 ## Read the results
@@ -72,5 +72,5 @@ Press **Results** or the count on the **SSRFmap** card when the run finishes. Yo
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/results` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/runs` | Target viewer, editor, owner, or admin (api:read) |
 
-**AI assistant:** Call `manage_redirect_ssrf` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
+**AI assistant:** Call `manage_redirect` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
 <!-- /generated -->

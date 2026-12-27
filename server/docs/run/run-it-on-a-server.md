@@ -26,7 +26,9 @@ ARS0N_BROKER_TOKEN=$(openssl rand -hex 32)
 DB_PASSWORD=$(openssl rand -hex 24)
 DB_APP_PASSWORD=$(openssl rand -hex 24)
 DB_MCP_RO_PASSWORD=$(openssl rand -hex 24)
-DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)
+# The Compose files of this install. Every docker compose command, build.sh and update.sh read them here.
+COMPOSE_PATH_SEPARATOR=,
+COMPOSE_FILE=docker-compose.yml,docker-compose.ghcr.yml,docker-compose.prod.yml
 # Optional: set a known first-run setup token instead of reading it from docker logs
 # ARS0N_BOOTSTRAP_TOKEN=$(openssl rand -hex 24)
 EOF
@@ -34,7 +36,7 @@ chmod 600 .env
 ```
 
 > [!WARNING]
-> **Store a separate offline copy of `ARS0N_MASTER_KEY`.** All encrypted API keys, TOTP secrets, and saved session tokens in PostgreSQL depend on this key. You can also mount it as a read-only secret file at `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`).
+> **Store a separate offline copy of `ARS0N_MASTER_KEY`.** The API keys, TOTP secrets and session keeper passwords in PostgreSQL cannot be read without it. You can also mount it as a read-only secret file at `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`).
 
 ### 2. Fix `./wordlists` ownership for the non-root `api` user
 
@@ -42,28 +44,27 @@ chmod 600 .env
 chown -R 1000:1000 ./wordlists
 ```
 
-### 3. Pull ready-made images or build from source
+### 3. Get the images and start
 
-For the fastest install (2 to 5 minutes), pull prebuilt GHCR images with the production overlay:
+With ready-made images this takes 2 to 5 minutes:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml -f docker-compose.prod.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml -f docker-compose.prod.yml up -d
+docker compose pull
+docker compose up -d
 ```
 
-On a smaller VPS (4 to 8 GB RAM), include `docker-compose.profiles.yml` and `--profile recon`:
+On a small server (4 to 8 GB RAM), put `docker-compose.profiles.yml` in the `COMPOSE_FILE` line as well, before `docker-compose.prod.yml`. Then only the core starts, and each scanner starts when you use it:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml -f docker-compose.profiles.yml -f docker-compose.prod.yml --profile recon pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml -f docker-compose.profiles.yml -f docker-compose.prod.yml --profile recon up -d
+docker compose --profile full pull
+docker compose --profile full up --no-start
+docker compose up -d
 ```
 
-If you prefer building from source on the VPS, run `./build.sh` first, then start with the production overlay:
+To build from source instead, take `docker-compose.ghcr.yml` out of the `COMPOSE_FILE` line. The script also starts the app:
 
 ```bash
-chmod +x build.sh
 ./build.sh
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
 ### 4. Finish first-run admin setup
@@ -75,7 +76,7 @@ docker logs ars0n-framework-v2-api-1 2>&1 | grep -i bootstrap
 ```
 
 2. Open `https://ars0n.northwind.example/setup` in your browser, paste the token, and create your admin account.
-3. Immediately enroll a Passkey (bound automatically to `ARS0N_RP_ID=${ARS0N_DOMAIN}`) or TOTP MFA under **Account & Security**.
+3. Immediately enroll a Passkey (bound automatically to `ARS0N_RP_ID=${ARS0N_DOMAIN}`) or TOTP MFA under **Account security**.
 
 ### 5. Install cloud metadata and scanner egress rules
 
@@ -98,6 +99,8 @@ curl -sS https://ars0n.northwind.example/api/version
 ## If something goes wrong
 
 - **`api` exits on startup in public mode:** Check `docker logs ars0n-framework-v2-api-1` for missing `ARS0N_MASTER_KEY`, `ARS0N_BROKER_TOKEN`, or weak `DB_PASSWORD`.
+- **`port is already allocated` on port `80` or `443`:** Another web server runs on this machine. Stop it, then run `docker compose up -d`.
+- **Port `80` shows the app without HTTPS:** Compose did not use the server file. Check the two `COMPOSE_` lines in `.env`, then run `docker compose up -d --remove-orphans`.
 - **Caddy cannot issue a TLS certificate:** Confirm DNS points to the VPS IP and ports `80` and `443` are open in your cloud firewall.
 - **Behind Cloudflare:** Set SSL/TLS mode to **Full (strict)**. Prefer Streamable HTTP (`/mcp`) over legacy SSE (`/sse`), or use DNS-only mode, because Cloudflare enforces a 100-second idle timeout on proxied HTTP connections.
 

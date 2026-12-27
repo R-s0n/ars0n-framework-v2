@@ -110,9 +110,8 @@ func lfimapIncomplete(stdout, report string) string {
 		if abort != "" {
 			return abort
 		}
-		return "LFImap never reached the end of its run: nothing in its output says how many " +
-			"parameters were tested or how many requests were sent, so there is no evidence any " +
-			"payload was delivered. The stored trace has what it printed before it stopped."
+		return "LFImap stopped early, so this vector was not tested. Read the output of the scan for " +
+			"the reason."
 	}
 
 	// Present and zero, which is different from absent.
@@ -120,16 +119,13 @@ func lfimapIncomplete(stdout, report string) string {
 		if abort != "" {
 			return abort
 		}
-		return "LFImap finished having tested 0 parameters, so no payload was ever placed. This " +
-			"vector is untested, not clean."
+		return "LFImap found no parameter to test, so this vector was not tested."
 	}
 	if sent := lfimapCounter(text, "Requests sent:"); sent >= 0 && sent <= 1 {
 		if abort != "" {
 			return abort
 		}
-		return "LFImap sent " + strconv.Itoa(sent) + " request. Its first request is the preflight " +
-			"that checks the target answers at all, so no payload left the container and this " +
-			"vector is untested, not clean."
+		return "LFImap sent no payload, so this vector was not tested."
 	}
 	return ""
 }
@@ -138,26 +134,20 @@ func lfimapIncomplete(stdout, report string) string {
 func lfimapAbortReason(text string) string {
 	if strings.Contains(text, "Initial request yielded") {
 		status := lfimapInitialStatus(text)
-		reason := "LFImap sent its preflight request, got " + status + ", and exited without sending " +
-			"a single payload. "
+		reason := "LFImap sent no payload, because the page answered " + status + ". "
 		if status == "401" || status == "403" {
-			return reason + "That status says the scan is not authenticated for this endpoint. Add a " +
-				"session token in the Session Manager, or a Cookies or Headers value in LFImap's " +
-				"settings; if the endpoint really does answer " + status + " to everyone, put " +
-				status + " in 'Status codes to treat as valid' to make it test the vector anyway."
+			return reason + "Capture a session for this target. If the page always " +
+				"answers " + status + ", add it to \"Status codes that count as success\"."
 		}
-		return reason + "The preflight carries the literal marker as the value, so an endpoint that " +
-			"rejects an unexpected value refuses it before any payload is tried. Put " + status +
-			" in 'Status codes to treat as valid' to force this vector to be tested."
+		return reason + "Add " + status + " to \"Status codes that count as success\" to test " +
+			"this vector anyway."
 	}
 	if strings.Contains(text, "No arguments to test") {
-		return "LFImap found nothing to mark and exited without sending a payload. The marker did " +
-			"not survive into the request it built, so this vector is untested, not clean."
+		return "LFImap found no place for the payload, so this vector was not tested."
 	}
 	if strings.Contains(text, "Response object is not clearly received") ||
 		strings.Contains(text, "caused ConnectionError") {
-		return "LFImap could not get a response out of the target at all, so no payload was tested. " +
-			"This is a reachability failure, not a clean result."
+		return "The target did not answer LFImap, so this vector was not tested."
 	}
 	return ""
 }
@@ -208,6 +198,22 @@ func lfiTechniqueFor(line string) (technique, severity string) {
 		return "command-injection", "critical"
 	}
 	return "lfi-file-read", "high"
+}
+
+// lfihuntIncomplete spots a target that did not answer. LFIHunt says so in passing and exits 0 with no
+// report, which is also how it ends on a clean target. Path traversal is its last check.
+func lfihuntIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	switch {
+	case strings.Contains(report, "Vulnerable URL:"):
+		return ""
+	case strings.Contains(text, "Request Failed"):
+		return "The target did not answer, or stopped answering during the scan. Check that it is up, " +
+			"lower the Threads setting, then run it again."
+	case !strings.Contains(text, "Running LFIChecker"):
+		return "It stopped before its path traversal check: " + tailOf(text)
+	}
+	return ""
 }
 
 // parseLFIHuntReport reads LFIHunt's OUTPUT FILE, not its stdout.

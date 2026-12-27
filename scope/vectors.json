@@ -6,7 +6,8 @@
       "expect": {
         "host": "app.example.com",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": "/path"
       }
     },
     {
@@ -15,7 +16,8 @@
       "expect": {
         "host": "app.example.com",
         "port": 80,
-        "isIP": false
+        "isIP": false,
+        "path": "/"
       }
     },
     {
@@ -24,7 +26,8 @@
       "expect": {
         "host": "app.example.com",
         "port": 0,
-        "isIP": false
+        "isIP": false,
+        "path": ""
       }
     },
     {
@@ -33,7 +36,8 @@
       "expect": {
         "host": "app.example.com",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": ""
       }
     },
     {
@@ -42,7 +46,8 @@
       "expect": {
         "host": "app.example.com",
         "port": 8443,
-        "isIP": false
+        "isIP": false,
+        "path": "/x"
       }
     },
     {
@@ -51,7 +56,8 @@
       "expect": {
         "host": "app.example.com",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": "/"
       }
     },
     {
@@ -60,7 +66,8 @@
       "expect": {
         "host": "app.example.com",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": "/"
       }
     },
     {
@@ -69,7 +76,8 @@
       "expect": {
         "host": "evil.test",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": "/x"
       }
     },
     {
@@ -78,7 +86,8 @@
       "expect": {
         "host": "evil.test",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": "/x"
       }
     },
     {
@@ -87,7 +96,8 @@
       "expect": {
         "host": "attacker.test",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": "/"
       }
     },
     {
@@ -96,7 +106,8 @@
       "expect": {
         "host": "real.test",
         "port": 443,
-        "isIP": false
+        "isIP": false,
+        "path": "/"
       }
     },
     {
@@ -105,7 +116,8 @@
       "expect": {
         "host": "10.0.0.18",
         "port": 8891,
-        "isIP": true
+        "isIP": true,
+        "path": "/x"
       }
     },
     {
@@ -114,7 +126,8 @@
       "expect": {
         "host": "2001:db8:0:0:0:0:0:5",
         "port": 9443,
-        "isIP": true
+        "isIP": true,
+        "path": "/"
       }
     },
     {
@@ -123,7 +136,8 @@
       "expect": {
         "host": "2001:db8:0:0:0:0:0:5",
         "port": 443,
-        "isIP": true
+        "isIP": true,
+        "path": "/"
       }
     },
     {
@@ -175,6 +189,112 @@
       "input": "https://trail-.example.com/",
       "scheme": "",
       "expect": null
+    }
+  ],
+  "paths": [
+    {
+      "input": "",
+      "expect": "/"
+    },
+    {
+      "input": "/",
+      "expect": "/"
+    },
+    {
+      "input": "/logout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/logout/",
+      "expect": "/logout"
+    },
+    {
+      "input": "//logout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/./a//b/../logout",
+      "expect": "/a/logout"
+    },
+    {
+      "input": "/../../logout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/%6Cogout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/%6cog%6Fut",
+      "expect": "/logout"
+    },
+    {
+      "input": "/%256Cogout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/%25252525256Cogout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/%%36cogout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/a%2F..%2Flogout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/a/%2e%2e/logout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/a/..;/logout",
+      "expect": "/logout"
+    },
+    {
+      "input": "/logout;jsessionid=1",
+      "expect": "/logout"
+    },
+    {
+      "input": "/logout%3Bx",
+      "expect": "/logout"
+    },
+    {
+      "input": "/a\\logout",
+      "expect": "/a/logout"
+    },
+    {
+      "input": "/100%25",
+      "expect": "/100%"
+    },
+    {
+      "input": "/100%",
+      "expect": "/100%"
+    },
+    {
+      "input": "/a b",
+      "expect": "/a%20b"
+    },
+    {
+      "input": "/a%20b",
+      "expect": "/a%20b"
+    },
+    {
+      "input": "/what%3f%23",
+      "expect": "/what%3F%23"
+    },
+    {
+      "input": "/café",
+      "expect": "/caf%C3%A9"
+    },
+    {
+      "input": "/caf%c3%a9",
+      "expect": "/caf%C3%A9"
+    },
+    {
+      "input": "/Logout",
+      "expect": "/Logout"
     }
   ],
   "rules": [
@@ -333,11 +453,11 @@
       }
     },
     {
-      "typed": "@=authx.staging-v2.tradetalk.us",
+      "typed": "@=authx.staging-v2.northwind.example",
       "expect": {
         "effect": "auth",
         "kind": "host",
-        "value": "authx.staging-v2.tradetalk.us",
+        "value": "authx.staging-v2.northwind.example",
         "port": null,
         "within": null,
         "blast": "narrow"
@@ -455,6 +575,199 @@
       }
     },
     {
+      "typed": "!https://app.example.com/logout",
+      "expect": {
+        "effect": "deny",
+        "kind": "subtree",
+        "value": "app.example.com",
+        "port": null,
+        "within": null,
+        "blast": "narrow",
+        "path": "/logout"
+      }
+    },
+    {
+      "typed": "!=app.example.com:8443/admin/",
+      "expect": {
+        "effect": "deny",
+        "kind": "host",
+        "value": "app.example.com",
+        "port": 8443,
+        "within": null,
+        "blast": "narrow",
+        "path": "/admin"
+      }
+    },
+    {
+      "typed": "*.example.com/shop/*",
+      "expect": {
+        "effect": "allow",
+        "kind": "subdomains",
+        "value": "example.com",
+        "port": null,
+        "within": null,
+        "blast": "bounded",
+        "path": "/shop"
+      }
+    },
+    {
+      "typed": "app.example.com/shop?tab=1#top",
+      "expect": {
+        "effect": "allow",
+        "kind": "subtree",
+        "value": "app.example.com",
+        "port": null,
+        "within": null,
+        "blast": "bounded",
+        "path": "/shop"
+      }
+    },
+    {
+      "typed": "!//app.example.com/a//b/../%6Cogout;x=1",
+      "expect": {
+        "effect": "deny",
+        "kind": "subtree",
+        "value": "app.example.com",
+        "port": null,
+        "within": null,
+        "blast": "narrow",
+        "path": "/a/logout"
+      }
+    },
+    {
+      "typed": "!/logout",
+      "expect": {
+        "effect": "deny",
+        "kind": "any",
+        "value": "*",
+        "port": null,
+        "within": null,
+        "blast": "narrow",
+        "path": "/logout"
+      }
+    },
+    {
+      "typed": "=10.0.0.18/admin",
+      "expect": {
+        "effect": "allow",
+        "kind": "host",
+        "value": "10.0.0.18",
+        "port": null,
+        "within": null,
+        "blast": "narrow",
+        "path": "/admin"
+      }
+    },
+    {
+      "typed": "https://app.example.com",
+      "expect": {
+        "effect": "allow",
+        "kind": "subtree",
+        "value": "app.example.com",
+        "port": null,
+        "within": null,
+        "blast": "bounded"
+      }
+    },
+    {
+      "typed": "!https://app.example.com/",
+      "expect": {
+        "effect": "deny",
+        "kind": "subtree",
+        "value": "app.example.com",
+        "port": null,
+        "within": null,
+        "blast": "narrow"
+      }
+    },
+    {
+      "typed": "!http://app.example.com/*",
+      "expect": {
+        "effect": "deny",
+        "kind": "subtree",
+        "value": "app.example.com",
+        "port": null,
+        "within": null,
+        "blast": "narrow"
+      }
+    },
+    {
+      "typed": "=https://app.example.com:8443/",
+      "expect": {
+        "effect": "allow",
+        "kind": "host",
+        "value": "app.example.com",
+        "port": 8443,
+        "within": null,
+        "blast": "narrow"
+      }
+    },
+    {
+      "typed": "@https://login.example.com/oauth/token",
+      "expect": {
+        "effect": "auth",
+        "kind": "subtree",
+        "value": "login.example.com",
+        "port": null,
+        "within": null,
+        "blast": "bounded"
+      }
+    },
+    {
+      "typed": "/shop",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "@/oauth",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "!/",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "!app.example.com/user/*/delete",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "!app.example.com/log*",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "!https://app.example.com/?page=logout",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "!https://app.example.com/#/logout",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "!10.0.0.0/24",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "typed": "app.example.com/logout within example.com",
+      "expect": {
+        "error": true
+      }
+    },
+    {
       "typed": "=2001:db8::5",
       "expect": {
         "error": true
@@ -462,6 +775,800 @@
     }
   ],
   "decisions": [
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/logout/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/logout/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/logout?next=/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/logout?next=/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/logout/all",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/logout/all",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com//logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080//logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/%6Cogout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/%6Cogout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/a/../logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/a/../logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/logout;x=1",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/logout;x=1",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/LogOut",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/LogOut",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/a%2F..%2Flogout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://other.example.com:8080/a%2F..%2Flogout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/logouts",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://api.example.com/logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!https://app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "http://app.example.com/logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!app.example.com/logout"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "app.example.com",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com",
+        "!app.example.com/logout"
+      ],
+      "subject": "https://app.example.com/logout",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop",
+        "!app.example.com"
+      ],
+      "subject": "https://app.example.com/shop",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/shop/1",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "rule_allow",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/shopping",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/Shop",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/shop/../admin",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/shop/..;/admin",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com/shop"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "app.example.com",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!cdn.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!cdn.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://cdn.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "!cdn.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://other.test/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "@idp.test"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "@idp.test"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://idp.test/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_auth",
+        "auth": true
+      }
+    },
+    {
+      "rules": [
+        "=api.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "=api.partner.test"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://api.partner.test/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "rule_allow",
+        "auth": false
+      }
+    },
+    {
+      "rules": [],
+      "parentRules": [
+        "!cdn.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://cdn.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "cdn.example.com"
+      ],
+      "parentRules": [
+        "!cdn.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://cdn.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "rule_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [],
+      "parentRules": [
+        "!cdn.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [],
+      "parentRules": [
+        "example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "target_boundary",
+        "auth": false
+      }
+    },
+    {
+      "rules": [],
+      "parentRules": [
+        "=api.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com"
+      ],
+      "parentRules": [
+        "=api.example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
+    {
+      "rules": [
+        "app.example.com"
+      ],
+      "parentRules": [
+        "example.com"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://app.example.com/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": true,
+        "reason": "rule_allow",
+        "auth": false
+      }
+    },
+    {
+      "rules": [],
+      "parentRules": [
+        "partner.test"
+      ],
+      "boundary": [
+        "example.com"
+      ],
+      "subject": "https://partner.test/",
+      "admitObserved": false,
+      "observed": [],
+      "expect": {
+        "allowed": false,
+        "reason": "default_deny",
+        "auth": false
+      }
+    },
     {
       "rules": [
         "example.com",
@@ -1101,9 +2208,9 @@
     },
     {
       "rules": [
-        "@=authx.staging-v2.tradetalk.us"
+        "@=authx.staging-v2.northwind.example"
       ],
-      "subject": "https://authx.staging-v2.tradetalk.us/",
+      "subject": "https://authx.staging-v2.northwind.example/",
       "admitObserved": false,
       "observed": [],
       "expect": {

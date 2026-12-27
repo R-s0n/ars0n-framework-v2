@@ -11,19 +11,25 @@ You need a URL scope target with at least one captured HTTP request from a manua
 ## Steps
 
 1. Open your URL target in the workspace and go to [HTTP request flows](../workflows/url/request-flows.md).
-2. Open the repeater and pick a captured request or scanner finding to load its raw HTTP bytes.
+2. Click **Replay requests** and pick a captured request or scanner finding to load its raw HTTP bytes.
 3. Edit headers, query parameters, path segments, or body fields directly in the request editor. Each edit saves as a new version while preserving the original capture unchanged.
-4. Confirm scope rules and active session credentials, then press **Send** to replay the modified request against the target.
-5. Compare status codes, headers, and response diffs against the original version.
+4. Confirm scope rules and active session credentials, then press **Replay** to send the modified request to the target.
+5. Compare the status code, headers, and body with the response of the original version. Each version keeps its last response, so you can switch between the two.
 
 ## Check that it worked
 
 A new saved version appears in the version history alongside the unmodified original capture, and the live response body and headers appear in the response pane.
 
+The last response is saved with the version that is open: status, headers, body, size and time. Open the version again to see it. Each new send replaces it, so copy a response you want to keep. Bodies are kept up to 2 MB, and the response pane says when one was cut.
+
+The request pane shows a JSON body with indents, but it is sent exactly as it was recorded. If you edit the body in that view, it is sent with the line breaks and indents you see, and a note says so. Turn off **Formatted view** to see and edit the recorded text. A binary body is shown as base64 and sent as the original bytes.
+
+You can paste a request line that ends in `HTTP/2` or `HTTP/3`. It is sent as HTTP/1.1, and a note next to the response says so.
+
 ## If something goes wrong
 
 - If the target redirects you to a login page, refresh your recorded session in [Keep a session alive](./keep-a-session-alive.md).
-- If a host is blocked by scope rules, inspect [Set scope rules](./set-scope-rules.md).
+- If the address is out of scope, the repeater asks before it sends. See [Set scope rules](./set-scope-rules.md).
 - For raw error codes, see [Find your error message](../fix/find-your-error-message.md).
 
 ## Background and questions

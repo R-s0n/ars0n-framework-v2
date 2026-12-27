@@ -18,6 +18,7 @@ import {
 import { toActivityJob } from './ActivityDrawer';
 import { defaultSectionLabelFor } from '../data/toolNames';
 import { parseServerTime } from '../utils/formatters';
+import useAssistantNotice from '../activity/useAssistantNotice';
 
 const ActivityContext = createContext(null);
 
@@ -41,6 +42,8 @@ export function ActivityProvider({
   const [isOpen, setIsOpen] = useState(false);
   const [scrollToFinishedToken, setScrollToFinishedToken] = useState(0);
   const [serverItems, setServerItems] = useState([]);
+  // Set while an AI assistant has used the framework in the last minute.
+  const [assistant, setAssistant] = useState(null);
   const activityButtonRef = useRef(null);
   const pollTimerRef = useRef(null);
   const mountedRef = useRef(true);
@@ -119,6 +122,7 @@ export function ActivityProvider({
                 .filter(Boolean)
             : [];
           setServerItems(mapped);
+          setAssistant(data?.assistant || null);
           nextDelay =
             typeof data?.poll_after_ms === 'number'
               ? data.poll_after_ms
@@ -207,6 +211,8 @@ export function ActivityProvider({
     [scopeTargets, onSelectTarget, onNavigateHash]
   );
 
+  useAssistantNotice(assistant, onNavigateHash);
+
   const value = useMemo(
     () => ({
       isOpen,
@@ -226,6 +232,7 @@ export function ActivityProvider({
       activeTarget,
       scopeTargets,
       autoScan,
+      assistant,
       onNavigateHash,
       onSelectTarget: switchToTarget,
       hasSectionRoutes,
@@ -247,6 +254,7 @@ export function ActivityProvider({
       activeTarget,
       scopeTargets,
       autoScan,
+      assistant,
       onNavigateHash,
       switchToTarget,
       hasSectionRoutes,

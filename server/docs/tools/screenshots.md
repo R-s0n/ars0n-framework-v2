@@ -19,7 +19,7 @@ summary: Screenshots of every live web server.
 ## Run it
 
 1. Open your target in the workspace and navigate to [Company: Live web servers (on-prem)](../workflows/company/live-web-servers.md).
-2. On the **Screenshots** card, press **Configure** if this tool exposes per-target options.
+2. On the **Metadata reconnaissance** card, press **Configure** if this tool exposes per-target options.
 3. Press **Capture** to start the run and monitor progress on the card or in **Activity**.
 
 ## Settings
@@ -27,27 +27,27 @@ summary: Screenshots of every live web server.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Katana concurrency (`-c`) | 15, which is what the runner passes. | 1 to 100 | 15, which is what the runner passes. |
-| Katana crawl depth (`-d`) | 2, which is what the runner passes. | 1 to 10 | Warning: Inert unless runKatana is on, and katana is OFF by default, so this is the option most likely to be set by someone who then sees no change at all. |
-| Katana request timeout (`-timeout`) | 30, which is what the runner passes. The whole katana invocation is separately bounded by a context deadline in the runner, which is not configurable here. | 1 to 300 seconds | 30, which is what the runner passes. The whole katana invocation is separately bounded by a context deadline in the runner, which is not configurable here. |
-| Crawl with Katana | OFF by default, which surprises people. The runner's default is runKatana=false. | On or off | Katana is what populates katana_results for each live host. With it off that column stays empty and nothing says why. |
-| SSL certificate details | On. | On or off | On. |
-| Capture screenshots | On. This is a framework-level switch rather than a tool flag: it decides whether the runner executes the nuclei headless screenshot command at all. | On or off | Screenshots are the most expensive part of the metadata step and the part most operators want on. Configure the screenshot command itself under the nuclei-screenshot tool. |
-| Technology detection | On. Runs the nuclei http/technologies template set against each host. | On or off | On. Runs the nuclei http/technologies template set against each host. |
-| Hosts per batch (`-bs`) | 25, which is what the runner passes. | 1 to 200 | 25, which is what the runner passes. |
-| Concurrent templates (`-c`) | 25, which is what the runner passes. | 1 to 100 | Headless Chrome is the most memory-hungry thing this framework runs. This is the knob that decides how many browsers exist at once. Warning: Raising it on a constrained host gets the nuclei container OOM-killed mid-run, and the framework records the screenshot step as having produced fewer images rather than as having failed. |
-| Rate limit (`-rl`) | 150, which is what the runner passes. | 1 to 1000 requests/sec | 150, which is what the runner passes. |
-| Retries per host (`-retries`) | 1, which is what the runner passes. | 0 to 5 | 1, which is what the runner passes. |
-| Use the container's installed Chrome (`-sc`) | Off, which is what the runner does today: it passes -headless and never -sc. | On or off | google-chrome is already installed at /usr/bin/google-chrome in ars0n-framework-v2-nuclei-1, which is the container this step runs in. Warning: MEASURED ON THIS EXACT CONTAINER, and it is a defect in the screenshot runner rather than a preference. `nuclei -headless` without -sc starts downloading chrome-linux.zip, about 150MB, from storage.googleapis.com AT SCAN TIME, despite the browser already being present; the same run with -sc completed RC=0 with no download. On an egress-filtered host that download is also how the screenshot step comes to produce no images. -sc is safe here only because this runner always passes -headless: on its own it exits with `[FTL] Program exiting: headless mode (-headless) is required if -ho, -sb, -sc or -lha are set`. |
-| Per-page timeout (`-timeout`) | 10, which is what the runner passes. | 1 to 120 seconds | A slow-loading host holds a browser open for the whole timeout, so on a large target this is what decides whether the step finishes. |
-| Global rate limit (Settings, Rate limits) | `20` | 1 to 100 | Concurrent screenshot captures. |
+| Katana requests at the same time (`-c`) | 15. | 1 to 100 | Raise it for a faster crawl, lower it for a fragile site. |
+| Katana crawl depth (`-d`) | 2. | 1 to 10 | How many links deep Katana goes. Higher values take much longer. |
+| Katana request time limit (`-timeout`) | 30 seconds. | 1 to 300 seconds | How long to wait for a page. Raise it for slow sites. |
+| Search for hidden paths with ffuf | Off. | On or off | Finds pages that no link points to. This is the slowest step and sends the most requests: every path of the ffuf wordlist to every live web server. |
+| Crawl with Katana | Off. | On or off | Crawls each live web server and stores the links it finds. |
+| Read TLS certificates | On. | On or off | Stores the certificate details of each live web server. |
+| Take screenshots | On. | On or off | Takes a screenshot of each live web server. |
+| Detect technologies | On. | On or off | Runs the Nuclei technology templates against each live web server. |
+| Web servers to leave out | None. Every live web server is read. | list | The full address of each web server this step must not contact, as httpx reports it. |
+| Pages at the same time (`-hbs`) | The value from Settings > Rate limits, 5 by default. | 1 to 20 | Each open page needs about 120 MB of memory. More pages rarely make the scan faster. Warning: On a computer with little memory, a high number makes pages fail, and those sites have no screenshot. |
+| Retries (`-retries`) | 1. | 0 to 5 | How often a page that failed to load is tried again. |
+| Use the installed browser (`-sc`) | Off. | On or off | Uses the browser that is part of the container. Turn it on if screenshots fail because the scan tries to download a browser. |
+| Page time limit (`-timeout`) | 10 seconds. | 1 to 120 seconds | How long to wait for a page. Raise it for slow sites; a large scan then takes longer. |
+| Global rate limit (Settings, Rate limits) | `5` | 1 to 20 | Pages open at the same time. |
 <!-- /generated -->
 
 ## Read the results
 
-Press **Results** or the count on the **Screenshots** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
+Press **Results** or the count on the **Metadata reconnaissance** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
 
 ## Speed and safety
 

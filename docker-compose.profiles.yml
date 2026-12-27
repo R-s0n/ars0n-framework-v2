@@ -1,19 +1,19 @@
 # Optional Resource Profiles Overlay for Ars0n Framework v2.
 #
 # Core services (nginx, api, db, client, docker-broker, mcp-server, session-keeper, oracle)
-# ALWAYS start without any --profile flag. Add profiles to start scanner tiers:
+# ALWAYS start without any --profile flag. Put these two lines in .env:
+#   COMPOSE_PATH_SEPARATOR=,
+#   COMPOSE_FILE=docker-compose.yml,docker-compose.profiles.yml
 #
-#   Core UI/API/MCP only (8 containers, low RAM):
-#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml up -d
+# Core only (8 containers, low RAM). The first line creates the scanners without starting them,
+# because the docker-broker can start a scanner on demand but cannot create one:
+#   docker compose --profile full up --no-start
+#   docker compose up -d
 #
-#   Core + Recon scanners (subfinder, httpx, nuclei, katana, ffuf, waf-probe, etc.):
-#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile recon up -d
-#
-#   Core + Active Vector scanners (dalfox, sqlmap, commix, sstimap, etc.):
-#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile vectors up -d
-#
-#   Full stack (all 58 services):
-#     docker compose -f docker-compose.yml -f docker-compose.profiles.yml --profile full up -d
+# Add scanners that keep running:
+#   docker compose --profile recon up -d      (subfinder, httpx, nuclei, katana, ffuf, waf-probe, etc.)
+#   docker compose --profile vectors up -d    (dalfox, sqlmap, commix, sstimap, etc.)
+#   docker compose --profile full up -d       (all of them)
 
 services:
   assetfinder:

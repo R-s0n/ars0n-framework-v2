@@ -13,6 +13,10 @@ import {
   useUnsavedGuard,
 } from '../components/ui';
 import { attacksForCategory, attacks as ATTACK_CATALOG } from '../data/attacks';
+import { threatControls, threatSteps } from '../utils/threatLists';
+
+// The form always shows at least one line to fill in.
+const orOneEmpty = (list, empty) => (list.length > 0 ? list : [empty]);
 
 const STRIDE_CATEGORIES = [
   {
@@ -151,8 +155,8 @@ export const ThreatModelModal = ({
           url: threat.url || '',
           mechanism: threat.mechanism || '',
           target_object: threat.target_object || '',
-          steps: threat.steps ? JSON.parse(threat.steps) : [''],
-          security_controls: threat.security_controls ? JSON.parse(threat.security_controls) : [{control: '', explanation: ''}],
+          steps: orOneEmpty(threatSteps(threat.steps), ''),
+          security_controls: orOneEmpty(threatControls(threat.security_controls), { control: '', explanation: '' }),
           impact_customer_data: threat.impact_customer_data || '',
           impact_attacker_scope: threat.impact_attacker_scope || '',
           impact_company_reputation: threat.impact_company_reputation || '',
@@ -403,8 +407,8 @@ export const ThreatModelModal = ({
           url: threat.url || '',
           mechanism: threat.mechanism || '',
           target_object: threat.target_object || '',
-          steps: threat.steps ? JSON.parse(threat.steps) : [''],
-          security_controls: threat.security_controls ? JSON.parse(threat.security_controls) : [{control: '', explanation: ''}],
+          steps: orOneEmpty(threatSteps(threat.steps), ''),
+          security_controls: orOneEmpty(threatControls(threat.security_controls), { control: '', explanation: '' }),
           impact_customer_data: threat.impact_customer_data || '',
           impact_attacker_scope: threat.impact_attacker_scope || '',
           impact_company_reputation: threat.impact_company_reputation || '',

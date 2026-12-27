@@ -30,9 +30,9 @@ If you set `ARS0N_BOOTSTRAP_TOKEN` in `.env` before starting the stack, use that
 
 4. Once the admin account is created, `/setup` disables itself permanently and signs you into the workspace.
 
-5. Open **Account & Security** from the top-right account menu and add a second factor:
+5. Open **Account security** from the top-right account menu and add a second factor:
    - **Passkey (WebAuthn):** Register a hardware security key or platform passkey. On a server, Passkeys bind automatically to `ARS0N_RP_ID`.
-   - **Authenticator app (TOTP):** Scan the QR code with an authenticator app and save your recovery codes in a safe place.
+   - **Authenticator app (TOTP):** Copy the secret into an authenticator app and save your recovery codes in a safe place.
 
 > [!NOTE]
 > **Save your recovery codes and encryption key.** TOTP secrets are encrypted in PostgreSQL with your Master KEK (`ARS0N_MASTER_KEY` or the local `api_secrets` volume). See [Back up](../run/back-up.md).
@@ -47,7 +47,7 @@ If you set `ARS0N_BOOTSTRAP_TOKEN` in `.env` before starting the stack, use that
 
 - **Bootstrap token scrolled off or lost:** While the `users` table is still empty, restart the `api` container (`docker compose restart api`) and read `docker logs ars0n-framework-v2-api-1` again. A fresh bootstrap token is generated whenever zero users exist.
 - **Database still starting:** Wait 15 to 30 seconds after `docker compose up -d` and reload `/setup`.
-- See [Sign-in](../fix/sign-in.md) for lost passwords, locked second factors, and invite links.
+- See [Sign-in](../fix/sign-in.md) for a lost password, a lost second factor, and invite links.
 
 ## Related pages
 

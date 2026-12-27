@@ -28,9 +28,9 @@ import (
 // That is the wrong shape for bug bounty work, because each programme's brief demands something
 // different:
 //
-//	DailyPay        X-HackerOne-DailyPay-Research: <handle> on EVERY request, or their SOC treats
+//	Wingtip        X-HackerOne-Wingtip-Research: <handle> on EVERY request, or their SOC treats
 //	                the traffic as an attack.
-//	Assurant        <H1-handle> APPENDED to an ordinary browser User-Agent, and a hard cap of 45
+//	Proseware        <H1-handle> APPENDED to an ordinary browser User-Agent, and a hard cap of 45
 //	                requests per minute across the engagement.
 //	Swan, Transmit  neither.
 //
@@ -47,8 +47,8 @@ import (
 //	per-target value  ->  user_settings global  ->  built-in default
 //
 // ResolveEngagementConfig returns the effective value AND which of those three it came from, per
-// field. That is not decoration. An operator looking at "X-HackerOne-DailyPay-Research" on the
-// Assurant target needs to know instantly whether they set it there or whether it leaked in from
+// field. That is not decoration. An operator looking at "X-HackerOne-Wingtip-Research" on the
+// Proseware target needs to know instantly whether they set it there or whether it leaked in from
 // the global settings, because one of those is correct and the other sends another programme's
 // header to a company that did not ask for it. A config screen that cannot tell you where a value
 // came from is a config screen you stop trusting, and an untrusted config screen gets bypassed by
@@ -81,6 +81,8 @@ import (
 const (
 	// EngagementFromTarget: set on this scope target, in scope_target_engagement_config.
 	EngagementFromTarget = "target"
+	// EngagementFromParent: not set here, but on the target this one belongs to.
+	EngagementFromParent = "parent"
 	// EngagementFromGlobal: inherited from user_settings, which every other target also sees.
 	EngagementFromGlobal = "global"
 	// EngagementFromDefault: nobody set it; this is the framework's built-in.
@@ -178,7 +180,7 @@ type ResolvedEngagementConfig struct {
 	// programme.
 	EffectiveUserAgent string `json:"effective_user_agent"`
 
-	// Source maps each field name above to EngagementFromTarget / Global / Default.
+	// Source maps each field name above to EngagementFromTarget / Parent / Global / Default.
 	Source map[string]string `json:"source"`
 }
 
@@ -213,7 +215,7 @@ func (c ResolvedEngagementConfig) HeaderMap() map[string]string {
 // ResolveEngagementFrom is the resolution order as a pure function: per-target, else global, else
 // built-in default, recording the source of every field.
 //
-// Pure on purpose. The rule that decides whether DailyPay's mandatory header reaches DailyPay is a
+// Pure on purpose. The rule that decides whether Wingtip's mandatory header reaches Wingtip is a
 // judgement call, and a judgement call that can only be exercised against a live database is one
 // nobody will ever check. Every branch below is covered in engagementConfig_test.go against structs.
 func ResolveEngagementFrom(over *EngagementOverrides, glob EngagementGlobals) ResolvedEngagementConfig {
@@ -397,13 +399,19 @@ func SplitEngagementHeader(raw string) (name, value string, ok bool) {
 // Applying it to a run
 // ---------------------------------------------------------------------------
 
-// IsFromTarget reports whether a field's effective value is a real per-target override, as opposed to
-// something inherited from user_settings or filled in from a framework built-in.
+// IsFromTarget reports whether a field's effective value is a real per-target override, set here or on
+// the target this one belongs to, as opposed to something inherited from user_settings or filled in from
+// a framework built-in.
 //
 // It exists because "the resolved value" and "the programme's rule" are not the same thing, and one
 // caller already treated them as one. See ApplyEngagementToDetection.
 func (c ResolvedEngagementConfig) IsFromTarget(field string) bool {
-	return c.Source[field] == EngagementFromTarget
+	return c.Source[field] == EngagementFromTarget || c.Source[field] == EngagementFromParent
+}
+
+// IsSet reports whether a person chose this field's value anywhere, rather than the framework.
+func (c ResolvedEngagementConfig) IsSet(field string) bool {
+	return c.Source[field] != "" && c.Source[field] != EngagementFromDefault
 }
 
 // ApplyEngagementToDetection folds a target's engagement rules into a requested detection config.
@@ -730,9 +738,9 @@ func LoadEngagementOverrides(scopeTargetID string) (*EngagementOverrides, error)
 
 // LoadEngagementGlobals reads the user_settings row that is the middle tier of the resolution order.
 //
-// The error is RETURNED rather than swallowed into empty strings, which is what GetCustomHTTPSettings
+// The error is RETURNED rather than swallowed into empty strings, which is what an older reader
 // does. A sender that cannot tell "this programme requires no header" from "we could not find out
-// whether it does" will send traffic to DailyPay without the header their brief calls mandatory and
+// whether it does" will send traffic to Wingtip without the header their brief calls mandatory and
 // report success.
 func LoadEngagementGlobals() (EngagementGlobals, error) {
 	var ua, header *string
@@ -756,20 +764,111 @@ func LoadEngagementGlobals() (EngagementGlobals, error) {
 	return g, nil
 }
 
+// loadParentEngagementOverrides reads the rows of the targets this one belongs to, nearest first. A
+// subdomain added from a wildcard target is in the same program and follows the same rules.
+func loadParentEngagementOverrides(scopeTargetID string) ([]EngagementOverrides, error) {
+	rows, err := dbPool.Query(context.Background(), `
+		WITH RECURSIVE parents AS (
+			SELECT parent_id AS id, 1 AS depth FROM scope_targets WHERE id = $1
+			UNION ALL
+			SELECT t.parent_id, p.depth + 1 FROM scope_targets t JOIN parents p ON t.id = p.id WHERE p.depth < 10
+		)
+		SELECT c.custom_header_name, c.custom_header_value, c.custom_user_agent, c.user_agent_mode,
+		       c.max_rps, c.max_requests_per_run, c.request_timeout_s, c.max_redirects,
+		       c.follow_redirects, c.programme_notes
+		  FROM parents p JOIN scope_target_engagement_config c ON c.scope_target_id = p.id
+		 ORDER BY p.depth`, scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EngagementOverrides
+	for rows.Next() {
+		var o EngagementOverrides
+		if err := rows.Scan(&o.CustomHeaderName, &o.CustomHeaderValue, &o.CustomUserAgent, &o.UserAgentMode,
+			&o.MaxRPS, &o.MaxRequestsPerRun, &o.RequestTimeoutS, &o.MaxRedirects,
+			&o.FollowRedirects, &o.ProgrammeNotes); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// resolveEngagementWithParents fills what a target leaves empty from its parents, then resolves. A header
+// name and its value stay together, and so do a User-Agent and its mode. send_cookies is not inherited:
+// sending a session needs its own confirmation for each target.
+func resolveEngagementWithParents(over *EngagementOverrides, parents []EngagementOverrides,
+	glob EngagementGlobals) ResolvedEngagementConfig {
+	var own EngagementOverrides
+	if over != nil {
+		own = *over
+	}
+	isSet := func(s *string) bool { return s != nil && strings.TrimSpace(*s) != "" }
+	inherited := []string{}
+	for _, parent := range parents {
+		if !isSet(own.CustomHeaderName) && isSet(parent.CustomHeaderName) {
+			own.CustomHeaderName, own.CustomHeaderValue = parent.CustomHeaderName, parent.CustomHeaderValue
+			inherited = append(inherited, "custom_header_name", "custom_header_value")
+		}
+		if !isSet(own.CustomUserAgent) && isSet(parent.CustomUserAgent) {
+			own.CustomUserAgent, own.UserAgentMode = parent.CustomUserAgent, parent.UserAgentMode
+			inherited = append(inherited, "custom_user_agent", "user_agent_mode")
+		}
+		if own.MaxRPS == nil && parent.MaxRPS != nil {
+			own.MaxRPS = parent.MaxRPS
+			inherited = append(inherited, "max_rps")
+		}
+		if own.MaxRequestsPerRun == nil && parent.MaxRequestsPerRun != nil {
+			own.MaxRequestsPerRun = parent.MaxRequestsPerRun
+			inherited = append(inherited, "max_requests_per_run")
+		}
+		if own.RequestTimeoutS == nil && parent.RequestTimeoutS != nil {
+			own.RequestTimeoutS = parent.RequestTimeoutS
+			inherited = append(inherited, "request_timeout_s")
+		}
+		if own.MaxRedirects == nil && parent.MaxRedirects != nil {
+			own.MaxRedirects = parent.MaxRedirects
+			inherited = append(inherited, "max_redirects")
+		}
+		if own.FollowRedirects == nil && parent.FollowRedirects != nil {
+			own.FollowRedirects = parent.FollowRedirects
+			inherited = append(inherited, "follow_redirects")
+		}
+		if !isSet(own.ProgrammeNotes) && isSet(parent.ProgrammeNotes) {
+			own.ProgrammeNotes = parent.ProgrammeNotes
+			inherited = append(inherited, "programme_notes")
+		}
+	}
+	out := ResolveEngagementFrom(&own, glob)
+	for _, field := range inherited {
+		if out.Source[field] == EngagementFromTarget {
+			out.Source[field] = EngagementFromParent
+		}
+	}
+	return out
+}
+
 // ResolveEngagementConfig is the function every sender calls: the effective engagement config for
-// one target, with per-field provenance.
+// one target, with per-field provenance. The order is the target, the targets it belongs to, the global
+// settings, the built-in default.
 func ResolveEngagementConfig(scopeTargetID string) (ResolvedEngagementConfig, error) {
 	over, err := LoadEngagementOverrides(scopeTargetID)
 	if err != nil {
 		return ResolvedEngagementConfig{}, fmt.Errorf(
 			"the engagement config for this target could not be read: %w", err)
 	}
+	parents, err := loadParentEngagementOverrides(scopeTargetID)
+	if err != nil {
+		return ResolvedEngagementConfig{}, fmt.Errorf(
+			"the engagement config of the target this one belongs to could not be read: %w", err)
+	}
 	glob, err := LoadEngagementGlobals()
 	if err != nil {
 		return ResolvedEngagementConfig{}, fmt.Errorf(
 			"the global HTTP settings could not be read: %w", err)
 	}
-	return ResolveEngagementFrom(over, glob), nil
+	return resolveEngagementWithParents(over, parents, glob), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -799,9 +898,15 @@ func GetEngagementConfig(w http.ResponseWriter, r *http.Request) {
 			"The global HTTP settings could not be read: "+err.Error())
 		return
 	}
+	effective, err := ResolveEngagementConfig(scopeTargetID)
+	if err != nil {
+		log.Printf("[ENGAGEMENT] Failed to resolve the config for %s: %v", scopeTargetID, err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"effective": ResolveEngagementFrom(over, glob),
+		"effective": effective,
 		// The raw override row as well as the resolved answer, so the UI can render an empty box for
 		// "inherited" and a filled one for "set here" rather than guessing from the resolved value.
 		"overrides":     over,
@@ -943,7 +1048,7 @@ func DeleteEngagementConfigField(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// THE HEADER IS ONE THING WITH TWO COLUMNS, so clearing either end clears both. Otherwise
-	// clearing the name leaves an orphaned value: the operator's box still has "rs0n2" in it, the
+	// clearing the name leaves an orphaned value: the operator's box still has "researcher1" in it, the
 	// resolver falls back to the global, and the screen shows a value that is not what gets sent.
 	// Verified against the live schema - a single-column clear really does leave the other behind.
 	if column == "custom_header_name" || column == "custom_header_value" {

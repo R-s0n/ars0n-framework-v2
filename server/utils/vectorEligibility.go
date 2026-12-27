@@ -2,9 +2,12 @@ package utils
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Which vectors a tool can actually test, and why the rest were left out.
@@ -55,6 +58,8 @@ type VectorEligibilityReport struct {
 	ScanUnit string              `json:"scan_unit"`
 	Blinded  map[string][]string `json:"blinded,omitempty"`
 	Vectors  []VectorEligibility `json:"vectors,omitempty"`
+	// NothingToTest is set when Eligible is 0: why a run would send nothing, and what to do about it.
+	NothingToTest string `json:"nothing_to_test,omitempty"`
 }
 
 // vectorSkipReason says, in the operator's terms, why this tool cannot test this insertion point.
@@ -78,15 +83,48 @@ func vectorSkipReason(tool VectorTool, insertionPoint string) string {
 		// It matters that this reads as a capability statement and not as a defect. An operator
 		// seeing "0 of 4 fragment vectors eligible" on sqlmap has to be able to tell that nothing
 		// was missed, because there was never anything for an HTTP tool to send.
-		return tool.Name + " sends HTTP requests, and a URL fragment is never sent: the client " +
-			"strips it before the request leaves, so it appears in no request line and no header. " +
-			"Only a tool that drives a real browser can put a payload there. In this framework that " +
-			"is domdig, whose fuzz mode injects into the hash."
+		return tool.Name + " cannot test the URL fragment, because it is never sent to the server. " +
+			"Use DomDig for it."
 	}
 	if own != "" {
 		return own
 	}
-	return tool.Name + " cannot reach a " + insertionPoint + " insertion point."
+	return tool.Name + " cannot test " + vectorPointWords(insertionPoint) + "."
+}
+
+// vectorPointWords names an insertion point the way the windows do.
+func vectorPointWords(insertionPoint string) string {
+	switch insertionPoint {
+	case "query":
+		return "query parameters"
+	case "body":
+		return "the request body"
+	case "header":
+		return "headers"
+	case "cookie":
+		return "cookies"
+	case "path":
+		return "the path"
+	case "fragment":
+		return "the URL fragment"
+	}
+	return insertionPoint + " vectors"
+}
+
+// vectorOptionLabel returns the label the settings window shows for an option.
+func vectorOptionLabel(tool VectorTool, key string) string {
+	if meta, ok := tool.Options[key]; ok && meta.Label != "" {
+		return meta.Label
+	}
+	return key
+}
+
+func vectorOptionLabels(tool VectorTool, keys []string) []string {
+	labels := make([]string, 0, len(keys))
+	for _, key := range keys {
+		labels = append(labels, vectorOptionLabel(tool, key))
+	}
+	return labels
 }
 
 // mentionsFragment reports whether a tool's own skip reason is actually ABOUT the URL fragment,
@@ -160,13 +198,9 @@ func settingIsTrue(value any) bool {
 // says what the default is protecting. An operator reading a zero has to be able to tell "off by
 // default" from "this tool cannot do that", and the two must never share wording.
 func vectorOptInReason(tool VectorTool, insertionPoint string) string {
-	setting := tool.OptInPoints[insertionPoint]
-	return tool.Name + " can reach a " + insertionPoint + " insertion point but does not by default, " +
-		"so nothing was sent here and this is not a clean result. Turn on \"" + setting + "\" to " +
-		"include " + insertionPoint + " vectors. The default is off because " + tool.Name +
-		" spends its budget in vector order: on a 249-vector corpus it covered body, header and " +
-		"cookie in full and never reached a single query or path vector, which are the two points " +
-		"most likely to carry a finding."
+	label := vectorOptionLabel(tool, tool.OptInPoints[insertionPoint])
+	return "Turn on \"" + label + "\" to test " + vectorPointWords(insertionPoint) + " with " +
+		tool.Name + ". It is off so that the time goes to query and path vectors first."
 }
 
 // BuildVectorEligibility works out what a scan with this tool would actually cover.
@@ -218,7 +252,7 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 	for _, v := range vectors {
 		verdict := VectorEligibility{VectorID: v.ID, InsertionPoint: v.InsertionPoint,
 			IsBypassTarget: v.IsBypassTarget, IsGraphQLTarget: v.IsGraphQLTarget,
-			IsLeakTarget: v.IsLeakTarget, TargetURL: v.EvidenceURL}
+			IsLeakTarget: v.IsLeakTarget, TargetURL: v.scanRowURL()}
 		perVectorOK, perVectorWhy := true, ""
 		if tool.VectorEligible != nil {
 			perVectorOK, perVectorWhy = tool.VectorEligible(v.toInput())
@@ -234,9 +268,9 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 		// the switch had not saved. Turning it back on reveals the capability reason underneath,
 		// which is the honest order to learn them in.
 		case deselected[v.ID]:
-			verdict.Reason = "Deselected for " + tool.Name + " in its Config. The vector is still " +
-				"here and still scanned by every other tool it was not deselected for; switch it " +
-				"back on to include it in this one."
+			verdict.Reason = "You turned this vector off for " + tool.Name + "."
+		case v.ScopeRefusal != "":
+			verdict.Reason = v.ScopeRefusal
 		case !VectorToolCanReach(tool, v.InsertionPoint):
 			verdict.Reason = vectorSkipReason(tool, v.InsertionPoint)
 		case vectorPointNeedsOptIn(tool, v.InsertionPoint, settings):
@@ -245,19 +279,16 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 			verdict.Reason = perVectorWhy
 		case tool.RequiresSectionSetting != "" &&
 			strings.TrimSpace(stringifySetting(sectionSettings[tool.RequiresSectionSetting])) == "":
-			verdict.Reason = "The webhook is not configured yet. " + tool.Name + " builds its payloads " +
-				"out of it, so there is nothing to send until it is filled in. Set it on the Webhook " +
-				"tab of " + tool.Name + "'s Config."
+			verdict.Reason = "Set a webhook URL first, in " + webhookSettingPlaces + "."
 		case tool.RequiresFinding != "" && !alreadyFound[v.ID]:
-			verdict.Reason = "Nothing has been found on this vector yet. " + tool.Name + " works on a " +
-				"parameter that has already been shown to be vulnerable, so run the detector first " +
-				"and this becomes eligible for whatever it finds."
+			verdict.Reason = tool.Name + " needs a finding on this vector. Run the other tools of this " +
+				"section first."
 		case len(report.Blinded["all"]) > 0:
-			verdict.Reason = "The current settings (" + joinAnd(report.Blinded["all"]) +
-				") stop this tool sending payloads at all."
+			verdict.Reason = "Nothing is sent because of these settings: " +
+				joinAnd(vectorOptionLabels(tool, report.Blinded["all"])) + "."
 		case len(report.Blinded[v.InsertionPoint]) > 0:
-			verdict.Reason = "The current settings (" + joinAnd(report.Blinded[v.InsertionPoint]) +
-				") turn off the only mechanism that reaches a " + v.InsertionPoint + " insertion point."
+			verdict.Reason = "Not tested because of these settings: " +
+				joinAnd(vectorOptionLabels(tool, report.Blinded[v.InsertionPoint])) + "."
 		default:
 			verdict.Eligible = true
 		}
@@ -286,7 +317,55 @@ func buildVectorEligibility(tool VectorTool, vectors []vectorRow, settings map[s
 		}
 		report.ScanCount = len(seen)
 	}
+	if report.Eligible == 0 {
+		report.NothingToTest = nothingToTest(tool, report)
+	}
 	return report
+}
+
+// webhookSettingPlaces is where the UI keeps the webhook pair REcollapse needs.
+const webhookSettingPlaces = "the Webhook section on REcollapse's Options tab, or in Settings, OOB and webhooks"
+
+// nothingToTest says why this tool can test nothing here, and what would change that. A run is refused
+// with it, because a run that sends nothing ends with zero findings and reads as a clean target.
+func nothingToTest(tool VectorTool, report VectorEligibilityReport) string {
+	if report.Total == 0 {
+		_, picksEndpoints := tool.Options[graphqlEndpointsSetting]
+		switch {
+		case tool.Needs != "":
+			return tool.Name + " has nothing to test on this target. It needs " + tool.Needs + "."
+		case picksEndpoints:
+			return tool.Name + " has no endpoint to test. Pick at least one endpoint on its Targets tab."
+		}
+		return "This target has no attack vectors yet. Consolidate attack vectors first."
+	}
+
+	// The most common reason, but one the operator can act on wins over "this tool cannot reach it".
+	counts, order := map[string]int{}, []string{}
+	add := func(reachable bool) {
+		for _, v := range report.Vectors {
+			if VectorToolCanReach(tool, v.InsertionPoint) != reachable {
+				continue
+			}
+			if counts[v.Reason]++; counts[v.Reason] == 1 {
+				order = append(order, v.Reason)
+			}
+		}
+	}
+	if add(true); len(order) == 0 {
+		add(false)
+	}
+	main := order[0]
+	for _, reason := range order {
+		if counts[reason] > counts[main] {
+			main = reason
+		}
+	}
+	unit := "attack vectors"
+	if tool.RowSource != nil {
+		unit = "targets"
+	}
+	return fmt.Sprintf("%s cannot test any of the %s here (%d). %s", tool.Name, unit, report.Total, main)
 }
 
 func joinAnd(items []string) string {
@@ -315,10 +394,15 @@ func joinAnd(items []string) string {
 // runner but forgotten in the eligibility report, which would then describe a scan of the wrong
 // table.
 func loadRowsFor(ctx context.Context, tool VectorTool, scopeTargetID string) ([]vectorRow, error) {
+	source := loadVectorRows
 	if tool.RowSource != nil {
-		return tool.RowSource(ctx, scopeTargetID)
+		source = tool.RowSource
 	}
-	return loadVectorRows(ctx, scopeTargetID)
+	vectors, err := source(ctx, scopeTargetID)
+	if err == nil && len(vectors) > 0 {
+		stampScopeRefusals(LoadScanScope(scopeTargetID), vectors)
+	}
+	return vectors, err
 }
 
 // loadVectorRows reads the attack vectors a scan would run against.
@@ -327,9 +411,8 @@ func loadRowsFor(ctx context.Context, tool VectorTool, scopeTargetID string) ([]
 // vector has said it is not worth testing, and resurrecting it in a scan would undo that by hand
 // every time.
 func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, error) {
-	// The response content type comes along for the ride, as a CORRELATED SUBQUERY rather than a
-	// join, because consolidated_url_endpoints holds one row per method per path and a join would
-	// multiply every vector by however many of them there are.
+	// The response content type comes along for the ride, from responseContentTypes, because a lookup
+	// per vector read every endpoint of the target for every vector: minutes on a large target.
 	//
 	// It is here for the browser-driven tools. domdig navigates a real Chromium and refuses anything
 	// that is not text/html, one "[!] Content type is not text/html" per payload, so pointing it at a
@@ -348,25 +431,14 @@ func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, err
 		       COALESCE(av.parameters, ARRAY[]::text[]), COALESCE(av.evidence_url,''),
 		       COALESCE(av.raw_request,''), COALESCE(av.fragment,''),
 		       COALESCE(av.reflection_status,''),
-		       COALESCE((SELECT p.content_type FROM vector_reflection_probes p
-		                 WHERE p.vector_id = av.id AND p.status = av.reflection_status
-		                 ORDER BY p.probed_at DESC LIMIT 1), ''),
-		       COALESCE((SELECT p.survived FROM vector_reflection_probes p
-		                 WHERE p.vector_id = av.id AND p.status = av.reflection_status
-		                 ORDER BY p.probed_at DESC LIMIT 1), ARRAY[]::text[]),
-		       COALESCE(
-		         (SELECT e.content_type FROM consolidated_url_endpoints e
-		          WHERE e.scope_target_id = av.scope_target_id AND e.path = av.path
-		            AND COALESCE(e.content_type,'') <> ''
-		          ORDER BY e.last_seen DESC LIMIT 1),
-		         (SELECT r.content_type FROM endpoint_validation_results r
-		          JOIN consolidated_url_endpoints e2 ON e2.id = r.endpoint_id
-		          WHERE r.scope_target_id = av.scope_target_id AND e2.path = av.path
-		            AND COALESCE(r.content_type,'') <> ''
-		          ORDER BY r.id DESC LIMIT 1),
-		         ''),
+		       COALESCE(probe.content_type, ''), COALESCE(probe.survived, ARRAY[]::text[]),
 		       COALESCE(av.signals, '{}')
 		FROM attack_vectors av
+		LEFT JOIN LATERAL (
+			SELECT p.content_type, p.survived FROM vector_reflection_probes p
+			WHERE p.vector_id = av.id AND p.status = av.reflection_status
+			ORDER BY p.probed_at DESC LIMIT 1
+		) probe ON TRUE
 		WHERE av.scope_target_id = $1 AND av.deleted_at IS NULL
 		ORDER BY av.insertion_point, av.domain, av.path`, scopeTargetID)
 	if err != nil {
@@ -380,16 +452,67 @@ func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, err
 		if err := rows.Scan(&v.ID, &v.Method, &v.Scheme, &v.Domain, &v.Port, &v.Path,
 			&v.InsertionPoint, &v.Parameters, &v.EvidenceURL, &v.RawRequest,
 			&v.Fragment, &v.ReflectionStatus, &v.ReflectionContentType, &v.ReflectionSurvived,
-			&v.ResponseContentType, &v.Signals); err != nil {
+			&v.Signals); err != nil {
 			return nil, err
+		}
+		if v.EvidenceURL == "" {
+			v.EvidenceURL = v.urlOfRequest()
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil || len(out) == 0 {
+		return nil, err
+	}
+
+	types, err := responseContentTypes(ctx, scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].ResponseContentType = types[out[i].Path]
+	}
+	return out, nil
+}
+
+// responseContentTypes says what each path of a target was last seen answering with: what
+// consolidation saw, or else what the Validate step got.
+func responseContentTypes(ctx context.Context, scopeTargetID string) (map[string]string, error) {
+	types := map[string]string{}
+	// The later query wins, and within one the newest row, which is read last.
+	for _, query := range []string{`
+		SELECT e.path, r.content_type
+		FROM endpoint_validation_results r
+		JOIN consolidated_url_endpoints e ON e.id = r.endpoint_id
+		WHERE r.scope_target_id = $1 AND COALESCE(r.content_type,'') <> ''
+		ORDER BY r.created_at`, `
+		SELECT path, content_type
+		FROM consolidated_url_endpoints
+		WHERE scope_target_id = $1 AND COALESCE(content_type,'') <> ''
+		ORDER BY last_seen`,
+	} {
+		rows, err := dbPool.Query(ctx, query, scopeTargetID)
+		if err != nil {
+			return nil, err
+		}
+		var path, contentType string
+		if _, err := pgx.ForEachRow(rows, []any{&path, &contentType}, func() error {
+			types[path] = contentType
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return types, nil
 }
 
 // vectorRow is one attack_vectors row, as much of it as a scan needs.
 type vectorRow struct {
+	// ScopeRefusal is why the scope boundary forbids this row, or empty. Set by loadRowsFor.
+	ScopeRefusal string
+	// IsCanary marks the positive control. It is aimed at the framework's own oracle, which is in no
+	// target's scope, and it is the only row the scope check lets through.
+	IsCanary bool
+
 	ID             string
 	Method         string
 	Scheme         string
@@ -404,6 +527,14 @@ type vectorRow struct {
 	Signals     []string
 	EvidenceURL string
 	RawRequest  string
+	// IsToken marks a found JSON Web Token. TokenPlace is what stood in front of it, such as "Cookie:
+	// session=" or "Authorization: Bearer ". SentTo is where jwt_tool sends its forgeries, which is
+	// the only address a token scan contacts, and LooksFor the text that shows a token was accepted.
+	// Only token rows have them.
+	IsToken    bool
+	TokenPlace string
+	SentTo     string
+	LooksFor   string
 	// Fragment is the client-side route or anchor, without its leading hash. Only a fragment vector
 	// carries one, and without it a browser-driven tool would be pointed at the page rather than at
 	// the view the payload has to be read in.
@@ -446,6 +577,31 @@ type vectorRow struct {
 // toInput converts a stored row into the composer's input, pulling the content type and body out of
 // the recorded raw request. A JSON body targeted as form-encoded is injected in the wrong syntax and
 // silently misses, so the content type is worth the parse.
+// scanRowURL is the URL this row's result is stored under. Tokens found on the same page, or on none,
+// are told apart by a mark of their own, because a scan keeps one row per URL and the second token's
+// result would be dropped.
+func (v vectorRow) scanRowURL() string {
+	if !v.IsToken {
+		return v.EvidenceURL
+	}
+	return v.EvidenceURL + "#token-" + strings.SplitN(v.ID, "-", 2)[0]
+}
+
+// urlOfRequest is the address of a vector that was stored without one, as every vector added by hand used
+// to be. The request it was pasted as still holds the real values, and a scan of ?id=rs0n instead of
+// ?id=1 finds nothing.
+func (v vectorRow) urlOfRequest() string {
+	origin := VectorInput{Scheme: v.Scheme, Domain: v.Domain, Port: v.Port}.origin()
+	line, _, _ := strings.Cut(v.RawRequest, "\n")
+	if fields := strings.Fields(line); len(fields) > 1 && strings.HasPrefix(fields[1], "/") {
+		return origin + fields[1]
+	}
+	if pathPlaceholder.MatchString(v.Path) {
+		return ""
+	}
+	return origin + "/" + strings.TrimPrefix(v.Path, "/")
+}
+
 func (v vectorRow) toInput() VectorInput {
 	in := VectorInput{
 		VectorID:       v.ID,
@@ -458,6 +614,7 @@ func (v vectorRow) toInput() VectorInput {
 		Parameters:     v.Parameters,
 		EvidenceURL:    v.EvidenceURL,
 		Fragment:       v.Fragment,
+		TokenPlace:     v.TokenPlace,
 
 		ResponseContentType: v.ResponseContentType,
 

@@ -115,7 +115,7 @@ test('a grade the server computed wins over the local derivation', () => {
     .toBe('xss_candidate_low');
   expect(vectorGrade(vector)).toBe('xss_candidate_high');
   expect(isReflecting(vector)).toBe(true);
-  expect(reflectionBadge(vector).label).toBe('XSS High');
+  expect(reflectionBadge(vector).label).toBe('XSS high');
 });
 
 test('with no server grade the local rule answers, and with neither the answer is unknown', () => {
@@ -152,6 +152,7 @@ test('the status ranking is the server ranking, in the server order', () => {
   // reflectionStatusRanking is the authority; this asserts the three layers still match it.
   expect(REFLECTION_STATUS_RANK).toEqual([
     'reflected_raw',
+    'reflected_in_location',
     'reflected_observed',
     'reflected_encoded',
     'blocked',
@@ -241,7 +242,7 @@ test('the counts carry every key, including the zeroes', () => {
     xss_candidate_none: 0, xss_unknown: 1,
   });
   expect(statusCounts(rows)).toEqual({
-    reflected_raw: 2, reflected_observed: 0, reflected_encoded: 0, blocked: 1, error: 0,
+    reflected_raw: 2, reflected_in_location: 0, reflected_observed: 0, reflected_encoded: 0, blocked: 1, error: 0,
     not_reflected: 0, needs_browser: 0, is_credential: 0, probe_refused: 0, not_probed: 0,
   });
   expect(gradeCounts([])).toEqual({
@@ -294,15 +295,15 @@ test('every badge carries a word, and the four unknowns stay four different word
   expect(new Set(words).size).toBe(4);
   expect(words.every((w) => typeof w === 'string' && w.length > 0)).toBe(true);
   // An unlabelled row and an unknown status both land on Not Probed rather than on nothing.
-  expect(reflectionBadge({}).label).toBe('Not Probed');
-  expect(reflectionBadge({ reflection_status: 'reflected_sideways' }).label).toBe('Not Probed');
+  expect(reflectionBadge({}).label).toBe('Not probed');
+  expect(reflectionBadge({ reflection_status: 'reflected_sideways' }).label).toBe('Not probed');
   // And the two raw grades are two different badges, which is the pair the whole grade exists for.
   expect(reflectionBadge({
     reflection_status: 'reflected_raw', reflection_content_type: 'text/html',
-  }).label).toBe('XSS High');
+  }).label).toBe('XSS high');
   expect(reflectionBadge({
     reflection_status: 'reflected_raw', reflection_content_type: 'application/json',
-  }).label).toBe('XSS Low');
+  }).label).toBe('XSS low');
 });
 
 // TRAP 3: A COOKIE OR HEADER REFLECTION IS NOT DELIVERABLE BY A LINK.
@@ -333,10 +334,9 @@ test('a cookie or header reflection does not grade like a query one', () => {
     ...raw, reflection_content_type: 'application/json', insertion_point: 'cookie',
   })).toBe('xss_candidate_low');
 
-  // The badge follows the grade, and it is its own badge: a purple "Needs a Chain" rather than the
-  // red one, because red means go and scan this.
+  // The badge follows the grade, and it is its own badge: only the first one asks for attention.
   const badge = reflectionBadge({ ...raw, insertion_point: 'cookie' });
-  expect(badge.label).toBe('Needs a Chain');
+  expect(badge.label).toBe('Needs a chain');
   expect(badge.label).not.toBe(reflectionBadge({ ...raw, insertion_point: 'query' }).label);
 
   // And the server's own grade still wins where it sent one.
@@ -352,8 +352,8 @@ test('is_credential and probe_refused are unknowns with their own badges', () =>
     expect(vectorGrade(row)).toBe('xss_unknown');
     const badge = reflectionBadge(row);
     expect(badge).toBeTruthy();
-    expect(badge.label).not.toBe('Not Probed');
-    expect(badge.why).toMatch(/NO REQUEST WAS SENT|declined to send/);
+    expect(badge.label).not.toBe('Not probed');
+    expect(badge.why).toMatch(/No request was sent/);
     // Findable without digging through Unknown: 749 of the engaged target's inputs are the
     // credential, and a number an operator cannot see reads as coverage.
     expect(matchesReflectionFilter(row, status)).toBe(true);
@@ -401,12 +401,12 @@ test('a probe row read as a vector keeps every field the grade needs', () => {
   expect(v.insertion_point).toBe('cookie');
   // The server's grade wins, and the badge follows it.
   expect(vectorGrade(v)).toBe('xss_candidate_chain');
-  expect(reflectionBadge(v).label).toBe('Needs a Chain');
+  expect(reflectionBadge(v).label).toBe('Needs a chain');
 
   // The object the call site used to build by hand, for contrast: the same row, graded High.
   expect(reflectionBadge({
     reflection_status: row.status, reflection_content_type: row.content_type,
-  }).label).toBe('XSS High');
+  }).label).toBe('XSS high');
 });
 
 test('with no server grade the row still grades from all four of its own fields', () => {
@@ -435,21 +435,15 @@ test('with no server grade the row still grades from all four of its own fields'
 
 // AN UNKNOWN MUST NEVER RECEDE BEHIND A CLEAN ANSWER.
 //
-// Each badge carries a semantic token tone and a distinct word so unknowns never share the
-// clean answers' styling and every grade has a unique (tone, label) pair.
+// A clean answer is drawn quiet. An unknown never is, and its word says which unknown it is.
 test('the status that means we never asked is not the faintest thing on the row', () => {
-  const unknown = REFLECTION_BADGE.not_probed;
-  const clean = REFLECTION_BADGE.not_reflected;
-  expect(unknown.tone).not.toBe(clean.tone);
-  expect(unknown.color).toBe('var(--text)');
-  expect(clean.color).toBe('var(--text-tertiary)');
-  expect(unknown.border).toBe('var(--border-control)');
-  expect(clean.border).toBe('var(--border-hairline)');
+  expect(REFLECTION_BADGE.not_reflected.tone).toBe('quiet');
+  expect(REFLECTION_BADGE.not_probed.tone).not.toBe('quiet');
 });
 
-test('every badge entry has a distinct (tone, label) pair and unknowns never wear clean tones', () => {
-  const pairs = Object.values(REFLECTION_BADGE).map((b) => `${b.tone}:${b.label}`);
-  expect(new Set(pairs).size).toBe(pairs.length);
+test('every badge has its own word and unknowns never wear the clean tone', () => {
+  const labels = Object.values(REFLECTION_BADGE).map((b) => b.label);
+  expect(new Set(labels).size).toBe(labels.length);
 
   const unknowns = ['blocked', 'error', 'needs_browser', 'is_credential', 'probe_refused',
     'not_probed'];
@@ -457,7 +451,6 @@ test('every badge entry has a distinct (tone, label) pair and unknowns never wea
   unknowns.forEach((u) => {
     clean.forEach((c) => {
       expect([u, REFLECTION_BADGE[u].tone]).not.toEqual([u, REFLECTION_BADGE[c].tone]);
-      expect([u, REFLECTION_BADGE[u].color]).not.toEqual([u, REFLECTION_BADGE[c].color]);
     });
   });
 });

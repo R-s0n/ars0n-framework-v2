@@ -187,10 +187,12 @@ export default function NestedWorkflowStepBody({
       const data = await addChildren(slice);
       const createdCount = data?.created?.length || 0;
       const reusedCount = data?.reused?.length || 0;
-      const total = createdCount + reusedCount;
+      const count = (n) => `${formatCount(n)} ${n === 1 ? (isWildcard ? 'wildcard target' : 'URL target') : pluralNoun}`;
+      const already = `${count(reusedCount)} ${reusedCount === 1 ? 'was' : 'were'} already added`;
       showToast({
         variant: 'success',
-        title: `Added ${formatCount(total)} ${total === 1 ? (isWildcard ? 'wildcard target' : 'URL target') : pluralNoun}`,
+        title: createdCount > 0 || reusedCount === 0 ? `Added ${count(createdCount)}` : already,
+        ...(createdCount > 0 && reusedCount > 0 ? { message: `${already}.` } : {}),
       });
     } catch (err) {
       showToast({ variant: 'danger', title: err?.message || `Failed to add ${pluralNoun}` });
@@ -203,8 +205,10 @@ export default function NestedWorkflowStepBody({
     if (!row?.name || busyRowName) return;
     setBusyRowName(row.name);
     try {
-      await addChildren([row.name]);
-      showToast({ variant: 'success', title: `Added ${row.name}` });
+      const data = await addChildren([row.name]);
+      showToast(data?.reused?.length > 0
+        ? { variant: 'info', title: `${row.name} was already added` }
+        : { variant: 'success', title: `Added ${row.name}` });
     } catch (err) {
       showToast({ variant: 'danger', title: err?.message || `Failed to add ${row.name}` });
     } finally {
@@ -349,7 +353,12 @@ export default function NestedWorkflowStepBody({
               key: 'name',
               label: colPrimaryLabel,
               sortable: false,
-              render: (row) => <span className="af-nested-name">{row.name}</span>,
+              render: (row) => (
+                <>
+                  <span className="af-nested-name">{row.name}</span>
+                  {row.linked_to && <span className="af-nested-step"> Linked to {row.linked_to}</span>}
+                </>
+              ),
             },
             {
               key: 'status',

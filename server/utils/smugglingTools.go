@@ -29,14 +29,15 @@ var smugglexChecks = []struct {
 	Key   string
 	Flag  string
 	Label string
+	Help  string
 }{
-	{"clTe", "cl-te", "CL.TE (front-end Content-Length, back-end Transfer-Encoding)"},
-	{"teCl", "te-cl", "TE.CL (front-end Transfer-Encoding, back-end Content-Length)"},
-	{"teTe", "te-te", "TE.TE (obfuscated Transfer-Encoding one end ignores)"},
-	{"clEdge", "cl-edge", "CL edge cases (duplicated, padded and malformed Content-Length)"},
-	{"h2", "h2", "H2 (HTTP/2 request handling)"},
-	{"h2c", "h2c", "H2C (cleartext HTTP/2 upgrade)"},
-	{"h2Downgrade", "h2-downgrade", "H2 downgrade (H2.CL and H2.TE, HTTPS targets only)"},
+	{"clTe", "cl-te", "CL.TE", "The front end reads Content-Length and the back end Transfer-Encoding."},
+	{"teCl", "te-cl", "TE.CL", "The front end reads Transfer-Encoding and the back end Content-Length."},
+	{"teTe", "te-te", "TE.TE", "Unusual Transfer-Encoding headers that only one of the two accepts."},
+	{"clEdge", "cl-edge", "Unusual Content-Length", "Repeated, padded and invalid Content-Length headers."},
+	{"h2", "h2", "HTTP/2", ""},
+	{"h2c", "h2c", "Upgrade to HTTP/2 without TLS (h2c)", ""},
+	{"h2Downgrade", "h2-downgrade", "HTTP/2 to HTTP/1.1", "Only for HTTPS sites."},
 }
 
 // The five exploitation modules, switches for the same reason the checks are.
@@ -52,77 +53,79 @@ var smugglexExploits = []struct {
 }
 
 var smugglexOptions = map[string]VectorOptionMeta{
-	"method":      {Kind: "string", Group: "Request", Label: "Method", Flag: "-m", Placeholder: "POST"},
-	"timeout":     {Kind: "int", Group: "Request", Label: "Socket timeout (seconds)", Flag: "-t", Placeholder: "10"},
-	"headers":     {Kind: "string", Group: "Request", Label: "Extra header", Flag: "-H", Repeatable: true, Placeholder: "Authorization: Bearer ..."},
-	"vhost":       {Kind: "string", Group: "Request", Label: "Host header override", Flag: "--vhost"},
-	"cookies":     {Kind: "bool", Group: "Request", Label: "Fetch and reuse cookies from a first request", Flag: "--cookies"},
-	"delay":       {Kind: "int", Group: "Request", Label: "Delay between requests (ms)", Flag: "-d", Placeholder: "0"},
-	"concurrency": {Kind: "int", Group: "Request", Label: "Concurrent URLs", Flag: "-j", Placeholder: "1"},
-	"proxy":       {Kind: "string", Group: "Request", Label: "HTTP proxy URL", Flag: "-x", Placeholder: "http://127.0.0.1:8080"},
+	"method":  {Kind: "string", Group: "Request", Label: "Method", Flag: "-m", Placeholder: "POST"},
+	"timeout": {Kind: "int", Group: "Request", Label: "Request timeout", Flag: "-t", Placeholder: "10 seconds", Help: "Many checks wait for a timeout, so a higher value makes the scan much slower."},
+	"headers": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Repeatable: true, Placeholder: "Name: value", Help: "Sent with every request."},
+	"vhost":   {Kind: "string", Group: "Request", Label: "Host header", Flag: "--vhost", Placeholder: "from the URL"},
+	"cookies": {Kind: "bool", Group: "Request", Label: "Use cookies from the target", Flag: "--cookies", Placeholder: "off",
+		Help: "Asks for the page once and sends the cookies it sets with each test."},
+	"delay":       {Kind: "int", Group: "Request", Label: "Pause between requests", Flag: "-d", Placeholder: "0 milliseconds"},
+	"concurrency": {Kind: "int", Group: "Request", Label: "URLs at the same time", Flag: "-j", Placeholder: "1"},
+	"proxy":       {Kind: "string", Group: "Request", Label: "HTTP proxy URL", Flag: "-x", Placeholder: "http://127.0.0.1:8080", Help: "Use an address the smugglex container can reach."},
 
-	"exitFirst":     {Kind: "bool", Group: "Detection", Label: "Stop at the first finding", Flag: "-1"},
-	"fingerprint":   {Kind: "bool", Group: "Detection", Label: "Fingerprint the proxy first", Flag: "--fingerprint"},
-	"fuzz":          {Kind: "bool", Group: "Detection", Label: "Mutation fuzzing", Flag: "--fuzz"},
-	"fuzzSeed":      {Kind: "int", Group: "Detection", Label: "Fuzz seed", Flag: "--fuzz-seed", Placeholder: "42"},
-	"maxPayloads":   {Kind: "int", Group: "Detection", Label: "Max payloads per check", Flag: "--max-payloads"},
-	"baselineCount": {Kind: "int", Group: "Detection", Label: "Baseline requests for timing", Flag: "--baseline-count", Placeholder: "3"},
+	"exitFirst":   {Kind: "bool", Group: "Detection", Label: "Stop at the first finding", Flag: "-1", Placeholder: "off"},
+	"fingerprint": {Kind: "bool", Group: "Detection", Label: "Identify the proxy first", Flag: "--fingerprint", Placeholder: "off"},
+	"fuzz": {Kind: "bool", Group: "Detection", Label: "Also try changed payloads", Flag: "--fuzz", Placeholder: "off",
+		Help: "Sends more requests."},
+	"fuzzSeed":      {Kind: "int", Group: "Detection", Label: "Start number for changed payloads", Flag: "--fuzz-seed", Placeholder: "42", Help: "The same number gives the same payloads."},
+	"maxPayloads":   {Kind: "int", Group: "Detection", Label: "Most payloads for each check", Flag: "--max-payloads", Placeholder: "no limit"},
+	"baselineCount": {Kind: "int", Group: "Detection", Label: "Normal requests for comparison", Flag: "--baseline-count", Placeholder: "3", Help: "More makes the time comparison more reliable."},
 
-	"exploitLocalhost": {Kind: "bool", Group: "Exploitation", Label: "Localhost access (sends smuggled requests at internal ports)"},
-	"exploitPathFuzz":  {Kind: "bool", Group: "Exploitation", Label: "Path fuzzing (sends smuggled requests at back-end paths)"},
-	"exploitSmuggle":   {Kind: "bool", Group: "Exploitation", Label: "Smuggle (makes the back-end process an attacker-chosen request)"},
-	"exploitCapture":   {Kind: "bool", Group: "Exploitation", Label: "Capture (recovers a smuggled response, which on a live site can be another user's)"},
-	"exploitReveal":    {Kind: "bool", Group: "Exploitation", Label: "Reveal (reflects a smuggled request back through a form field)"},
-	"exploitPorts":     {Kind: "string", Group: "Exploitation", Label: "Ports for the localhost exploit", Flag: "--exploit-ports", Placeholder: "22,80,443,8080,3306"},
-	"exploitWordlist":  {Kind: "path", Group: "Exploitation", Label: "Wordlist for path fuzzing", Flag: "--exploit-wordlist"},
-	"revealEndpoint":   {Kind: "string", Group: "Exploitation", Label: "Reflecting endpoint for reveal", Flag: "--reveal-endpoint", Placeholder: "the scanned path"},
-	"revealParam":      {Kind: "string", Group: "Exploitation", Label: "Form parameter reveal reflects", Flag: "--reveal-param", Placeholder: "q"},
-	"smuggleRequest":   {Kind: "string", Group: "Exploitation", Label: "Inner request for smuggle and capture", Flag: "--smuggle-request", Placeholder: "GET /admin HTTP/1.1"},
+	"exploitLocalhost": {Kind: "bool", Group: "Exploitation", Label: "Reach internal ports", Help: "Sends hidden requests to ports on the server itself."},
+	"exploitPathFuzz":  {Kind: "bool", Group: "Exploitation", Label: "Look for hidden paths", Help: "Sends hidden requests to paths behind the front end."},
+	"exploitSmuggle":   {Kind: "bool", Group: "Exploitation", Label: "Send your own hidden request", Help: "Set \"Hidden request\" too."},
+	"exploitCapture":   {Kind: "bool", Group: "Exploitation", Label: "Read the answer to a hidden request", Help: "On a live site this can be the answer to another visitor, and it is stored in the results. Turn it on only if you have permission."},
+	"exploitReveal":    {Kind: "bool", Group: "Exploitation", Label: "Show a hidden request", Help: "Makes the target show the hidden request in a page that repeats its input."},
+	"exploitPorts":     {Kind: "string", Group: "Exploitation", Label: "Internal ports", Flag: "--exploit-ports", Placeholder: "22,80,443,8080,3306"},
+	"exploitWordlist":  {Kind: "path", Group: "Exploitation", Label: "List of paths", Flag: "--exploit-wordlist", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
+	"revealEndpoint":   {Kind: "string", Group: "Exploitation", Label: "Page that repeats its input", Flag: "--reveal-endpoint", Placeholder: "the scanned path"},
+	"revealParam":      {Kind: "string", Group: "Exploitation", Label: "Parameter that is repeated", Flag: "--reveal-param", Placeholder: "q"},
+	"smuggleRequest":   {Kind: "string", Group: "Exploitation", Label: "Hidden request", Flag: "--smuggle-request", Placeholder: "GET /admin HTTP/1.1"},
 
 	// Present only in the git build. A bug bounty target behind an interception proxy, or one whose
 	// certificate is simply broken, is otherwise unscannable: without these the TLS handshake fails
 	// and every check errors.
-	"insecure": {Kind: "bool", Group: "TLS", Label: "Skip TLS certificate verification", Flag: "-k"},
-	"cacert":   {Kind: "path", Group: "TLS", Label: "Custom CA certificate (PEM)", Flag: "--cacert"},
+	"insecure": {Kind: "bool", Group: "TLS", Label: "Accept invalid certificates", Flag: "-k", Placeholder: "off"},
+	"cacert":   {Kind: "path", Group: "TLS", Label: "Own CA certificate", Flag: "--cacert", Placeholder: "/app/wordlists/...", Help: "A PEM file. " + wordlistFolderHelp},
 
-	"verbose": {Kind: "bool", Group: "Output", Label: "Verbose (log every request)", Flag: "-V"},
+	"verbose": {Kind: "bool", Group: "Output", Label: "Detailed output", Flag: "-V"},
 }
 
 var smugglexOwned = map[string]string{
-	"-o":                  "The report path is per scan, and is how findings are read back.",
-	"--output":            "The report path is per scan, and is how findings are read back.",
-	"-f":                  "Findings are read from the JSON report, so the format is fixed.",
-	"--format":            "Findings are read from the JSON report, so the format is fixed.",
-	"--json":              "Findings are read from the JSON report, so the format is fixed.",
-	"--no-color":          "Escape codes in the output would end up in the evidence.",
-	"-c":                  "Built from the individual check switches, because an unrecognised name makes smugglex scan nothing and exit 0.",
-	"--checks":            "Built from the individual check switches, because an unrecognised name makes smugglex scan nothing and exit 0.",
-	"--raw-request":       "The framework drives smugglex from the URL a vector was observed at.",
-	"--raw-request-proto": "The framework drives smugglex from the URL a vector was observed at.",
-	"-e":                  "Built from the individual exploitation switches.",
-	"--exploit":           "Built from the individual exploitation switches.",
-	"-q":                  "Quiet mode would suppress the diagnostics that say a check never ran.",
-	"--quiet":             "Quiet mode would suppress the diagnostics that say a check never ran.",
-	"-v":                  "Version only.",
-	"--version":           "Version only.",
-	"--export-payloads":   "Payloads are recorded in the finding evidence instead.",
+	"-o":                  "Each URL gets its own report file.",
+	"--output":            "Each URL gets its own report file.",
+	"-f":                  "The framework reads this format.",
+	"--format":            "The framework reads this format.",
+	"--json":              "The framework reads this format.",
+	"--no-color":          "Always on, so the stored output stays readable.",
+	"-c":                  "Use the switches instead.",
+	"--checks":            "Use the switches instead.",
+	"--raw-request":       "Taken from the attack vector.",
+	"--raw-request-proto": "Taken from the attack vector.",
+	"-e":                  "Use the switches instead.",
+	"--exploit":           "Use the switches instead.",
+	"-q":                  "Would hide checks that did not run.",
+	"--quiet":             "Would hide checks that did not run.",
+	"-v":                  "Only prints the version.",
+	"--version":           "Only prints the version.",
+	"--export-payloads":   "The payloads are stored with each finding.",
 }
 
 var http2smuglGroups = []string{"Scan", "Network"}
 
 var http2smuglOptions = map[string]VectorOptionMeta{
-	"timeout":   {Kind: "string", Group: "Scan", Label: "Per-request timeout", Flag: "--timeout", Placeholder: "10s"},
-	"threads":   {Kind: "int", Group: "Scan", Label: "Threads", Flag: "--threads", Placeholder: "100"},
-	"tryHttp3":  {Kind: "bool", Group: "Scan", Label: "Try HTTP/3 as well", Flag: "--try-http3"},
-	"verbose":   {Kind: "bool", Group: "Scan", Label: "Verbose (log timeouts and resets too)", Flag: "--verbose"},
-	"connectTo": {Kind: "string", Group: "Network", Label: "Send to this address instead", Flag: "--connect-to", Placeholder: "10.0.0.1:443"},
+	"timeout":   {Kind: "string", Group: "Scan", Label: "Request timeout", Flag: "--timeout", Placeholder: "10s", Help: "With a unit, such as 10s."},
+	"threads":   {Kind: "int", Group: "Scan", Label: "Requests at the same time", Flag: "--threads", Placeholder: "100", Help: "Lower it for a fragile target."},
+	"tryHttp3":  {Kind: "bool", Group: "Scan", Label: "Also try HTTP/3", Flag: "--try-http3", Placeholder: "off"},
+	"verbose":   {Hidden: true, Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "--verbose"},
+	"connectTo": {Kind: "string", Group: "Network", Label: "Connect to this address", Flag: "--connect-to", Placeholder: "10.0.0.1:443", Help: "Use it to test a server behind another host name."},
 }
 
 var http2smuglOwned = map[string]string{
-	"--csv-log": "The CSV is the report, and is how findings are read back. Its stdout cannot be trusted: a target that fails outright prints nothing at all.",
-	"--targets": "One target per run, so a finding can be attributed to the vector it came from.",
-	"-h":        "Help only.",
-	"--help":    "Help only.",
+	"--csv-log": "The framework reads this format.",
+	"--targets": "Each run tests one URL.",
+	"-h":        "Only prints help.",
+	"--help":    "Only prints help.",
 }
 
 func init() {
@@ -143,15 +146,8 @@ func init() {
 			// One run is seven checks against one URL, each with its own baseline and a socket timeout
 			// that defaults to ten seconds. Measured at roughly a minute for a target that answers and
 			// up to several when checks hang, which is the interesting case.
-			Timeout: 20 * time.Minute,
-			Limitation: "smugglex tests the URL, not a parameter, so every attack vector on a URL is one " +
-				"scan. Findings are graded by what the tool itself reported: a high confidence result " +
-				"backed by a status or body difference is worth acting on, while a low confidence one " +
-				"whose only evidence is a connection timeout usually means the endpoint hangs on " +
-				"malformed framing rather than that it desyncs. Measured against a lab with exactly one " +
-				"desync, five separate checks reported low confidence findings, so treat the check name " +
-				"as the probe that fired rather than as the class of the bug. It does not follow " +
-				"redirects, and there is no flag to make it.",
+			Timeout:    20 * time.Minute,
+			Limitation: "smugglex tests each URL once. A result with high confidence and a different answer is worth checking. A result that is only a timeout is often false. Redirects are not followed.",
 		},
 		VectorTool{
 			Key: "http2smugl", Name: "http2smugl", Category: "smuggling",
@@ -166,14 +162,8 @@ func init() {
 			VectorEligible:  http2smuglEligible,
 			// 285 probe combinations per target, each sending up to fourteen requests, at a hundred
 			// threads by default.
-			Timeout: 25 * time.Minute,
-			Limitation: "http2smugl looks for one specific thing: a front-end that accepts an HTTP/2 " +
-				"header it should reject and passes the damage into the HTTP/1.1 request it forwards. " +
-				"It therefore needs an HTTPS target and refuses plain http. It reports whether two " +
-				"request variants were DISTINGUISHABLE, which is not the same as vulnerable: its own " +
-				"author lists Amazon ELB, Apache Traffic Server, IIS and WAFs as things that look " +
-				"distinguishable without being exploitable. A result distinguishable only by timing is " +
-				"the weakest of these and often means the target simply timed out.",
+			Timeout:    25 * time.Minute,
+			Limitation: "http2smugl tests how HTTPS sites pass HTTP/2 headers on. A result means that two requests were treated differently, which can also be caused by a firewall. Confirm it by hand.",
 		},
 	)
 	VectorCategories = append(VectorCategories, struct {
@@ -190,7 +180,7 @@ func smugglexOptionsWithChecks() map[string]VectorOptionMeta {
 		out[key] = meta
 	}
 	for _, check := range smugglexChecks {
-		out[check.Key] = VectorOptionMeta{Kind: "bool", Group: "Checks", Label: check.Label}
+		out[check.Key] = VectorOptionMeta{Kind: "bool", Group: "Checks", Label: check.Label, Help: check.Help}
 	}
 	return out
 }
@@ -210,10 +200,7 @@ func http2smuglEligible(v VectorInput) (bool, string) {
 	if scheme == "" {
 		return true, ""
 	}
-	return false, "http2smugl tests the HTTP/2 to HTTP/1.1 downgrade, so it needs a TLS target. " +
-		"Given a plain http:// URL every probe fails with `invalid scheme: \"http\"` and it still " +
-		"exits 0 having written a report full of `indistinguishable`, which is indistinguishable " +
-		"from a clean result. Refused rather than run."
+	return false, "http2smugl tests HTTPS sites only."
 }
 
 // smugglingEndpointKey collapses every vector that shares an ENDPOINT into one scan.
@@ -227,7 +214,7 @@ func http2smuglEligible(v VectorInput) (bool, string) {
 // that this is an endpoint property and not only a host one: different endpoints on one domain are
 // routed to different back-ends, and CL.0 in particular tends to live on the dull paths, static
 // files and directories that redirect, rather than on the application's own routes.
-func smugglingEndpointKey(v VectorInput) string { return v.baseURL() }
+func smugglingEndpointKey(v VectorInput) string { return v.templatedBaseURL() }
 
 // Nothing is refused by insertion point in this section: the insertion point is not what is tested.
 func smugglingSkipReason(string) string { return "" }

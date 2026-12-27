@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -61,7 +62,7 @@ func TestCommixRefusesCustomHeaderVectors(t *testing.T) {
 	if ok {
 		t.Fatal("a custom header vector was accepted; commix would scan it and report nothing")
 	}
-	if !strings.Contains(why, "user-agent") || !strings.Contains(why, "referer") {
+	if !strings.Contains(why, "User-Agent") || !strings.Contains(why, "Referer") {
 		t.Errorf("the reason must name the headers commix does test, got %q", why)
 	}
 
@@ -278,7 +279,7 @@ func TestSSTImapFindingCarriesTheEngine(t *testing.T) {
 	stdout := `[+] SSTImap identified the following injection point:
   Query parameter: name
   Engine: Jinja2
-  Injection: *
+  Injection: {{*}}
   Context: text
   OS: linux
   Technique: render
@@ -291,6 +292,9 @@ func TestSSTImapFindingCarriesTheEngine(t *testing.T) {
 	f := findings[0]
 	if !strings.Contains(f.Confidence, "Jinja2") || f.InjectType != "Jinja2" {
 		t.Errorf("the engine was lost: confidence=%q injectType=%q", f.Confidence, f.InjectType)
+	}
+	if f.Payload != "{{7*7}}" || !strings.Contains(f.Evidence, "Technique: render") {
+		t.Errorf("the payload must be something to send, not the technique: %q in %q", f.Payload, f.Evidence)
 	}
 	if !strings.Contains(f.Evidence, "Shell command execution") {
 		t.Errorf("the confirmed capabilities are the impact and must be kept: %q", f.Evidence)
@@ -320,10 +324,10 @@ func TestTInjACertaintyBecomesSeverity(t *testing.T) {
 	// evidence". They are doc.Default, its UNPAYLOADED baseline probe, so storing them put a GET with
 	// no payload and no credentials on a POST-body finding, claimed the CAPTURED evidence class for
 	// it, and suppressed the framework's own reconstruction because RawRequest was non-empty.
-	// TInjA reports no PER-FINDING bytes, so the honest answer is to store none and let the framework
-	// compose a request from the vector and label it COMPOSED.
-	if f.RawRequest != "" || f.RawResponse != "" {
-		t.Errorf("TInjA has no per-finding request or response; storing its baseline probe claims "+
+	// This report lists no payload request, so none is stored and the framework composes one from the
+	// vector and labels it COMPOSED.
+	if f.RawRequest != "" || f.RawResponse != "" || f.Payload != "" {
+		t.Errorf("this report has no payload request; storing the baseline probe claims "+
 			"evidence about a different request. got request %q response %q", f.RawRequest, f.RawResponse)
 	}
 	if tinjaSeverityFor("Very Low") == "critical" {
@@ -609,7 +613,7 @@ func TestCmdiSaysWhenNothingAuthenticatedTheScan(t *testing.T) {
 	} {
 		_, warnings := compose(v, map[string]any{}, "/tmp/rep")
 		joined := strings.Join(warnings, " ")
-		if !strings.Contains(joined, "NO CREDENTIALS") {
+		if !strings.Contains(joined, "ran without a login") {
 			t.Errorf("%s reported nothing about running unauthenticated: %v", name, warnings)
 		}
 
@@ -617,7 +621,7 @@ func TestCmdiSaysWhenNothingAuthenticatedTheScan(t *testing.T) {
 		// the tool's own settings machinery is what puts it on the command line, and telling that
 		// operator their scan was anonymous is how a warning stops being read.
 		_, warnings = compose(v, map[string]any{"header": []any{"Authorization: Bearer typed"}}, "/tmp/rep")
-		if strings.Contains(strings.Join(warnings, " "), "NO CREDENTIALS") {
+		if strings.Contains(strings.Join(warnings, " "), "ran without a login") {
 			t.Errorf("%s called a scan anonymous while sending the operator's bearer: %v", name, warnings)
 		}
 	}
@@ -785,8 +789,97 @@ func TestTInjAFindingsDoNotCarryTheBaselineProbeAsEvidence(t *testing.T) {
 		}
 		// Empty is the honest answer: the framework composes from the vector and marks it COMPOSED.
 		if strings.TrimSpace(f.RawRequest) != "" || strings.TrimSpace(f.RawResponse) != "" {
-			t.Errorf("TInjA reports no per-finding bytes, so nothing should be claimed as captured; "+
+			t.Errorf("this report lists no payload request, so nothing should be claimed as captured; "+
 				"got request %q response %q", f.RawRequest, f.RawResponse)
 		}
+	}
+}
+
+// Commix exits 0 whatever happens, so only its own last word says whether it tested anything. Real output.
+func TestCommixRunsWithoutAVerdictAreNotClean(t *testing.T) {
+	for _, tc := range []struct{ name, stdout, want string }{
+		{"crash", "[info] Skipping GET parameter 'cmd'.\n[critical] Unhandled exception occurred in '4.2.dev76'.\n" +
+			"Traceback (most recent call last):\n  File \"controller.py\", line 457, in injection_proccess\n" +
+			"UnboundLocalError: cannot access local variable 'end_detection'\n" +
+			"[info] Sanitized GitHub issue has been generated.\n", "crashed. UnboundLocalError"},
+		{"error page", "[info] Setting GET parameter 'id' for tests.\nDo you want to ignore HTTP response code '500' " +
+			"and proceed with testing? [y/N] > N\n[info] Skipping further testing on the target URL.\n", "HTTP 500"},
+		{"no such script", "[critical] The 'nosuch' tamper script does not exist.\n", "'nosuch' tamper script"},
+		{"no answer", "[critical] Unable to connect to the target URL (Reason: Connection refused).\n", "Connection refused"},
+		{"killed", "[info] Testing connection to the target URL.\n", "without a result"},
+		{"clean", "[critical] All tested parameters do not appear to be injectable. Try to increase value\n", ""},
+		{"found", "[info] GET parameter 'cmd' appears to be injectable via (results-based) classic technique.\n", ""},
+	} {
+		if why := commixIncomplete(tc.stdout, ""); (why == "") != (tc.want == "") || !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %q", tc.name, why)
+		}
+	}
+	if tool, _ := VectorToolByKey("commix"); tool.Incomplete == nil {
+		t.Error("nothing checks how a Commix run ended")
+	}
+}
+
+// A header vector is about one header. A server that answers 400 to a control character in it used to end
+// the run at once.
+func TestCommixTestsOnlyTheHeaderOfTheVector(t *testing.T) {
+	v := VectorInput{Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/", InsertionPoint: "header",
+		Parameters: []string{"Referer"}}
+	args, _ := ComposeCommix(v, nil, "")
+	if line := strings.Join(args, " "); !strings.Contains(line, "-p referer") ||
+		strings.Count(line, "--ignore-code 400") != 1 {
+		t.Errorf("%q", args)
+	}
+	args, _ = ComposeCommix(v, map[string]any{"ignoreCode": "401"}, "")
+	if line := strings.Join(args, " "); strings.Contains(line, "400") || !strings.Contains(line, "401") {
+		t.Errorf("the person's own choice is lost: %q", args)
+	}
+}
+
+// Options that stopped the tool, or that did nothing.
+func TestSSTImapAndTInjAStartWithEveryOption(t *testing.T) {
+	v := VectorInput{Method: "GET", Scheme: "http", Domain: "shop.lab.test", Path: "/", InsertionPoint: "query",
+		Parameters: []string{"q"}, EvidenceURL: "http://shop.lab.test/?q=1"}
+	args, _ := ComposeSSTImap(v, map[string]any{"download": "/a /b", "remoteShell": "/bin/sh"}, "")
+	if slices.Contains(args, "-D") || slices.Contains(args, "--remote-shell") {
+		t.Errorf("SSTImap crashes on the first and never uses the second: %q", args)
+	}
+	if args, _ = ComposeTInjA(v, map[string]any{"http": true}, "/tmp/r"); slices.Contains(args, "--http") {
+		t.Errorf("TInjA does not know this flag: %q", args)
+	}
+}
+
+// SSTImap 1.3.3.7 ends all of these with exit code 0.
+func TestSSTImapSaysWhenItTestedNothing(t *testing.T) {
+	const verdict = "[-] Tested parameters appear to be not injectable.\n"
+	for stdout, want := range map[string]string{
+		"[*] Testing if Query parameter 'name' is injectable\n" + verdict:                                     "no test at all",
+		"\x1b[31m[-] \x1b[0mError: max retries exceeded for a connection.\n" + verdict:                        "did not answer",
+		"[*] Jinja2 plugin is testing rendering with tag '*'\n" + verdict:                                     "",
+		"[*] Jinja2 plugin is testing rendering with tag '*'\n[+] SSTImap identified the following injection": "",
+	} {
+		if why := sstimapIncomplete(stdout, ""); (why == "") != (want == "") || !strings.Contains(why, want) {
+			t.Errorf("%q: %q", stdout, why)
+		}
+	}
+	if tool, _ := VectorToolByKey("sstimap"); tool.Incomplete == nil {
+		t.Error("the check is not used")
+	}
+}
+
+// TInjA 1.2.0 prints these and exits 0.
+func TestTInjASaysWhenItTestedNothing(t *testing.T) {
+	for stdout, want := range map[string]string{
+		"\x1b[31m[ERR] \x1b[0mCouldn't connect to URL: Get \"http://shop.lab.test:9/\": connection refused\nSuccessfully finished the scan\n": "connection refused",
+		"\x1b[31m[ERR] \x1b[0mThe default status code changed to 503. Skipping this URL.\nSuccessfully finished the scan\n":                   "changed to 503",
+		"\x1b[31m[ERR] \x1b[0mrunHTMLinHeadless: Error opening page: error value: net::ERR_FAILED\nNo template engine could be detected\n":    "browser could not open the page",
+		"\x1b[31m[ERR] \x1b[0mrunHTMLinHeadless: Error closing page: context canceled\nNo template engine could be detected\n":                "",
+		"[*] The polyglot {##}/*{{.}}*/ returned the response(s) [error]\nNo template engine could be detected\n":                             "",
+	} {
+		if why := tinjaIncomplete(stdout, ""); (why == "") != (want == "") || !strings.Contains(why, want) {
+			t.Errorf("%q: %q", stdout, why)
+		}
+	}
+	if tool, _ := VectorToolByKey("tinja"); tool.Incomplete == nil {
+		t.Error("the check is not used")
 	}
 }

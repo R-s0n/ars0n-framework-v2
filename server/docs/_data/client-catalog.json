@@ -1471,7 +1471,7 @@
         "noun": "subdomains"
       },
       "autoScan": null,
-      "docPath": "tools/auto-scan"
+      "docPath": "guides/scan-a-wildcard-automatically"
     },
     {
       "id": "wildcard/active-enumeration/amass",
@@ -1607,7 +1607,7 @@
         "step": "consolidate",
         "configKey": "consolidate_httpx_round1"
       },
-      "docPath": "tools/consolidate"
+      "docPath": "workflows/wildcard/consolidate-round-1"
     },
     {
       "id": "wildcard/consolidate-round-1/httpx",
@@ -1692,7 +1692,7 @@
         "step": "consolidate_round2",
         "configKey": "consolidate_httpx_round2"
       },
-      "docPath": "tools/consolidate"
+      "docPath": "workflows/wildcard/consolidate-round-1"
     },
     {
       "id": "wildcard/consolidate-round-2/httpx",
@@ -1777,7 +1777,7 @@
         "step": "consolidate_round3",
         "configKey": "consolidate_httpx_round3"
       },
-      "docPath": "tools/consolidate"
+      "docPath": "workflows/wildcard/consolidate-round-1"
     },
     {
       "id": "wildcard/consolidate-round-3/httpx",
@@ -1926,7 +1926,7 @@
         "noun": "endpoints"
       },
       "autoScan": null,
-      "docPath": "tools/linkfinder-url"
+      "docPath": "tools/linkfinder"
     },
     {
       "id": "url/archive-js-mining/gau-url",
@@ -3129,52 +3129,16 @@
       "min": 1,
       "max": 50,
       "step": 1,
-      "desc": "Requests per second for DNS queries."
-    },
-    {
-      "key": "httpx",
-      "label": "httpx",
-      "defaultValue": 150,
-      "min": 50,
-      "max": 500,
-      "step": 10,
-      "desc": "Concurrent HTTP probing requests."
+      "desc": "DNS queries per second to each resolver."
     },
     {
       "key": "subfinder",
       "label": "Subfinder",
-      "defaultValue": 20,
-      "min": 1,
+      "defaultValue": 0,
+      "min": 0,
       "max": 100,
       "step": 1,
-      "desc": "API request rate for passive sources."
-    },
-    {
-      "key": "gau",
-      "label": "GAU",
-      "defaultValue": 10,
-      "min": 1,
-      "max": 50,
-      "step": 1,
-      "desc": "Requests to web archive sources."
-    },
-    {
-      "key": "sublist3r",
-      "label": "Passive OSINT",
-      "defaultValue": 10,
-      "min": 1,
-      "max": 50,
-      "step": 1,
-      "desc": "Request rate for public passive sources."
-    },
-    {
-      "key": "ctl",
-      "label": "CTL",
-      "defaultValue": 10,
-      "min": 1,
-      "max": 50,
-      "step": 1,
-      "desc": "CT log queries (above 10 may trigger temporary IP blocks)."
+      "desc": "Requests per second to each source. 0 leaves this to Subfinder."
     },
     {
       "key": "shuffledns",
@@ -3183,57 +3147,63 @@
       "min": 1000,
       "max": 20000,
       "step": 1000,
-      "desc": "Concurrent massdns resolves."
+      "desc": "DNS names looked up at the same time."
     },
     {
-      "key": "cewl",
-      "label": "CeWL",
-      "defaultValue": 10,
+      "key": "httpx",
+      "label": "httpx",
+      "defaultValue": 150,
       "min": 1,
-      "max": 50,
+      "max": 500,
       "step": 1,
-      "desc": "Requests when crawling pages for wordlists."
+      "desc": "Requests per second."
     },
     {
-      "key": "gospider",
-      "label": "GoSpider",
-      "defaultValue": 5,
+      "key": "katana",
+      "label": "Katana",
+      "defaultValue": 150,
       "min": 1,
-      "max": 20,
+      "max": 500,
       "step": 1,
-      "desc": "Concurrent crawling threads."
+      "desc": "Requests per second. On a company target it is 10 until you move this slider."
     },
     {
-      "key": "subdomainizer",
-      "label": "Subdomainizer",
-      "defaultValue": 5,
+      "key": "nuclei",
+      "label": "Nuclei",
+      "defaultValue": 150,
       "min": 1,
-      "max": 20,
+      "max": 500,
       "step": 1,
-      "desc": "JavaScript analysis request rate."
+      "desc": "Requests per second."
     },
     {
       "key": "nuclei_screenshot",
       "label": "Nuclei screenshot",
-      "defaultValue": 20,
+      "defaultValue": 5,
       "min": 1,
-      "max": 100,
+      "max": 20,
       "step": 1,
-      "desc": "Concurrent screenshot captures."
+      "desc": "Pages open at the same time."
+    },
+    {
+      "key": "ffuf",
+      "label": "FFUF",
+      "defaultValue": 0,
+      "min": 0,
+      "max": 500,
+      "step": 1,
+      "desc": "Requests per second. 0 means no limit."
     }
   ],
   "default_settings": {
     "amass_rate_limit": 10,
-    "httpx_rate_limit": 150,
-    "subfinder_rate_limit": 20,
-    "gau_rate_limit": 10,
-    "sublist3r_rate_limit": 10,
-    "ctl_rate_limit": 10,
+    "subfinder_rate_limit": 0,
     "shuffledns_rate_limit": 10000,
-    "cewl_rate_limit": 10,
-    "gospider_rate_limit": 5,
-    "subdomainizer_rate_limit": 5,
-    "nuclei_screenshot_rate_limit": 20,
+    "httpx_rate_limit": 150,
+    "katana_rate_limit": 150,
+    "nuclei_rate_limit": 150,
+    "nuclei_screenshot_rate_limit": 5,
+    "ffuf_rate_limit": 0,
     "custom_user_agent": "",
     "custom_header": "",
     "burp_proxy_ip": "127.0.0.1",
@@ -3262,7 +3232,7 @@
         "defaultValue": 0,
         "min": 0,
         "max": 500,
-        "help": "Zero uses Katana default of 150 requests per second."
+        "help": "Zero uses the rate of the target, then the one from Settings."
       },
       {
         "group": "Pacing",
@@ -3527,14 +3497,6 @@
         "help": "Actively crawls URLs returned from archives."
       },
       {
-        "group": "Sources",
-        "key": "noRedirect",
-        "label": "Disable redirects",
-        "type": "bool",
-        "defaultValue": true,
-        "help": "Stops GoSpider from automatically following redirects."
-      },
-      {
         "group": "Scope",
         "key": "blacklist",
         "label": "Blacklist regex",
@@ -3752,15 +3714,15 @@
       "store": "api-keys",
       "fields": [
         {
-          "name": "app_id",
-          "label": "App ID",
-          "secret": false,
+          "name": "api_key",
+          "label": "Personal access token",
+          "secret": true,
           "required": true
         },
         {
-          "name": "app_secret",
-          "label": "App secret",
-          "secret": true,
+          "name": "organization_id",
+          "label": "Organization ID",
+          "secret": false,
           "required": true
         }
       ],
@@ -3981,6 +3943,7 @@
   "scan_error_fix_ids": [
     "api-connection-refused",
     "censys-invalid-credentials",
+    "censys-paid-plan",
     "censys-rate-limit",
     "crt-sh-rate-limit",
     "crt-sh-timeout",
@@ -3992,6 +3955,7 @@
     "github-rate-limit",
     "scan-generic-error",
     "securitytrails-invalid-key",
+    "securitytrails-paid-plan",
     "securitytrails-rate-limit",
     "shodan-invalid-key",
     "shodan-paid-plan",

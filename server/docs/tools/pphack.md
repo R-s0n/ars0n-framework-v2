@@ -28,18 +28,18 @@ summary: Client-side prototype pollution.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Concurrency (`-c`) | 50 | int | 50 |
-| Automatic exploitation (`-e`) | Tool default | On or off | Passed to tool runner. |
-| Header (`-H`) | Tool default | string | Passed to tool runner. |
-| Custom JavaScript to run (`-js`) | Tool default | string | Passed to tool runner. |
-| Custom payload (`-p`) | Tool default | string | Passed to tool runner. |
-| Proxy (`-px`) | Tool default | string | Passed to tool runner. |
-| Rate limit (per second) (`-rl`) | Tool default | int | Passed to tool runner. |
-| Timeout (s) (`-t`) | 20 | int | 20 |
-| User-Agent (`-ua`) | Tool default | string | Passed to tool runner. |
-| Verbose (`-v`) | Tool default | On or off | Passed to tool runner. |
+| Pages at the same time (`-c`) | 50 | int | 50 |
+| Try to use each finding (`-e`) | off | On or off | Also runs a harmless script on the page to prove what the finding allows. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
+| Own JavaScript to run (`-js`) | Tool default | string | Passed to tool runner. |
+| Own payload (`-p`) | the built-in one | string | the built-in one |
+| Proxy (`-px`) | http://127.0.0.1:8080 | string | Use an address the pphack container can reach. |
+| Requests per second (`-rl`) | no limit | int | no limit |
+| Request timeout (`-t`) | 20 seconds | int | 20 seconds |
+| User agent (`-ua`) | random | string | random |
+| Detailed output (`-v`) | Tool default | On or off | Passed to tool runner. |
 <!-- /generated -->
 
 ## Read the results

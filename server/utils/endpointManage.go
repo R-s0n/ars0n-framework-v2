@@ -51,8 +51,7 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	defaultScheme, _, baseURL := ScopeTargetBase(scopeTargetID)
-	targetDomain := extractDomainFromScopeTarget(scopeTargetID)
+	defaultScheme, targetDomain, baseURL := ScopeTargetBase(scopeTargetID)
 	method := strings.ToUpper(strings.TrimSpace(payload.Method))
 	if method == "" {
 		method = "GET"
@@ -85,7 +84,7 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		isDirect := targetDomain == "" || strings.HasSuffix(id.Host, targetDomain)
+		isDirect := targetDomain == "" || hostWithinDomain(id.Host, targetDomain)
 		flagsJSON, _ := json.Marshal(id.Flags)
 
 		// A manual add of something already present un-deletes it rather than erroring, which is
@@ -108,12 +107,14 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 			   is_direct, status_codes, headers, response_headers, request_count, first_seen,
 			   last_seen, sources, scheme, canonical_path, identity_query, client_route,
 			   templated_path, template_key, case_group_key, method_confidence, observed_methods,
-			   content_class, normalization_flags, manual_added, notes, validation_status)
+			   content_class, normalization_flags, manual_added, notes, validation_status,
+			   observed_url)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'[]'::jsonb,'{}'::jsonb,'{}'::jsonb,0,NOW(),NOW(),
 			        ARRAY['manual'],$10,$11,$12,$13,$14,$15,$16,'declared',$17,$18,$19,TRUE,$20,
-			        'not_validated')
+			        'not_validated',$21)
 			ON CONFLICT (scope_target_id, endpoint_key) DO UPDATE SET
 			  manual_added = TRUE,
+			  observed_url = EXCLUDED.observed_url,
 			  deleted_at = NULL,
 			  deleted_reason = NULL,
 			  notes = CASE WHEN EXCLUDED.notes <> '' THEN EXCLUDED.notes
@@ -125,7 +126,7 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 			uuid.New().String(), scopeTargetID, id.Key, id.CanonicalURL, id.CanonicalPath,
 			id.Host, id.CanonicalPath, id.Method, isDirect, id.Scheme, id.CanonicalPath,
 			id.IdentityQuery, id.ClientRoute, id.TemplatedPath, id.TemplateKey, id.CaseGroupKey,
-			[]string{id.Method}, id.ContentClass, flagsJSON, payload.Notes,
+			[]string{id.Method}, id.ContentClass, flagsJSON, payload.Notes, id.ObservedURL,
 		).Scan(&ignoredDeletedAt)
 		if err != nil {
 			log.Printf("[MANAGE] failed to add %s: %v", line, err)

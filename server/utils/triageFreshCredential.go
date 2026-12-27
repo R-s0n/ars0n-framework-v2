@@ -3,7 +3,6 @@ package utils
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -156,18 +155,25 @@ func (c triageFreshCred) Carrier() string {
 	if c.Cookie != "" {
 		return c.Cookie + " cookie"
 	}
-	return "an unnamed carrier"
+	return "an unnamed place"
 }
 
 // String renders this credential, value included, so that a caller who formats one with %v sees
 // what actually went on the wire.
 func (c triageFreshCred) String() string {
-	exp := "no readable expiry"
+	exp := "no visible expiry"
 	if !c.Expires.IsZero() {
-		exp = "expiring " + c.Expires.UTC().Format(time.RFC3339) + " per " + c.ExpirySource
+		exp = "expires " + c.Expires.UTC().Format(time.RFC3339) + " according to " + c.ExpirySource
+	}
+	from := c.Source
+	switch from {
+	case "manual_crawl_captures":
+		from = "a recorded request"
+	case "session_tokens":
+		from = "the Session Manager"
 	}
 	return fmt.Sprintf("%s from %s, fingerprint %s, %s, value %s",
-		c.Carrier(), c.Source, c.Fingerprint, exp, c.value)
+		c.Carrier(), from, c.Fingerprint, exp, c.value)
 }
 
 // Value is the bytes this credential puts on the wire. It exists so callers outside this file
@@ -388,7 +394,7 @@ func (s *triageDBFreshCreds) invalidationCounts(host string) (honoured, floored 
 
 func (s *triageDBFreshCreds) FreshFor(host string) ([]triageFreshCred, triageFreshCredStatus) {
 	if s == nil {
-		return nil, triageFreshCredStatus{Host: host, Note: "no credential source is attached to this run"}
+		return nil, triageFreshCredStatus{Host: host, Note: "this run has no stored sessions"}
 	}
 	host = strings.ToLower(strings.TrimSpace(host))
 	now := time.Now()
@@ -451,7 +457,7 @@ const (
 // triageCountVerifiable counts the credentials whose expiry this source actually READ.
 //
 // Expires is assigned at four sites in this file and they name exactly TWO sources between them,
-// each recorded in ExpirySource as it is set: "the token's own exp claim" (three sites, one per
+// each recorded in ExpirySource as it is set: "the token itself" (three sites, one per
 // candidate path) and "the session_tokens.expires_at column (never validated)" (one). A zero
 // Expires is the absence of a reading and not a distant one, which is why it is counted apart
 // rather than treated as alive.
@@ -495,7 +501,7 @@ func triageUnmeasuredCarriers(creds []triageFreshCred) []string {
 //	THE SLICE IS EMPTY. This source hands out nothing and it used to. Unchanged.
 //
 //	NOTHING IT HANDS OUT HAS A LIFETIME IT CAN READ, and it used to hold one that did. Reported on
-//	app.staging-v2.tradetalk.us by the round 14 audit, which read the jar in SQL: fresh=1,
+//	app.staging-v2.northwind.example by the round 14 audit, which read the jar in SQL: fresh=1,
 //	exhausted=false, with BOTH Cognito JWS thirteen hours dead and a five segment JWE refreshToken
 //	plus a randomPasswordKey holding the slice non-empty. Nothing in THIS round sent a request or
 //	read that database; the shape is reproduced in the test beside this file. Under the old rule
@@ -573,12 +579,11 @@ func triageCarryExhaustion(prev *triageFreshCredStatus, creds []triageFreshCred,
 // fall off the end of the row limit. Where an expiry WAS observed to pass, Expired is above zero
 // and the clause says so as the count it actually is.
 func triageCredUnmeasuredClause(st triageFreshCredStatus) string {
-	out := fmt.Sprintf("this run last held a credential for this host whose expiry it could READ at %s, and not "+
-		"one of the %d it is handing out now carries one (%s), so it can no longer tell whether it is still "+
-		"authenticated here",
+	out := fmt.Sprintf("the last session that showed when it expires was seen at %s. None of the %d in use now does (%s), so it "+
+		"is not known if the run is still signed in",
 		st.LastVerifiableAt.UTC().Format(time.RFC3339), st.Fresh, strings.Join(st.Unmeasured, ", "))
 	if st.Expired > 0 {
-		out += fmt.Sprintf("; %d candidate(s) were read on this refresh and rejected because their own expiry had passed", st.Expired)
+		out += fmt.Sprintf("; %d more had already expired", st.Expired)
 	}
 	return out
 }
@@ -589,7 +594,7 @@ func triageCredUnmeasuredClause(st triageFreshCredStatus) string {
 // lost it, and its guard is right: without a moment when Verifiable was above zero there is no
 // transition and reporting one would invent a past nothing observed. The consequence, measured on
 // the one estate this engine can test against, is that the guard is never passed: the first read
-// for app.staging-v2.tradetalk.us already reads Verifiable zero, both Cognito JWS having expired
+// for app.staging-v2.northwind.example already reads Verifiable zero, both Cognito JWS having expired
 // before the run began, so LastVerifiableAt stays zero for the whole run and NEITHER exhaustion
 // can fire. Silence then reads as not-yet-exhausted, which is the one thing it is not.
 //
@@ -602,12 +607,11 @@ func triageCredUnmeasuredClause(st triageFreshCredStatus) string {
 // triageCarryExhaustion; Expired is incremented at the two sites that call triageFreshCredDead.
 // Nothing here names a cause, because nothing here observed one.
 func triageCredNeverVerifiableClause(st triageFreshCredStatus) string {
-	out := fmt.Sprintf("this run has NEVER held a credential for this host whose expiry it could READ: all %d it is "+
-		"handing out carry none (%s), so from the first probe onward it cannot tell whether it is still "+
-		"authenticated here, and it could not report losing a session it was never able to measure",
+	out := fmt.Sprintf("no session for this host ever showed when it expires, and none of the %d in use now does (%s), so it is not "+
+		"known if the requests were signed in",
 		st.Fresh, strings.Join(st.Unmeasured, ", "))
 	if st.Expired > 0 {
-		out += fmt.Sprintf("; %d candidate(s) were read on this refresh and rejected because their own expiry had passed", st.Expired)
+		out += fmt.Sprintf("; %d more had already expired", st.Expired)
 	}
 	return out
 }
@@ -632,11 +636,11 @@ func (s *triageDBFreshCreds) usable(e *triageFreshCredEntry, now time.Time) bool
 func (s *triageDBFreshCreds) read(host string, now time.Time) ([]triageFreshCred, triageFreshCredStatus) {
 	status := triageFreshCredStatus{Host: host, ReadAt: now}
 	if dbPool == nil {
-		status.Note = "this run has no database handle, so no stored credential could be read"
+		status.Note = "the database is not available, so no stored session could be read"
 		return nil, status
 	}
 	if host == "" {
-		status.Note = "the request carried no host to look a credential up by"
+		status.Note = "the request has no host, so no session could be looked up"
 		return nil, status
 	}
 
@@ -679,9 +683,9 @@ func triageCredNoteFor(fresh, expired int, declined []string) string {
 	note := ""
 	if fresh == 0 {
 		if expired > 0 {
-			note = fmt.Sprintf("%d stored credential(s) for this host were read and every one of them has already expired; nothing newer has been captured", expired)
+			note = fmt.Sprintf("%s for this host already expired, and no newer one was recorded", plural(expired, "stored session"))
 		} else {
-			note = "no active session token and no 2xx manual-crawl capture for this host carries credential material"
+			note = "there is no active session and no recorded request with a session for this host"
 		}
 	}
 	// WHAT WAS HELD BACK IS SAID ON EVERY BRANCH, NOT ONLY ON THE EMPTY ONE.
@@ -698,8 +702,8 @@ func triageCredNoteFor(fresh, expired int, declined []string) string {
 		if note != "" {
 			note += "; "
 		}
-		note += fmt.Sprintf("%d captured cookie(s) were read and not substituted: %s",
-			len(declined), strings.Join(declined, "; "))
+		note += fmt.Sprintf("%s not used as a session: %s",
+			plural(len(declined), "recorded cookie"), strings.Join(declined, "; "))
 	}
 	return note
 }
@@ -780,9 +784,9 @@ func (s *triageDBFreshCreds) sessionTokenCandidates(host string, now time.Time) 
 		// Trusting the column over the token would put a credential on the wire on the strength
 		// of a field nobody has ever validated.
 		if exp, ok := triageJWTExpiry(cred.value); ok {
-			cred.Expires, cred.ExpirySource = exp, "the token's own exp claim"
+			cred.Expires, cred.ExpirySource = exp, "the token itself"
 		} else if expiresAt != nil {
-			cred.Expires, cred.ExpirySource = *expiresAt, "the session_tokens.expires_at column (never validated)"
+			cred.Expires, cred.ExpirySource = *expiresAt, "the Session Manager (not checked)"
 		}
 		cred.Fingerprint = triageCredFingerprint(cred.value)
 		if triageFreshCredDead(cred, now) {
@@ -944,7 +948,7 @@ func (s *triageDBFreshCreds) captureCandidates(host string, now time.Time) ([]tr
 					cred := triageFreshCred{Cookie: pair.Name, value: pair.Value,
 						Source: "manual_crawl_captures", Observed: observed}
 					if exp, ok := triageJWTExpiry(pair.Value); ok {
-						cred.Expires, cred.ExpirySource = exp, "the token's own exp claim"
+						cred.Expires, cred.ExpirySource = exp, "the token itself"
 					}
 					cred.Fingerprint = triageCredFingerprint(cred.value)
 					if triageFreshCredDead(cred, now) {
@@ -965,7 +969,7 @@ func (s *triageDBFreshCreds) captureCandidates(host string, now time.Time) ([]tr
 			cred := triageFreshCred{Header: canonicalHeaderName(lower), value: value,
 				Source: "manual_crawl_captures", Observed: observed}
 			if exp, ok := triageJWTExpiry(value); ok {
-				cred.Expires, cred.ExpirySource = exp, "the token's own exp claim"
+				cred.Expires, cred.ExpirySource = exp, "the token itself"
 			}
 			cred.Fingerprint = triageCredFingerprint(cred.value)
 			if triageFreshCredDead(cred, now) {
@@ -1170,8 +1174,7 @@ func triageWireCookieTier(name, value string) (bool, int, string) {
 	//    decline could be reported rather than merely made. This layer was not consulting it,
 	//    which is how a cookie the OTHER credential layer already refused rode every probe.
 	if vendor := triageWireVendorFor(name); vendor != "" {
-		return false, triageWireTierNamedVendor, fmt.Sprintf("%s is a published cookie name of %s, so this engine reads it as "+
-			"that product and not as a credential of the application under test", name, vendor)
+		return false, triageWireTierNamedVendor, fmt.Sprintf("%s is a known cookie of %s and not a session of this application", name, vendor)
 	}
 
 	// 3. THE VALUE IS THE STRONGEST WITNESS AND IT BEATS EVERY NAME RULE BELOW. A compact JWS is a
@@ -1197,9 +1200,7 @@ func triageWireCookieTier(name, value string) (bool, int, string) {
 	//    measurement word is the one that identifies the product.
 	for _, tok := range tokens {
 		if triageWireTelemetryWords[tok] {
-			return false, triageWireTierTelemetryWord, fmt.Sprintf("%s carries the word %q, which describes measuring a visitor "+
-				"rather than authenticating one, so this engine reads it as a measurement cookie and "+
-				"not as a credential of the application under test", name, tok)
+			return false, triageWireTierTelemetryWord, fmt.Sprintf("%s has the word %q in its name, so it counts visitors and is not a session", name, tok)
 		}
 	}
 
@@ -1209,9 +1210,7 @@ func triageWireCookieTier(name, value string) (bool, int, string) {
 	//    device secret on every probe. See credentialNameNamesALongTermAuthenticator for what was
 	//    measured on the live jars and why the leaf is what decides.
 	if tok, what, ok := credentialNameNamesALongTermAuthenticator(name); ok {
-		return false, triageWireTierLongTermSecret, fmt.Sprintf("%s carries the word %q in its last segment, which names %s, "+
-			"so substituting it would put a long-lived secret on the wire without testing how this "+
-			"application handles a session", name, tok, what)
+		return false, triageWireTierLongTermSecret, fmt.Sprintf("%s has the word %q in its name, which stands for %s. That is a long-lived secret and not a session, so it was not sent", name, tok, what)
 	}
 
 	// 7. AN UNAMBIGUOUS CREDENTIAL WORD, read in the leaf of a namespaced name and in the whole
@@ -1224,8 +1223,7 @@ func triageWireCookieTier(name, value string) (bool, int, string) {
 	// 8. A POINTER AT A PRINCIPAL. See credentialNameNamesAPrincipal: the head noun decides, so a
 	//    userToken is a token and a LastAuthUser is a user.
 	if who, ok := credentialNameNamesAPrincipal(name); ok {
-		return false, triageWireTierPrincipalPointer, fmt.Sprintf("%s names a principal (%s) rather than proving one, read from the "+
-			"last segment of the name", name, who)
+		return false, triageWireTierPrincipalPointer, fmt.Sprintf("%s says who the user is (%s) but does not prove it", name, who)
 	}
 
 	// 9. THE ONLY CLAIM IS A SHORT AMBIGUOUS WORD UNDER SOMEBODY ELSE QUALIFIER. sid means a
@@ -1253,9 +1251,7 @@ func triageWireCookieTier(name, value string) (bool, int, string) {
 		if len(tokens) == 1 {
 			return true, triageWireTierAmbiguousQualified, ""
 		}
-		return false, triageWireTierAmbiguousQualified, fmt.Sprintf("the only thing in %s that claims a credential is the ambiguous "+
-			"word %q, and the rest of the name qualifies it; a cookie named just %q would have been "+
-			"substituted", name, tok, tok)
+		return false, triageWireTierAmbiguousQualified, fmt.Sprintf("in the name %s only the word %q sounds like a session, and the rest says it is something else", name, tok)
 	}
 
 	return true, triageWireTierNothingRefused, ""
@@ -1286,7 +1282,7 @@ func triageWireCookieTier(name, value string) (bool, int, string) {
 //
 // WHAT DOES REACH. A first-party session credential is issued BY authenticating and a vendor
 // cookie is set on sight, so the captured jars themselves carry the answer for every cookie in
-// them. MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.tradetalk.us, with the
+// them. MEASURED IN SQL over all 4,011 captured jars for app.staging-v2.northwind.example, with the
 // same anchored shape test reflectionValueLooksLikeJWT applies: 3,809 of them carry a compact JWS
 // and 202 carry none, and across that split
 //
@@ -1382,9 +1378,8 @@ func triageWireCookieVerdictInCorpus(name, value string, w triageAnonWindow) (bo
 		if !send {
 			return false, why
 		}
-		return false, fmt.Sprintf("%s was captured in %d of the %d jars this crawl recorded for this host that carry "+
-			"no session of any kind, so the application hands it to a visitor it has not authenticated and it "+
-			"cannot be what proves who you are", trimmed, n, w.Anon)
+		return false, fmt.Sprintf("%s was also there in %d of the %d recorded visits to this host without any session, so it "+
+			"cannot be what signs you in", trimmed, n, w.Anon)
 	}
 	if send || tier != triageWireTierAmbiguousQualified || w.Seen[trimmed] == 0 {
 		return send, why
@@ -1497,7 +1492,7 @@ func triageRankFreshCreds(in []triageFreshCred) []triageFreshCred {
 // triageOnePrincipal keeps ONE person credentials in the set a probe will carry, and names what
 // it dropped.
 //
-// MEASURED ON THE LIVE ESTATE. The captured jar for app.staging-v2.tradetalk.us holds two Cognito
+// MEASURED ON THE LIVE ESTATE. The captured jar for app.staging-v2.northwind.example holds two Cognito
 // subjects side by side, each with its own accessToken, idToken, refreshToken, userData and
 // device record, because Amplify keys its storage by subject and a jar that has seen two sign-ins
 // keeps both. Their cookie NAMES differ, so every layer above this one reads them as different
@@ -1570,10 +1565,9 @@ func triageOnePrincipal(in []triageFreshCred) ([]triageFreshCred, []string) {
 	sort.Strings(others)
 	declined := make([]string, 0, len(others))
 	for _, who := range others {
-		declined = append(declined, fmt.Sprintf("%s: this jar holds credentials for %d distinct principals and a probe "+
-			"can only assert one, so the set for principal %s was held back and the set for principal %s was kept, "+
-			"because its freshest credential is the freshest of the %d",
-			strings.Join(dropped[who], ", "), len(best), who, keep, len(best)))
+		declined = append(declined, fmt.Sprintf("%s: the recorded cookies belong to %d different users, and a request can use only one. The session of %s "+
+			"was left out, because the newest one belongs to %s",
+			strings.Join(dropped[who], ", "), len(best), who, keep))
 	}
 	return out, declined
 }
@@ -1596,7 +1590,7 @@ func triageFreshCredBetter(a, b triageFreshCred) bool {
 // the same host-or-subdomain rule the scope boundary uses.
 func triageTokenScopeCovers(scopes []string, host string) bool {
 	for _, s := range scopes {
-		if s != "" && hostWithinDomain(host, s) {
+		if s != "" && hostWithinDomain(host, strings.TrimPrefix(s, "*.")) {
 			return true
 		}
 	}
@@ -1614,21 +1608,7 @@ func triageJWTExpiry(value string) (time.Time, bool) {
 	if i := strings.LastIndex(tok, " "); i >= 0 {
 		tok = tok[i+1:] // strip a "Bearer " style prefix
 	}
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		return time.Time{}, false
-	}
-	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return time.Time{}, false
-	}
-	var claims struct {
-		Exp int64 `json:"exp"`
-	}
-	if json.Unmarshal(decoded, &claims) != nil || claims.Exp == 0 {
-		return time.Time{}, false
-	}
-	return time.Unix(claims.Exp, 0), true
+	return jwtExpiry(tok)
 }
 
 // triageCredFingerprint is a short equality key for a credential: two values are the same token
@@ -1754,16 +1734,8 @@ func (w triageCredWire) HeldBackSentence() string {
 	if len(w.HeldBack) == 0 {
 		return ""
 	}
-	return "CREDENTIAL HELD BACK, AND THIS ROW'S CONTROL IS NOT ITS MATCH: this probe writes to " +
-		strings.Join(w.HeldBack, ", ") + ", so the live credential this run holds for that carrier " +
-		"was deliberately left alone and the captured value went out unchanged, which is correct " +
-		"because a class whose subject is the credential must keep its own payload. The unperturbed " +
-		"control for this vector is NOT a credential-slot request, so nothing was held back there " +
-		"and it carried the substituted live credential. PROBE AND CONTROL THEREFORE DIFFER BY TWO " +
-		"VARIABLES, the payload and the credential, and a differential read off that pair is not a " +
-		"single-variable measurement. THE EXPERIMENT THAT REMOVES THE CONFOUND: re-run this vector " +
-		"with no credential source attached, so both arms replay the captured credential and the " +
-		"payload is the only thing that differs"
+	return "This test changes " + strings.Join(w.HeldBack, ", ") + " itself, so it went out with the recorded session. " +
+		"The normal request went out with the current session, so the two differ in the test value and in the session"
 }
 
 // Sentence is the clause a reason string appends. It states what was measured and nothing else.
@@ -1785,23 +1757,23 @@ func (w triageCredWire) Sentence() string {
 func (w triageCredWire) substitutionSentence() string {
 	switch {
 	case len(w.Substituted) > 0:
-		return fmt.Sprintf("The bytes on the wire were NOT the captured ones: before sending, this run substituted the freshest credential it holds for this host (%s) into %s. What the request carried: %s",
+		return fmt.Sprintf("The recorded session was replaced before sending: this run put the newest one for this host (%s) into %s. The request was sent with: %s",
 			strings.Join(w.Describe, "; "), strings.Join(w.Substituted, ", "), strings.Join(w.Sent, "; "))
 	case len(w.Added) > 0:
-		return fmt.Sprintf("The captured request carried no credential of its own, and before sending, this run added the freshest one it holds for this host (%s) as %s. What the request carried: %s",
+		return fmt.Sprintf("The recorded request had no session. This run added the newest one for this host (%s) as %s. The request was sent with: %s",
 			strings.Join(w.Describe, "; "), strings.Join(w.Added, ", "), strings.Join(w.Sent, "; "))
 	// THE TWO EXHAUSTIONS DO NOT SHARE A SENTENCE. The empty one is allowed to say the captured
 	// bytes went out, because there was nothing to substitute. The second one is NOT: this run is
 	// still handing carriers to the runner, so a claim that the wire carried the captured bytes
 	// would be a statement about a request this branch did not read.
 	case w.Status.Exhausted && w.Status.ExhaustionKind == triageCredExhaustedUnverifiable:
-		return fmt.Sprintf("NOTHING THIS RUN HOLDS FOR %s HAS A LIFETIME IT CAN READ ANY MORE: %s",
+		return fmt.Sprintf("It is not known if this run is still signed in to %s: %s",
 			w.Status.Host, triageCredUnmeasuredClause(w.Status))
 	case w.Status.Exhausted:
-		return fmt.Sprintf("This run DID hold a usable credential for %s earlier and holds none now (%s), so the bytes on the wire were the captured ones: no browser session has been captured recently enough to replace them",
+		return fmt.Sprintf("This run had a session for %s earlier and has none now (%s), so the request was sent with the recorded one",
 			w.Status.Host, w.Status.Note)
 	case w.Status.Fresh == 0 && strings.TrimSpace(w.Status.Note) != "":
-		return "This run holds no fresher credential for this host than the capture replays: " + w.Status.Note
+		return "There is no newer session for this host than the recorded one: " + w.Status.Note
 	default:
 		return ""
 	}

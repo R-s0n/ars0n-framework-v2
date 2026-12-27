@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Form } from 'react-bootstrap';
 import {
   Callout,
@@ -16,6 +16,42 @@ const DEFAULT_STEPS = {
   technology: true,
   ssl: true,
 };
+
+// The steps are stored per target on the server, so a reload, Auto scan and MCP runs use them too.
+const STORED_STEP_KEYS = {
+  screenshots: 'runScreenshots',
+  katana: 'runKatana',
+  ffuf: 'runFfuf',
+  technology: 'runTech',
+  ssl: 'runSSL',
+};
+
+const settingsUrl = (targetId) => `/api/wildcard-tools/${targetId}/metadata/settings`;
+
+async function loadStoredSettings(targetId) {
+  const response = await fetch(settingsUrl(targetId));
+  if (!response.ok) throw new Error('Could not load the metadata settings for this target.');
+  const { settings } = await response.json();
+  const steps = Object.fromEntries(
+    Object.entries(STORED_STEP_KEYS)
+      .filter(([, key]) => typeof settings?.[key] === 'boolean')
+      .map(([step, key]) => [step, settings[key]])
+  );
+  return { steps, skipUrls: Array.isArray(settings?.skipUrls) ? settings.skipUrls : [] };
+}
+
+async function saveStoredSettings(targetId, steps, skipUrls) {
+  const settings = Object.fromEntries(
+    Object.entries(STORED_STEP_KEYS).map(([step, key]) => [key, Boolean(steps[step])])
+  );
+  settings.skipUrls = skipUrls.length > 0 ? skipUrls : null;
+  const response = await fetch(settingsUrl(targetId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ settings }),
+  });
+  if (!response.ok) throw new Error('Could not save the metadata settings.');
+}
 
 const STANDARD_STEPS = [
   {
@@ -52,25 +88,25 @@ const ConfigureMetaDataModal = ({
   show,
   handleClose,
   targetURLs = [],
-  onSaveConfig,
-  currentConfig,
   activeTarget,
   loading = false,
   error = null,
 }) => {
   const allIds = useMemo(() => targetURLs.map((u) => String(u.id)), [targetURLs]);
+  // The server keeps the URLs to leave out, so a URL that httpx finds later is included.
+  const skipUrls = useRef([]);
+  const wantedIds = () =>
+    targetURLs.filter((u) => !skipUrls.current.includes(u.url)).map((u) => String(u.id));
 
   const draft = useConfigDraft({
     show,
     load: async () => {
-      const steps = currentConfig?.steps ? { ...DEFAULT_STEPS, ...currentConfig.steps } : { ...DEFAULT_STEPS };
-      const urls = currentConfig?.urls
-        ? currentConfig.urls.map((id) => String(id))
-        : allIds;
+      const stored = await loadStoredSettings(activeTarget.id);
+      skipUrls.current = stored.skipUrls;
       return {
-        values: { steps },
+        values: { steps: { ...DEFAULT_STEPS, ...stored.steps } },
         defaults: { steps: { ...DEFAULT_STEPS } },
-        selection: new Set(urls),
+        selection: new Set(wantedIds()),
         defaultSelection: new Set(allIds),
       };
     },
@@ -82,20 +118,24 @@ const ConfigureMetaDataModal = ({
       return { blockedReason: null };
     },
     save: async ({ values, selection }) => {
-      const idLookup = new Map(targetURLs.map((u) => [String(u.id), u.id]));
-      const urls = [...selection].map((k) => (idLookup.has(k) ? idLookup.get(k) : k));
-      await onSaveConfig?.({ urls, steps: values.steps || DEFAULT_STEPS });
+      const listed = new Set(targetURLs.map((u) => u.url));
+      const next = [
+        ...skipUrls.current.filter((url) => !listed.has(url)),
+        ...targetURLs.filter((u) => !selection.has(String(u.id))).map((u) => u.url),
+      ];
+      await saveStoredSettings(activeTarget.id, values.steps || DEFAULT_STEPS, next);
+      skipUrls.current = next;
       return { ok: true };
     },
   });
 
-  // The list can arrive after the dialog opened. With nothing stored, every URL is selected.
+  // The list can arrive after the dialog opened.
   const idsKey = allIds.join();
   useEffect(() => {
-    if (!show || currentConfig?.urls) return;
+    if (!show) return;
     if (!draft.dirty) draft.reload();
-    else if (!draft.dirtyTabs.has('targets')) draft.setSelection(allIds);
-  }, [show, idsKey, currentConfig]); // eslint-disable-line react-hooks/exhaustive-deps
+    else if (!draft.dirtyTabs.has('targets')) draft.setSelection(wantedIds());
+  }, [show, idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const steps = draft.values?.steps || DEFAULT_STEPS;
   const enabledStepCount = Object.values(steps).filter(Boolean).length;
@@ -125,21 +165,26 @@ const ConfigureMetaDataModal = ({
       label: 'Targets',
       count: draft.selection.size,
       render: () => (
-        <PickerTable
-          tableId="metadata-config-urls"
-          noun={{ one: 'URL', many: 'URLs' }}
-          rows={targetURLs}
-          columns={columns}
-          rowKey={(u) => u.id}
-          selection={draft.selection}
-          onSelectionChange={draft.setSelection}
-          status={loading ? 'loading' : error ? 'error' : 'ready'}
-          error={error}
-          empty={{
-            title: 'No target URLs yet',
-            description: 'Run httpx first to discover live web servers before configuring metadata.',
-          }}
-        />
+        <>
+          <p className="af-option-help">
+            Both tabs are saved for the target, and Auto scan uses them too. URLs that httpx finds later are included.
+          </p>
+          <PickerTable
+            tableId="metadata-config-urls"
+            noun={{ one: 'URL', many: 'URLs' }}
+            rows={targetURLs}
+            columns={columns}
+            rowKey={(u) => u.id}
+            selection={draft.selection}
+            onSelectionChange={draft.setSelection}
+            status={loading ? 'loading' : error ? 'error' : 'ready'}
+            error={error}
+            empty={{
+              title: 'No target URLs yet',
+              description: 'Run httpx first to discover live web servers before configuring metadata.',
+            }}
+          />
+        </>
       ),
     },
     {

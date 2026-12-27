@@ -1,9 +1,10 @@
 package utils
 
 import (
-	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Wiring the Cloud Asset Enumeration phase: amass enum (company), dnsx, cloud_enum and katana.
@@ -39,6 +40,9 @@ var amassEnumCompanyResolvers = []string{
 	"77.88.8.8", "77.88.8.1", // Yandex DNS
 }
 
+// amassEnumCompanyMinutes is how long amass works on one domain when timeoutMinutes is not set.
+const amassEnumCompanyMinutes = 25
+
 // amassEnumCompanyBaseArity is the arity of the flags the RUNNER hardcodes.
 var amassEnumCompanyBaseArity = map[string]int{
 	"-passive":           0,
@@ -63,8 +67,8 @@ var amassEnumCompanyBaseArity = map[string]int{
 //     the meaningful control is activeMode - and passing -active ALONGSIDE the existing -passive was
 //     verified to exit 0 with MORE results (22 lines against 18), so turning activeMode on is safe
 //     even though the runner keeps emitting -passive;
-//   - `-timeout 300`, which is FIVE HOURS PER DOMAIN, in a loop over every selected domain with no
-//     aggregate cap and no context deadline.
+//   - `-timeout 25`, in minutes and per domain. The runner stops a domain amassStopGrace later, so amass
+//     ends by itself and a longer timeoutMinutes is not cut off (see amassRunLimit).
 //
 // RATE LIMIT PRECEDENCE, DECIDED AND VISIBLE, AND IT IS THE SAME RULE AS THE WILDCARD REGISTRY'S:
 // the per-target resolverQPS WINS over the global user_settings.amass_rate_limit. The global stays
@@ -78,13 +82,13 @@ func amassEnumCompanyCommandArgs(domain string, rateLimit int, tool CompanyTool,
 		// Pinned for the same reason amassWildcardCommandArgs is. The flag vocabulary above was
 		// measured against v4.2.0, which is where the "-passive is a deprecated no-op" and the
 		// "-active alongside -passive exits 0 with more results" findings in this comment block came
-		// from, and ParseAmassEnumResults matches on v4.2.0's stdout shape. An untagged reference
+		// from, and ParseAmassEnumResultsDomainCentric matches on v4.2.0's stdout shape. An untagged reference
 		// would let the binary move to whatever :latest becomes while the composer and the parser
 		// stood still, and the visible result would be a scan that exits 0 having parsed nothing.
 		// :v4.2.0 and :latest resolve to the same image today, so nothing about this run changes.
 		amassImage,
 		"enum", "-passive", "-alts", "-brute", "-nocolor",
-		"-min-for-recursive", "2", "-timeout", "300",
+		"-min-for-recursive", "2", "-timeout", strconv.Itoa(amassEnumCompanyMinutes),
 		"-d", domain,
 	}
 	for _, resolver := range amassEnumCompanyResolvers {
@@ -100,16 +104,9 @@ func amassEnumCompanyCommandArgs(domain string, rateLimit int, tool CompanyTool,
 	args, notes := overlay.apply(base)
 
 	if companySettingIsSet(settings, "timeoutMinutes") {
-		notes = append(notes, "timeoutMinutes is PER DOMAIN. ExecuteAmassEnumCompanyScan loops over every "+
-			"selected domain sequentially with no aggregate deadline and no context, so the worst case for "+
-			"the whole scan is this value times the number of selected domains.")
+		notes = append(notes, "The time limit applies to each selected domain.")
 	}
-	if companySettingIsSet(settings, "blacklistNames") {
-		notes = append(notes, "blacklistNames uses -bl, which is the ONLY filter flag that works on this build "+
-			"(-exclude and -include were verified to parse and do nothing). Blacklisting a name that is a "+
-			"selected domain or a parent of one empties that domain's entire enumeration while amass still "+
-			"exits 0; the save endpoint refuses that specific case.")
-	}
+
 	return args, notes
 }
 
@@ -157,10 +154,7 @@ func dnsxCompanyCommandArgs(tool CompanyTool, settings map[string]any) ([]string
 	// scan with no records, because dnsx falls back to its own default of -a when no type flag is
 	// given. That is a coverage decision with no symptom, so it is said out loud.
 	if dnsxAllRecordTypesOff(settings) {
-		notes = append(notes, "EVERY record type is switched off. dnsx falls back to its own default of -a "+
-			"when no type flag is given, so the scan will still run and still exit 0 - it will simply resolve "+
-			"A records and the parser will store whatever comes back. If the intent was to scan nothing, "+
-			"that is not what will happen.")
+		notes = append(notes, "Every record type is turned off. dnsx then looks up A records only.")
 	}
 	return args, notes
 }
@@ -234,18 +228,12 @@ func cloudEnumApplySettings(base []string, mutationsFileSet, bruteFileSet bool, 
 		path, known := cloudEnumWordlistPresets[preset]
 		switch {
 		case !known:
-			notes = append(notes, "mutationsPreset "+strconv.Quote(preset)+" is not one of the known in-container "+
-				"lists, so the tool's own default (/app/enum_tools/fuzz_small.txt, 141 entries) was used.")
+			notes = append(notes, "The word list "+strconv.Quote(preset)+" is not known, so the default list was used.")
 		case mutationsFileSet:
-			notes = append(notes, "mutationsPreset was NOT applied: CloudEnumConfigModal has an uploaded "+
-				"mutations file for this target and that file wins, because it is the more specific "+
-				"instruction and because emitting -m from two sources would put the same flag on the command "+
-				"line twice. Clear the uploaded file to use the preset.")
+			notes = append(notes, "The uploaded word list was used. Remove the uploaded file to use "+strconv.Quote(preset)+".")
 		default:
 			args = append(args, "-m", path)
-			notes = append(notes, "mutationsPreset selected "+path+". Note the runtime cost: this multiplies "+
-				"every keyword by every mutation across every enabled service and region, so it is not the "+
-				"same scan length at all.")
+			notes = append(notes, "Each keyword is combined with the words of "+strconv.Quote(preset)+".")
 		}
 	}
 
@@ -253,30 +241,19 @@ func cloudEnumApplySettings(base []string, mutationsFileSet, bruteFileSet bool, 
 		path, known := cloudEnumWordlistPresets[preset]
 		switch {
 		case !known:
-			notes = append(notes, "bruteListPreset "+strconv.Quote(preset)+" is not one of the known in-container "+
-				"lists, so the tool's own default (/app/enum_tools/fuzz_small.txt) was used.")
+			notes = append(notes, "The Azure container list "+strconv.Quote(preset)+" is not known, so the default list was used.")
 		case bruteFileSet:
-			notes = append(notes, "bruteListPreset was NOT applied: CloudEnumConfigModal has an uploaded brute "+
-				"file for this target and that file wins, for the same reason as the mutations preset.")
+			notes = append(notes, "The uploaded Azure container list was used. Remove the uploaded file to use "+strconv.Quote(preset)+".")
 		default:
 			args = append(args, "-b", path)
-			notes = append(notes, "bruteListPreset selected "+path+". It is the list of Azure blob CONTAINER "+
-				"names tried inside a storage account that has already been found, so it is inert unless Azure "+
-				"is enabled AND a storage account is discovered.")
+			notes = append(notes, "The Azure container names of "+strconv.Quote(preset)+" were tried in every storage account that was found.")
 		}
 	}
 
 	if companyBoolSetting(settings, "quickScan", false) {
-		notes = append(notes, "quickScan is on. MEASURED: the banner then reads 'Mutations: NONE! (Using "+
-			"quickscan)'. A quickscan that finds nothing is NOT the same claim as a full scan that finds "+
-			"nothing, and the scan row records neither, so the two results are indistinguishable afterwards.")
+		notes = append(notes, "This was a quick scan, so only the keywords themselves were checked.")
 	}
-	if companyBoolSetting(settings, "verbose", false) {
-		notes = append(notes, "verbose changes STDOUT, and the runner parses the LOG FILE. It cannot change "+
-			"results. It is also only half useful today, because the runner discards stdout apart from one "+
-			"DEBUG log line - which is how the measured 'AWS RATE LIMITING DETECTED / Skipping S3 HTTP "+
-			"enumeration' block gets thrown away on this host on every scan.")
-	}
+
 	return args, notes
 }
 
@@ -306,21 +283,29 @@ func cloudEnumRedactCredentials(command string, settings map[string]any) string 
 // katanaCompanyBaseArity is the arity of the flags the RUNNER hardcodes.
 var katanaCompanyBaseArity = map[string]int{
 	"-u": 1, "-d": 1, "-jc": 0, "-j": 0, "-v": 0,
-	"-timeout": 1, "-c": 1, "-p": 1, "-retry": 1, "-rd": 1, "-rl": 1, "-duc": 0,
+	"-timeout": 1, "-c": 1, "-p": 1, "-retry": 1, "-rd": 1, "-rl": 1, "-duc": 0, "-ct": 1,
 }
+
+// A domain's crawl is stopped from outside at katanaCompanyDomainLimit. Katana ends by itself a minute
+// earlier, so the crawl of a large site keeps every page it loaded.
+const (
+	katanaCompanyDomainLimit  = 10 * time.Minute
+	katanaCompanyCrawlSeconds = 540
+	katanaCompanyRate         = 10
+)
 
 // katanaCompanyCommandArgs builds the argv for ONE domain of a Company katana crawl.
 //
 // With no stored settings this is token for token what ExecuteKatanaCompanyScan built inline, plus
-// the runner-owned -duc (no update check per process):
+// the runner-owned -duc (no update check per process) and -ct (end before the domain's time limit):
 //
-//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 120 -c 20 -p 20 -retry 3 -rd 1 -rl 10
+//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -ct 540
 //
 // THREE OF THOSE ARE ALREADY DOING NOTHING AND THE VOCABULARY SAYS SO RATHER THAN QUIETLY FIXING IT:
 // -p 20 has nothing to parallelise because the runner passes one -u per process; -v was measured to
 // add nothing on v1.7.0 because request, response.headers and response.body all appear with -j alone;
-// and -rd 1 dominates -rl 10, so the effective rate is about 1/s and raising rateLimit alone changes
-// nothing an operator can see. All three are framework-owned or reported as advisories.
+// and -rd 1 dominates the rate limit, so the effective rate is about 1/s and raising rateLimit alone changes
+// nothing an operator can see. The runner fills in a rate limit nobody set, see katanaCompanyRate. All three are framework-owned or reported as advisories.
 func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[string]any) ([]string, []string) {
 	base := []string{
 		"docker", "exec", "ars0n-framework-v2-katana-1",
@@ -331,12 +316,12 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		"-jc",
 		"-j",
 		"-v",
-		"-timeout", "120",
+		"-timeout", "15",
 		"-c", "20",
 		"-p", "20",
 		"-retry", "3",
 		"-rd", "1",
-		"-rl", "10",
+		"-ct", strconv.Itoa(katanaCompanyCrawlSeconds),
 	}
 
 	overlay := companyOverlay{
@@ -345,34 +330,34 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		baseArity: katanaCompanyBaseArity,
 	}
 	args, notes := overlay.apply(base)
+	args = katanaKnownFilesScope(args, extractDomain(targetURL))
 
 	// The advisories are computed by the SAME function the save endpoint uses, so the settings screen
 	// and the scan record can never disagree about them.
-	for key, advisory := range CompanyAdvisories(tool, settings) {
-		notes = append(notes, key+": "+advisory)
+	for _, advisory := range CompanyAdvisories(tool, settings) {
+		notes = append(notes, advisory)
 	}
-	if !companySettingIsSet(settings, "crawlDurationSeconds") && len(settings) > 0 {
-		notes = append(notes, "crawlDurationSeconds is NOT set, so this crawl has no time bound of any kind: "+
-			"the runner uses plain exec.Command with no context and loops over every selected domain. The URL "+
-			"workflow's equivalent wraps katana in a 20-minute context; this one does not.")
+	if companyIntSetting(settings, "crawlDurationSeconds", katanaCompanyCrawlSeconds) >= int(katanaCompanyDomainLimit.Seconds()) {
+		notes = append(notes, "The time limit for each domain is 600 seconds or more, but every domain is "+
+			"stopped after 10 minutes and then reported as incomplete.")
 	}
 	return args, notes
+}
+
+// katanaKnownFilesScope gives a crawl that reads robots.txt and sitemap.xml its field scope as a pattern,
+// because Katana drops every page of those files when it is one of its words. See katanaFieldScope.
+func katanaKnownFilesScope(args []string, host string) []string {
+	if !slices.Contains(args, "-kf") {
+		return args
+	}
+	if i := slices.Index(args, "-fs"); i >= 0 && i+1 < len(args) {
+		args[i+1] = katanaFieldScope(args[i+1], host)
+		return args
+	}
+	return append(args, "-fs", katanaFieldScope("rdn", host))
 }
 
 // companyWireCloudAssets.go wires these four, so it claims these four.
 func init() {
 	markCompanyRunnerWired("amass_enum_company", "dnsx_company", "cloud_enum", "katana_company")
-}
-
-// companyDomainLoopNote is the sentence every per-domain runner in this phase needs on its record:
-// a failed domain is skipped with `continue` and the scan is still finalised as a success, so any
-// setting that can make a tool exit non-zero removes a domain from the results without removing it
-// from the apparent coverage.
-func companyDomainLoopNote(tool string, failed, total int) string {
-	if failed == 0 {
-		return ""
-	}
-	return fmt.Sprintf("%d of %d domains FAILED and were skipped, and this scan is still recorded as a "+
-		"success with whatever the other domains produced. A run in which every domain failed is stored "+
-		"identically to a run that found nothing. Tool: %s.", failed, total, tool)
 }

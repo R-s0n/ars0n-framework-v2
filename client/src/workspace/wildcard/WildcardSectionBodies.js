@@ -3,8 +3,10 @@ import { CardGrid, ToolCard } from '../../components/ui';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
-import { formatCount, formatEstimate } from '../../utils/formatters';
+import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
+import { nucleiEstimateSeconds, useNucleiPlan } from '../../hooks/useNucleiPlan';
 import { countNucleiSeverities, getHttpxResultsCount } from '../../utils/scanMetrics';
+import { resultRun } from '../../scan/resultRun';
 import { countLines, gauSubdomainCount } from '../sections/metricHelpers';
 
 function WildcardScanCard({
@@ -55,7 +57,8 @@ function WildcardScanCard({
 export function WildcardActiveEnumerationBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
   const lastScan = ws.scanHistory?.[ws.scanHistory.length - 1] || null;
-  const totalRes = (typeof ws.getResultLength === 'function' ? ws.getResultLength(lastScan) : 0) || 0;
+  // The helper answers "---" without a scan.
+  const totalRes = Number(ws.getResultLength?.(lastScan)) || 0;
 
   return (
     <CardGrid
@@ -93,6 +96,9 @@ export function WildcardActiveEnumerationBody({ ws }) {
     />
   );
 }
+
+// These two tools have no settings, so their cards show no Configure button.
+const WITHOUT_SETTINGS = new Set(['sublist3r', 'assetfinder']);
 
 export function WildcardSubdomainScrapingBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
@@ -151,11 +157,14 @@ export function WildcardSubdomainScrapingBody({ ws }) {
             onStart={item.onStart}
             onResults={item.onResults}
             onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
-            onConfigure={() =>
-              ws.setWildcardConfigTool({
-                key: TOOL_NAMES[item.toolKey]?.configKey || item.toolKey,
-                name: TOOL_NAMES[item.toolKey]?.name || item.toolKey,
-              })
+            onConfigure={
+              WITHOUT_SETTINGS.has(item.toolKey)
+                ? null
+                : () =>
+                    ws.setWildcardConfigTool({
+                      key: TOOL_NAMES[item.toolKey]?.configKey || item.toolKey,
+                      name: TOOL_NAMES[item.toolKey]?.name || item.toolKey,
+                    })
             }
           />
         ),
@@ -172,14 +181,14 @@ function WildcardConsolidateRoundCard({ round, ws }) {
 
   const consolidatedCount = ws.consolidatedCount || 0;
   const hasSubdomains = (ws.consolidatedSubdomains?.length || 0) > 0;
-  const liveCount = getHttpxResultsCount(ws.mostRecentHttpxScan);
+  const liveCount = getHttpxResultsCount(resultRun(ws.mostRecentHttpxScan, ws.httpxScans));
 
   const steps = [
     {
       key: 'consolidate',
       name: 'Consolidate',
       state: ws.isConsolidating ? 'current' : consolidatedCount > 0 ? 'done' : 'idle',
-      meta: `${formatCount(consolidatedCount)} unique subdomains`,
+      meta: countOf(consolidatedCount, 'unique subdomains'),
       action: {
         label: 'Consolidate',
         busy: Boolean(ws.isConsolidating),
@@ -371,8 +380,7 @@ export function WildcardDecisionPointBody({ ws }) {
   const metaScan = useScanState('metadata');
 
   const hasHttpx =
-    Boolean(ws.mostRecentHttpxScan) &&
-    ws.mostRecentHttpxScan.status === 'success' &&
+    resultRun(ws.mostRecentHttpxScan, ws.httpxScans)?.status === 'success' &&
     Array.isArray(ws.httpxScans) &&
     ws.httpxScans.length > 0;
 
@@ -441,8 +449,8 @@ export function WildcardDecisionPointBody({ ws }) {
 export function WildcardNucleiBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
   const selTargets = ws.getWildcardNucleiSelectedTargetsCount?.() ?? 0;
-  const selTemplates = ws.getWildcardNucleiSelectedTemplatesCount?.() ?? 0;
-  const estSeconds = selTargets > 0 && selTemplates > 0 ? selTargets * selTemplates * 0.5 : null;
+  const plan = useNucleiPlan(ws.wildcardNucleiConfig);
+  const estSeconds = nucleiEstimateSeconds(selTargets, plan.total, ws.wildcardNucleiConfig?.advanced_config?.rate_limit);
   const totalFindings = ws.getWildcardNucleiTotalFindings?.() ?? 0;
   const severities = countNucleiSeverities(ws.mostRecentWildcardNucleiScan?.result);
   const disabled = Boolean(ws.isWildcardNucleiScanDisabled?.());
@@ -463,7 +471,7 @@ export function WildcardNucleiBody({ ws }) {
               span="full"
               metrics={[
                 { label: 'Selected targets', value: selTargets },
-                { label: 'Selected templates', value: selTemplates },
+                { label: 'Selected templates', value: plan.total, loading: plan.total === null && !plan.failed },
                 { label: 'Est. scan time', value: formatEstimate(estSeconds) },
                 { label: 'Findings', value: totalFindings },
               ]}

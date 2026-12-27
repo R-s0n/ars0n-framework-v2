@@ -28,80 +28,75 @@ summary: Parameter analysis and XSS scanning.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Analyse external JS bundles (`--analyze-external-js`) | off, to preserve request budget | On or off | off, to preserve request budget |
-| Blind callback URL (`-b`) | no blind payloads sent | string | no blind payloads sent |
-| Out of band via interactsh (`--blind-oob`) | off. Empty value uses the public servers, or give a comma separated list | string | off. Empty value uses the public servers, or give a comma separated list |
-| Interactsh token (`--blind-oob-secret`) | for a self hosted server | string | for a self hosted server |
-| Out of band wait (`--blind-oob-wait`) | 30 seconds, 0 for no end of scan wait | int | 30 seconds, 0 for no end of scan wait |
-| Cookies from raw request file (`--cookie-from-raw`) | Tool default | path | Passed to tool runner. |
-| Cookies (`--cookies`) | name=value. A cookie vector's own cookie is added alongside these | string | name=value. A cookie vector's own cookie is added alongside these |
-| Alert value type (`--custom-alert-type`) | none, meaning the value is used as written | none, str | none, meaning the value is used as written |
+| Analyze external JavaScript files (`--analyze-external-js`) | off | On or off | Also checks linked script files for DOM XSS. Costs one request for each file. |
+| Blind callback URL (`-b`) | none | string | Your callback address for blind XSS, such as an XSS Hunter URL. Without it no blind payload is sent. |
+| Blind XSS through Interactsh (`--blind-oob`) | off | string | Catches blind XSS with an Interactsh server. Enter the server address, or several with commas between them. |
+| Interactsh token (`--blind-oob-secret`) | for a self hosted server | string | Only for your own Interactsh server. |
+| Wait for blind XSS callbacks (`--blind-oob-wait`) | 30 seconds | int | How long the scan waits at the end. 0 does not wait. |
+| Cookies from a request file (`--cookie-from-raw`) | /app/wordlists/... | path | A file with one raw request. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Cookies (`--cookies`) | name=value | string | Sent with every request. |
+| Alert value type (`--custom-alert-type`) | none | none, str | Use str if the value has to be put in quotes. |
 | Alert value (`--custom-alert-value`) | 1 | string | 1 |
-| Blind payload file (`--custom-blind-xss-payload`) | Tool default | path | Passed to tool runner. |
-| Custom payload file (`--custom-payload`) | /app/wordlists/... | path | /app/wordlists/... |
-| Debug logging (`--debug`) | Tool default | On or off | Passed to tool runner. |
-| Target de-duplication (`--dedup-urls`) | exact | exact, signature, off | exact |
-| Deep scan (`--deep-scan`) | stop at the first XSS per parameter | On or off | stop at the first XSS per parameter |
-| Delay between requests (`--delay`) | 0 milliseconds | int | 0 milliseconds |
-| Report outdated JS libraries (`--detect-outdated-libs`) | off, dalfox reports verified XSS only | On or off | off, dalfox reports verified XSS only |
-| Encoders (`-e`) | url,html | none, url, 2url, 3url, 4url, html, htmlpad, base64, unicode, zwsp | url,html |
-| Exclude URLs matching (`--exclude-url`) | regex | string | regex |
-| Follow redirects (`-F`) | Tool default | On or off | Passed to tool runner. |
-| Force WAF type (`--force-waf`) | cloudflare, akamai, modsecurity | string | cloudflare, akamai, modsecurity |
-| Headers (`-H`) | Name: value. A header vector's own header is added alongside these | string | Name: value. A header vector's own header is added alongside these |
-| Parameter pollution (`--hpp`) | parameters are not duplicated | On or off | parameters are not duplicated |
-| Ignore parameters (`--ignore-param`) | Tool default | string | Passed to tool runner. |
-| Ignore status codes (`--ignore-return`) | 302,403,404 | string | 302,403,404 |
-| Include URLs matching (`--include-url`) | regex | string | regex |
-| Injection marker (`--inject-marker`) | unset, and leave it unset. The framework never writes your marker into the request, so setting one makes dalfox report every vector clean after three requests | string | unset, and leave it unset. The framework never writes your marker into the request, so setting one makes dalfox report every vector clean after three requests |
-| Skip certificate verification (`--insecure`) | true. Set false to enforce validation | true, false | true. Set false to enforce validation |
-| Limit findings (`--limit`) | unlimited. A limit HIDES findings from the framework as well as from the screen. dalfox 3.2.4 marks a target the limit cuts short as incomplete, so the vector is reported incomplete (its findings are kept) | int | unlimited. A limit HIDES findings from the framework as well as from the screen. dalfox 3.2.4 marks a target the limit cuts short as incomplete, so the vector is reported incomplete (its findings are kept) |
-| Limit counts which types (`--limit-result-type`) | all | all, v, r, a, i | all |
-| Concurrent targets (`--max-concurrent-targets`) | 50 | int | 50 |
-| Max payloads per parameter (`--max-payloads-per-param`) | 0, meaning a built in cap of 3000 | int | 0, meaning a built in cap of 3000 |
+| Blind XSS payload file (`--custom-blind-xss-payload`) | /app/wordlists/... | path | One payload on each line. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Custom payload file (`--custom-payload`) | /app/wordlists/... | path | One payload on each line. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Debug logging (`--debug`) | off | On or off | off |
+| Remove duplicate targets (`--dedup-urls`) | exact | exact, signature, off | exact |
+| Deep scan (`--deep-scan`) | off | On or off | Keeps testing a parameter after the first XSS was found. Finds more ways in, but takes longer. |
+| Delay between requests (`--delay`) | 0 milliseconds | int | The pause after each request. Raise it for a fragile target. |
+| Report outdated JavaScript libraries (`--detect-outdated-libs`) | off | On or off | Also reports known vulnerable libraries. These are not proven XSS findings. |
+| Encoders (`-e`) | url,html | none, url, 2url, 3url, 4url, html, htmlpad, base64, unicode, zwsp | How payloads are encoded. Each extra encoder sends every payload once more. |
+| Leave out URLs that match (`--exclude-url`) | regex | string | regex |
+| Treat the firewall as (`--force-waf`) | cloudflare, akamai, modsecurity | string | Set it if you already know the web application firewall. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
+| Parameter pollution (`--hpp`) | off | On or off | Also sends the parameter twice, which can get past some filters. Sends more requests. |
+| Do not test these parameters (`--ignore-param`) | Tool default | string | Passed to tool runner. |
+| Ignore these status codes (`--ignore-return`) | 302,403,404 | string | 302,403,404 |
+| Only URLs that match (`--include-url`) | regex | string | regex |
+| Accept invalid certificates (`--insecure`) | true | true, false | Set it to false to stop at a certificate error. |
+| Stop after this many findings (`--limit`) | no limit | int | Later findings are not stored, and the vector is reported as incomplete. |
+| Finding types that count toward the limit (`--limit-result-type`) | all | all, v, r, a, i | all |
+| Targets at the same time (`--max-concurrent-targets`) | 50 | int | 50 |
+| Payloads per parameter, at most (`--max-payloads-per-param`) | 3000 | int | Lower it to send fewer requests. 0 also means 3000. |
 | Targets per host (`--max-targets-per-host`) | 100 | int | 100 |
-| Parameter wordlist (`-W`) | /app/wordlists/... | path | /app/wordlists/... |
-| On session loss (`--on-session-loss`) | abort, and the target is reported incomplete rather than clean | abort, continue | abort, and the target is reported incomplete rather than clean |
-| Only custom payloads (`--only-custom-payload`) | the built in catalog is used as well | On or off | the built in catalog is used as well |
-| Discovery only (`--only-discovery`) | discovery is followed by scanning | On or off | discovery is followed by scanning |
-| Only these finding types (`--only-poc`) | all types stored | v, r, a, i | all types stored |
-| Out of scope domains (`--out-of-scope`) | supports wildcards, e.g. *.dev.example.com | string | supports wildcards, e.g. *.dev.example.com |
-| Out of scope file (`--out-of-scope-file`) | Tool default | path | Passed to tool runner. |
-| Proof of concept format (`--poc-type`) | plain | plain, curl, httpie, http-request | plain |
-| Proxy (`--proxy`) | http://127.0.0.1:8080 or socks5://... | string | http://127.0.0.1:8080 or socks5://... |
-| Rate limit (`--rate-limit`) | 0, unlimited. Requests per second across all workers | int | 0, unlimited. Requests per second across all workers |
-| Remote payload sets (`--remote-payloads`) | none fetched | portswigger, payloadbox | none fetched |
-| Remote parameter wordlists (`--remote-wordlists`) | none fetched | burp, assetnote | none fetched |
-| Retries (`--retries`) | 0. HTTP 429 is always retried regardless | int | 0. HTTP 429 is always retried regardless |
-| Retry backoff (`--retry-delay`) | 1000 milliseconds, doubling | int | 1000 milliseconds, doubling |
-| Also scan body vectors | off. dalfox reaches body vectors but does not spend its budget there by default | On or off | off. dalfox reaches body vectors but does not spend its budget there by default |
-| Also scan cookie vectors | off. Cookie vectors here are the browser's own jar, and 18 of them aborted on a 401 preflight | On or off | off. Cookie vectors here are the browser's own jar, and 18 of them aborted on a 401 preflight |
-| Also scan header vectors | off. Header vectors here are almost all Authorization, which is a credential rather than an input | On or off | off. Header vectors here are almost all Authorization, which is a credential rather than an input |
-| Injection stage cap (`--scan-timeout`) | 0, disabled. Caps only the injection stage, not discovery or mining. dalfox 3.2.4 marks a target this cap cuts short as incomplete, so the vector is reported incomplete (its findings are kept) | int | 0, disabled. Caps only the injection stage, not discovery or mining. dalfox 3.2.4 marks a target this cap cuts short as incomplete, so the vector is reported incomplete (its findings are kept) |
-| Session alive regex (`--session-check`) | unset. Supplying credentials enables the built in heuristics on their own | string | unset. Supplying credentials enables the built in heuristics on their own |
-| Session check URL (`--session-check-url`) | the scan target is probed | string | the scan target is probed |
-| Skip DOM XSS AST analysis (`--skip-ast-analysis`) | inline scripts are analysed, producing [A] findings | On or off | inline scripts are analysed, producing [A] findings |
-| Skip discovery (`--skip-discovery`) | Tool default | On or off | Passed to tool runner. |
-| Skip all mining (`--skip-mining`) | Tool default | On or off | Passed to tool runner. |
-| Skip dictionary mining (`--skip-mining-dict`) | Tool default | On or off | Passed to tool runner. |
-| Skip DOM name mining (`--skip-mining-dom`) | this does NOT disable DOM XSS analysis. Use Skip DOM XSS AST analysis for that | On or off | this does NOT disable DOM XSS analysis. Use Skip DOM XSS AST analysis for that |
-| Skip cookie reflection checks (`--skip-reflection-cookie`) | cookies are checked. Turning this off blinds cookie vectors | On or off | cookies are checked. Turning this off blinds cookie vectors |
-| Skip header reflection checks (`--skip-reflection-header`) | headers are checked. Turning this off blinds header vectors | On or off | headers are checked. Turning this off blinds header vectors |
-| Skip path reflection checks (`--skip-reflection-path`) | path segments are checked. Turning this off blinds path vectors | On or off | path segments are checked. Turning this off blinds path vectors |
-| Skip fingerprint probe (`--skip-waf-probe`) | a provocation request is sent | On or off | a provocation request is sent |
-| Skip XSS scanning (`--skip-xss-scanning`) | scanning runs | On or off | scanning runs |
-| Stored XSS mode (`--sxss`) | Tool default | On or off | Passed to tool runner. |
-| Stored XSS check method (`--sxss-method`) | GET | string | GET |
-| Stored XSS re-checks (`--sxss-retries`) | 3 | int | 3 |
-| Stored XSS check URL (`--sxss-url`) | auto detected from form discovery | string | auto detected from form discovery |
+| Parameter wordlist (`-W`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| When the session ends (`--on-session-loss`) | abort | abort, continue | Abort stops and reports the vector as incomplete. Continue scans on without a session, so results can be missing. |
+| Use only my payload file (`--only-custom-payload`) | off | On or off | Leaves out the built-in payloads. |
+| Store only these finding types (`--only-poc`) | all types | v, r, a, i | V is a proven XSS, R is reflected input, A comes from script analysis and I is a note. |
+| Domains out of scope (`--out-of-scope`) | *.dev.example.com | string | *.dev.example.com |
+| File with domains out of scope (`--out-of-scope-file`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Format of the proof of concept (`--poc-type`) | plain | plain, curl, httpie, http-request | plain |
+| Proxy (`--proxy`) | http://127.0.0.1:8080 | string | Use an address the Dalfox container can reach. http and socks5 work. |
+| Rate limit (`--rate-limit`) | no limit | int | Requests per second in total. |
+| Payload lists from the internet (`--remote-payloads`) | none | portswigger, payloadbox | Downloads extra payloads before the scan. Sends many more requests. |
+| Parameter word lists from the internet (`--remote-wordlists`) | none | burp, assetnote | Downloads extra word lists before the scan. Sends many more requests. |
+| Retries (`--retries`) | 0 | int | A request that is refused with status 429 is always sent again. |
+| Wait before a retry (`--retry-delay`) | 1000 milliseconds | int | Doubles with each retry. |
+| Test body vectors | off | On or off | Dalfox tests query and path vectors. Turn this on to test request bodies too. This can create data in the application. |
+| Test cookie vectors | off | On or off | Dalfox tests query and path vectors. Turn this on to test cookies too. The scan takes longer. |
+| Test header vectors | off | On or off | Dalfox tests query and path vectors. Turn this on to test headers too. The scan takes longer. |
+| Time limit for the injection step (`--scan-timeout`) | no limit | int | In seconds. A vector that is stopped is reported as incomplete and keeps its findings. |
+| Text that proves the session is alive (`--session-check`) | regex | string | Leave it empty to let Dalfox decide. |
+| Page for the session check (`--session-check-url`) | the scanned page | string | the scanned page |
+| Skip DOM XSS analysis (`--skip-ast-analysis`) | off | On or off | Inline scripts are checked for DOM XSS without sending requests. Turn this on to leave that check out. |
+| Skip discovery (`--skip-discovery`) | off | On or off | Tests only the parameters of the vector. Path vectors are then skipped, because they need this step. |
+| Skip the search for hidden parameters (`--skip-mining`) | off | On or off | Dalfox guesses further parameter names. Turn this on to send fewer requests. |
+| Do not guess names from a word list (`--skip-mining-dict`) | off | On or off | off |
+| Do not take names from the page (`--skip-mining-dom`) | off | On or off | Only the search for parameter names in the page is left out. DOM XSS analysis still runs. |
+| Skip cookies when looking for reflection (`--skip-reflection-cookie`) | off | On or off | Cookie vectors are skipped when this is on. |
+| Skip headers when looking for reflection (`--skip-reflection-header`) | off | On or off | Header vectors are skipped when this is on. |
+| Skip the path when looking for reflection (`--skip-reflection-path`) | off | On or off | Path vectors are skipped when this is on. |
+| Skip the firewall check (`--skip-waf-probe`) | off | On or off | Leaves out the request that is meant to trigger a web application firewall. |
+| Stored XSS mode (`--sxss`) | off | On or off | Sends the payload, then looks for it on another page. Use it for comments, profiles and other stored input. |
+| Method for the stored XSS check (`--sxss-method`) | GET | string | GET |
+| Stored XSS checks (`--sxss-retries`) | 3 | int | How many times the page is checked after a payload was sent. |
+| Page to check for stored XSS (`--sxss-url`) | found from the forms on the page | string | found from the forms on the page |
 | Request timeout (`--timeout`) | 10 seconds | int | 10 seconds |
-| User agent (`--user-agent`) | Tool default | string | Passed to tool runner. |
-| Bypass mode (`--waf-bypass`) | auto | auto, force, off | auto |
-| Adaptive evasion (`--waf-evasion`) | pacing hints still apply on detection | On or off | pacing hints still apply on detection |
-| Minimum fingerprint confidence (`--waf-min-confidence`) | 0.3 | float | 0.3 |
-| Workers (`--workers`) | 50 | int | 50 |
+| Firewall bypass (`--waf-bypass`) | auto | auto, force, off | Auto changes the payloads when a web application firewall is found. |
+| Slow down for firewalls (`--waf-evasion`) | off | On or off | Sends requests one at a time with pauses once a firewall is found. The scan takes much longer. |
+| How sure the firewall check must be (`--waf-min-confidence`) | 0.3 | float | From 0 to 1. |
+| Requests at the same time (`--workers`) | 50 | int | Lower it for a fragile target. |
 <!-- /generated -->
 
 ## Read the results

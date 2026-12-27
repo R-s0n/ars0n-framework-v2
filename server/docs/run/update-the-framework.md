@@ -30,21 +30,26 @@ Run this in the folder where you installed the framework.
 === Windows
 powershell -ExecutionPolicy Bypass -File update.ps1
 === macOS and Linux
-chmod +x update.sh
 ./update.sh
-=== Ready-made images
-git pull --ff-only
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
 ```
+
+The same command works for ready-made images, for a build from source and for a server. If you still have Beta 0.1, follow [Upgrade from the beta](./upgrade-from-the-beta.md) instead.
+
+## Stay on one version
+
+- The update script always goes to the newest version, betas included. Do not run it if you want to stay where you are.
+- Ready-made images come from the tag `latest`, which is also always the newest version, betas included. So `docker compose pull` alone can bring you images of a newer version. To prevent that, put `ARS0N_IMAGE_TAG=<version>` in `.env`, for example `ARS0N_IMAGE_TAG=v2.0.0-beta.1`.
+- Take that line out again before you update. The script stops and tells you if you forget.
 
 ## What the script does
 
-1. Checks Docker and Git.
-2. Checks your PostgreSQL major version. If it is older than PostgreSQL 18, it backs up and migrates your data to PostgreSQL 18.6.
-3. Keeps a copy of your local changes to `docker-compose.yml` and `wordlists`.
-4. Pulls the newest release and builds changed images one at a time.
-5. Starts the app, which runs pending SQL migrations automatically.
+1. Looks for the newest version, betas included. If you already have it, the script stops here. It never goes back to an older version.
+2. Backs up the database, `docker-compose.yml` and `wordlists` to a folder that starts with `.ars0n-backup-`.
+3. Stops the app. If you changed files of the framework, it puts your changes aside with `git stash`.
+4. Gets the new version. Then it downloads the ready-made images or builds them one at a time, the way you installed it.
+5. Starts the app, which brings the database up to date.
+
+If your database was made by another PostgreSQL version than 18, the script also moves it to PostgreSQL 18. The old database files stay in the volume.
 
 > [!WARNING]
 > **Do not use `docker compose up --build`.** Building everything at once makes Docker fail on many computers. The build and update scripts build one image after another.

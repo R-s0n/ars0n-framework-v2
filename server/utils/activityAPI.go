@@ -46,6 +46,8 @@ type ActivityResponse struct {
 	RunningCount  int            `json:"running_count"`
 	NeedsOKCount  int            `json:"needs_ok_count"`
 	Items         []ActivityItem `json:"items"`
+	// Assistant is set while an AI assistant has used the framework in the last minute.
+	Assistant *AssistantPresence `json:"assistant"`
 }
 
 // ActivityItem describes one running or recently finished scan run (4.4.5).
@@ -205,7 +207,7 @@ type activityStateResult struct {
 func activityState(in activityStateInput) activityStateResult {
 	raw := strings.ToLower(strings.TrimSpace(in.RawStatus))
 	switch raw {
-	case "pending", "queued", "starting":
+	case "pending", "queued", "planned", "starting":
 		return activityStateResult{State: "queued"}
 	case "awaiting_approval":
 		if in.Kind == "scan_approval" {
@@ -218,7 +220,9 @@ func activityState(in activityStateInput) activityStateResult {
 		return activityStateResult{State: "running"}
 	case "cancelling":
 		return activityStateResult{State: "cancelling"}
-	case "awaiting_input", "paused":
+	case "awaiting_input":
+		return activityStateResult{State: "paused", WaitingFor: "your_input"}
+	case "paused":
 		return activityStateResult{State: "paused"}
 	case "cancelled", "canceled", "stopped", "aborted":
 		if in.RunnerAlive {
@@ -258,7 +262,7 @@ func activityState(in activityStateInput) activityStateResult {
 		if in.Kind == "scan_approval" {
 			return activityStateResult{State: "completed", OmitFromActivityList: true}
 		}
-	case "partial":
+	case "partial", TriageRunIncomplete:
 		return activityStateResult{State: "partial"}
 	case "error", "failed", "timeout":
 		if strings.HasPrefix(strings.TrimSpace(in.Error), activityRestartPrefix) {
@@ -289,16 +293,27 @@ func isActivityLiveState(state string) bool {
 	}
 }
 
-func activityArmForKind(k ScanKind, singleRun bool) string {
+// activityArmMode says which runs one arm of the activity UNION returns.
+type activityArmMode int
+
+const (
+	activityArmWindow activityArmMode = iota // live runs, plus those finished within $1 seconds when $2
+	activityArmSingle                        // the run with id $1
+	activityArmIDs                           // the runs whose id is in $1
+)
+
+func activityArmForKind(k ScanKind, mode activityArmMode) string {
 	if k.Key == "waf_probe_run" {
 		where := "WHERE t.run_id IS NOT NULL"
 		having := fmt.Sprintf(
 			"HAVING BOOL_OR(t.status IN (%s)) OR ($2 AND MAX(t.finished_at) >= NOW() - make_interval(secs => $1))",
 			activityLiveStatusListSQL,
 		)
-		if singleRun {
-			where = "WHERE t.run_id = $1::uuid"
-			having = ""
+		switch mode {
+		case activityArmSingle:
+			where, having = "WHERE t.run_id = $1::uuid", ""
+		case activityArmIDs:
+			where, having = "WHERE t.run_id = ANY($1::uuid[])", ""
 		}
 		return fmt.Sprintf(`SELECT
 			'waf_probe_run'::text AS kind,
@@ -379,9 +394,12 @@ func activityArmForKind(k ScanKind, singleRun bool) string {
 	}
 
 	var where string
-	if singleRun {
+	switch mode {
+	case activityArmSingle:
 		where = fmt.Sprintf("WHERE t.%s = $1::uuid", k.idCol())
-	} else {
+	case activityArmIDs:
+		where = fmt.Sprintf("WHERE t.%s = ANY($1::uuid[])", k.idCol())
+	default:
 		cond := fmt.Sprintf(
 			"(t.%s IN (%s) OR ($2 AND t.finished_at >= NOW() - make_interval(secs => $1)))",
 			k.statusCol(), activityLiveStatusListSQL,
@@ -397,7 +415,7 @@ func activityArmForKind(k ScanKind, singleRun bool) string {
 		'%s'::text AS kind,
 		t.%s::text AS run_id,
 		t.%s AS scope_target_id,
-		COALESCE(t.%s::text, '') AS raw_status,
+		COALESCE(%s, '') AS raw_status,
 		(t.%s)::timestamptz AS started_at,
 		t.finished_at,
 		(%s)::boolean AS cancel_requested,
@@ -405,7 +423,7 @@ func activityArmForKind(k ScanKind, singleRun bool) string {
 		%s AS progress_total,
 		%s::text AS progress_label,
 		%s::text AS progress_item,
-		LEFT(COALESCE(t.%s, ''), 300)::text AS error,
+		LEFT(COALESCE(%s, ''), 300)::text AS error,
 		%s AS auto_scan_session_id,
 		%s AS result_count,
 		%s AS meta
@@ -414,14 +432,14 @@ func activityArmForKind(k ScanKind, singleRun bool) string {
 		k.Key,
 		k.idCol(),
 		k.targetCol(),
-		k.statusCol(),
+		k.rawStatusSQL(),
 		k.startedAtCol(),
 		k.cancelRequestedSQL(),
 		progDone,
 		progTotal,
 		progLabel,
 		progItem,
-		k.errorCol(),
+		k.errorSQL(),
 		autoScanCol,
 		resCount,
 		metaExpr,
@@ -475,13 +493,13 @@ func buildActivityQuerySQL() (string, int) {
 		if k.MemoryOnly || k.Table == "" || k.Key == "ffuf" {
 			continue
 		}
-		arms = append(arms, activityArmForKind(k, false))
+		arms = append(arms, activityArmForKind(k, activityArmWindow))
 	}
 	return wrapActivityOuterSQL(strings.Join(arms, "\nUNION ALL\n")), len(arms)
 }
 
 func buildSingleKindStateSQL(k ScanKind) string {
-	return wrapActivityOuterSQL(activityArmForKind(k, true)) + "\nLIMIT 1"
+	return wrapActivityOuterSQL(activityArmForKind(k, activityArmSingle)) + "\nLIMIT 1"
 }
 
 func buildAutoScanLiveChildSQL() string {
@@ -508,8 +526,8 @@ func buildLatestRunsSQL() (string, int) {
 			continue
 		}
 		arms = append(arms, fmt.Sprintf(
-			`SELECT '%s'::text AS kind, t.%s AS scope_target_id, COALESCE(t.%s::text, '') AS raw_status, (t.%s)::timestamptz AS started_at, t.finished_at FROM %s t WHERE t.%s IS NOT NULL`,
-			k.Key, k.targetCol(), k.statusCol(), k.startedAtCol(), k.Table, k.targetCol(),
+			`SELECT '%s'::text AS kind, t.%s AS scope_target_id, COALESCE(%s, '') AS raw_status, (t.%s)::timestamptz AS started_at, t.finished_at FROM %s t WHERE t.%s IS NOT NULL`,
+			k.Key, k.targetCol(), k.rawStatusSQL(), k.startedAtCol(), k.Table, k.targetCol(),
 		))
 	}
 	q := `SELECT DISTINCT ON (scope_target_id)
@@ -1117,6 +1135,7 @@ func GetActivity(w http.ResponseWriter, r *http.Request) {
 		RunningCount:  len(live),
 		NeedsOKCount:  len(waiting),
 		Items:         items,
+		Assistant:     loadAssistantPresence(ctx, user),
 	}
 	payload, err := json.Marshal(resp)
 	if err != nil {
@@ -1210,7 +1229,7 @@ func GetScanRunState(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(cerr, pgx.ErrNoRows) && user.IsAdmin() {
 				allowed = true
 			} else {
-				WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+				WriteTargetLookupFailed(w, cerr)
 				return
 			}
 		}

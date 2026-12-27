@@ -330,7 +330,7 @@ func TestFfufPreflightSurvivesATargetWhoseLocationWillNotParse(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	out := preflightTarget(srv.URL)
+	out := preflightTarget(t.Context(), srv.URL, nil)
 	t.Logf("requests the target served: %d", atomic.LoadInt32(&hits))
 	t.Logf("Reachable=%v BaselineStatus=%d BaselineSize=%d Note=%q",
 		out.Reachable, out.BaselineStatus, out.BaselineSize, out.Note)
@@ -357,7 +357,7 @@ func TestFfufPreflightControlWithAParseableLocation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	out := preflightTarget(srv.URL)
+	out := preflightTarget(t.Context(), srv.URL, nil)
 	t.Logf("CONTROL Reachable=%v status=%d note=%q", out.Reachable, out.BaselineStatus, out.Note)
 	if !out.Reachable {
 		t.Fatalf("the control must be reachable: %q", out.Note)
@@ -412,7 +412,7 @@ func mustSplitHostPort(t *testing.T, raw string) (string, int) {
 // credential: a transport error embeds the URL, and a URL can carry userinfo.
 func TestPreflightNoteDoesNotGuessACauseOrCarryACredential(t *testing.T) {
 	// Nothing listens here, so the preflight genuinely fails.
-	out := preflightTarget("http://127.0.0.1:1")
+	out := preflightTarget(t.Context(), "http://127.0.0.1:1", nil)
 	t.Logf("Note=%q", out.Note)
 	if out.Reachable {
 		t.Fatal("a closed port must not read as reachable")

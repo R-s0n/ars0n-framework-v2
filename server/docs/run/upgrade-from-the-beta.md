@@ -6,27 +6,34 @@ summary: What changes between Beta 0.1 and 2.0.
 
 ## Before you start
 
-- Back up your existing PostgreSQL database before touching containers. Write the dump inside the container and copy it out with `docker cp` so Windows PowerShell does not corrupt binary output. See [Back up](./back-up.md).
+> [!WARNING]
+> **Do not run the `update.sh` or `update.ps1` that came with the beta.** It cannot install v2 and leaves the app stopped. Use the v2 script from step 1. If you already ran the old one, see [below](#if-something-goes-wrong).
+
+- Leave the beta running, so that the script can back up your database. The script keeps your data in the same Docker volume.
+- Set aside 25 to 45 minutes, because the images are built on your computer.
 - If you edited `docker-compose.yml` directly in Beta 0.1, move your personal changes into a separate override file (`docker-compose.override.yml`) so you can adopt the v2.0 `docker-compose.yml` cleanly.
 
 ### Four major changes between Beta 0.1.x and v2.0
 
 1. **Built-in authentication and RBAC (`/setup`):** Every v2.0 install requires sign-in (Argon2id passwords, Passkeys, TOTP MFA, `admin`/`member` roles, and `workspace`/`restricted` targets). Because an upgraded Beta database has an empty `users` table, you will create your initial `admin` account once at `/setup`. All existing targets and scan results stay intact and visible to your admin account.
 2. **Docker Execution Broker (`docker-broker`):** `/var/run/docker.sock` moved out of `api` into the isolated `docker-broker` service on `control-net`.
-3. **PostgreSQL 18.6 upgrade:** v2.0 pins `postgres:18.6-trixie`. If your Beta install used PostgreSQL 14, 15, 16, or 17, the update script migrates your `postgres_data` volume layout cleanly to PostgreSQL 18.
+3. **PostgreSQL 18.6 upgrade:** v2.0 pins `postgres:18.6-trixie`. If your beta used another version, the v2 update script moves your data to PostgreSQL 18. The old database files stay in the volume.
 4. **Scoped Chrome Extension pairing:** The v2.0 Chrome extension uses 1-click pairing (`ars0n_ext_...`) instead of unauthenticated localhost posts.
 
 ## Steps
 
-1. Run the built-in update script for your operating system. It detects older PostgreSQL major versions, dumps your database, upgrades the volume layout to PostgreSQL 18.6, restores your data, pulls v2.0, rebuilds sequentially, and runs versioned SQL migrations on startup:
+1. Open a terminal in the folder where you installed the beta. Download the v2 update script next to the old one and run it:
 
 ```tabs:os
 === Windows
-powershell -ExecutionPolicy Bypass -File update.ps1
+curl.exe -fL -o update-v2.ps1 https://raw.githubusercontent.com/R-s0n/ars0n-framework-v2/main/update.ps1
+powershell -ExecutionPolicy Bypass -File update-v2.ps1
 === macOS and Linux
-chmod +x update.sh
-./update.sh
+curl -fL -o update-v2.sh https://raw.githubusercontent.com/R-s0n/ars0n-framework-v2/main/update.sh
+bash update-v2.sh
 ```
+
+The script backs up your database to a folder that starts with `.ars0n-backup-`, moves the folder to v2, builds the images one at a time and starts the app. This also works if you downloaded the beta as a zip file. From now on, use the `update.sh` or `update.ps1` in the folder.
 
 2. Wait for `api` and `db` to become healthy, then read the one-time setup bootstrap token:
 
@@ -38,8 +45,8 @@ docker logs ars0n-framework-v2-api-1 2>&1 | grep -i bootstrap
 ```
 
 3. Open `http://localhost/setup`, paste the bootstrap token, and create your initial `admin` account.
-4. Reload the updated `extension/` folder at `chrome://extensions` and pair it once from **Account & Security > Extension Pairing**. See [Install and pair the browser extension](../guides/install-and-pair-the-browser-extension.md).
-5. Mint a scoped `ars0n_mcp_...` token under **Account & Security** if you connect Claude Code or another AI assistant.
+4. Reload the updated `extension/` folder at `chrome://extensions` and pair it once from **Account security > Tokens**. See [Install and pair the browser extension](../guides/install-and-pair-the-browser-extension.md).
+5. Mint a scoped `ars0n_mcp_...` token under **Account security** if you connect Claude Code or another AI assistant.
 
 ## Check that it worked
 
@@ -48,7 +55,8 @@ docker logs ars0n-framework-v2-api-1 2>&1 | grep -i bootstrap
 
 ## If something goes wrong
 
-- **PostgreSQL refuses to start with `database files are incompatible with server`:** Your `postgres_data` volume still holds an older major version. Restore your pre-upgrade `.dump` file into a fresh PostgreSQL 18 volume, or re-run `update.sh` / `update.ps1` with the backup.
+- **You ran the old update script and the app is stopped:** Your data is still there. Look for a file named `VERSION` in the folder. If it is there, run `./build.sh` (Windows: `powershell -ExecutionPolicy Bypass -File build.ps1`). If it is not there, start with step 1 above.
+- **The script stops because of the database:** Nothing is deleted. The message names the backup file and the place of the old database files. Ask for help in [GitHub Discussions](https://github.com/R-s0n/ars0n-framework-v2/discussions) with the text of the message.
 - **API keys saved in Beta cannot be read:** Check `api_secrets` volume persistence and re-enter any keys under **Settings > API keys** if needed.
 - See [Updates and the database](../fix/updates-and-the-database.md).
 

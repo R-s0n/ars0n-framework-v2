@@ -8,7 +8,7 @@ summary: Paid and keyed data sources.
 
 Find root domains the company owns using paid and keyed data sources.
 
-These tools need an API key or a paid plan. Each finds root domains the company owns that no-key sources miss. Keys live in Settings, API keys; a card without its key says so and links there.
+These tools need an API key or a paid plan. Each finds root domains the company owns that no-key sources miss. An admin saves the keys in Settings, API keys; a card without its key says so.
 
 ## What it needs
 
@@ -19,6 +19,8 @@ A Company scope target (for example `Northwind Group`). No prior step is require
 1. Review the requirements and configure any needed options on the cards in **Root domains (API key)**.
 2. Start the tools (**SecurityTrails**, **GitHub Recon Tools**, **Shodan CLI / API**, **Censys**) and watch progress on the cards or in **Activity**.
 3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
+
+Every page of results costs a query or a credit of your plan, so **SecurityTrails**, **Shodan CLI / API** and **Censys** read up to 5 pages for each search. If there is more, the card shows **Partial data** with the number of results that were read. To read more, raise the number of pages under **Configure**. Shodan runs four searches, so a scan can use up to 20 credits.
 
 ## What good looks like
 

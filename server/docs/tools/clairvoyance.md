@@ -28,20 +28,20 @@ summary: GraphQL schema, even when introspection is off.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Backoff factor (`-b`) | Tool default | int | Passed to tool runner. |
-| Concurrent requests (`-c`) | Tool default | int | Passed to tool runner. |
-| Starting document (`-d`) | query { FUZZ } | string | query { FUZZ } |
-| GraphQL endpoints (one per line) | https://target/graphql | csv | https://target/graphql |
-| Header (`-H`) | Tool default | string | Passed to tool runner. |
-| Existing schema to extend (`-i`) | Tool default | path | Passed to tool runner. |
-| Max retries (`-m`) | Tool default | int | Passed to tool runner. |
-| Skip TLS verification (`-k`) | Tool default | On or off | Passed to tool runner. |
-| Speed profile (`-p`) | Tool default | slow, fast | Passed to tool runner. |
-| Proxy (`-x`) | Tool default | string | Passed to tool runner. |
-| Verbose (`-v`) | Tool default | On or off | Passed to tool runner. |
-| Wordlist (`-w`) | the shipped list | path | the shipped list |
+| Longer pause after each error (`-b`) | Tool default | int | The pause is multiplied by this number. |
+| Requests at the same time (`-c`) | Tool default | int | Passed to tool runner. |
+| First query (`-d`) | query { FUZZ } | string | FUZZ marks the place for the words. |
+| GraphQL URLs | https://example.com/graphql | csv | One per line. Only these URLs are tested. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
+| Schema to add to (`-i`) | /app/wordlists/... | path | Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
+| Retries (`-m`) | Tool default | int | Passed to tool runner. |
+| Accept invalid certificates (`-k`) | off | On or off | off |
+| Speed (`-p`) | Tool default | slow, fast | Slow is safer for a server that limits requests. |
+| Proxy (`-x`) | http://127.0.0.1:8080 | string | Use an address the clairvoyance container can reach. |
+| Detailed output (`-v`) | Tool default | On or off | Passed to tool runner. |
+| Word list (`-w`) | the built-in list | path | Only fields with a name on this list can be found. Put the file in the framework's wordlists folder and write its path as /app/wordlists/name. |
 <!-- /generated -->
 
 ## Read the results

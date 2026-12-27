@@ -1,9 +1,11 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -19,21 +21,11 @@ import (
 // output yields docs.github.com as a company root domain. A name that reaches the consolidated list
 // can be turned into a subdomain enumeration against somebody else's estate.
 //
-// TWO THINGS ARE DELIBERATELY NOT WIRED HERE, AND BOTH ARE MORE IMPORTANT THAN ANY SETTING.
-//
-//  1. THE MISSING PERCENT-ENCODING ON THE SHODAN AND CENSYS QUERIES. Both were MEASURED returning
-//     HTTP 400 with an empty body for a two-word company, and both are declared FRAMEWORK-OWNED in
-//     the vocabulary with the words "MUST BE FIXED AND THEN OWNED; IT IS NOT A SETTING". Fixing it
-//     would change what every existing target's next scan returns, which is the one thing this piece
-//     of work may not do, so it is left exactly as it is and reported as the top follow-up. What IS
-//     wired is failWhenAllQueriesFail, which is the switch that makes the bug VISIBLE.
-//
-//  2. THE FOUR GITHUB OPTIONS THAT LIVE INSIDE THE VENDORED PYTHON SCRIPT. maxSearchPages,
-//     concurrentFetches, searchApiTimeoutSeconds and rawFetchTimeoutSeconds are hardcoded in
-//     github-endpoints.py, which the Dockerfile clones UNPINNED at image build time, so any local
-//     patch is lost on the next rebuild. They are saveable and they cannot be honoured, so the runner
-//     says so on the scan row rather than accepting them in silence. That is the whole reason
-//     companyUnwireableNotes exists.
+// THE FOUR GITHUB OPTIONS THAT LIVE INSIDE THE VENDORED PYTHON SCRIPT ARE NOT WIRED. maxSearchPages,
+// concurrentFetches, searchApiTimeoutSeconds and rawFetchTimeoutSeconds are hardcoded in
+// github-endpoints.py, which the Dockerfile clones UNPINNED at image build time, so any local patch is
+// lost on the next rebuild. They are saveable and they cannot be honoured, so the runner says so on the
+// scan row rather than accepting them in silence. That is the whole reason companyUnwireableNotes exists.
 
 // companyUnwireableNotes turns a per-tool table of "stored but cannot be honoured" options into the
 // sentences a runner puts on the scan record.
@@ -51,7 +43,7 @@ func companyUnwireableNotes(unwireable map[string]string, settings map[string]an
 	sort.Strings(keys)
 	notes := make([]string, 0, len(keys))
 	for _, key := range keys {
-		notes = append(notes, key+" was STORED BUT NOT APPLIED. "+unwireable[key])
+		notes = append(notes, key+" was left out. "+unwireable[key])
 	}
 	return notes
 }
@@ -63,21 +55,10 @@ func companyUnwireableNotes(unwireable map[string]string, settings map[string]an
 // githubReconUnwireable are the options this runner cannot honour, with the reason each one is
 // beyond its reach. Every one of them is a value inside the vendored script rather than a flag on it.
 var githubReconUnwireable = map[string]string{
-	"maxSearchPages": "The page cap is a bare exit() at the end of the results branch of " +
-		"github-endpoints.py, which makes both the `while True:` pagination loop and the three-pass sort " +
-		"strategy dead code. Changing it means PATCHING THE VENDORED SCRIPT, and docker/github-recon " +
-		"clones the repository unpinned at image build time, so a patch is lost on the next rebuild.",
-	"concurrentFetches": "Pool(30) is hardcoded inside github-endpoints.py. Same vendored-script problem " +
-		"as maxSearchPages, and worth knowing before wanting it: a throttled raw.githubusercontent.com " +
-		"response is NOT detected - the fetch helper returns the response text whatever the status, so a " +
-		"429 or an abuse-detection page is handed to the endpoint regexes as if it were source code.",
-	"searchApiTimeoutSeconds": "A hardcoded 5 in the script's search helper. Same vendored-script " +
-		"problem, and its failure mode is the reason it is worth wanting: the exception is caught, the " +
-		"caller REMOVES THE TOKEN FROM THE POOL, the framework passes exactly one token, so the pool " +
-		"empties and the script calls exit() - which is exit code 0, stored as a successful scan.",
-	"rawFetchTimeoutSeconds": "A hardcoded 5 in the script's fetch helper. Same vendored-script problem. " +
-		"The loss is silent: the helper prints its error to STDOUT rather than stderr, so the error line " +
-		"then goes through the framework's own domain extractor along with everything else.",
+	"maxSearchPages":          "The search script always reads the first page of results.",
+	"concurrentFetches":       "The search script always downloads 30 files at a time.",
+	"searchApiTimeoutSeconds": "The search script always waits up to 5 seconds for GitHub.",
+	"rawFetchTimeoutSeconds":  "The search script always waits up to 5 seconds for a file.",
 }
 
 // githubReconDefaultFileExtensions is the 40-suffix list the runner has always applied, verbatim and
@@ -111,6 +92,7 @@ type githubReconPlan struct {
 	FileExtensions        []string
 	ReduceToRegistrable   bool
 	FailOnZeroDomains     bool
+	Extended              bool
 
 	Configured bool
 	Notes      []string
@@ -140,7 +122,8 @@ func githubReconPlanFor(companyName, scopeRootDomain string, settings map[string
 		FileExtensions:        companyListSetting(settings, "fileExtensionFilter", githubReconDefaultFileExtensions()),
 		ExcludeDomainSuffixes: companyListSetting(settings, "excludeDomainSuffixes", nil),
 		ReduceToRegistrable:   companyBoolSetting(settings, "reduceToRegistrableDomain", false),
-		FailOnZeroDomains:     companyBoolSetting(settings, "failOnZeroDomains", false),
+		FailOnZeroDomains:     companyBoolSetting(settings, "failOnZeroDomains", true),
+		Extended:              companyBoolSetting(settings, "extendedNameMatch", false),
 		Configured:            len(settings) > 0,
 	}
 	plan.ScriptPath = "/app/github-search/" + plan.Script
@@ -148,34 +131,36 @@ func githubReconPlanFor(companyName, scopeRootDomain string, settings map[string
 	switch plan.SeedMode {
 	case "companyNameVerbatim":
 		plan.Seed = strings.TrimSpace(companyName)
-		plan.Notes = append(plan.Notes, "searchSeedMode is companyNameVerbatim, so -d receives the company "+
-			"name unchanged. It reaches the script as a single argv element, so spaces are safe from the "+
-			"shell - but what tldextract makes of a name with spaces was never measured.")
+		plan.Notes = append(plan.Notes, "The search used the company name exactly as you entered it.")
 	case "rootDomainFromScope":
 		if root := strings.TrimSpace(scopeRootDomain); root != "" {
 			plan.Seed = strings.ToLower(root)
-			plan.Notes = append(plan.Notes, "searchSeedMode is rootDomainFromScope, so -d receives "+
-				plan.Seed+". This is the ONLY mode measured producing a sane query: `-d example.com -v` "+
-				"printed `Search: \"example.com\"`, against `Search: \"acmeinc.\"` for the stripped form.")
+			plan.Notes = append(plan.Notes, "The search used the root domain "+plan.Seed+".")
 		} else {
 			plan.Seed = githubReconAlphanumericSeed(companyName)
-			plan.Notes = append(plan.Notes, "searchSeedMode is rootDomainFromScope but NO root domain is "+
-				"known for this scope target yet - the company name is not a domain and no consolidated "+
-				"root domain has been discovered. The scan fell back to the default alphanumeric strip, "+
-				"which searches GitHub for \""+plan.Seed+".\" including the trailing full stop. Run the "+
-				"other Root Domain Discovery steps first, or use companyNameVerbatim.")
+			plan.Notes = append(plan.Notes, "There is no consolidated root domain yet, so the search used "+plan.Seed+". Run the other root domain steps first and consolidate their results.")
 		}
 	default:
 		plan.Seed = githubReconAlphanumericSeed(companyName)
 	}
 
 	if plan.Script == "github-subdomains.py" {
-		plan.Notes = append(plan.Notes, "script is github-subdomains.py, which emits HOSTNAMES directly "+
-			"rather than endpoint URLs the framework has to regex hostnames back out of. Its output shape "+
-			"is different enough that the post-filter below deserves review rather than reuse, and it has "+
-			"NO -a and NO -r, so those two switches are reported inert when it is selected.")
+		plan.Notes = append(plan.Notes, "The search used github-subdomains.py, which returns host names only.")
 	}
 	return plan
+}
+
+// githubReconSearchTerm is what both scripts search GitHub for: the registrable domain of the seed in
+// quotes. They write a seed without a dot as "name.", and with -e they leave the ending out.
+func githubReconSearchTerm(plan githubReconPlan) string {
+	name, ending := plan.Seed, ""
+	if root := companyRegistrableDomain(plan.Seed); root != "" {
+		name, ending, _ = strings.Cut(root, ".")
+	}
+	if plan.Extended {
+		return `"` + name + `"`
+	}
+	return `"` + name + "." + ending + `"`
 }
 
 // githubReconBaseArity: -d and -t both take a value. Listing them matters even though both are
@@ -289,16 +274,10 @@ func githubReconExtractDomains(plan githubReconPlan, stdout string) ([]string, [
 	var notes []string
 	if excluded > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"excludeDomainSuffixes removed %d extracted name(s). Measured necessity: replaying this exact "+
-				"filter over realistic script output yields github.com from a -s source line and "+
-				"docs.github.com from a -v diagnostic line, and both would otherwise be stored as company "+
-				"root domains.", excluded))
+			"%d domains were left out, because they are on your list of domains to leave out.", excluded))
 	}
 	if plan.ReduceToRegistrable {
-		notes = append(notes, "reduceToRegistrableDomain is on, so api.acme.com is stored as acme.com. The "+
-			"reduction is public-suffix aware for the common multi-label suffixes and returns nothing at all "+
-			"for a bare public suffix, so it cannot store 'co.uk' the way shodan's two-label reduction was "+
-			"measured doing.")
+		notes = append(notes, "Only root domains were stored, such as example.com for api.example.com.")
 	}
 	return domains, notes
 }
@@ -391,9 +370,6 @@ func shodanCompanyPlanFor(companyName string, settings map[string]any) shodanCom
 		if len(enabled) > 0 && !enabledSet[template.Key] {
 			continue
 		}
-		// THE MISSING PERCENT-ENCODING IS PRESERVED HERE ON PURPOSE. It is declared framework-owned and
-		// "MUST BE FIXED AND THEN OWNED; IT IS NOT A SETTING", and fixing it would change what every
-		// existing target's next scan returns. This composes the same raw string the runner always did.
 		queries = append(queries, fmt.Sprintf(template.Template, companyName))
 	}
 	queries = append(queries, companyListSetting(settings, "customQueries", nil)...)
@@ -406,12 +382,12 @@ func shodanCompanyPlanFor(companyName string, settings map[string]any) shodanCom
 
 	return shodanCompanyPlan{
 		Queries:                queries,
-		MaxPages:               companyIntSetting(settings, "maxPages", 1),
+		MaxPages:               companyIntSetting(settings, "maxPages", keyedDefaultPages),
 		Delay:                  companySecondsSetting(settings, "perQueryDelaySeconds", time.Second),
 		Timeout:                companySecondsSetting(settings, "requestTimeoutSeconds", 60*time.Second),
 		Retries:                companyIntSetting(settings, "retries", 0),
 		FailWhenAllQueriesFail: companyBoolSetting(settings, "failWhenAllQueriesFail", true),
-		TreatRateLimitAsError:  companyBoolSetting(settings, "treatRateLimitAsError", true),
+		TreatRateLimitAsError:  companyBoolSetting(settings, "treatRateLimitAsError", false),
 		PublicSuffixAware:      companyBoolSetting(settings, "publicSuffixAwareRootDomain", true),
 		KeepFullHostnames:      companyBoolSetting(settings, "keepFullHostnames", false),
 		ExcludeHostingSuffixes: companyListSetting(settings, "excludeHostingSuffixes", nil),
@@ -420,11 +396,22 @@ func shodanCompanyPlanFor(companyName string, settings map[string]any) shodanCom
 	}
 }
 
+// shodanAPIBase is replaced by tests, which never contact Shodan.
+var shodanAPIBase = "https://api.shodan.io"
+
+var shodanService = keyedService{
+	Name:         "Shodan",
+	Key:          "API key",
+	Noun:         "results",
+	Denied:       "Your Shodan plan does not allow this search (%d). Searching needs a Shodan membership or a paid API plan.",
+	NothingFound: "Check the spelling, or add your own searches in the settings of this tool.",
+}
+
 // shodanCompanyRequestURL builds one page's URL with proper percent-encoding on query and apiKey
 // so multi-word company names never send raw spaces on the HTTP request line.
 func shodanCompanyRequestURL(apiKey, query string, page int) string {
-	requestURL := fmt.Sprintf("https://api.shodan.io/shodan/host/search?key=%s&query=%s",
-		url.QueryEscape(apiKey), url.QueryEscape(query))
+	requestURL := fmt.Sprintf("%s/shodan/host/search?key=%s&query=%s",
+		shodanAPIBase, url.QueryEscape(apiKey), url.QueryEscape(query))
 	if page > 1 {
 		requestURL += fmt.Sprintf("&page=%d", page)
 	}
@@ -466,6 +453,24 @@ func (p shodanCompanyPlan) harvests(field string) bool { return p.SourceFields[f
 // censys_company  (step 8)
 // ---------------------------------------------------------------------------------------------
 
+// censysAPIBase is replaced by tests, which never contact Censys. The Legacy Search API at
+// search.censys.io, with its App ID and secret, was switched off on September 30, 2026.
+var censysAPIBase = "https://api.platform.censys.io"
+
+var censysService = keyedService{
+	Name: "Censys",
+	Key:  "access token",
+	Noun: "certificates",
+	Denied: "Your Censys plan or role does not allow this search (%d). Searching needs a paid plan and, in an organization, the API Access role. " +
+		"Check in Settings, API keys, that the organization ID is right, too.",
+	NothingFound: "Check the spelling, or search another certificate field in the settings of this tool.",
+}
+
+// censysCompanyUnwireable are options from the time of the Legacy Search API that have no meaning any more.
+var censysCompanyUnwireable = map[string]string{
+	"namesFieldPath": "Censys now returns the names of a certificate in one place only.",
+}
+
 // censysCompanyPlan is everything the Censys runner reads, resolved once.
 type censysCompanyPlan struct {
 	SearchField     string
@@ -478,7 +483,6 @@ type censysCompanyPlan struct {
 	RetryBackoff time.Duration
 	RateLimit    float64
 
-	NamesFieldPath           string
 	IncludeSubjectCommonName bool
 	ReduceToRegistrable      bool
 	RestrictToScopeSuffixes  []string
@@ -493,103 +497,77 @@ func censysCompanyPlanFor(companyName string, settings map[string]any) censysCom
 		SearchField:              companyStringSetting(settings, "searchField", "parsed.subject.organization"),
 		ExtraQueryTerms:          companyStringSetting(settings, "extraQueryTerms", ""),
 		PerPage:                  companyIntSetting(settings, "perPage", 100),
-		MaxPages:                 companyIntSetting(settings, "maxPages", 1),
+		MaxPages:                 companyIntSetting(settings, "maxPages", keyedDefaultPages),
 		Timeout:                  companySecondsSetting(settings, "requestTimeoutSeconds", 60*time.Second),
 		Retries:                  companyIntSetting(settings, "retries", 0),
 		RetryBackoff:             companySecondsSetting(settings, "retryBackoffSeconds", 0),
 		RateLimit:                companyFloatSetting(settings, "rateLimitPerSecond", 0),
-		NamesFieldPath:           companyStringSetting(settings, "namesFieldPath", "both"),
 		IncludeSubjectCommonName: companyBoolSetting(settings, "includeSubjectCommonName", false),
 		ReduceToRegistrable:      companyBoolSetting(settings, "reduceToRegistrableDomain", false),
 		RestrictToScopeSuffixes:  companyListSetting(settings, "restrictToScopeSuffixes", nil),
-		FailOnZeroDomains:        companyBoolSetting(settings, "failOnZeroDomains", false),
+		FailOnZeroDomains:        companyBoolSetting(settings, "failOnZeroDomains", true),
 		CompanyName:              companyName,
 		Configured:               len(settings) > 0,
 	}
 }
 
-// censysCompanyRequestURL builds one page's URL.
-//
-// With the default plan and no cursor this is exactly
-// `https://search.censys.io/api/v2/certificates/search?q=parsed.subject.organization:%22<company>%22&per_page=100`,
-// byte for byte, INCLUDING the missing percent-encoding of the company name. That omission was
-// measured returning HTTP 400 with an empty body for a two-word company and it is declared
-// framework-owned with the words "MUST BE FIXED AND THEN OWNED; IT IS NOT A SETTING". It is not
-// fixed here because fixing it changes every existing target's next scan.
-//
-// extraQueryTerms IS percent-encoded, because it is new and because a free-text clause with a space
-// in it would otherwise reproduce the very bug above on a value an operator just typed. The asymmetry
-// is deliberate and disappears when the company-name encoding is fixed.
-// censysCompanyRequestURL builds one page's URL with proper percent-encoding on CompanyName
-// so multi-word company names never send raw spaces on the HTTP request line.
-func censysCompanyRequestURL(plan censysCompanyPlan, cursor string) string {
-	query := fmt.Sprintf("%s:%%22%s%%22", plan.SearchField, url.QueryEscape(plan.CompanyName))
+// censysCompanyQuery writes the search in the Censys Query Language, where the fields of a certificate
+// start with "cert.".
+func censysCompanyQuery(plan censysCompanyPlan) string {
+	query := "cert." + plan.SearchField + ": " + censysQuote(plan.CompanyName)
+	// A host name has no spaces, and ":" only finds whole labels of it, so names are searched by pattern.
+	if token := companyMatchToken(plan.CompanyName); plan.SearchField == "names" && token != "" {
+		query = "cert.names=~" + censysQuote(token)
+	}
 	if terms := strings.TrimSpace(plan.ExtraQueryTerms); terms != "" {
-		query += "+and+" + url.QueryEscape(terms)
+		query += " and (" + terms + ")"
 	}
-	requestURL := fmt.Sprintf("https://search.censys.io/api/v2/certificates/search?q=%s&per_page=%d",
-		query, plan.PerPage)
-	if cursor != "" {
-		requestURL += "&cursor=" + url.QueryEscape(cursor)
-	}
-	return requestURL
+	return query
 }
 
-// censysFlexibleNames decodes a field whose LIVE SHAPE WAS NEVER OBSERVED, without ever being able to
-// fail.
-//
-// No Censys credentials are configured in this deployment, so nothing past the 401 boundary could be
-// measured, and two of the fields this wiring reads are therefore guesses: the TOP-LEVEL names array
-// that namesFieldPath can select, and parsed.subject.common_name. If either comes back as a plain
-// string where a []string was declared - or as an object, or as null - a strict decode would fail the
-// WHOLE response and turn every Censys scan into "Failed to decode Censys API response".
-//
-// A field added for options that are OFF BY DEFAULT must never be able to break a scan that works
-// today, so this absorbs a string, an array of strings, and anything else (as nothing), and returns no
-// error in any case. The original parsed.names field is deliberately left as a plain []string, because
-// changing ITS tolerance would change what an existing scan does with a malformed response.
-type censysFlexibleNames []string
-
-func (n *censysFlexibleNames) UnmarshalJSON(data []byte) error {
-	var one string
-	if err := json.Unmarshal(data, &one); err == nil {
-		if strings.TrimSpace(one) != "" {
-			*n = censysFlexibleNames{one}
-		}
-		return nil
-	}
-	var many []string
-	if err := json.Unmarshal(data, &many); err == nil {
-		*n = many
-		return nil
-	}
-	*n = nil
-	return nil
+func censysQuote(text string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text) + `"`
 }
 
-// censysCompanyNamesFrom picks the names out of one hit according to namesFieldPath.
-//
-// THE DEFAULT IS parsed.names AND IT IS SUSPECTED WRONG. The Censys v2 certificates index exposes a
-// certificate's DNS names as a TOP-LEVEL names array on the hit; if that is the live shape, every
-// Censys company scan ever run has decoded zero names, stored an empty domain list beside a large
-// meta.total, and recorded 'success'. That combination is the tell. It cannot be settled without a
-// real key and it must NOT be guessed, so the default is unchanged and both paths are decoded and
-// selectable.
-func censysCompanyNamesFrom(plan censysCompanyPlan, parsedNames, topLevelNames []string, commonName string) []string {
-	var out []string
-	switch plan.NamesFieldPath {
-	case "names":
-		out = append(out, topLevelNames...)
-	case "both":
-		out = append(out, parsedNames...)
-		out = append(out, topLevelNames...)
-	default:
-		out = append(out, parsedNames...)
+// censysCompanyRequest builds the request for one page. A page token comes from the page before it.
+func censysCompanyRequest(key toolAPIKey, plan censysCompanyPlan, pageToken string) (*http.Request, error) {
+	search := map[string]any{"query": censysCompanyQuery(plan), "page_size": plan.PerPage}
+	if pageToken != "" {
+		search["page_token"] = pageToken
 	}
-	if plan.IncludeSubjectCommonName && strings.TrimSpace(commonName) != "" {
-		out = append(out, commonName)
+	body, err := json.Marshal(search)
+	if err != nil {
+		return nil, err
 	}
-	return out
+	req, err := http.NewRequest(http.MethodPost,
+		censysAPIBase+"/v3/global/search/query?organization_id="+url.QueryEscape(key.OrganizationID), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+key.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	return req, nil
+}
+
+// censysSearchAnswer is the part of the answer that the scan reads.
+type censysSearchAnswer struct {
+	Result struct {
+		Hits []struct {
+			Certificate struct {
+				Resource struct {
+					Names  flexibleStrings `json:"names"`
+					Parsed struct {
+						Subject struct {
+							CommonName flexibleStrings `json:"common_name"`
+						} `json:"subject"`
+					} `json:"parsed"`
+				} `json:"resource"`
+			} `json:"certificate_v1"`
+		} `json:"hits"`
+		TotalHits     float64 `json:"total_hits"`
+		NextPageToken string  `json:"next_page_token"`
+	} `json:"result"`
 }
 
 // censysCompanyKeep applies the two output filters and returns the name to store, or "".

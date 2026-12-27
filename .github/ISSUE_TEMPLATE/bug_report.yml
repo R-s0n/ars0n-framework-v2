@@ -28,7 +28,7 @@ body:
     id: version
     attributes:
       label: Ars0n Framework Version / Commit
-      placeholder: "e.g. v2.0.0-rc.1 or output of git rev-parse --short HEAD"
+      placeholder: "e.g. v2.0.0-beta.1 or output of git rev-parse --short HEAD"
     validations:
       required: true
 

@@ -14,12 +14,17 @@ RUN git init /src && cd /src \
     && test "$(git rev-parse HEAD)" = 75159ea557772447a7760184e1f08e3cc3395090
 WORKDIR /src
 # The committed go.mod/go.sum in pin/ replace the upstream ones (golang.org/x/net v0.60.0,
-# valyala/fasthttp v1.70.0, klauspost/compress v1.18.7; "go 1.26.0" with no toolchain line).
+# valyala/fasthttp v1.70.0, klauspost/compress v1.20.2; "go 1.26.0" with no toolchain line).
 COPY pin/go.mod pin/go.sum ./
+# One patch: several cookies, headers or parameters on one command line. See the comment in the file.
+COPY repeatable_flags.go pkg/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     for i in 1 2 3 4 5; do GODEBUG=http2client=0 go mod download && break; [ "$i" = 5 ] && exit 1; echo "retry $i: transient Go module proxy error"; sleep $((i * 5)); done \
     && go mod verify \
+    && sed -i -e '/&set\(Cookies\|Headers\|Parameters\)Str,$/s/appendString/appendLines/' \
+        -e 's|return append(field, str)|return append(field, strings.Split(str, "\\n")...)|' pkg/flags.go \
+    && test "$(grep -c 'appendLines(' pkg/flags.go)" = 3 && grep -q 'strings.Split(str, "\\n")' pkg/flags.go \
     && go build -trimpath -o /out/wcvs .
 
 # Debian 13 (trixie) slim, pinned by multi-arch index digest. Take the signed security updates and fail

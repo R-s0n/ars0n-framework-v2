@@ -2,6 +2,7 @@ import React from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import ToolbarMenu from './ToolbarMenu';
 import { ActivityButton } from './ActivityDrawer';
+import { useActivity } from './ActivityProvider';
 
 /**
  * 60px top workspace toolbar (BUILD-SPEC 1.6).
@@ -22,6 +23,7 @@ export default function Toolbar({
 }) {
   const { user, isAdmin, logout } = useAuth();
   const canAdminOps = !user || isAdmin;
+  const assistant = useActivity()?.assistant || null;
   const workspaceCurrent = view === 'workspace' || view === 'targets';
 
   return (
@@ -72,14 +74,28 @@ export default function Toolbar({
       <span className="af-tb-spacer" />
 
       <div className="af-tb-right">
+        {assistant && (
+          <a
+            className="af-tb-btn af-tb-ai"
+            href="#/ai"
+            aria-label="AI mode"
+            title="An AI assistant is working. Watch it in AI mode."
+          >
+            <span className="af-tb-ai-dot" aria-hidden="true" />
+            <span className="af-tb-label">AI mode</span>
+          </a>
+        )}
+
         {activitySlot !== null ? activitySlot : <ActivityButton />}
 
         <button
           type="button"
           className="af-tb-btn"
+          aria-label="Notes"
           onClick={onOpenNotes}
         >
-          Notes
+          <i className="bi bi-journal-text af-tb-phone-ico" aria-hidden="true" />
+          <span className="af-tb-label">Notes</span>
         </button>
 
         <a

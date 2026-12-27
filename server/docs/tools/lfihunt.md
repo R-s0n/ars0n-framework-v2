@@ -28,9 +28,9 @@ summary: Five file inclusion checks over a URL list.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Threads (`-t`) | 50 | int | 50 |
+| Requests at the same time (`-t`) | 50 | int | Lower it for a fragile target. |
 <!-- /generated -->
 
 ## Read the results

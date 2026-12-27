@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { AppModal, DataTable, OlderRunNote, StatusPill, standardRowActions } from '../components/ui';
 import { formatTimestamp } from '../utils/formatters';
 
 export const ShuffleDNSResultsModal = ({
@@ -29,7 +29,7 @@ export const ShuffleDNSResultsModal = ({
   );
 
   const lead = shuffleDNSResults?.created_at
-    ? `completed ${formatTimestamp(shuffleDNSResults.created_at)}`
+    ? `started ${formatTimestamp(shuffleDNSResults.created_at)}`
     : null;
 
   return (
@@ -44,6 +44,7 @@ export const ShuffleDNSResultsModal = ({
       showDefaultClose
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={shuffleDNSResults} />
       <DataTable
         tableId="shuffledns-results"
         noun={{ one: 'subdomain', many: 'subdomains' }}

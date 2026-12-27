@@ -95,7 +95,7 @@ export function buildRequirementDisabledReason(req, handlers = {}) {
     const provider = req.apiKey || req.paidPlan;
     const providerLabel = PROVIDER_DISPLAY[provider] || provider;
     return {
-      text: `Needs a ${providerLabel} API key.`,
+      text: `Needs a ${providerLabel} API key${req.paidPlan ? ' from a paid plan' : ''}.${handlers.askAdmin ? ' Ask an admin to add one.' : ''}`,
       link: handlers.onAddKey ? { label: 'Add key', onClick: () => handlers.onAddKey(provider) } : undefined,
       setup: true,
     };
@@ -350,7 +350,8 @@ export default function ToolCard({
       effectiveStatus === 'running' && elapsedMs !== null
         ? formatElapsedClock(elapsedMs)
         : undefined;
-    return <StatusPill status={effectiveStatus} suffix={suffix} />;
+    const label = effectiveStatus === scan?.status ? scan.statusLabel : null;
+    return <StatusPill status={effectiveStatus} label={label} suffix={suffix} />;
   };
 
   // Build fixedMore items (BUILD-SPEC 2.8.2, D3)

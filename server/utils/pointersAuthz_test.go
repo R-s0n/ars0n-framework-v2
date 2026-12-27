@@ -7,7 +7,7 @@ import (
 
 // collectAuthzPointers hits the database (CollectIDORCandidates), so the mapping it delegates to is
 // exercised here through its pure core, assembleAuthzPointers. No container and no DB are touched.
-// The seed is the Alpaca shape: GET /accounts/{uuid}/details returns an owner field plus PII, the
+// The seed is the Northwind shape: GET /accounts/{uuid}/details returns an owner field plus PII, the
 // path id is a UUIDv4 (needs a leak), and a sibling list leaks it.
 func TestAssembleAuthzPointersYieldsAnIDORPointerFromACandidateAndNoneWhenEmpty(t *testing.T) {
 	c := IDORCandidate{

@@ -3,6 +3,7 @@ package triageclasses
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -479,7 +480,7 @@ func (cmdiClassifier) Probes() []triage.ProbeSpec {
 			"identification: linux-gnu, darwin or freebsd, which is what commix wants to know before it starts."),
 
 		// ---- confirmation, fresh operands ---------------------------------------------------------
-		spec(cmdiCF1, []byte(";echo "+cmdiMark+cmdiArithTag+"$(("+cmdiConfirmA+"+"+cmdiConfirmB+"))$(echo "+cmdiMark+cmdiSubstTag+");"), all, triage.TierFull,
+		spec(cmdiCF1, []byte(";echo "+cmdiMark+cmdiArithTag+"$(("+cmdiConfirmA+"+"+cmdiConfirmB+"))$(echo "+cmdiMark+cmdiSubstTag+");"), all, triage.TierReduced,
 			"CONFIRMATION. Fresh marker, because every ProbeRequest gets one, and fresh operands "+
 				"summing to 102006, so a body that carried 140004 for its own reasons cannot confirm. "+
 				"Grade high requires this probe, not just the first hit."),
@@ -615,6 +616,7 @@ type cmdiEnv struct {
 	baseline  triage.BaselineModel
 	oobMode   triage.OOBMode
 	oobServes bool
+	oobRead   bool // does this run see the callbacks that arrive
 	callbacks []triage.CallbackRec
 }
 
@@ -661,6 +663,7 @@ func cmdiEnvOfPlan(ctx triage.PlanCtx) cmdiEnv {
 		baseline:  ctx.Baseline,
 		oobMode:   ctx.OOB.Mode,
 		oobServes: ctx.OOB.ServesContent,
+		oobRead:   ctx.OOB.ReadsCallbacks,
 	}
 }
 
@@ -692,7 +695,9 @@ func (c cmdiClassifier) Plan(ctx triage.PlanCtx) []triage.ProbeRequest {
 	if err != nil {
 		return nil // an unreadable own-response set is a runner bug, and Classify says so loudly
 	}
-	return cmdiPlan(cmdiEnvOfPlan(ctx), shots)
+	return slices.DeleteFunc(cmdiPlan(cmdiEnvOfPlan(ctx), shots), func(r triage.ProbeRequest) bool {
+		return ctx.Refused[r.Spec] != ""
+	})
 }
 
 // cmdiPlan is the ladder proper, over the named read surface.
@@ -704,8 +709,17 @@ func cmdiPlan(env cmdiEnv, shots []cmdiShot) []triage.ProbeRequest {
 	fired := cmdiAnyComputeHit(shots)
 	blocked := cmdiUniformBlock(env, shots)
 
+	round := env.round
+	// The runner ends a class at the first round that asks for nothing. A hit is therefore confirmed
+	// in the very next round, and after a block argument injection takes the next round.
+	if round > 0 && fired {
+		round = 5
+	} else if round > 0 && blocked {
+		round = 3
+	}
+
 	var want []triage.ProbeID
-	switch env.round {
+	switch round {
 	case 0:
 		want = []triage.ProbeID{cmdiC0, cmdiNC1, cmdiNC2, cmdiNC3, cmdiNC4, cmdiB1}
 		if env.slot.Constraints.DecodeDepth < 0 {
@@ -713,27 +727,18 @@ func cmdiPlan(env cmdiEnv, shots []cmdiShot) []triage.ProbeRequest {
 			want = append([]triage.ProbeID{cmdiDEC}, want...)
 		}
 	case 1:
-		if fired || blocked {
-			break // the separator battery is over; round 3 still runs.
-		}
 		want = []triage.ProbeID{
 			cmdiB2, cmdiB3, cmdiB4, cmdiB5, cmdiB6,
 			cmdiB7, cmdiB8, cmdiB17, cmdiB18, cmdiB9, cmdiB10, cmdiB11, cmdiB12, cmdiB13, cmdiB14, cmdiB15,
 		}
 	case 2:
-		if fired || blocked {
-			break
-		}
 		want = []triage.ProbeID{cmdiW1, cmdiW2, cmdiW3, cmdiW4, cmdiW5, cmdiW6}
 	case 3:
 		// ARGUMENT INJECTION RUNS EVEN UNDER A UNIFORM BLOCK. It carries no metacharacter, so a
 		// validator that rejected everything above has not been shown to reject this.
-		if fired {
-			break
-		}
 		want = []triage.ProbeID{cmdiA1, cmdiA2, cmdiA3, cmdiA4, cmdiA5}
 	case 4:
-		if fired || blocked || env.oobMode == triage.OOBNone {
+		if env.oobMode == triage.OOBNone {
 			break
 		}
 		want = []triage.ProbeID{cmdiNC5, cmdiO1, cmdiO4}
@@ -919,25 +924,26 @@ func cmdiShotsOf(own triage.OwnedResponses) ([]cmdiShot, error) {
 // distinct words as there are ways of not knowing, and because a reader of the report has to be
 // able to tell them apart at a glance.
 const (
-	cmdiReasonPlaceholder   = "classifier_placeholder_unexpanded"
-	cmdiReasonNotDelivered  = "probe_not_delivered"
-	cmdiReasonWireUnproven  = "wire_survival_unproven"
-	cmdiReasonDetectorBad   = "detector_unverified"
-	cmdiReasonBlocked       = "blocked"
-	cmdiReasonBlindNoOracle = "no_oob_endpoint"
-	cmdiReasonEgress        = "egress_resolver"
-	cmdiReasonNoPostBase    = "post_baseline_unresolved"
-	cmdiReasonDrift         = "drift"
-	cmdiReasonNothing       = "no_probe_reached_this_slot"
-	cmdiReasonFragment      = "fragment"
-	cmdiReasonCredential    = "is_credential"
-	cmdiReasonPrelude       = "prelude_failed"
-	cmdiReasonRoute         = "route_unresolved"
-	cmdiReasonBudget        = "probe_budget_exhausted"
-	cmdiReasonCanary        = "canary_resource"
-	cmdiReasonForeignMarker = "foreign_marker_observed"
-	cmdiReasonNoMarker      = "marker_never_minted"
-	cmdiReasonFamilies      = "families_not_sent"
+	cmdiReasonPlaceholder     = "classifier_placeholder_unexpanded"
+	cmdiReasonNotDelivered    = "probe_not_delivered"
+	cmdiReasonWireUnproven    = "wire_survival_unproven"
+	cmdiReasonDetectorBad     = "detector_unverified"
+	cmdiReasonBlocked         = "blocked"
+	cmdiReasonBlindNoOracle   = "no_oob_endpoint"
+	cmdiReasonCallbacksUnread = "callbacks_not_read"
+	cmdiReasonEgress          = "egress_resolver"
+	cmdiReasonNoPostBase      = "post_baseline_unresolved"
+	cmdiReasonDrift           = "drift"
+	cmdiReasonNothing         = "no_probe_reached_this_slot"
+	cmdiReasonFragment        = "fragment"
+	cmdiReasonCredential      = "is_credential"
+	cmdiReasonPrelude         = "prelude_failed"
+	cmdiReasonRoute           = "route_unresolved"
+	cmdiReasonBudget          = "probe_budget_exhausted"
+	cmdiReasonCanary          = "canary_resource"
+	cmdiReasonForeignMarker   = "foreign_marker_observed"
+	cmdiReasonNoMarker        = "marker_never_minted"
+	cmdiReasonFamilies        = "families_not_sent"
 )
 
 // The annotation key that splits a slot's verdict into two routes when a uniform block lands. The
@@ -1211,7 +1217,15 @@ func cmdiSilentVerdict(env cmdiEnv, shots []cmdiShot, ordinals []uint64, unteste
 	// THE BLIND CASE, AND IT IS THE POINT OF THIS CLASS. No echo and no collaborator means there
 	// was no oracle to be silent with.
 	echo := cmdiEchoAvailable(shots)
-	oob := env.oobMode != triage.OOBNone
+	oob := env.oobMode != triage.OOBNone && env.oobRead
+	if !echo && !oob && env.oobMode != triage.OOBNone {
+		v := cmdiOneFull(key, triage.StateCannotDetermine, cmdiReasonCallbacksUnread,
+			"the response shows nothing of what was sent, so only a callback can show a command that ran. "+
+				"Investigate does not read callbacks. Look on your callback server for hits from this run",
+			ordinals, untested, map[string]any{"cmdi_echo_available": false, "cmdi_oob_configured": true})
+		v[0].Label = cmdiLabel("", "")
+		return v
+	}
 	if !echo && !oob {
 		v := cmdiOneFull(key, triage.StateCannotDetermine, cmdiReasonBlindNoOracle,
 			"this slot echoes nothing: the census probe CMDI-C0's own marker did not come back in the body, any response header or any redirect hop, and no collaborator is configured. Blind command injection has NO non-timing oracle, so this class did not measure this slot and cannot say it is clean. Point commix at it",

@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 const initiateCTLCompanyScan = async (
   activeTarget,
@@ -14,9 +14,7 @@ const initiateCTLCompanyScan = async (
   const companyName = activeTarget.scope_target;
 
   try {
-    console.log('[CTL-COMPANY] Initiating CTL Company scan for:', companyName);
-    
-    const body = { company_name: companyName };
+    const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
     const response = await targetFetch(
@@ -30,12 +28,9 @@ const initiateCTLCompanyScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate CTL Company scan');
-    }
+    await throwIfRefused(response);
 
     const data = await response.json();
-    console.log('[CTL-COMPANY] Scan initiated with ID:', data.scan_id);
     setIsCTLCompanyScanning(true);
 
     if (monitorCTLCompanyScanStatus) {
@@ -50,7 +45,7 @@ const initiateCTLCompanyScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('CTLCompany scan', error);
+    notifyScanError('ctl-company', error, activeTarget?.id);
     console.error('[CTL-COMPANY] Error initiating CTL Company scan:', error);
     setIsCTLCompanyScanning(false);
     return false;

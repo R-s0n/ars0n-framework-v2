@@ -3,6 +3,7 @@ package utils
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // The cache section's rules, all measured against a lab where nginx caches on URI alone, the origin
@@ -76,16 +77,16 @@ func TestWCVSWordlistsDefaultToTheCombinedListAndYieldToTheOperator(t *testing.T
 		InsertionPoint: "query"}
 
 	args, _ := ComposeWCVS(v, map[string]any{}, "/tmp/rep")
-	if !argsContainPair(args, "--headerwordlist", wcvsCombinedHeaderPath) {
+	if !argsContainPair(args, "--headerwordlist", "/tmp/rep.headers") {
 		t.Errorf("default scan did not use the combined header wordlist: %v", args)
 	}
-	if !argsContainPair(args, "--parameterwordlist", wcvsCombinedParamPath) {
+	if !argsContainPair(args, "--parameterwordlist", "/tmp/rep.params") {
 		t.Errorf("default scan did not use the combined parameter wordlist: %v", args)
 	}
 
 	chosen := map[string]any{"headerwordlist": "/app/wordlists/mine.txt"}
 	args, _ = ComposeWCVS(v, chosen, "/tmp/rep")
-	if argsContainPair(args, "--headerwordlist", wcvsCombinedHeaderPath) {
+	if argsContainPair(args, "--headerwordlist", "/tmp/rep.headers") {
 		t.Error("the operator's own header wordlist was silently replaced with ours")
 	}
 	if !argsContainPair(args, "--headerwordlist", "/app/wordlists/mine.txt") {
@@ -152,16 +153,46 @@ func TestCacheBoomRunsBothModes(t *testing.T) {
 	}
 }
 
-// CacheBoom deadlocks after finishing, so a timeout is its normal exit and must not be reported as
-// an error that discards what it printed.
-func TestCacheBoomTimeoutIsNotAnError(t *testing.T) {
-	tool, _ := VectorToolByKey("cacheboom")
-	if !tool.TimeoutIsNormal {
-		t.Error("CacheBoom blocks forever on task_queue.join() after it finds something; if a timeout " +
-			"is treated as an error the finding it already printed is thrown away")
+// Neither cache tool sent the stored session, so a page behind the login was tested as its login page.
+func TestCacheToolsCarryTheStoredSession(t *testing.T) {
+	holdShopSession(t)
+	page := shopSearch("query", "q")
+
+	args, warnings := ComposeWCVS(page, map[string]any{"setheaders": []any{"X-Trace: 1"}}, "/tmp/r")
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--setcookies session=LIVE") || !strings.Contains(joined, "--setheaders Authorization: Bearer HELD") ||
+		!strings.Contains(joined, "--setheaders X-Trace: 1") || !strings.Contains(strings.Join(warnings, " "), "Logged in with") {
+		t.Errorf("wcvs: %q %q", joined, warnings)
 	}
-	if tool.Timeout == 0 {
-		t.Error("CacheBoom never exits on its own, so it must carry its own short timeout")
+	args, _ = ComposeWCVS(page, map[string]any{"setheaders": []any{"Authorization: Bearer MINE"}}, "/tmp/r")
+	if joined = strings.Join(args, " "); strings.Contains(joined, "HELD") {
+		t.Errorf("wcvs sends the operator's header and the stored one: %q", joined)
+	}
+
+	args, warnings = ComposeCacheBoom(page, map[string]any{}, "/tmp/r")
+	if joined = strings.Join(args, " "); !strings.Contains(joined, "-c session=LIVE") {
+		t.Errorf("cacheboom: %q", joined)
+	}
+	if said := strings.Join(warnings, " "); !strings.Contains(said, "can only send cookies") || strings.Contains(said, "HELD") {
+		t.Errorf("cacheboom has to say it left the header out: %q", said)
+	}
+
+	// Their own Cookies setting replaces the whole stored session.
+	wcvs, _ := ComposeWCVS(page, map[string]any{"setcookies": []any{"session=MINE"}}, "/tmp/r")
+	boom, _ := ComposeCacheBoom(page, map[string]any{"cookie": "session=MINE"}, "/tmp/r")
+	for _, args := range [][]string{wcvs, boom} {
+		if joined := strings.Join(args, " "); strings.Contains(joined, "LIVE") || strings.Contains(joined, "HELD") ||
+			strings.Count(joined, "session=MINE") != 1 {
+			t.Errorf("%q", joined)
+		}
+	}
+}
+
+// CacheBoom's work is bounded to a few minutes, so a run that takes longer is stuck.
+func TestCacheBoomHasItsOwnShortTimeLimit(t *testing.T) {
+	tool, _ := VectorToolByKey("cacheboom")
+	if tool.Timeout == 0 || tool.Timeout > 10*time.Minute {
+		t.Errorf("CacheBoom must carry its own short time limit, got %s", tool.Timeout)
 	}
 }
 
@@ -179,8 +210,40 @@ func TestWCVSReportsWhenNoCacheWasFound(t *testing.T) {
 	if findings[0].Kind != "no-cache-detected" {
 		t.Errorf("expected a no-cache-detected row, got %q", findings[0].Kind)
 	}
-	if !strings.Contains(findings[0].Confidence, "not a clean result") {
+	if !strings.Contains(findings[0].Confidence, "not tested") {
 		t.Errorf("the row must say it is not a clean result, got %q", findings[0].Confidence)
+	}
+}
+
+func TestWCVSThatSentNothingIsNotClean(t *testing.T) {
+	for _, tc := range []struct{ stdout, report, want string }{
+		{"", `{"websites":[{"url":"http://x/","hasError":true,"errorMessages":["no such host"],"results":null}]}`, "no such host"},
+		{"\x1b[31m[ERR] \x1b[0mThe specified header file path /x couldn't be found\nExported\n", `{"websites":null}`, "/x couldn't"},
+		{"", `{"websites":[{"url":"http://x/","results":null}]}`, ""},
+		{"", "", ""},
+	} {
+		if why := wcvsIncomplete(tc.stdout, tc.report); (why == "") != (tc.want == "") || !strings.Contains(why, tc.want) {
+			t.Errorf("%q: %q", tc.want, why)
+		}
+	}
+}
+
+// With "Test without a cache too" the report names no cache, and the poisoning it proved was dropped.
+func TestWCVSWithoutACacheKeepsWhatItProved(t *testing.T) {
+	const site = `{"websites":[{"url":"http://x.example.com/","cacheIndicator":"","cacheBusterFound":false,"results":[
+	  {"technique":"Headers","isVulnerable":%s,"checks":[{"identifier":"header x-forwarded-host",
+	   "reason":"Response Body contained poison value p1","request":{"curlCommand":"curl -H 'x-forwarded-host: p1'"},
+	   "secondRequest":{"curlCommand":"curl"}}]}]}]}`
+	row := vectorRow{ID: "v1", InsertionPoint: "header", Method: "GET"}
+	findings := parseWCVSReport("", strings.Replace(site, "%s", "true", 1), row)
+	if len(findings) != 1 || findings[0].Kind != "Headers" || findings[0].Param != "header x-forwarded-host" {
+		t.Errorf("the poisoning is lost: %+v", findings)
+	}
+	findings = parseWCVSReport("", strings.Replace(site, "%s", "false", 1), row)
+	if len(findings) != 1 || findings[0].Severity != "info" ||
+		strings.Contains(findings[0].Confidence+findings[0].Evidence, "not tested") ||
+		strings.Contains(findings[0].Evidence, "Test without a cache too") {
+		t.Errorf("the tests ran, and it asks to turn on what is already on: %+v", findings)
 	}
 }
 
@@ -221,7 +284,7 @@ func TestCacheBoomPoisoningIsLabelledUnconfirmed(t *testing.T) {
 	if len(findings) != 1 {
 		t.Fatalf("expected one finding, got %d", len(findings))
 	}
-	if !strings.Contains(findings[0].Confidence, "unconfirmed") {
+	if !strings.Contains(findings[0].Confidence, "not confirmed") {
 		t.Errorf("CacheBoom never checks that the response was cached; confidence said %q",
 			findings[0].Confidence)
 	}
@@ -247,7 +310,7 @@ URL: http://x/account/4bC7.js
 	if findings[0].Kind != "web-cache-deception" || findings[0].Severity != "high" {
 		t.Errorf("unexpected kind/severity: %q %q", findings[0].Kind, findings[0].Severity)
 	}
-	if strings.Contains(findings[0].Confidence, "unconfirmed") {
+	if strings.Contains(findings[0].Confidence, "not confirmed") {
 		t.Errorf("deception checks the cache and should not be marked unconfirmed: %q",
 			findings[0].Confidence)
 	}
@@ -274,8 +337,8 @@ func listHas(list []string, want string) bool {
 	return false
 }
 
-// CacheBoom must run unbuffered. It never exits on its own, so the runner always kills it; Python
-// block-buffers a piped stdout and a killed process never flushes. Measured against a target with a
+// CacheBoom must run unbuffered. A cancel or the time limit kills it; Python block-buffers a piped
+// stdout and a killed process never flushes. Measured against a target with a
 // real deception bug: 0 bytes captured without -u, 1570 bytes and five findings with it. Since its
 // deception findings exist ONLY on stdout, losing the buffer means reporting clean every time.
 func TestCacheBoomRunsUnbuffered(t *testing.T) {
@@ -289,5 +352,21 @@ func TestCacheBoomRunsUnbuffered(t *testing.T) {
 	// The second -u is CacheBoom's own --url, and both must survive.
 	if !argsContainPair(args, "-u", "https://x.example.com/account") {
 		t.Errorf("the target URL was lost: %v", args)
+	}
+}
+
+// A deception run was killed with nothing printed and stored as clean, and so was a target that was down.
+func TestCacheBoomWithoutAConclusionIsUntested(t *testing.T) {
+	for stdout, untested := range map[string]bool{
+		"": true,
+		"Error during request: HTTPConnectionPool(host='app.example.com', port=80): Max retries exceeded\n": true,
+		"\x1b[31m[!] Error with header X-Forwarded-Host: timed out\x1b[0m\n":                                true,
+		"[-] Not Vulnerable to Cache Deception\n":                                                           false,
+		"\x1b[31m[-] [Not vulnerable] URL: http://app.example.com/?a=1 | Header: Via | Payload: x\x1b[0m\n": false,
+		"\x1b[32m[+] Vulnerable:\nFirst Request | Status Code: 200\n":                                       false,
+	} {
+		if got := cacheBoomIncomplete(stdout, ""); (got != "") != untested {
+			t.Errorf("%q: got %q", stdout, got)
+		}
 	}
 }

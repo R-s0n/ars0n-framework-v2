@@ -10,7 +10,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
-import { isWebAuthnSupported, registerPasskey } from '../utils/authClient';
+import { passkeyBlocker, registerPasskey } from '../utils/authClient';
 import { formatCount, formatTimestamp } from '../utils/formatters';
 
 const CLIENT_TYPE_LABELS = {
@@ -450,6 +450,8 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
       size="xl"
       bodyFlush
       title="Account security"
+      dirty={[mfaCode, currentPassword, newPassword, confirmPassword, passkeyLabel, tokenName]
+        .some((text) => text.trim() !== '')}
       lead={lead}
       closeInFooter
       footerMeta="Each panel saves on its own"
@@ -532,6 +534,11 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
                       Copy secret
                     </Button>
                   </div>
+                  {user?.totp_enabled && (
+                    <div className="af-a5-hint">
+                      Your current authenticator keeps working until you verify a code from the new one.
+                    </div>
+                  )}
                   <pre className="af-a5-well">{enrollData.secret}</pre>
                   <div className="af-a5-hint">otpauth URI</div>
                   <pre className="af-a5-well">{enrollData.uri}</pre>
@@ -633,9 +640,9 @@ export default function AccountSecurityModal({ show, handleClose, onHide }) {
                 lead="Sign in with a hardware security key, Touch ID, or Windows Hello."
               />
 
-              {!isWebAuthnSupported() ? (
+              {passkeyBlocker() ? (
                 <Callout tone="warning" compact>
-                  WebAuthn requires HTTPS or localhost in a supported browser.
+                  {passkeyBlocker()}
                 </Callout>
               ) : (
                 <Form className="af-a5-add-bar" onSubmit={handleRegisterPasskey}>

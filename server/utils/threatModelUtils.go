@@ -220,10 +220,8 @@ func decodeAuthenticated(raw json.RawMessage) (supplied bool, value *bool, err e
 	return true, value, nil
 }
 
-// The STRIDE letter that opens a threat code. The fallback matters: the API never validates
-// `category` against the six keys, and a threat created with attack_custom_name bypasses the only
-// category check there is, so an unexpected category must still produce a usable code. 'X' is the
-// same fallback the SQL backfill in database.go uses, and the two must not drift.
+// The STRIDE letter that opens a threat code. The fallback is for rows from before the category was
+// checked. 'X' is the same fallback the SQL backfill in database.go uses, and the two must not drift.
 var threatCodePrefixes = map[string]string{
 	"spoofing":               "S",
 	"tampering":              "T",
@@ -231,6 +229,14 @@ var threatCodePrefixes = map[string]string{
 	"information_disclosure": "I",
 	"denial_of_service":      "D",
 	"elevation_of_privilege": "E",
+}
+
+// threatCategoryProblem refuses a category that no tab of the threat model window shows.
+func threatCategoryProblem(category string) string {
+	if _, ok := threatCodePrefixes[category]; ok {
+		return ""
+	}
+	return "category must be one of spoofing, tampering, repudiation, information_disclosure, denial_of_service, elevation_of_privilege"
 }
 
 func threatCodePrefix(category string) string {
@@ -300,6 +306,10 @@ func CreateThreatModel(w http.ResponseWriter, r *http.Request) {
 
 	if payload.Category == "" || payload.URL == "" {
 		http.Error(w, "Category and URL are required", http.StatusBadRequest)
+		return
+	}
+	if problem := threatCategoryProblem(payload.Category); problem != "" {
+		http.Error(w, problem, http.StatusBadRequest)
 		return
 	}
 
@@ -458,6 +468,10 @@ func UpdateThreatModel(w http.ResponseWriter, r *http.Request) {
 
 	if payload.Category == "" || payload.URL == "" {
 		http.Error(w, "Category and URL are required", http.StatusBadRequest)
+		return
+	}
+	if problem := threatCategoryProblem(payload.Category); problem != "" {
+		http.Error(w, problem, http.StatusBadRequest)
 		return
 	}
 

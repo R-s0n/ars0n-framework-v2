@@ -5,9 +5,10 @@
 #
 # The .git/config it downloads belongs to the scanned host, and git acts on several config keys by
 # running programs. Two layers keep that from reaching this container:
-#   - harden_sanitize.py fixes git-dumper's own config sanitizer (see the file) and self-tests it;
+#   - harden_sanitize.py makes git-dumper replace that config with its own (see the file);
 #   - the GIT_CONFIG_* variables below are applied by git at command-line precedence, so they beat
-#     anything in a repository's config. They cover git-dumper's `git checkout .` and the framework's
+#     anything in a repository's config. GIT_ALLOW_PROTOCOL is needed as well: a repository's
+#     protocol.ext.allow beats protocol.allow, because git prefers the more specific key. They cover git-dumper's `git checkout .` and the framework's
 #     manifest commands (git log, rev-list, cat-file) that docker exec runs here afterwards. They are
 #     set after the self-test, which inspects the config file on its own.
 ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
@@ -48,7 +49,9 @@ ENV HOME=/home/ars0n \
     GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
     GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
     GIT_CONFIG_KEY_2=protocol.allow GIT_CONFIG_VALUE_2=never \
-    GIT_CONFIG_KEY_3=log.showSignature GIT_CONFIG_VALUE_3=false
+    GIT_CONFIG_KEY_3=log.showSignature GIT_CONFIG_VALUE_3=false \
+    GIT_ALLOW_PROTOCOL=none \
+    GIT_NO_LAZY_FETCH=1
 WORKDIR /tmp
 USER ars0n
 ENTRYPOINT ["git-dumper"]

@@ -28,29 +28,28 @@ summary: SSRF, open redirect, RFI and XXE with fuzzing templates.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Concurrent templates (`-c`) | 25 | int | 25 |
-| Show fuzz points (`-dfp`) | off. Useful when a vector reports nothing and you want to see what was actually fuzzed | On or off | off. Useful when a vector reports nothing and you want to see what was actually fuzzed |
-| Exclude templates (`-et`) | Tool default | string | Passed to tool runner. |
-| Additional template path (`-t`) | a directory inside the container | path | a directory inside the container |
-| Follow redirects (`-fr`) | off, and it should stay off: the open redirect matchers read the Location header of the 30x itself | On or off | off, and it should stay off: the open redirect matchers read the Location header of the 30x itself |
-| Aggression (`-fa`) | low. Measured on a lab with a real SSRF, all three levels found it, so higher is more payloads rather than the difference between finding and not | low, medium, high | low. Measured on a lab with a real SSRF, all three levels found it, so higher is more payloads rather than the difference between finding and not |
-| Uninteresting parameter frequency (`-fuzz-param-frequency`) | 10 | int | 10 |
-| Override fuzzing mode (`-fm`) | whatever the template says | single, multiple | whatever the template says |
-| Override fuzzing type (`-ft`) | whatever the template says | replace, prefix, postfix, infix | whatever the template says |
-| Headers (`-H`) | Name: value. Sent with every request, for authentication | string | Name: value. Sent with every request, for authentication |
-| Include request and response (`-irr`) | on by default in jsonl output | On or off | on by default in jsonl output |
-| Interactsh server (`-iserver`) | ProjectDiscovery's public servers. No account or key is needed | string | ProjectDiscovery's public servers. No account or key is needed |
-| Show matcher status (`-ms`) | Tool default | On or off | Passed to tool runner. |
-| Disable out-of-band checks (`-ni`) | off. Turning this on leaves only the response-based payloads, which need no external service at all | On or off | off. Turning this on leaves only the response-based payloads, which need no external service at all |
-| Proxy (`-proxy`) | Tool default | string | Passed to tool runner. |
+| Templates at the same time (`-c`) | 25 | int | 25 |
+| Show which parameters were tested (`-dfp`) | off | On or off | off |
+| Leave out these templates (`-et`) | Tool default | string | Passed to tool runner. |
+| Own templates (`-t`) | /app/wordlists/... | path | Put the templates in the framework's wordlists folder and write /app/wordlists/ before the name of their folder. |
+| Number of payloads (`-fa`) | low | low, medium, high | Higher sends more payloads and takes longer. |
+| Skip a parameter after (`-fuzz-param-frequency`) | 10 | int | A parameter that never leads to a result is skipped after this many tries. |
+| Parameters to change (`-fm`) | from the template | single, multiple | One at a time, or all at once. |
+| How the value is changed (`-ft`) | from the template | replace, prefix, postfix, infix | Replace it, or add the payload before, after or inside it. |
+| Headers (`-H`) | Name: value | string | Sent with every request. |
+| Store requests and responses (`-irr`) | on by default in jsonl output | On or off | on by default in jsonl output |
+| Callback server (`-iserver`) | the public servers of ProjectDiscovery | string | Receives the requests that prove blind findings. Set your own to keep them private. |
+| Show templates without a match (`-ms`) | Tool default | On or off | Passed to tool runner. |
+| Do not use a callback server (`-ni`) | off | On or off | Finds only what the page itself shows. Nothing is sent to an outside service. |
+| Proxy (`-proxy`) | http://127.0.0.1:8080 | string | Use an address the Nuclei container can reach. |
 | Requests per second (`-rl`) | 150 | int | 150 |
 | Retries (`-retries`) | 1 | int | 1 |
-| Only these severities (`-severity`) | Tool default | info, low, medium, high, critical | Passed to tool runner. |
-| Template sets (`-t`) | ssrf,redirect,rfi,xxe,xinclude. ssrf is response-ssrf and blind-ssrf; redirect is open-redirect and open-redirect-bypass; rfi, xxe and xinclude are all server-side fetches of a URL the request supplied, which is this section's question asked a different way. crlf is off by default: header injection is redirect-adjacent rather than an SSRF | ssrf, redirect, rfi, xxe, xinclude, crlf | ssrf,redirect,rfi,xxe,xinclude. ssrf is response-ssrf and blind-ssrf; redirect is open-redirect and open-redirect-bypass; rfi, xxe and xinclude are all server-side fetches of a URL the request supplied, which is this section's question asked a different way. crlf is off by default: header injection is redirect-adjacent rather than an SSRF |
-| Timeout (`-timeout`) | 10 seconds | int | 10 seconds |
-| Verbose (`-v`) | Tool default | On or off | Passed to tool runner. |
+| Only these severities (`-severity`) | all | info, low, medium, high, critical | all |
+| What to test (`-t`) | ssrf,redirect,rfi,xxe,xinclude | ssrf, redirect, rfi, xxe, xinclude, crlf | Add crlf to test for header injection too. |
+| Request timeout (`-timeout`) | 10 seconds | int | 10 seconds |
+| Detailed output (`-v`) | Tool default | On or off | Passed to tool runner. |
 <!-- /generated -->
 
 ## Read the results
@@ -85,5 +84,5 @@ Press **Results** or the count on the **Nuclei DAST** card when the run finishes
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/results` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/runs` | Target viewer, editor, owner, or admin (api:read) |
 
-**AI assistant:** Call `manage_redirect_ssrf` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
+**AI assistant:** Call `manage_redirect` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
 <!-- /generated -->

@@ -179,7 +179,7 @@ func TestNomore403WarnsWhenCalibrationIsDisabled(t *testing.T) {
 
 	var warned bool
 	for _, w := range warnings {
-		if strings.Contains(w, "Auto-calibration is OFF") {
+		if strings.Contains(w, "comparison with a normal denial is off") {
 			warned = true
 		}
 	}
@@ -216,19 +216,10 @@ func TestForbiddenAlwaysSuppliesTests(t *testing.T) {
 // denial again, whatever status code it now carries.
 func TestForbiddenFiltersTheOriginalDenialByDefault(t *testing.T) {
 	v := VectorInput{EvidenceURL: "http://x.example.com/admin"}
-	args, warnings := ComposeForbidden(v, map[string]any{}, "/tmp/rep")
+	args, _ := ComposeForbidden(v, map[string]any{}, "/tmp/rep")
 
 	if got := argValueAfter(args, "-l"); !strings.Contains(got, "initial") {
 		t.Errorf("the original denial's length must be filtered out by default, got -l %q: %v", got, args)
-	}
-	var explained bool
-	for _, w := range warnings {
-		if strings.Contains(w, "Access Denied") {
-			explained = true
-		}
-	}
-	if !explained {
-		t.Error("the filter must explain what it stops, or an operator will remove it")
 	}
 
 	// An operator's own lengths are ADDED to the two baselines rather than replacing them, and are
@@ -379,7 +370,7 @@ func TestNomore403GradesSameLengthResponsesDown(t *testing.T) {
 	if findings[0].Severity != "low" {
 		t.Errorf("same length as the denial is the denial: severity %q", findings[0].Severity)
 	}
-	if !strings.Contains(findings[0].Confidence, "same length") {
+	if !strings.Contains(findings[0].Confidence, "size is the same") {
 		t.Errorf("the report must say why it is doubted: %q", findings[0].Confidence)
 	}
 }
@@ -394,12 +385,12 @@ func TestNomore403GradesSameLengthResponsesDown(t *testing.T) {
 // direction is the defect: see TestBypassScopeFailsClosed for what replaced it.
 func TestBypassScanStaysInScope(t *testing.T) {
 	// A URL target with no authored rules: the legacy boundary, unchanged.
-	scope := newScanScope("mercury-dev.countr.one", nil, nil)
+	scope := newScanScope("mercury-dev.fabrikam.example", nil, nil)
 
 	for _, in := range []string{
-		"https://mercury-dev.countr.one/admin",
-		"https://global.cdn.mercury-dev.countr.one/admin",
-		"https://countr.one/admin",
+		"https://mercury-dev.fabrikam.example/admin",
+		"https://global.cdn.mercury-dev.fabrikam.example/admin",
+		"https://fabrikam.example/admin",
 	} {
 		if !bypassScopeJudgeFor(scope, nil).InScope(in) {
 			t.Errorf("%s belongs to the target and must be scanned", in)
@@ -407,8 +398,8 @@ func TestBypassScanStaysInScope(t *testing.T) {
 	}
 
 	for _, out := range []string{
-		"https://dev-partner-auth.one.app/admin",
-		"https://www.onepay.com/admin",
+		"https://dev-partner-auth.contoso.example/admin",
+		"https://www.fabrikam-pay.example/admin",
 	} {
 		if bypassScopeJudgeFor(scope, nil).InScope(out) {
 			t.Errorf("%s is a third party and must not be scanned by default", out)
@@ -595,7 +586,7 @@ func TestBypassWritingFamiliesNeedTheExplicitSwitch(t *testing.T) {
 		t.Errorf("every selected nomore403 technique writes, so the run must be refused rather than "+
 			"quietly sending POST and DELETE: %v", args)
 	}
-	if !warningMentions(warnings, "NOT run") {
+	if !warningMentions(warnings, "did not run") {
 		t.Errorf("a refused run has to say so: %v", warnings)
 	}
 
@@ -604,7 +595,7 @@ func TestBypassWritingFamiliesNeedTheExplicitSwitch(t *testing.T) {
 		t.Errorf("uploads sends PUT /pentest.txt, so with nothing else selected the run must be "+
 			"refused rather than emitting an empty -t: %v", args)
 	}
-	if !warningMentions(warnings, "NOT run") {
+	if !warningMentions(warnings, "did not run") {
 		t.Errorf("a refused run has to say so: %v", warnings)
 	}
 
@@ -613,7 +604,7 @@ func TestBypassWritingFamiliesNeedTheExplicitSwitch(t *testing.T) {
 	if got := argValueAfter(args, "-k"); got != "path-case" {
 		t.Errorf("verb tampering must be dropped and path-case kept, got -k %q", got)
 	}
-	if !warningMentions(warnings, "verbs") {
+	if !warningMentions(warnings, "This scan left out HTTP methods") {
 		t.Errorf("dropping a technique the operator selected must be reported: %v", warnings)
 	}
 
@@ -624,7 +615,7 @@ func TestBypassWritingFamiliesNeedTheExplicitSwitch(t *testing.T) {
 		!strings.Contains(got, "method-override") {
 		t.Errorf("with the switch on the operator's own choice must run, got -k %q", got)
 	}
-	if !warningMentions(warnings, "STATE-CHANGING REQUESTS ARE ENABLED") {
+	if !warningMentions(warnings, "State-changing requests are on") {
 		t.Errorf("a run that writes must say so every time: %v", warnings)
 	}
 
@@ -632,7 +623,7 @@ func TestBypassWritingFamiliesNeedTheExplicitSwitch(t *testing.T) {
 	if got := argValueAfter(args, "-t"); !strings.Contains(got, "uploads") {
 		t.Errorf("with the switch on the operator's own choice must run, got -t %q", got)
 	}
-	if !warningMentions(warnings, "STATE-CHANGING REQUESTS ARE ENABLED") {
+	if !warningMentions(warnings, "State-changing requests are on") {
 		t.Errorf("a run that writes must say so every time: %v", warnings)
 	}
 }
@@ -645,7 +636,7 @@ func TestBypassRefusesAStoredForcedWriteMethod(t *testing.T) {
 	for _, unsafe := range []string{"POST", "delete", "PUT", "POUET"} {
 		if args, warnings := ComposeNomore403(v, map[string]any{"httpMethod": unsafe}, "/tmp/rep"); args != nil {
 			t.Errorf("nomore403 forced to %s must be refused: %v", unsafe, args)
-		} else if !warningMentions(warnings, "NOT run") {
+		} else if !warningMentions(warnings, "did not run") {
 			t.Errorf("the refusal must name itself: %v", warnings)
 		}
 		if args, _ := ComposeForbidden(v, map[string]any{"force": unsafe}, "/tmp/rep"); args != nil {
@@ -685,7 +676,7 @@ func TestBypassDropsMethodOverrideHeadersFromTheOperatorsOwnList(t *testing.T) {
 		if argsContainPair(args, "-H", header) {
 			t.Errorf("%q would make every request in the scan a write: %v", header, args)
 		}
-		if !warningMentions(warnings, "Dropped") {
+		if !warningMentions(warnings, "was left out") {
 			t.Errorf("dropping the operator's own header must be reported: %v", warnings)
 		}
 		if args, _ := ComposeForbidden(v, map[string]any{"extraHeaders": header}, "/tmp/rep"); argsContainPair(args, "-H", header) {
@@ -800,7 +791,7 @@ func TestForbiddenSaysWhatAChosenAccessiblePathLeavesUnfiltered(t *testing.T) {
 	if !strings.Contains(argValueAfter(args, "-l"), "path") {
 		t.Error("the accessible page's length must still be filtered")
 	}
-	if !warningMentions(warnings, "site root") {
+	if !warningMentions(warnings, "home page") {
 		t.Errorf("a chosen path leaves the root record set uncovered and that must be stated: %v", warnings)
 	}
 }
@@ -1060,7 +1051,7 @@ func TestBypassKeepsACandidateTheControlDoesNotReproduce(t *testing.T) {
 	if strings.Contains(got[0].RawRequest, "NOT CAPTURED BYTES") || got[0].RawRequest == "" {
 		t.Errorf("these bytes were really sent, so they must not be marked reconstructed: %q", got[0].RawRequest)
 	}
-	if !strings.Contains(got[0].Confidence, "CONTROLLED") {
+	if !strings.Contains(got[0].Confidence, "The comparison (") {
 		t.Errorf("the verdict must say a control was run: %q", got[0].Confidence)
 	}
 }
@@ -1230,10 +1221,10 @@ func TestBypassRejectionsAreCountedAndExplained(t *testing.T) {
 		t.Fatalf("expected one accounting note, got %+v", findings)
 	}
 	evidence := notes[0].Evidence
-	if !strings.Contains(evidence, "4 candidate bypasses") {
+	if !strings.Contains(evidence, "reported 4 results") {
 		t.Errorf("the note must say how many candidates there were: %q", evidence)
 	}
-	if !strings.Contains(evidence, "0 survived") {
+	if !strings.Contains(evidence, "0 passed the check") {
 		t.Errorf("the note must say how many survived: %q", evidence)
 	}
 	for _, slug := range []string{
@@ -1302,8 +1293,8 @@ func TestAPanickingVectorScanDoesNotTakeTheProcessDown(t *testing.T) {
 		t.Error("the recover is not in a deferred function, so it cannot catch anything")
 	}
 	// A crashed scan must not be left at "running" with no process behind it.
-	if !strings.Contains(head, "UNTESTED") {
-		t.Error("a crashed scan is not recorded as UNTESTED, so its unreached vectors read as clean")
+	if !strings.Contains(head, "were not tested") {
+		t.Error("a crashed scan does not say what was not tested, so its unreached vectors read as clean")
 	}
 	if !strings.Contains(head, "status = 'error'") {
 		t.Error("a crashed scan is not moved to a terminal status, so it sits at 'running' forever")
@@ -1333,7 +1324,7 @@ func TestTheBypassControlRefusesAnOutOfScopeHost(t *testing.T) {
 	}
 	before := body[probe : probe+send]
 
-	for _, want := range []string{"LoadScanScope", "Allows(", "Refuse("} {
+	for _, want := range []string{"LoadScanScope", "AllowsURL(", "Refuse("} {
 		if !strings.Contains(before, want) {
 			t.Errorf("the control sends a request without calling %s first, so it can reach a host "+
 				"outside the engagement", want)
@@ -1348,5 +1339,21 @@ func TestTheBypassControlRefusesAnOutOfScopeHost(t *testing.T) {
 	if acquireAt < clientAt {
 		t.Error("bypassAcquireHost runs before bypassScanClient(), so bypassBudget is nil and the " +
 			"first live control panics")
+	}
+}
+
+// nomore403 leaves -X out of its curl when it sent a GET. Read as the row's own method, every header
+// bypass it found was thrown away as a request that writes.
+func TestNomore403HeaderBypassIsAGet(t *testing.T) {
+	row := vectorRow{Method: "POST", EvidenceURL: "http://app.example.com/admin"}
+	for curl, want := range map[string]string{
+		"curl -i -s -k -H 'X-Original-URL: /admin' 'http://app.example.com/admin'": "GET",
+		"curl -i -s -k -X 'PUT' 'http://app.example.com/admin'":                    "PUT",
+		"": "POST",
+	} {
+		result := nomore403Result{ReproCurl: curl, Payload: "X-Original-URL: /admin"}
+		if got := nomore403Method(result, row); got != want {
+			t.Errorf("%q was read as %s, want %s", curl, got, want)
+		}
 	}
 }

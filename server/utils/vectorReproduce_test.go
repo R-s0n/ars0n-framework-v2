@@ -87,7 +87,7 @@ func TestSQLiReproductionSplitsTheNameOffThePayload(t *testing.T) {
 	}
 	// A blind technique proves nothing from one request, so both arms have to be spelled out.
 	joined := strings.Join(r.Steps, " ")
-	if !strings.Contains(joined, "1=1") || !strings.Contains(joined, "1=2") {
+	if !strings.Contains(joined, "09853=9853-- wXyW") || !strings.Contains(joined, "09853=98531-- wXyW") {
 		t.Error("a boolean-based finding must give the TRUE arm and the FALSE arm; one request " +
 			"proves nothing")
 	}
@@ -402,7 +402,7 @@ func TestTheBlindStepsWarnAboutTheApplicationShell(t *testing.T) {
 		Payload: "file=jwt.pub' AND 1=1-- ",
 	})
 	joined := strings.ToLower(strings.Join(r.Steps, " "))
-	if !strings.Contains(joined, "shell") {
+	if !strings.Contains(joined, "same start page") {
 		t.Errorf("the steps never mention the generic shell every missing path returns, which is what "+
 			"the last run mistook for a boolean oracle:\n%s", strings.Join(r.Steps, "\n"))
 	}

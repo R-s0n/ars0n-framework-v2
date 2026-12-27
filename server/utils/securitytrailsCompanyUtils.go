@@ -1,11 +1,11 @@
 package utils
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -60,26 +60,21 @@ type SecurityTrailsCompanyScanStatus struct {
 func RunSecurityTrailsCompanyScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Starting SecurityTrails Company scan request handling")
 	var payload struct {
-		CompanyName       string  `json:"company_name" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id"`
+		CompanyName       string  `json:"company_name"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.CompanyName == "" {
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body. `company_name` is required.", http.StatusBadRequest)
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `company_name`.", http.StatusBadRequest)
 		return
 	}
 
-	companyName := payload.CompanyName
+	scopeTargetID, companyName, ok := companyRunTarget(w, r, payload.ScopeTargetID, payload.CompanyName)
+	if !ok {
+		return
+	}
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Processing SecurityTrails Company scan for company: %s", companyName)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] No matching company scope target found for company %s: %v", companyName, err)
-		http.Error(w, "No matching company scope target found.", http.StatusBadRequest)
-		return
-	}
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Found scope target ID: %s for company: %s", scopeTargetID, companyName)
 
 	scanID := uuid.New().String()
@@ -94,7 +89,7 @@ func RunSecurityTrailsCompanyScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO securitytrails_company_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, companyName, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -118,329 +113,162 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 		return
 	}
 
-	// Get SecurityTrails API key from database
-	var keyRowID, rawKeyValue string
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT id, api_key_value 
-		FROM api_keys 
-		WHERE tool_name = 'SecurityTrails' 
-		ORDER BY created_at DESC 
-		LIMIT 1
-	`).Scan(&keyRowID, &rawKeyValue)
+	key, err := loadToolAPIKey(ctx, "SecurityTrails")
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] No SecurityTrails API key found in database")
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "No SecurityTrails API key found. Please configure your API key in the settings.", "", time.Since(startTime).String())
-		} else {
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to get SecurityTrails API key: %v", err)
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get SecurityTrails API key: %v", err), "", time.Since(startTime).String())
-		}
+		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] %v", err)
+		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	apiKeyJSON, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
-	if derr != nil {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to decrypt SecurityTrails API key: %v", derr)
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "Failed to decrypt SecurityTrails API key.", "", time.Since(startTime).String())
-		return
-	}
-
-	// Parse the API key JSON to extract the actual key
-	var keyData map[string]interface{}
-	if err := json.Unmarshal([]byte(apiKeyJSON), &keyData); err != nil {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to parse API key JSON: %v", err)
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to parse API key JSON: %v", err), "", time.Since(startTime).String())
-		return
-	}
-
-	apiKey, ok := keyData["api_key"].(string)
-	if !ok || apiKey == "" {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] SecurityTrails API key is empty or invalid")
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "SecurityTrails API key is empty or invalid. Please configure your API key in the settings.", "", time.Since(startTime).String())
-		return
-	}
+	apiKey := key.APIKey
 
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Successfully retrieved SecurityTrails API key")
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
-	// both write. Absent is the normal case and produces exactly one GET to
-	// /v1/domains/list?whois_organization=<escaped>, a 60-second client timeout, no retries, and the
-	// array-of-objects result shape this runner has always stored.
+	// both write. Absent is the normal case.
 	scopeTargetID := companyScopeTargetForScan(
 		context.Background(), "securitytrails_company_scans", scanID, "securitytrails_company")
 	tool, settings, notes := companyRunnerSettings(scopeTargetID, "securitytrails_company")
+	notes = append(notes, companyUnwireableNotes(securityTrailsUnwireable, settings)...)
 	plan := securityTrailsCompanyPlanFor(companyName, settings)
 	if plan.Configured {
 		log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Running with stored Company settings for scope target %s: %s",
 			scopeTargetID, companySettingsSummary(settings))
 	}
-	if plan.Method == "POST" {
-		notes = append(notes, "requestMethod is POST. SecurityTrails documents /v1/domains/list as taking its "+
-			"filter in a JSON body, and this runner now sends the documented body shape - but NEITHER FORM "+
-			"WAS EVER VERIFIED: both returned 401 unauthenticated during research, so the probe proved "+
-			"nothing about which one the API honours. If a filter parameter is IGNORED rather than "+
-			"rejected, the response is an unfiltered slice of the internet stored as this company's root "+
-			"domains: plausible, not empty, not an error, and completely wrong.")
+
+	records, reading, err := searchSecurityTrailsForCompany(ctx, apiKey, plan)
+	if ScanStopped(ctx, "securitytrails_company", scanID) {
+		return
 	}
-	companyLogNotes("SECURITYTRAILS-COMPANY", notes)
-
-	// Create HTTP client with the configured timeout (60 seconds unless a target says otherwise)
-	client := &http.Client{Timeout: plan.Timeout}
-
-	var (
-		allRecords   []securityTrailsRecord
-		lastMeta     securityTrailsMeta
-		recordCount  int
-		pagesFetched int
-	)
-
-	pageLimit := securityTrailsPageLimit(plan)
-	for page := 1; page <= pageLimit; page++ {
-		if ScanStopped(ctx, "securitytrails_company", scanID) {
-			return
-		}
-		requestURL := securityTrailsRequestURL(plan, page)
-		// Rebuilt per attempt inside securityTrailsNewRequest, because a body reader cannot be read twice
-		// and a retry that sent an empty body would look like a filterless query.
-		requestBody := securityTrailsRequestBody(plan)
-
-		// THE RETRY LOOP IS A NO-OP AT THE DEFAULT: plan.Retries is 0 unless somebody set it, so this
-		// makes exactly one request and takes exactly the paths it always took. A 429 is retried only
-		// when retries are configured, because SecurityTrails rate-limits aggressively on the entry
-		// tiers and one 429 currently destroys the whole scan.
-		var resp *http.Response
-		for attempt := 0; ; attempt++ {
-			if ScanStopped(ctx, "securitytrails_company", scanID) {
-				return
-			}
-			req, reqErr := securityTrailsNewRequest(ctx, plan, requestURL, requestBody, apiKey)
-			if reqErr != nil {
-				log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to create HTTP request: %v", reqErr)
-				UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create HTTP request: %v", reqErr), securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-				return
-			}
-			log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Making %s request to SecurityTrails API: %s",
-				plan.Method, requestURL)
-			resp, err = client.Do(req)
-			if ScanStopped(ctx, "securitytrails_company", scanID) {
-				if resp != nil {
-					resp.Body.Close()
-				}
-				return
-			}
-			retryable := err != nil || (resp != nil && (resp.StatusCode == 429 || resp.StatusCode >= 500))
-			if !retryable || attempt >= plan.Retries {
-				break
-			}
-			if resp != nil {
-				resp.Body.Close()
-			}
-			notes = append(notes, fmt.Sprintf("SecurityTrails page %d attempt %d of %d failed and was retried.",
-				page, attempt+1, plan.Retries+1))
-			if plan.RetryBackoff > 0 {
-				if sleepCtx(ctx, plan.RetryBackoff) != nil {
-					return
-				}
-			}
-		}
-		if ScanStopped(ctx, "securitytrails_company", scanID) {
-			if resp != nil {
-				resp.Body.Close()
-			}
-			return
-		}
-		if err != nil {
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to make request to SecurityTrails API: %v", err)
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to make request to SecurityTrails API: %v", err), securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-			return
-		}
-
-		if resp.StatusCode == 429 {
-			resp.Body.Close()
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] SecurityTrails API rate limit exceeded")
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", "SecurityTrails API rate limit exceeded. Please upgrade your plan or try again later.", securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-			return
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			body, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] SecurityTrails API returned non-200 status code: %d, body: %s", resp.StatusCode, string(body))
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("SecurityTrails API returned status code: %d, body: %s", resp.StatusCode, string(body)), securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-			return
-		}
-
-		// Parse response
-		var response securityTrailsResponse
-		decodeErr := json.NewDecoder(resp.Body).Decode(&response)
-		resp.Body.Close()
-		if decodeErr != nil {
-			log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to decode SecurityTrails API response: %v", decodeErr)
-			UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to decode SecurityTrails API response: %v", decodeErr), securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-			return
-		}
-
-		pagesFetched = page
-		lastMeta = response.Meta
-		recordCount = response.RecordCount
-		allRecords = append(allRecords, response.records()...)
-
-		if len(response.Records) == 0 {
-			break
-		}
-		if response.Meta.TotalPages > 0 && page >= response.Meta.TotalPages {
-			break
-		}
-	}
-
-	// TRUNCATION IS RECORDED. The response already carries meta.total_pages and the runner already
-	// stored it; what nobody could see was that the stored list was one page of it. Now the row says so.
-	if lastMeta.TotalPages > pagesFetched {
-		notes = append(notes, fmt.Sprintf(
-			"TRUNCATED: SecurityTrails reports %d pages and this scan read %d. The stored domain list is not "+
-				"the whole answer. Set fetchAllPages with a maxPages you are willing to spend query "+
-				"allowance on.", lastMeta.TotalPages, pagesFetched))
+	if err != nil {
+		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] The search ended early: %v", err)
 	}
 
 	if plan.RequireWhoisMatch {
 		var whoisNotes []string
-		allRecords, whoisNotes = securityTrailsWhoisFilter(companyName, allRecords)
+		records, whoisNotes = securityTrailsWhoisFilter(companyName, records)
 		notes = append(notes, whoisNotes...)
 	}
-
-	if plan.MinResultsWarn > 0 && len(allRecords) < plan.MinResultsWarn {
+	if plan.MinResultsWarn > 0 && len(records) < plan.MinResultsWarn {
 		notes = append(notes, fmt.Sprintf(
-			"Only %d record(s) came back, below the minResultsWarnThreshold of %d. This is a WARNING and does "+
-				"not fail the scan. Post-GDPR whois_organization is redacted for most registrars, which is the "+
-				"usual reason a real company returns almost nothing here.", len(allRecords), plan.MinResultsWarn))
+			"Only %d domains were found, fewer than the %d you asked to be warned about.", len(records), plan.MinResultsWarn))
 	}
-
-	// Process domains.
-	//
-	// storeDomainsAsStrings IS A DEFECT WITH A NAME, not a preference. The Consolidate Root Domains
-	// step asserts d.(string) on every entry of this array, so with the default object shape the
-	// assertion fails for EVERY record and not one SecurityTrails domain has ever reached the
-	// consolidated list - while the scan reports success and the UI card shows a non-zero count.
-	// Turning it on makes this tool contribute; it costs the whois and provider metadata the results
-	// modal renders. The real fix is on one side or the other, and it is not this switch.
-	var domains []interface{}
 	if plan.StoreDomainsAsStrings {
-		for _, record := range allRecords {
-			domains = append(domains, record.Hostname)
-		}
-		notes = append(notes, "storeDomainsAsStrings is on, so the result carries plain hostname strings. That "+
-			"is the shape Consolidate Root Domains can actually read - with the default object shape its "+
-			"d.(string) assertion fails for every record and zero SecurityTrails domains reach the "+
-			"consolidated list. The whois, provider and alexa_rank metadata the results modal shows is NOT "+
-			"stored in this shape.")
-	} else {
-		for _, record := range allRecords {
-			domains = append(domains, map[string]interface{}{
-				"hostname":      record.Hostname,
-				"host_provider": record.HostProvider,
-				"mail_provider": record.MailProvider,
-				"alexa_rank":    record.AlexaRank,
-				"whois": map[string]interface{}{
-					"created_date": time.Unix(record.CreatedDate/1000, 0).Format(time.RFC3339),
-					"expires_date": time.Unix(record.ExpiresDate/1000, 0).Format(time.RFC3339),
-					"registrar":    record.Registrar,
-				},
-			})
-		}
+		notes = append(notes, "Only the domain names were stored, without provider and WHOIS details.")
 	}
-	if domains == nil {
-		// json.Marshal renders a nil slice as null and an empty slice as []. The original code built the
-		// slice with make(), so an empty response stored [] and it must keep doing so.
-		domains = []interface{}{}
-	}
-
-	// Create result object
-	result := map[string]interface{}{
-		"domains": domains,
-		"meta": map[string]interface{}{
-			"total_pages": lastMeta.TotalPages,
-			"page":        lastMeta.Page,
-			"max_page":    lastMeta.MaxPage,
-			"total":       recordCount,
-		},
-	}
-
-	// Convert result to JSON
-	resultJSON, err := json.Marshal(result)
-	if err != nil {
-		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to marshal result: %v", err)
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to marshal result: %v", err), securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-		return
-	}
-
 	companyLogNotes("SECURITYTRAILS-COMPANY", notes)
 
-	// THE ANTI-SILENT-NOTHING CONTROL, off by default. A redacted WHOIS, a company name that does not
-	// match the registrant string, and a filter parameter the API IGNORED all produce the same
-	// zero-record 200. None of them is a clean result and all three are stored as one today.
-	if plan.FailOnZeroRecords && len(allRecords) == 0 {
-		errorMsg := fmt.Sprintf("SecurityTrails returned zero records (record_count %d). failOnZeroRecords is "+
-			"on, so this is recorded as an error rather than as a clean result. If record_count is greater "+
-			"than zero while the records array is empty, that is unambiguously a decode mismatch rather "+
-			"than an empty answer.", recordCount)
-		UpdateSecurityTrailsCompanyScanStatus(scanID, "error", string(resultJSON), errorMsg, securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-		return
-	}
-
-	if ScanStopped(ctx, "securitytrails_company", scanID) {
-		return
-	}
-
-	// Update scan status with success
-	UpdateSecurityTrailsCompanyScanStatus(scanID, "success", string(resultJSON), "", securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
-	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Successfully completed SecurityTrails Company scan for company %s (scan ID: %s)", companyName, scanID)
+	status, result, message := keyedScanOutcome(securityTrailsService, companyName, securityTrailsStored(plan, records), len(records), reading, err, plan.FailOnZeroRecords)
+	UpdateSecurityTrailsCompanyScanStatus(scanID, status, result, message, securityTrailsCommand(tool, plan, scopeTargetID, settings, notes), time.Since(startTime).String())
+	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] SecurityTrails Company scan for company %s ended as %s (scan ID: %s)", companyName, status, scanID)
 }
 
-// securityTrailsMeta is the pagination block SecurityTrails returns. It was always decoded and always
-// stored; what did not exist was anything that READ total_pages, which is why a 37-page company was
-// stored with a healthy-looking total beside one page of domains.
-type securityTrailsMeta struct {
-	TotalPages int `json:"total_pages"`
-	Page       int `json:"page"`
-	MaxPage    int `json:"max_page"`
+// searchSecurityTrailsForCompany reads the domains of a company page by page. What was read before an
+// error is returned with the error.
+func searchSecurityTrailsForCompany(ctx context.Context, apiKey string, plan securityTrailsCompanyPlan) ([]securityTrailsRecord, keyedReading, error) {
+	client := &http.Client{Timeout: plan.Timeout}
+	var records []securityTrailsRecord
+	var reading keyedReading
+	pageSize := 0
+	for page := 1; page <= plan.MaxPages; page++ {
+		var answer securityTrailsResponse
+		log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Reading page %d of the domains for %s", page, plan.CompanyName)
+		err := securityTrailsService.ask(ctx, client, apiKey, plan.Retries, plan.RetryBackoff, func() (*http.Request, error) {
+			return securityTrailsRequest(apiKey, plan, page)
+		}, &answer)
+		if err != nil {
+			return records, reading, err
+		}
+
+		pageSize = max(pageSize, len(answer.Records))
+		reading.Pages = page
+		reading.Read += len(answer.Records)
+		reading.Total = max(answer.RecordCount, reading.Read)
+		// Not every documented answer has the number of pages.
+		reading.TotalPages = max(answer.Meta.TotalPages, pagesFor(reading.Total, pageSize))
+		records = append(records, answer.records()...)
+
+		if len(answer.Records) == 0 || page >= reading.TotalPages {
+			break
+		}
+		if answer.Meta.MaxPage > 0 && page >= answer.Meta.MaxPage {
+			return records, reading, fmt.Errorf("SecurityTrails returns no more than %d pages for one search.", answer.Meta.MaxPage)
+		}
+	}
+	return records, reading, nil
 }
 
-// securityTrailsResponse is the decode target, unchanged in shape except for the WHOIS fields
-// requireWhoisMatch needs. Extra decoded fields cannot change the default behaviour: they are only
-// read when that option is on.
+// securityTrailsStored is the list of domains as the scan stores it. Consolidation reads both forms, and
+// the results window needs the objects for its provider and WHOIS columns.
+func securityTrailsStored(plan securityTrailsCompanyPlan, records []securityTrailsRecord) []any {
+	date := func(milliseconds int64) any {
+		if milliseconds == 0 {
+			return nil
+		}
+		return time.UnixMilli(milliseconds).Format(time.RFC3339)
+	}
+	domains := make([]any, 0, len(records))
+	for _, record := range records {
+		if plan.StoreDomainsAsStrings {
+			domains = append(domains, record.Hostname)
+			continue
+		}
+		domains = append(domains, map[string]any{
+			"hostname":      record.Hostname,
+			"host_provider": record.HostProvider,
+			"mail_provider": record.MailProvider,
+			"alexa_rank":    record.AlexaRank,
+			"whois": map[string]any{
+				"created_date": date(record.CreatedDate),
+				"expires_date": date(record.ExpiresDate),
+				"registrar":    record.Registrar,
+			},
+		})
+	}
+	return domains
+}
+
+// securityTrailsResponse reads both answers that SecurityTrails documents for this search. One names a
+// domain "domain" and its providers "host_providers" and "mail_providers", the other "hostname",
+// "host_provider" and "mail_provider". Only the second has meta and whois.
 type securityTrailsResponse struct {
 	Records []struct {
-		Hostname     string         `json:"hostname"`
-		HostProvider []string       `json:"host_provider"`
-		MailProvider FlexibleString `json:"mail_provider"`
-		AlexaRank    int            `json:"alexa_rank"`
-		Whois        struct {
+		Domain        string          `json:"domain"`
+		Hostname      string          `json:"hostname"`
+		HostProviders flexibleStrings `json:"host_providers"`
+		HostProvider  flexibleStrings `json:"host_provider"`
+		MailProviders FlexibleString  `json:"mail_providers"`
+		MailProvider  FlexibleString  `json:"mail_provider"`
+		AlexaRank     int             `json:"alexa_rank"`
+		Whois         struct {
 			CreatedDate int64  `json:"createdDate"`
 			ExpiresDate int64  `json:"expiresDate"`
 			Registrar   string `json:"registrar"`
 
-			// THE THREE FIELDS requireWhoisMatch NEEDS, AND THEY ARE FlexibleString FOR A REASON. Their
-			// live shapes were never observed: no SecurityTrails key is configured in this deployment, so
-			// nothing past the 401 boundary could be measured. If any of them comes back as an ARRAY - which
-			// is exactly what mail_provider does, and why FlexibleString exists at all - a plain `string`
-			// would fail the decode and turn a scan that works today into "Failed to decode SecurityTrails
-			// API response". A field added for a switch that is OFF BY DEFAULT must never be able to do
-			// that, so the decoder absorbs both shapes and never errors.
+			// Not documented for this answer. Only requireWhoisMatch reads them, so an unexpected form
+			// of one must not lose the whole answer.
 			Organization FlexibleString `json:"organization"`
 			Name         FlexibleString `json:"name"`
 			Email        FlexibleString `json:"email"`
 		} `json:"whois"`
 	} `json:"records"`
-	Meta        securityTrailsMeta `json:"meta"`
-	RecordCount int                `json:"record_count"`
+	Meta struct {
+		TotalPages int `json:"total_pages"`
+		MaxPage    int `json:"max_page"`
+	} `json:"meta"`
+	RecordCount int `json:"record_count"`
 }
 
 func (r securityTrailsResponse) records() []securityTrailsRecord {
 	out := make([]securityTrailsRecord, 0, len(r.Records))
 	for _, record := range r.Records {
+		name := cmp.Or(strings.TrimSpace(record.Hostname), strings.TrimSpace(record.Domain))
+		if name == "" {
+			continue
+		}
 		out = append(out, securityTrailsRecord{
-			Hostname:     record.Hostname,
-			HostProvider: record.HostProvider,
-			MailProvider: record.MailProvider.Value,
+			Hostname:     name,
+			HostProvider: append(record.HostProvider, record.HostProviders...),
+			MailProvider: cmp.Or(record.MailProvider.Value, record.MailProviders.Value),
 			AlexaRank:    record.AlexaRank,
 			CreatedDate:  record.Whois.CreatedDate,
 			ExpiresDate:  record.Whois.ExpiresDate,
@@ -456,52 +284,22 @@ func (r securityTrailsResponse) records() []securityTrailsRecord {
 	return out
 }
 
-// securityTrailsNewRequest builds one request. GET keeps the query-string form the runner has always
-// used; POST sends the documented JSON body.
-func securityTrailsNewRequest(ctx context.Context, plan securityTrailsCompanyPlan, requestURL, body, apiKey string) (*http.Request, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var req *http.Request
-	var err error
-	if body == "" {
-		req, err = http.NewRequestWithContext(ctx, "GET", requestURL, nil)
-	} else {
-		req, err = http.NewRequestWithContext(ctx, "POST", requestURL, strings.NewReader(body))
-		if err == nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("APIKEY", apiKey)
-	req.Header.Set("Accept", "application/json")
-	return req, nil
-}
-
-// securityTrailsCommand is what the scan row records as "what did this actually run".
-//
-// The column has always been empty for this tool. It stays empty when nothing is configured, so a
-// default scan's row is unchanged; when something is configured it carries the request shape and the
-// settings preamble, because otherwise nothing anywhere says the scan differed from the default.
+// securityTrailsCommand is what the scan row records as "what did this actually run". It stays empty for
+// a target without settings.
 func securityTrailsCommand(tool CompanyTool, plan securityTrailsCompanyPlan, scopeTargetID string,
 	settings map[string]any, notes []string) string {
 	if len(settings) == 0 && len(notes) == 0 {
 		return ""
 	}
-	command := fmt.Sprintf("%s %s", plan.Method, securityTrailsRequestURL(plan, 1))
-	if body := securityTrailsRequestBody(plan); body != "" {
-		command += " body=" + body
-	}
-	return command + "\n" + companySettingsPreamble(tool, scopeTargetID, settings, notes)
+	return "POST " + securityTrailsRequestURL(plan, 1) + " body=" + securityTrailsRequestBody(plan) + "\n" +
+		companySettingsPreamble(tool, scopeTargetID, settings, notes)
 }
 
 func UpdateSecurityTrailsCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Updating SecurityTrails Company scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE securitytrails_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to update SecurityTrails Company scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",

@@ -546,6 +546,14 @@ func TestSlotsForDerivesEachInsertionPoint(t *testing.T) {
 		if k["body:/filters/status"].FieldPath != "/filters/status" {
 			t.Errorf("field path = %q, want the RFC 6901 pointer", k["body:/filters/status"].FieldPath)
 		}
+		// The whole document has the empty pointer. "/" is its member with an empty name, and the
+		// encoder refused every request for it.
+		root := k["body:/:node"]
+		enc := EncodeSlotInto(RequestTemplate{Method: "POST", URL: "https://h.example.com/o", BodyMedia: triage.BodyJSON,
+			Body: []byte(`{"symbol":"AAPL"}`)}, root, root.Encoder, []byte(`[1]`), triage.SlotOverrides{})
+		if string(enc.Req.Body) != "[1]" {
+			t.Errorf("replacing the whole document sent %q (%+v), want [1]", enc.Req.Body, enc)
+		}
 	})
 
 	t.Run("form body indexes repeated names", func(t *testing.T) {
@@ -1167,11 +1175,11 @@ func TestTheFourHarmlessCognitoLeavesBecomeProbeableSlots(t *testing.T) {
 	for _, n := range names {
 		jar = append(jar, pool+"."+n+"=x")
 	}
-	raw := "GET /api/v1/account HTTP/1.1\r\nHost: app.staging-v2.tradetalk.us\r\n" +
+	raw := "GET /api/v1/account HTTP/1.1\r\nHost: app.staging-v2.northwind.example\r\n" +
 		"Cookie: " + strings.Join(jar, "; ") + "\r\n\r\n"
 
 	slots, _ := SlotsFor(triageVectorRow{
-		ID: "v1", Method: "GET", ComposedURL: "https://app.staging-v2.tradetalk.us/api/v1/account",
+		ID: "v1", Method: "GET", ComposedURL: "https://app.staging-v2.northwind.example/api/v1/account",
 		InsertionPoint: triage.KindCookie, RawRequest: []byte(raw),
 	}, triage.SlotEvidence{})
 

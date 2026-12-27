@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button } from '../components/ui';
+import { Button, TreeGuides } from '../components/ui';
 import ResizeHandle from './ResizeHandle';
 import { useScanStoreContext } from '../scan/ScanStateProvider';
 import { AUTO_SCAN_STEP_SECTION } from '../utils/autoScanConstants';
@@ -167,13 +167,6 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
   }
 
   return { running, failed, needsSetupChosen };
-}
-
-function renderGuides(guides = []) {
-  if (!guides || guides.length === 0) return null;
-  return guides.map((g, i) => (
-    <span key={i} className={`af-gd af-gd--${g}`} aria-hidden="true" />
-  ));
 }
 
 function WorkflowBranchIcon() {
@@ -450,7 +443,9 @@ export default function WorkflowRail({
     const freshly = isSectionFreshlyUnlocked(sec);
     const needsMeta = sec.needs ? dataKeyMeta(sec.needs) : null;
     const whyText = locked && needsMeta ? needsMeta.railHint : null;
-    const guides = mode === 'expanded' && !isFiltering ? (guideMap.get(row.id)?.guides || []) : [];
+    const showTree = mode === 'expanded' && !isFiltering;
+    const guides = showTree ? (guideMap.get(row.id)?.guides || []) : [];
+    const stem = showTree && Boolean(guideMap.get(row.id)?.hasChildren);
 
     const collapsedAccessibleParts = [idx, sec.title];
     if (locked && needsMeta) collapsedAccessibleParts.push(`locked, ${needsMeta.railHint.toLowerCase()}.`);
@@ -485,13 +480,13 @@ export default function WorkflowRail({
         title={mode === 'collapsed' ? sec.title : (whyText ? `${sec.title}: ${whyText}` : sec.title)}
         aria-label={mode === 'collapsed' ? collapsedLabel : undefined}
       >
-        {renderGuides(guides)}
+        <TreeGuides guides={guides} stem={stem} />
         <span className="af-rail-idx">{idx}</span>
         {' '}
         {mode !== 'collapsed' && (
           <>
             <span className="af-rail-tx">
-              <span className="af-rail-title">{sec.title}</span>
+              <span className="af-rail-title af-rail-title--wrap">{sec.title}</span>
               {whyText && (
                 <>
                   {' '}
@@ -582,11 +577,11 @@ export default function WorkflowRail({
       <button
         key={row.id}
         type="button"
-        className="af-rail-item af-rail-item--tree af-rail-fold"
+        className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-fold"
         aria-expanded="false"
         onClick={() => toggleBranch(parentSec.id)}
       >
-        {renderGuides(guides)}
+        <TreeGuides guides={guides} />
         <span className="af-rail-tx">
           <span className="af-rail-title">{`${kids.length} ${labelNoun}`}</span>
           {subText && <span className="af-rail-why">{subText}</span>}
@@ -609,11 +604,11 @@ export default function WorkflowRail({
       <button
         key={row.id}
         type="button"
-        className="af-rail-item af-rail-item--tree af-rail-child"
+        className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-child"
         title={child.name || child.scope_target}
         onClick={() => onSelectChildTarget?.(child)}
       >
-        {renderGuides(guides)}
+        <TreeGuides guides={guides} />
         <span className="af-rail-tx">
           <span className="af-rail-title af-rail-mono">{child.name || child.scope_target}</span>
         </span>
@@ -632,10 +627,10 @@ export default function WorkflowRail({
     return (
       <a
         key={row.id}
-        className="af-rail-item af-rail-item--tree af-rail-child-more"
+        className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-child-more"
         href={hrefFor(row.parentSec.id)}
       >
-        {renderGuides(guides)}
+        <TreeGuides guides={guides} />
         <span className="af-rail-tx">
           <span className="af-rail-title">{`${row.remaining} more`}</span>
         </span>
@@ -677,11 +672,12 @@ export default function WorkflowRail({
         {railPath.map((node, i) => {
           const nodeId = node.id || `p-${i}`;
           const g = guides.get(nodeId)?.guides || [];
+          const stem = Boolean(guides.get(nodeId)?.hasChildren);
           const isLast = i === railPath.length - 1;
           if (isLast) {
             return (
               <div key={nodeId} className="af-rail-path-node af-rail-path-node--here" title={node.name}>
-                {renderGuides(g)}
+                <TreeGuides guides={g} />
                 <span className="af-rail-tx">
                   <span className="af-rail-title af-rail-mono">{node.name}</span>
                   {node.sublabel && <span className="af-rail-why">{node.sublabel}</span>}
@@ -693,11 +689,11 @@ export default function WorkflowRail({
             <button
               key={nodeId}
               type="button"
-              className="af-rail-item af-rail-item--tree af-rail-path-btn"
+              className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-path-btn"
               title={node.sublabel ? `${node.name} (${node.sublabel})` : node.name}
               onClick={node.onClick}
             >
-              {renderGuides(g)}
+              <TreeGuides guides={g} stem={stem} />
               <span className="af-rail-tx">
                 <span className="af-rail-title">{node.name}</span>
                 {node.sublabel && <span className="af-rail-why">{node.sublabel}</span>}

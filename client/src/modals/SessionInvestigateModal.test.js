@@ -37,7 +37,7 @@ import SessionInvestigateModal, {
 // 4. THE CARD'S TILE IS THE CREDENTIAL THAT GOVERNS THE SCAN, and says so when there are others.
 // 5. A FAILED LOAD SAYS SO rather than rendering an empty screen that reads as "no credentials".
 
-const TARGET_ID = '1e9b4bec-e8ca-41ac-9da3-744322637f2b';
+const TARGET_ID = '0a11ce00-e8ca-41ac-9da3-000000000001';
 
 // The two credential values the screen has to print in full.
 const JWT_VALUE =
@@ -147,7 +147,7 @@ const REPORT = {
       declared_disagreement: '',
       claims: [
         { name: 'alg', value: 'ES256', note: 'the signing algorithm the issuer used' },
-        { name: 'kid', value: 'GZY3M2YCG2P5UXW3', note: 'which key signed it' },
+        { name: 'kid', value: 'KEYID0EXAMPLE001', note: 'which key signed it' },
         { name: 'iss', value: 'https://issuer.test', note: 'who minted it' },
         { name: 'claims', value: 'aud,exp,iss,jti,nbf,sub', note: 'the claim NAMES this token carries' },
       ],
@@ -401,14 +401,14 @@ test('a credential with no value in the report says so', async () => {
   reportBody.credentials[0].value = '';
   await openModal();
   const box = container.ownerDocument.querySelector('[data-testid="value-tok-bearer"]');
-  expect(box.textContent).toBe('this report carries no value for this credential');
+  expect(box.textContent).toBe('no value');
 });
 
 // ---------------------------------------------------------------------------------------------
 // 2. An unknown TTL says UNKNOWN and looks different from a known one
 // ---------------------------------------------------------------------------------------------
 
-test('an unmeasured lifetime is the word UNKNOWN and is styled differently from a measured one', async () => {
+test('an unmeasured lifetime is the word Unknown and is styled differently from a measured one', async () => {
   await openModal();
   const known = container.ownerDocument.querySelector('[data-testid="ttl-tok-bearer"]');
   const unknown = container.ownerDocument.querySelector('[data-testid="ttl-tok-cookie"]');
@@ -416,7 +416,7 @@ test('an unmeasured lifetime is the word UNKNOWN and is styled differently from 
   expect(unknown).toBeTruthy();
 
   expect(known.textContent).toContain('15m');
-  expect(unknown.textContent).toContain(TTL_UNKNOWN);
+  expect(unknown.textContent).toBe('Unknown');
   // The three renderings that read as "no expiry" are forbidden.
   expect(unknown.textContent.trim()).not.toBe('');
   expect(unknown.textContent).not.toMatch(/(^|\s)0s?(\s|$)/);
@@ -489,7 +489,7 @@ test('a JWT shows the claims that matter, alongside the credential they were rea
   await openModal();
   const body = text();
   expect(body).toContain('ES256');
-  expect(body).toContain('GZY3M2YCG2P5UXW3');
+  expect(body).toContain('KEYID0EXAMPLE001');
   expect(body).toContain('https://issuer.test');
   expect(body).toContain('aud,exp,iss,jti,nbf,sub');
   // The claims are a reading of the payload, not a substitute for it: the encoded payload is on
@@ -566,7 +566,7 @@ test('a target with no credentials is told that, and not shown a blank lifetime'
     ? Promise.resolve({ ok: true, json: () => Promise.resolve({ renewal_gate: deepCopy(GATE) }) })
     : Promise.resolve({ ok: true, json: () => Promise.resolve(empty) })));
   await openModal();
-  expect(text()).toContain('NO SESSION');
+  expect(text()).toContain('No session');
   expect(text()).toContain('runs anonymously');
 });
 
@@ -616,7 +616,7 @@ test('a run length the operator typed is labelled as their question and not as a
   const whatIf = runLengthQuestion(measured, true, '45');
   expect(whatIf.source).toBe(RUN_LENGTH_OPERATOR);
   expect(whatIf.minutes).toBe(45);
-  expect(whatIf.label).toContain('the figure you asked about and not a measurement');
+  expect(whatIf.label).toContain('your number and not a measurement');
 
   // No measurement and no typed figure is UNKNOWN, not a default.
   const unknown = runLengthQuestion(
@@ -624,7 +624,7 @@ test('a run length the operator typed is labelled as their question and not as a
   );
   expect(unknown.known).toBe(false);
   expect(unknown.source).toBe(RUN_LENGTH_UNKNOWN);
-  expect(unknown.label).toMatch(/cannot be asked/);
+  expect(unknown.label).toMatch(/length of the run is unknown/);
   expect(unknown.label).not.toMatch(/29/);
 });
 
@@ -646,7 +646,7 @@ test('the screen asks the server about the measured run and says so beside every
   // Every survival verdict names the run it was asked about.
   const asked = document.querySelectorAll('[data-run-source]');
   expect(asked.length).toBeGreaterThan(1);
-  expect(text()).toContain('asked about the configured Investigate run');
+  expect(text()).toContain('for the configured Investigate run');
   expect(text()).not.toContain('Against a run of');
 });
 
@@ -659,7 +659,7 @@ test('a settings endpoint that cannot be read leaves the run length UNKNOWN rath
 
   const basis = document.querySelector('[data-testid="run-length-basis"]');
   expect(basis.getAttribute('data-run-source')).toBe(RUN_LENGTH_UNKNOWN);
-  expect(text()).toContain('The configured run length is UNKNOWN here');
+  expect(text()).toContain('The length of the configured run is unknown');
   // The credential report still rendered: one endpoint being down does not blank the other.
   expect(text()).toContain('app bearer');
   // And no number was invented.
@@ -705,7 +705,7 @@ test('FAILFIRST B2: a source that could not be consulted looks different from an
   expect(panel).not.toBeNull();
   expect(panel.getAttribute('data-wire-known')).toBe('false');
   expect(panel.textContent).toContain('no database handle');
-  expect(panel.textContent).not.toMatch(/\b0 credential\(s\) would go out\b/);
+  expect(panel.textContent).not.toMatch(/\b0 credentials would be sent\b/);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -735,7 +735,7 @@ test('the upper bound is said in words as well as in the comparison sign', async
   const tile = document.querySelector('[data-testid="tile-ttl"]');
   expect(tile.getAttribute('data-ttl-shape')).toBe(DURATION_BOUNDED);
   expect(tile.getAttribute('data-ttl-known')).toBe('false');
-  expect(text()).toContain('UPPER BOUND, NOT A LIFETIME');
+  expect(text()).toContain('Upper limit, not a lifetime');
 
   // And a measured one is not labelled as a bound.
   unmount();
@@ -743,7 +743,7 @@ test('the upper bound is said in words as well as in the comparison sign', async
   await openModal();
   expect(document.querySelector('[data-testid="tile-ttl"]').getAttribute('data-ttl-shape'))
     .toBe(DURATION_MEASURED);
-  expect(text()).not.toContain('UPPER BOUND, NOT A LIFETIME');
+  expect(text()).not.toContain('Upper limit, not a lifetime');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -796,7 +796,7 @@ test('the wire answer is on every credential row, with the reason it is not the 
 
   // Where the credential came from is on the row: typed in, or caught from a real browser.
   expect(document.querySelector('[data-testid="source-tok-bearer"]').textContent)
-    .toContain('stored in the Session Manager');
+    .toContain('the Session Manager');
 });
 
 test('an unconsulted source leaves every credential row UNKNOWN rather than silently no', async () => {
@@ -806,7 +806,7 @@ test('an unconsulted source leaves every credential row UNKNOWN rather than sile
   ['tok-bearer', 'tok-cookie', 'tok-stale'].forEach((id) => {
     const row = document.querySelector(`[data-testid="onwire-${id}"]`);
     expect(row.getAttribute('data-on-wire')).toBe(ON_WIRE_UNKNOWN);
-    expect(row.textContent).toContain('UNKNOWN');
+    expect(row.textContent).toContain('Unknown');
   });
   // tok-bearer's on_the_wire was true in the fixture and is still not reported as a yes.
   expect(document.querySelector('[data-testid="onwire-tok-bearer"]').textContent).not.toContain('Yes');
@@ -823,7 +823,7 @@ test('a source that held a credential and holds none now says so, which is not n
   const panel = document.querySelector('[data-testid="wire-reading"]');
   expect(panel.getAttribute('data-wire-known')).toBe('true');
   expect(document.querySelector('[data-testid="wire-on-wire"]').textContent).toBe('0');
-  expect(panel.textContent).toContain('holds none now');
+  expect(panel.textContent).toContain('there is none now');
   expect(panel.textContent).toContain('3 rejected');
   expect(panel.textContent).toContain('every captured credential for this host has expired');
 });
@@ -835,9 +835,9 @@ test('a consulted source with no count says UNKNOWN in a sentence that cannot be
   const panel = document.querySelector('[data-testid="wire-reading"]');
   expect(panel.getAttribute('data-wire-known')).toBe('true');
   expect(document.querySelector('[data-testid="wire-on-wire"]').textContent.trim()).toBe(TTL_UNKNOWN);
-  // "UNKNOWN credential(s) would go out" would read as credentials nobody recognises.
-  expect(panel.textContent).toContain('UNKNOWN is how many credentials would go out to');
-  expect(panel.textContent).not.toContain('UNKNOWN credential(s) would go out');
+  // "UNKNOWN credentials would be sent" would read as credentials nobody recognises.
+  expect(panel.textContent).toContain('UNKNOWN: it is not known how many credentials a scan would send to');
+  expect(panel.textContent).not.toContain('UNKNOWN credentials would be sent');
 });
 
 // ------------------------------------------------------------------------------------------------
@@ -859,5 +859,5 @@ test('a refresh state the server names is shown in English and never as its raw 
   expect(badge.textContent).not.toContain('not_characterised');
   // And it must not be flattened into the answer of a search that never ran.
   expect(badge.textContent).not.toMatch(/none observed/i);
-  expect(badge.textContent).toMatch(/not characterised yet/i);
+  expect(badge.textContent).toMatch(/not examined yet/i);
 });

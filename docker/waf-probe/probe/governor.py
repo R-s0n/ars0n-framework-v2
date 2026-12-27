@@ -14,6 +14,7 @@ The three ceilings are independent and any one of them ends the run:
 import threading
 import time
 
+from .config import target_limit
 from .util import is_answer_class, is_block_class, jitter, median
 
 
@@ -35,6 +36,9 @@ class Governor:
         self.g = cfg["global"]
         self.clock = clock
         self.started = clock()
+
+        self.limit = target_limit(cfg)
+        self._next_slot = 0.0
 
         self.requests_sent = 0
         self.trips_used = 0
@@ -83,6 +87,16 @@ class Governor:
                 return False, "deadline"
             self.requests_sent += 1
             return True, ""
+
+    def wait_for_slot(self):
+        """Hold a request until the target's own requests per second allow it."""
+        if self.limit <= 0:
+            return
+        with self._lock:
+            now = self.clock()
+            at = max(now, self._next_slot)
+            self._next_slot = at + 1.0 / self.limit
+        time.sleep(max(0.0, at - now))
 
     def take_trip(self):
         """Reserve one deliberate block. Returns True if the trip budget allows it."""
@@ -163,6 +177,10 @@ class Governor:
         if rule and ratio_delayed >= rule.get("threshold", 0.3):
             self._fire("tarpit",
                        f"{int(ratio_delayed * 100)}% of responses were deliberately delayed")
+
+    def note_unreachable(self):
+        """Nothing answered the first check, so every later request would only wait for a timeout."""
+        self._fire("target_unreachable", "nothing answered the first check, so no other test was run")
 
     # ------------------------------------------------------------------ control
 

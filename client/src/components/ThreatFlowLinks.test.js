@@ -2,11 +2,10 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 import ThreatFlowLinks, {
   describeFlow,
-  flowKindOf,
   flowOptionLabel,
   linkWriteAction,
-  DEFAULT_DETECTED_FLOW_NAME,
 } from './ThreatFlowLinks';
+import { DEFAULT_DETECTED_FLOW_NAME, flowKindOf } from '../utils/flowNames';
 
 beforeAll(() => { global.IS_REACT_ACT_ENVIRONMENT = true; });
 
@@ -22,7 +21,7 @@ const FLOWS = [
     kind: 'built',
     name: 'IDOR probe: account details as the wrong account',
     label: 'Built from detected flow',
-    host: 'app.staging-v2.tradetalk.us',
+    host: 'app.staging-v2.northwind.example',
     step_count: 3,
     request_count: 3,
     started_at: '2026-09-08T01:07:18.905426Z',
@@ -32,7 +31,7 @@ const FLOWS = [
     kind: 'detected',
     name: DEFAULT_DETECTED_FLOW_NAME,
     label: 'GET /dashboard/overview',
-    host: 'app.staging-v2.tradetalk.us',
+    host: 'app.staging-v2.northwind.example',
     request_count: 406,
     started_at: '2026-09-08T00:29:26.296Z',
   },
@@ -80,19 +79,20 @@ test('a detected flow id is never treated as a UUID', () => {
   expect(flowKindOf({ id: DETECTED_ID, kind: 'detected' })).toBe('detected');
 });
 
-test('a flow is described by name, and a placeholder name does not lead', () => {
+test('a flow goes by its name, and without one by its first request', () => {
   const built = describeFlow(FLOWS[0], null);
   expect(built.title).toBe('IDOR probe: account details as the wrong account');
   expect(built.named).toBe(true);
-  expect(built.meta).toContain('3 steps');
+  expect(built.facts).toContain('3 steps');
 
   // All 46 detected flows carry the same placeholder name, so leading with it would make them
-  // indistinguishable. The request line leads and the placeholder is demoted, not dropped.
+  // indistinguishable. The request line is the title, and the placeholder is not shown at all.
   const detected = describeFlow(FLOWS[1], null);
   expect(detected.title).toBe('GET /dashboard/overview');
-  expect(detected.detail).toBe(DEFAULT_DETECTED_FLOW_NAME);
+  expect(detected.detail).toBe('');
+  expect(flowOptionLabel(FLOWS[1])).not.toContain(DEFAULT_DETECTED_FLOW_NAME);
   expect(detected.named).toBe(false);
-  expect(detected.meta).toContain('406 requests');
+  expect(detected.facts).toContain('406 requests');
 
   // Every option is distinguishable from every other one.
   const labels = FLOWS.map(flowOptionLabel);
@@ -116,11 +116,11 @@ test('linked flows render by name and kind, never as a raw id', async () => {
   expect(text).not.toContain(BUILT_ID);
   // The two kinds are told apart, because a built flow may never have been sent.
   const badges = [...document.body.querySelectorAll('span')].map((s) => s.textContent.trim());
-  expect(badges).toContain('built');
-  expect(badges).toContain('detected');
-  expect(text).toContain('2 flows mapped');
+  expect(badges).toContain('Built');
+  expect(badges).toContain('Detected');
+  expect(text).toContain('Flows that show this threat2');
   // Both linked, so there is nothing left to pick.
-  expect(document.body.querySelector('select').textContent).toContain('Every flow is already mapped');
+  expect(document.body.querySelector('select').textContent).toContain('Every flow is already linked');
 });
 
 test('a link to a flow missing from the list says so instead of inventing a name', async () => {
@@ -130,7 +130,7 @@ test('a link to a flow missing from the list says so instead of inventing a name
     flowsTotal: 0,
     links: [{ id: 'l3', threat_id: THREAT.id, flow_id: BUILT_ID, flow_kind: 'built' }],
   });
-  expect(document.body.textContent).toContain('not in the current flow list');
+  expect(document.body.textContent).toContain('not in the list of flows');
 });
 
 test('a DETECTED link whose flow is missing warns too, despite carrying a placeholder name', async () => {
@@ -146,7 +146,7 @@ test('a DETECTED link whose flow is missing warns too, despite carrying a placeh
     links: [{ id: 'l4', threat_id: THREAT.id, flow_id: DETECTED_ID, flow_kind: 'detected',
       flow_name: DEFAULT_DETECTED_FLOW_NAME }],
   });
-  expect(document.body.textContent).toContain('not in the current flow list');
+  expect(document.body.textContent).toContain('not in the list of flows');
   expect(describeFlow(undefined, { flow_id: DETECTED_ID, flow_kind: 'detected',
     flow_name: DEFAULT_DETECTED_FLOW_NAME }).known).toBe(false);
   // A flow the list DOES resolve is still known, so the warning is not simply always on.
@@ -163,21 +163,21 @@ test('the picker offers both kinds and adding calls back with the flow id', asyn
     links: [],
     onLink: (threatId, flowId) => { calls.push(['link', threatId, flowId]); return true; },
   });
-  expect(document.body.textContent).toContain('No flow is mapped to this threat yet');
+  expect(document.body.textContent).toContain('No flow is linked yet');
   const select = document.body.querySelector('select');
   const groups = [...select.querySelectorAll('optgroup')].map((g) => g.label);
   expect(groups.some((g) => g.startsWith('Built flows (1)'))).toBe(true);
   expect(groups.some((g) => g.startsWith('Detected flows (1)'))).toBe(true);
 
   // Nothing picked yet, so the button cannot fire.
-  expect(buttonNamed('Map flow').disabled).toBe(true);
+  expect(buttonNamed('Link flow').disabled).toBe(true);
 
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')
       .set.call(select, DETECTED_ID);
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await act(async () => { buttonNamed('Map flow').click(); });
+  await act(async () => { buttonNamed('Link flow').click(); });
   expect(calls).toEqual([['link', THREAT.id, DETECTED_ID]]);
 });
 
@@ -194,18 +194,18 @@ test('removing calls back with the same id the link carries', async () => {
 test('a failed read of the links is not rendered as "nothing is mapped"', async () => {
   await render({ links: [], linksError: 'flow-threat links request failed: 500' });
   expect(document.body.textContent).toContain('could not be read');
-  expect(document.body.textContent).not.toContain('No flow is mapped to this threat yet');
+  expect(document.body.textContent).not.toContain('No flow is linked yet');
 });
 
 test('a failed read of the flow list disables mapping and says why', async () => {
   await render({ links: [], flowsError: 'flow list request failed: 500' });
-  expect(document.body.textContent).toContain('nothing can be mapped right now');
+  expect(document.body.textContent).toContain('none can be linked now');
   expect(document.body.querySelector('select')).toBeNull();
 });
 
 test('a truncated flow list admits it is showing a subset', async () => {
   await render({ links: [], flowsTotal: 640 });
-  expect(document.body.textContent).toContain('Showing 2 of 640 flows');
+  expect(document.body.textContent).toContain('newest 2 of 640 flows');
 });
 
 test('a note can be written on a mapping that already exists', async () => {
@@ -300,22 +300,22 @@ test('the filter narrows the picker by name, request line and host', async () =>
   await typeInto(filterBox(), 'idor');
   expect(optionTexts().some((t) => t.includes('IDOR probe'))).toBe(true);
   expect(optionTexts().some((t) => t.includes('GET /dashboard/overview'))).toBe(false);
-  expect(document.body.textContent).toContain('1 of 2 unmapped flows match');
+  expect(document.body.textContent).toContain('1 of 2 flows match');
 
   await typeInto(filterBox(), 'dashboard');   // the request line
   expect(optionTexts().some((t) => t.includes('GET /dashboard/overview'))).toBe(true);
   expect(optionTexts().some((t) => t.includes('IDOR probe'))).toBe(false);
 
-  await typeInto(filterBox(), 'TRADETALK');   // the host, case-insensitively
-  expect(document.body.textContent).toContain('2 of 2 unmapped flows match');
+  await typeInto(filterBox(), 'NORTHWIND');   // the host, case-insensitively
+  expect(document.body.textContent).toContain('2 of 2 flows match');
 
   // A filter that matches nothing says THAT, not "every flow is already mapped": the two are
   // different facts and only one of them is fixed by clearing the box.
   await typeInto(filterBox(), 'zzz');
   const select = document.body.querySelector('select');
   expect(select.textContent).toContain('No flow matches "zzz"');
-  expect(select.textContent).not.toContain('Every flow is already mapped');
-  expect(buttonNamed('Map flow').disabled).toBe(true);
+  expect(select.textContent).not.toContain('Every flow is already linked');
+  expect(buttonNamed('Link flow').disabled).toBe(true);
 });
 
 test('a truncated list still says so while the filter is hiding rows', async () => {
@@ -324,8 +324,7 @@ test('a truncated list still says so while the filter is hiding rows', async () 
   await render({ links: [], flowsTotal: 640 });
   await typeInto(filterBox(), 'zzz');
   expect(document.body.textContent).toContain('No flow matches "zzz"');
-  expect(document.body.textContent).toContain('Showing 2 of 640 flows');
-  expect(document.body.textContent).toContain('past that cap');
+  expect(document.body.textContent).toContain('newest 2 of 640 flows');
 });
 
 test('a choice the filter has hidden cannot be mapped, and comes back when it is cleared', async () => {
@@ -337,17 +336,17 @@ test('a choice the filter has hidden cannot be mapped, and comes back when it is
       .set.call(select, DETECTED_ID);
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  expect(buttonNamed('Map flow').disabled).toBe(false);
+  expect(buttonNamed('Link flow').disabled).toBe(false);
 
   // Narrowing the filter past the selection must not leave it attached to the button: mapping a flow
   // the operator can no longer see is a mapping nobody asked for.
   await typeInto(filterBox(), 'idor');
-  expect(buttonNamed('Map flow').disabled).toBe(true);
+  expect(buttonNamed('Link flow').disabled).toBe(true);
   expect(document.body.querySelector('select').value).toBe('');
 
   // Suspended, not discarded - clearing the box does not make them find the flow again.
   await typeInto(filterBox(), '');
-  expect(buttonNamed('Map flow').disabled).toBe(false);
-  await act(async () => { buttonNamed('Map flow').click(); });
+  expect(buttonNamed('Link flow').disabled).toBe(false);
+  await act(async () => { buttonNamed('Link flow').click(); });
   expect(calls).toEqual([DETECTED_ID]);
 });

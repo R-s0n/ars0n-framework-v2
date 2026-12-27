@@ -38,6 +38,7 @@
 // a candidate, because the crawl almost never sends a character worth encoding.
 export const REFLECTION_STATUS_RANK = [
   'reflected_raw',
+  'reflected_in_location',
   'reflected_observed',
   'reflected_encoded',
   'blocked',
@@ -198,139 +199,81 @@ export const probeAsVector = (p) => ({
 
 export const vectorReflectionStatus = (v) => String((v && v.reflection_status) || 'not_probed');
 
-// One badge definition per STATUS, not per grade, because the grade deliberately folds four
-// different unknowns into one bucket and the operator needs to know which one they are looking at.
-// `label` is the word on screen and is never omitted: colour alone cannot say the difference
-// between "we looked and found nothing" and "a WAF ate the probe".
+// One entry per status and not per grade, because the grade puts several unknowns together and the
+// reader has to know which one it is.
 //
-// AN UNKNOWN IS NEVER FAINTER THAN A CLEAN ANSWER, which is a rule about the palette and not only
-// about the words. not_probed was rgba(255,255,255,0.45) on a 0.25 border while not_reflected was
-// 0.5 on #495057, so "we never asked" receded behind "we asked and it was clean" on the same
-// screen: the row with nothing behind it read as the quieter one. error was #adb5bd, the same text
-// colour as reflected_encoded, separated only by a border hue at 0.6rem. The two clean answers are
-// now the faintest things in the table and every unknown is brighter than both of them.
-//
-// SEPARATED FROM THE CLEAN ANSWERS IS ALL THIS IS. The unknowns do not each carry a colour of
-// their own: blocked, error and probe_refused all use #fd7e14, and needs_browser and
-// is_credential both use #0dcaf0, which reflected_observed uses too and is not an unknown at
-// all. The LABEL is what tells them apart, which is why it is never omitted.
+// `tone` is a tone of the quiet tag: warning for the one that needs a look, quiet for a clean answer,
+// neutral for everything else. An unknown is never quiet: it must not look clean.
 export const REFLECTION_BADGE = {
   reflected_raw_html: {
-    label: 'XSS High',
-    tone: 'danger',
-    color: 'var(--red-fg)',
-    border: 'var(--danger-icon)',
-    background: 'var(--danger-bg)',
-    why: 'The canary came back with angle brackets or quotes unencoded AND the response is HTML, so a browser will parse it. This is the one worth a payload.',
+    label: 'XSS high',
+    tone: 'warning',
+    why: 'The test text came back unchanged in an HTML page, with angle brackets or quotes. A browser would run it, so try a payload here first.',
   },
   reflected_raw_chain: {
-    label: 'Needs a Chain',
-    tone: 'chain',
-    color: 'var(--af-chain-text)',
-    border: 'var(--af-chain-border)',
-    background: 'var(--af-chain-bg)',
-    why: 'The canary came back unencoded AND the response renders it, so the payload would execute. '
-      + 'What is missing is DELIVERY: this input is a cookie, a header or a request body, which the '
-      + 'browser the victim already has is what sets, so on its own it is self-XSS. It becomes '
-      + 'reportable only with a named and demonstrated chain that lets an attacker set the value: '
-      + 'CRLF injection into a Set-Cookie, a cookie write from a sibling subdomain the parent '
-      + 'trusts, or a cache that stores the payload and serves it to other users.',
+    label: 'Needs a chain',
+    tone: 'neutral',
+    why: 'The test text came back unchanged in an HTML page, but this input is a cookie, a header or a request body. '
+      + 'An attacker needs a second weakness to set it in the browser of a victim, for example header injection, '
+      + 'a cookie set by a sibling subdomain, or a cache that stores the page.',
   },
   reflected_raw_other: {
-    label: 'XSS Low',
-    tone: 'warning',
-    color: 'var(--warning-text)',
-    border: 'var(--warning-icon)',
-    background: 'transparent',
-    why: 'Raw reflection, but the response is not a type a browser renders as markup (JSON, plain text). Real reflection, no way to render it yet. Worth recording, not worth chasing until you can move the content type.',
+    label: 'XSS low',
+    tone: 'neutral',
+    why: 'The test text came back unchanged, but not in an HTML page, for example in JSON or plain text. A browser does not run it there.',
   },
   reflected_observed: {
     label: 'Echoed',
-    tone: 'info',
-    color: 'var(--info-text)',
-    border: 'var(--info-icon)',
-    background: 'transparent',
-    why: 'Found WITHOUT SENDING ANYTHING. A value this request really carried came back whole in '
-      + 'the response that was really stored for it, so this input is echoed into the page. What is '
-      + 'NOT known is whether a dangerous character survives, because the crawl never sent one: the '
-      + 'active pass is what answers that and upgrades this row. Echoed is not a clean result and '
-      + 'it is not a candidate either.',
+    tone: 'neutral',
+    why: 'In the recorded traffic, the response contained the value of this input. Nothing was sent for this. '
+      + 'It is not known yet if special characters come back unchanged. Probe this input to find out.',
+  },
+  reflected_in_location: {
+    label: 'In the redirect',
+    tone: 'neutral',
+    why: 'The page redirects to an address that starts with the test text, so this input decides where the browser goes. Worth a look as an open redirect.',
   },
   reflected_encoded: {
     label: 'Encoded',
-    tone: 'clean',
-    color: 'var(--text-secondary)',
-    border: 'var(--border-subtle)',
-    background: 'transparent',
-    why: 'The canary came back, but every dangerous character was encoded or stripped. The value reaches the page and the encoder is doing its job.',
+    tone: 'quiet',
+    why: 'The test text came back, but every special character was encoded or removed.',
   },
   not_reflected: {
-    label: 'No Reflection',
-    tone: 'clean-quiet',
-    // The faintest badge in the table, deliberately: it is an answer, and it is the answer with
-    // nothing left to do about it.
-    color: 'var(--text-tertiary)',
-    border: 'var(--border-hairline)',
-    background: 'transparent',
-    why: 'The canary was not in the response body. Nothing here to render.',
+    label: 'No reflection',
+    tone: 'quiet',
+    why: 'The test text did not come back in the response.',
   },
   blocked: {
     label: 'Blocked',
-    tone: 'unknown-warn',
-    color: 'var(--severity-high)',
-    border: 'var(--severity-high)',
-    background: 'transparent',
-    why: 'The probe request was REJECTED (403, 406, 429 or a WAF signature), so whether this vector reflects is UNKNOWN. A payload containing an angle bracket is exactly what a WAF drops. This is not a clean result.',
+    tone: 'neutral',
+    why: 'The target refused the test request, for example with 403 or 429, or through its firewall. It is not known if this input comes back, so this is not a clean result.',
   },
   error: {
-    label: 'Probe Error',
-    tone: 'unknown-warn',
-    color: 'var(--severity-high)',
-    border: 'var(--severity-high)',
-    background: 'transparent',
-    why: 'The probe request failed (timeout, DNS, TLS), so reflection is UNKNOWN. Not a clean result. Probe again.',
+    label: 'Probe failed',
+    tone: 'neutral',
+    why: 'The test request got no answer, for example because of a timeout, DNS or TLS. This is not a clean result. Probe again.',
   },
   needs_browser: {
-    label: 'Needs Browser',
-    tone: 'unknown-info',
-    color: 'var(--info-icon)',
-    border: 'var(--info-icon)',
-    background: 'transparent',
-    why: 'A fragment never leaves the browser, so an HTTP probe structurally cannot see whether it is reflected. domdig is the only tool here that can answer this.',
+    label: 'Needs a browser',
+    tone: 'neutral',
+    why: 'The part of the address after # never leaves the browser, so a request cannot test it. Use domdig for this input.',
   },
   is_credential: {
-    label: 'Is the Credential',
-    tone: 'unknown-info',
-    color: 'var(--info-icon)',
-    border: 'var(--info-icon)',
-    background: 'transparent',
-    why: 'This input IS the credential for this host: the Authorization header, the session cookie, '
-      + 'the API key. A canary there does not test the input, it throws the session away, and the '
-      + '401 that comes back reflects nothing. NO REQUEST WAS SENT. Measured on this estate: all 49 '
-      + 'header vectors fuzz authorization, and 700 of the 1655 cookie slots are the Cognito '
-      + 'session. A question an HTTP probe cannot ask is not a clean result.',
+    label: 'Is the credential',
+    tone: 'neutral',
+    why: 'This input is the sign-in itself, for example the Authorization header or the session cookie. '
+      + 'A test would end the session. No request was sent, so this is not a clean result.',
   },
   probe_refused: {
-    label: 'Probe Refused',
-    tone: 'unknown-warn',
-    color: 'var(--severity-high)',
-    border: 'var(--severity-high)',
-    background: 'transparent',
-    why: 'The PROBE declined to send this request, and nothing failed. A body vector is never sent '
-      + 'at a verb that changes data, and there is no setting that unlocks it: the passive pass '
-      + 'reads that field out of the stored request and response instead. A header the scan client '
-      + 'sets itself would measure the framework rather than the target. The row detail says which. '
-      + 'Unknown, not clean, and not the same as never having looked.',
+    label: 'Not sent',
+    tone: 'neutral',
+    why: 'No request was sent, because it could change data or because the scan sets this header itself. '
+      + 'The details of the row say which. This is not a clean result.',
   },
   not_probed: {
-    label: 'Not Probed',
-    tone: 'unknown-neutral',
-    // Brighter than either clean answer. There is no accent colour here on purpose, because
-    // nothing happened: it is present without claiming to be a finding.
-    color: 'var(--text)',
-    border: 'var(--border-control)',
-    background: 'transparent',
-    why: 'No reflection probe has run against this vector. Unknown, not clean.',
+    label: 'Not probed',
+    tone: 'neutral',
+    why: 'This input was not tested yet.',
   },
 };
 
@@ -347,21 +290,11 @@ export const reflectionBadge = (v) => {
 
 // What each grade is called where a COUNT of it is shown rather than one row's badge.
 export const GRADE_LABEL = {
-  xss_candidate_high: 'XSS High',
-  xss_candidate_chain: 'Needs a Chain',
-  xss_candidate_low: 'XSS Low',
-  xss_candidate_none: 'No Candidate',
+  xss_candidate_high: 'XSS high',
+  xss_candidate_chain: 'Needs a chain',
+  xss_candidate_low: 'XSS low',
+  xss_candidate_none: 'No candidate',
   xss_unknown: 'Unknown',
-};
-
-export const GRADE_WHY = {
-  xss_candidate_high: 'Raw reflection into an HTML response. Point the XSS tools here first.',
-  xss_candidate_chain: 'Raw reflection into a response that renders, at an input only the victim\'s '
-    + 'own browser sets. Everything but delivery. Name the chain (CRLF into Set-Cookie, a '
-    + 'sibling-subdomain cookie write, a cache poison) before calling it a finding.',
-  xss_candidate_low: 'Raw reflection into a response no browser renders as markup.',
-  xss_candidate_none: 'Reflected but encoded, or not reflected at all.',
-  xss_unknown: 'Blocked, errored, fragment-only, echoed with the encoding untested, or never probed. The framework does not know, which is not the same as clean.',
 };
 
 // Sorting a vector list so the reflecting ones float to the top. Ties keep the caller's order,
@@ -417,21 +350,21 @@ export const statusCounts = (vectors) => {
 // offer the same choices in the same words. "Reflecting" is first because it is the reason the
 // operator opened the filter.
 export const REFLECTION_FILTERS = [
-  { key: 'reflecting', label: 'Reflecting (raw)', match: (v) => isReflecting(v) },
-  { key: 'xss_candidate_high', label: 'XSS High only', match: (v) => vectorGrade(v) === 'xss_candidate_high' },
+  { key: 'reflecting', label: 'Comes back unchanged', match: (v) => isReflecting(v) },
+  { key: 'xss_candidate_high', label: 'XSS high', match: (v) => vectorGrade(v) === 'xss_candidate_high' },
   { key: 'xss_candidate_chain', label: 'Needs a chain', match: (v) => vectorGrade(v) === 'xss_candidate_chain' },
-  { key: 'xss_candidate_low', label: 'XSS Low only', match: (v) => vectorGrade(v) === 'xss_candidate_low' },
+  { key: 'xss_candidate_low', label: 'XSS low', match: (v) => vectorGrade(v) === 'xss_candidate_low' },
   { key: 'xss_candidate_none', label: 'No candidate', match: (v) => vectorGrade(v) === 'xss_candidate_none' },
   // Split out of the unknown bucket deliberately: an operator who wants to know what the target
   // refused cannot find it if blocked is buried under "Unknown".
-  { key: 'blocked', label: 'Blocked by target', match: (v) => vectorReflectionStatus(v) === 'blocked' },
+  { key: 'blocked', label: 'Blocked', match: (v) => vectorReflectionStatus(v) === 'blocked' },
   { key: 'needs_browser', label: 'Needs a browser', match: (v) => vectorReflectionStatus(v) === 'needs_browser' },
-  { key: 'error', label: 'Probe errored', match: (v) => vectorReflectionStatus(v) === 'error' },
+  { key: 'error', label: 'Probe failed', match: (v) => vectorReflectionStatus(v) === 'error' },
   // Split out of Unknown for the same reason blocked is: 749 of this target's inputs are the
   // credential, and an operator who cannot see that number reads them as coverage.
-  { key: 'is_credential', label: 'Input is the credential', match: (v) => vectorReflectionStatus(v) === 'is_credential' },
-  { key: 'probe_refused', label: 'Probe refused to send', match: (v) => vectorReflectionStatus(v) === 'probe_refused' },
-  { key: 'not_probed', label: 'Never probed', match: (v) => vectorReflectionStatus(v) === 'not_probed' },
+  { key: 'is_credential', label: 'Is the credential', match: (v) => vectorReflectionStatus(v) === 'is_credential' },
+  { key: 'probe_refused', label: 'Not sent', match: (v) => vectorReflectionStatus(v) === 'probe_refused' },
+  { key: 'not_probed', label: 'Not probed', match: (v) => vectorReflectionStatus(v) === 'not_probed' },
 ];
 
 export const matchesReflectionFilter = (v, key) => {

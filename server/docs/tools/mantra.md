@@ -28,14 +28,14 @@ summary: API keys and credentials hardcoded in JavaScript and HTML.
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
 
 <!-- generated:settings -->
-| Setting | Default | Range | What it does |
+| Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Cookies (`-c`) | Tool default | string | Passed to tool runner. |
+| Cookies (`-c`) | name=value | string | Sent with every request. |
 | Detailed output (`-d`) | Tool default | On or off | Passed to tool runner. |
-| Endpoints to scan (one per line) | https://target/app.js | csv | https://target/app.js |
-| Extra regex pattern (`-ep`) | Tool default | string | Passed to tool runner. |
-| Threads (`-t`) | 50 | int | 50 |
-| User-Agent (`-ua`) | Mantra | string | Mantra |
+| URLs to scan | https://example.com/app.js | csv | One per line. Only these URLs are scanned. |
+| Extra pattern (`-ep`) | regex | string | Also reports text that matches this pattern. |
+| Requests at the same time (`-t`) | 50 | int | 50 |
+| User agent (`-ua`) | Mantra | string | Mantra |
 <!-- /generated -->
 
 ## Read the results

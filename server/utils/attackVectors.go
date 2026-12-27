@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // Attack vectors: one request carrying user-controlled input the application actually processes.
@@ -124,6 +126,11 @@ func (v attackVector) key() string {
 // same invariant the endpoint workflow holds and for the same reason: re-running discovery must not
 // undo a human decision, or the operator learns that their edits are temporary and stops making them.
 func upsertAttackVector(ctx context.Context, scopeTargetID string, v attackVector) (bool, error) {
+	added, err := storeVectors(ctx, scopeTargetID, []attackVector{v})
+	return added == 1, err
+}
+
+func upsertAttackVectorArgs(scopeTargetID string, v attackVector) []any {
 	// Never nil. A path vector has no parameters at all, and a nil slice reaches Postgres as NULL,
 	// which the NOT NULL column rejects: the insert failed, the error was counted as "not inserted",
 	// and the five real path findings vanished without a word.
@@ -135,18 +142,13 @@ func upsertAttackVector(ctx context.Context, scopeTargetID string, v attackVecto
 	signals := []string{}
 	signals = append(signals, v.Signals...)
 
-	// A key the operator has already edited away from is not re-created. Without this, correcting a
-	// vector frees its old identity and the next consolidation inserts the uncorrected version again.
-	var superseded bool
-	if dbPool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM attack_vectors
-		               WHERE scope_target_id = $1 AND $2 = ANY(superseded_keys))`,
-		scopeTargetID, v.key()).Scan(&superseded) == nil && superseded && !v.ManualAdded {
-		return false, nil
-	}
+	return []any{scopeTargetID, v.key(), strings.ToUpper(v.Method), v.MethodConfidence, v.Scheme,
+		strings.ToLower(v.Domain), v.Port, v.Path, v.InsertionPoint, v.InsertionConfidence,
+		params, v.ParametersOrigin, sources, v.EvidenceURL, v.RawRequest, v.Notes,
+		v.ManualAdded, signals, v.Fragment}
+}
 
-	var inserted bool
-	err := dbPool.QueryRow(ctx, `
+const upsertAttackVectorSQL = `
 		INSERT INTO attack_vectors (scope_target_id, vector_key, method, method_confidence, scheme,
 		    domain, port, path, insertion_point, insertion_confidence, parameters, parameters_origin,
 		    sources, evidence_url, raw_request, notes, manual_added, signals, fragment)
@@ -173,14 +175,104 @@ func upsertAttackVector(ctx context.Context, scopeTargetID string, v attackVecto
 		        SELECT COALESCE(array_agg(DISTINCT g ORDER BY g), '{}')
 		        FROM unnest(attack_vectors.signals || EXCLUDED.signals) AS g
 		    ),
-		    evidence_url = COALESCE(attack_vectors.evidence_url, EXCLUDED.evidence_url),
-		    raw_request = COALESCE(NULLIF(attack_vectors.raw_request, ''), NULLIF(EXCLUDED.raw_request, ''))
-		RETURNING (xmax = 0)`,
-		scopeTargetID, v.key(), strings.ToUpper(v.Method), v.MethodConfidence, v.Scheme,
-		strings.ToLower(v.Domain), v.Port, v.Path, v.InsertionPoint, v.InsertionConfidence,
-		params, v.ParametersOrigin, sources, v.EvidenceURL, v.RawRequest, v.Notes,
-		v.ManualAdded, signals, v.Fragment).Scan(&inserted)
-	return inserted, err
+		    -- A request the operator pastes again is the one they want sent, fresh cookies and all.
+		    -- Otherwise the first one stays, unless it carried no values and the new one does.
+		    scheme = CASE WHEN EXCLUDED.manual_added THEN EXCLUDED.scheme
+		        ELSE attack_vectors.scheme END,
+		    evidence_url = CASE
+		        WHEN EXCLUDED.manual_added OR (EXCLUDED.evidence_url LIKE '%?%'
+		            AND attack_vectors.evidence_url NOT LIKE '%?%')
+		        THEN COALESCE(EXCLUDED.evidence_url, attack_vectors.evidence_url)
+		        ELSE COALESCE(attack_vectors.evidence_url, EXCLUDED.evidence_url) END,
+		    raw_request = CASE WHEN EXCLUDED.manual_added
+		        THEN COALESCE(NULLIF(EXCLUDED.raw_request, ''), NULLIF(attack_vectors.raw_request, ''))
+		        ELSE COALESCE(NULLIF(attack_vectors.raw_request, ''), NULLIF(EXCLUDED.raw_request, '')) END
+		RETURNING (xmax = 0)`
+
+const (
+	vectorBatchRows  = 500
+	vectorBatchBytes = 8 << 20
+)
+
+// vectorBatch stores the vectors of one source many at a time. With a round trip and a commit for each
+// one, a large target took longer than a request may last.
+type vectorBatch struct {
+	ctx           context.Context
+	scopeTargetID string
+	out           *vectorSourceResult
+	pending       []attackVector
+	bytes         int
+}
+
+func (b *vectorBatch) add(v attackVector) {
+	b.pending = append(b.pending, v)
+	b.bytes += len(v.RawRequest) + len(v.EvidenceURL)
+	if len(b.pending) >= vectorBatchRows || b.bytes >= vectorBatchBytes {
+		b.flush()
+	}
+}
+
+func (b *vectorBatch) flush() {
+	vectors := b.pending
+	b.pending, b.bytes = nil, 0
+	if len(vectors) == 0 {
+		return
+	}
+	if added, err := storeVectors(b.ctx, b.scopeTargetID, vectors); err == nil {
+		b.out.Added += added
+		return
+	}
+	// One row the database refuses undoes its whole batch, so the rest are stored one by one.
+	for _, v := range vectors {
+		inserted, err := upsertAttackVector(b.ctx, b.scopeTargetID, v)
+		if err != nil {
+			b.out.Excluded++
+			if len(b.out.Notes) < 6 {
+				b.out.Notes = append(b.out.Notes, "could not store a vector: "+err.Error())
+			}
+		} else if inserted {
+			b.out.Added++
+		}
+	}
+}
+
+// storeVectors writes vectors in one round trip and counts the new ones.
+func storeVectors(ctx context.Context, scopeTargetID string, vectors []attackVector) (added int, err error) {
+	keys := make([]string, len(vectors))
+	for i, v := range vectors {
+		keys[i] = v.key()
+	}
+	// A key the operator has already edited away from is not re-created. Without this, correcting a
+	// vector frees its old identity and the next consolidation inserts the uncorrected version again.
+	rows, err := dbPool.Query(ctx, `
+		SELECT key FROM attack_vectors, unnest(superseded_keys) AS key
+		WHERE scope_target_id = $1 AND superseded_keys <> '{}' AND superseded_keys && $2`, scopeTargetID, keys)
+	if err != nil {
+		return 0, err
+	}
+	superseded, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+
+	batch := &pgx.Batch{}
+	for i, v := range vectors {
+		if v.ManualAdded || !slices.Contains(superseded, keys[i]) {
+			batch.Queue(upsertAttackVectorSQL, upsertAttackVectorArgs(scopeTargetID, v)...)
+		}
+	}
+	results := dbPool.SendBatch(ctx, batch)
+	for range batch.Len() {
+		var inserted bool
+		if err := results.QueryRow().Scan(&inserted); err != nil {
+			results.Close()
+			return 0, err
+		}
+		if inserted {
+			added++
+		}
+	}
+	return added, results.Close()
 }
 
 // ConsolidateAttackVectors answers POST /attack-vectors/{scope_target_id}/consolidate.
@@ -217,6 +309,10 @@ func ConsolidateAttackVectors(w http.ResponseWriter, r *http.Request) {
 			return sourceResult(res), err
 		},
 		func(c context.Context, id string) (sourceResult, error) {
+			res, err := vectorsFromEndpointPaths(c, id)
+			return sourceResult(res), err
+		},
+		func(c context.Context, id string) (sourceResult, error) {
 			res, err := vectorsFromParamEnum(c, id)
 			return sourceResult(res), err
 		},
@@ -241,8 +337,8 @@ func ConsolidateAttackVectors(w http.ResponseWriter, r *http.Request) {
 	// The count next to what the count is made of. A total on its own reads as input variety and is
 	// not: see attackVectorDiversity.
 	diversity := attackVectorDiversity(ctx, scopeTargetID)
-	summary := fmt.Sprintf("%d unique vectors across %d host(s); %d new this run.",
-		total, hosts, added)
+	summary := fmt.Sprintf("%s on %s, %d new in this run.",
+		plural(total, "unique vector"), plural(hosts, "host"), added)
 	for _, d := range diversity {
 		if d.Note != "" {
 			summary += " " + d.Note
@@ -290,11 +386,7 @@ func vectorsFromManualCrawl(ctx context.Context, scopeTargetID string) (vectorSo
 	}
 	defer rows.Close()
 
-	store := func(v attackVector) {
-		if ins, err := upsertAttackVector(ctx, scopeTargetID, v); err == nil && ins {
-			out.Added++
-		}
-	}
+	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
 
 	// Cookie and header vectors are not stored as they are met. They go here instead, and only the
 	// maximal observation of each endpoint's jar survives to the end of the scan. See ambientHold.
@@ -318,7 +410,7 @@ func vectorsFromManualCrawl(ctx context.Context, scopeTargetID string) (vectorSo
 			continue
 		}
 		for _, v := range immediate {
-			store(v)
+			batch.add(v)
 		}
 		for _, v := range ambient {
 			held.add(v)
@@ -326,8 +418,9 @@ func vectorsFromManualCrawl(ctx context.Context, scopeTargetID string) (vectorSo
 	}
 
 	for _, v := range held.vectors() {
-		store(v)
+		batch.add(v)
 	}
+	batch.flush()
 	if subsumed := held.subsumed(); subsumed > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf(
 			"%d cookie or header observation(s) were the same endpoint's jar earlier in the session, "+
@@ -596,7 +689,10 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 	rows, err := dbPool.Query(ctx, `
 		SELECT e.url, upper(COALESCE(e.method,'GET')), COALESCE(e.method_confidence,''),
 		       COALESCE(e.domain,''), e.port, COALESCE(e.path,'/'), COALESCE(e.scheme,'https'),
-		       COALESCE(e.sources,'{}'), p.param_type, array_agg(DISTINCT p.param_name)
+		       COALESCE(e.sources,'{}'), p.param_type, array_agg(DISTINCT p.param_name),
+		       COALESCE(jsonb_object_agg(p.param_name, p.example_values->>0)
+		           FILTER (WHERE COALESCE(p.example_values->>0,'') <> ''), '{}'),
+		       COALESCE(e.headers::text,'{}'), COALESCE(e.request_body,'')
 		FROM consolidated_url_endpoints e
 		JOIN consolidated_url_parameters p ON p.endpoint_id = e.id
 		WHERE e.scope_target_id = $1
@@ -605,19 +701,21 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		  AND COALESCE(e.override_status, e.validation_status, '') <> 'ruled_out'
 		  AND upper(COALESCE(e.method,'GET')) NOT IN ('OPTIONS','HEAD')
 		  AND COALESCE(p.param_name,'') <> ''
-		GROUP BY e.url, e.method, e.method_confidence, e.domain, e.port, e.path, e.scheme,
-		         e.sources, p.param_type`, scopeTargetID)
+		GROUP BY e.id, p.param_type`, scopeTargetID)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
+	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
 
 	for rows.Next() {
 		var rawURL, method, confidence, domain, path, scheme, paramType string
 		var port *int
 		var sources, names []string
+		var examples map[string]string
+		var headers, body string
 		if rows.Scan(&rawURL, &method, &confidence, &domain, &port, &path, &scheme,
-			&sources, &paramType, &names) != nil {
+			&sources, &paramType, &names, &examples, &headers, &body) != nil {
 			continue
 		}
 		out.Seen++
@@ -631,6 +729,9 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		if confidence == "" {
 			confidence = "implied"
 		}
+		if point == "query" {
+			rawURL = urlWithExampleValues(rawURL, examples)
+		}
 		v := attackVector{
 			Method: method, MethodConfidence: confidence, Scheme: scheme, Domain: domain,
 			Path: path, InsertionPoint: point, InsertionConfidence: "observed",
@@ -643,12 +744,99 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		if len(v.Sources) == 0 {
 			v.Sources = []string{"crawl"}
 		}
-		if ins, err := upsertAttackVector(ctx, scopeTargetID, v); err == nil && ins {
-			out.Added++
+		if point == "body" {
+			v.RawRequest = requestWithExampleValues(method, rawURL, headers, body, examples)
+		}
+		batch.add(v)
+	}
+	batch.flush()
+	return out, rows.Err()
+}
+
+// requestWithExampleValues is the request an endpoint was seen to take, with a value for every body
+// parameter one was seen for. A parameter without one is left out here and given a default, which the
+// scan then says, when the request is sent.
+func requestWithExampleValues(method, rawURL, headers, body string, examples map[string]string) string {
+	in := VectorInput{Body: body, ObservedValues: map[string]string{}}
+	in.ContentType, _ = rawRequestBody(buildRawRequest(method, rawURL, headers, "", ""))
+	for name, value := range examples {
+		// Consolidation keeps a nested value as Go prints it, which is not a value anybody sent.
+		if !strings.HasPrefix(value, "map[") && !strings.HasPrefix(value, "[") {
+			in.Parameters = append(in.Parameters, name)
+			in.ObservedValues[name] = value
 		}
 	}
+	sort.Strings(in.Parameters)
+	if body = vectorBodyFor(in); strings.TrimSpace(body) == "" {
+		return ""
+	}
+	return buildRawRequest(method, rawURL, headers, body, "application/x-www-form-urlencoded")
+}
 
-	return out, nil
+// urlWithExampleValues puts back the query values consolidation keeps beside the URL and not in it.
+// Without them a tool starts from the placeholder, and a page that answers 500 to rs0n has no working
+// baseline to compare a payload with.
+func urlWithExampleValues(rawURL string, examples map[string]string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	query := u.Query()
+	for name, value := range examples {
+		if query.Get(name) == "" {
+			query.Set(name, value)
+		}
+	}
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+// vectorsFromEndpointPaths finds the identifiers in crawled paths, as the manual crawl already does.
+// It is its own query because an endpoint with an identifier in its path often has no parameters, and
+// vectorsFromEndpoints only reads endpoints that have some.
+func vectorsFromEndpointPaths(ctx context.Context, scopeTargetID string) (vectorSourceResult, error) {
+	out := vectorSourceResult{Source: "crawl_archive_paths"}
+	rows, err := dbPool.Query(ctx, `
+		SELECT e.url, upper(COALESCE(e.method,'GET')), COALESCE(e.method_confidence,''),
+		       e.domain, COALESCE(e.port,0), COALESCE(e.path,'/'), COALESCE(e.scheme,'https'),
+		       COALESCE(e.sources,'{}')
+		FROM consolidated_url_endpoints e
+		WHERE e.scope_target_id = $1
+		  AND e.deleted_at IS NULL
+		  AND COALESCE(e.override_status, e.validation_status, '') <> 'ruled_out'
+		  AND upper(COALESCE(e.method,'GET')) NOT IN ('OPTIONS','HEAD')
+		  AND COALESCE(e.domain,'') <> ''
+		ORDER BY e.url`, scopeTargetID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
+
+	for rows.Next() {
+		v := attackVector{InsertionPoint: "path", InsertionConfidence: "observed",
+			ParametersOrigin: "observed"}
+		if rows.Scan(&v.EvidenceURL, &v.Method, &v.MethodConfidence, &v.Domain, &v.Port, &v.Path,
+			&v.Scheme, &v.Sources) != nil {
+			continue
+		}
+		out.Seen++
+		static := vectorPathIsStaticAsset(v.Path)
+		v.Path, v.Signals = templateVectorPath(v.Path)
+		if len(v.Signals) == 0 || static {
+			out.Excluded++
+			continue
+		}
+		if v.MethodConfidence == "" {
+			v.MethodConfidence = "implied"
+		}
+		if len(v.Sources) == 0 {
+			v.Sources = []string{"crawl"}
+		}
+		batch.add(v)
+	}
+	batch.flush()
+	return out, rows.Err()
 }
 
 // vectorsFromClientRoutes promotes the client_route consolidation already stores.
@@ -679,6 +867,7 @@ func vectorsFromClientRoutes(ctx context.Context, scopeTargetID string) (vectorS
 		return out, err
 	}
 	defer rows.Close()
+	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
 
 	for rows.Next() {
 		var rawURL, method, confidence, domain, path, scheme, clientRoute string
@@ -695,10 +884,9 @@ func vectorsFromClientRoutes(ctx context.Context, scopeTargetID string) (vectorS
 			out.Excluded++
 			continue
 		}
-		if ins, upErr := upsertAttackVector(ctx, scopeTargetID, v); upErr == nil && ins {
-			out.Added++
-		}
+		batch.add(v)
 	}
+	batch.flush()
 	return out, rows.Err()
 }
 
@@ -755,6 +943,7 @@ func vectorsFromParamEnum(ctx context.Context, scopeTargetID string) (vectorSour
 		return out, err
 	}
 	defer rows.Close()
+	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
 
 	for rows.Next() {
 		var rawURL, method, paramType, tool string
@@ -792,11 +981,10 @@ func vectorsFromParamEnum(ctx context.Context, scopeTargetID string) (vectorSour
 			Parameters:          names, ParametersOrigin: "observed",
 			Sources: []string{tool}, EvidenceURL: rawURL,
 		}
-		if ins, err := upsertAttackVector(ctx, scopeTargetID, v); err == nil && ins {
-			out.Added++
-		}
+		batch.add(v)
 	}
-	return out, nil
+	batch.flush()
+	return out, rows.Err()
 }
 
 // vectorsFromFuzz promotes ffuf findings, which know their insertion point exactly because a step
@@ -834,6 +1022,7 @@ func vectorsFromFuzz(ctx context.Context, scopeTargetID string) (vectorSourceRes
 		return out, err
 	}
 	defer rows.Close()
+	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
 
 	uniform := 0
 	sameAsBaseline := 0
@@ -889,18 +1078,9 @@ func vectorsFromFuzz(ctx context.Context, scopeTargetID string) (vectorSourceRes
 		if name != "" {
 			v.Parameters = []string{name}
 		}
-		ins, err := upsertAttackVector(ctx, scopeTargetID, v)
-		if err != nil {
-			out.Excluded++
-			if len(out.Notes) < 6 {
-				out.Notes = append(out.Notes, "could not store a vector: "+err.Error())
-			}
-			continue
-		}
-		if ins {
-			out.Added++
-		}
+		batch.add(v)
 	}
+	batch.flush()
 
 	if sameAsBaseline > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf(
@@ -1222,7 +1402,7 @@ func vectorPathIsStaticAsset(path string) bool {
 //
 // Classified by BEHAVIOUR rather than by file extension. Excluding every .js and .css outright is the
 // obvious rule and it is wrong: on this target it threw away
-// /iojs/general5/wdp.js?tp_host=https://web.onepay.com/iojs, whose tp_host takes a URL and is exactly
+// /iojs/general5/wdp.js?tp_host=https://web.fabrikam-pay.example/iojs, whose tp_host takes a URL and is exactly
 // the shape a server-side request forgery or a script-source injection lives in. A script endpoint
 // that reads a meaningful parameter is a server-processed endpoint whatever it is named.
 //
