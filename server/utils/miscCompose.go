@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -230,10 +231,24 @@ var jwtExploits = []struct {
 	{"injectJWKS", "i", "own key inside the token"},
 }
 
-// ComposeJWTTool builds the command for one token.
+// ComposeJWTTool builds the command for one token. It is a shell script, because jwt_tool takes one mode
+// or one attack per start and keeps only the last of several.
 func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) ([]string, []string) {
+	runs, warnings := jwtToolRuns(v, settings)
+	if len(runs) == 0 {
+		return nil, warnings
+	}
+	commands := make([]string, len(runs))
+	for i, run := range runs {
+		commands[i] = strings.Join(quoteAll(run), " ")
+	}
+	_ = reportPath
+	return []string{"-c", strings.Join(commands, "\n")}, warnings
+}
+
+// jwtToolRuns is one jwt_tool command for every check that is switched on.
+func jwtToolRuns(v VectorInput, settings map[string]any) (runs [][]string, warnings []string) {
 	tool, _ := VectorToolByKey("jwt-tool")
-	var warnings []string
 
 	token := strings.TrimSpace(v.RawRequestOverride)
 	if token == "" {
@@ -247,9 +262,11 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 	// "[ERROR] ProxyError - check proxy is up" having sent no request, so no forgery was ever tested
 	// and the scan looked clean. There is no flag to POINT the proxy somewhere else, only this one to
 	// turn it off, so it is not offered as a choice.
-	args := []string{"/opt/jwt_tool/jwt_tool.py", "-np", token}
+	base := []string{"python", "/opt/jwt_tool/jwt_tool.py", "-np", token}
+	set := func(key string) string { return strings.TrimSpace(stringifySetting(settings[key])) }
+	add := func(args ...string) { runs = append(runs, args) }
 
-	targetURL := strings.TrimSpace(stringifySetting(settings["targetURL"]))
+	targetURL := set("targetURL")
 
 	var modes, modeLabels []string
 	for _, mode := range jwtScanModes {
@@ -266,84 +283,112 @@ func ComposeJWTTool(v VectorInput, settings map[string]any, reportPath string) (
 		return nil, []string{strings.Join(modeLabels, ", ") + " needs a URL that accepts the token. " +
 			"Set it first, and a text that only a logged-in user sees."}
 	}
-	for _, mode := range modes {
-		args = append(args, "-M", mode)
+
+	var letters, exploitLabels []string
+	for _, exploit := range jwtExploits {
+		switch {
+		case !truthySetting(settings[exploit.Setting]):
+			continue
+		case exploit.Setting == "keyConfusion" && set("publicKey") == "":
+			// Without one jwt_tool signs with its own public key, which no server accepts.
+			warnings = append(warnings, "\"Key confusion\" was left out. It needs the public key of the "+
+				"server, which is not set.")
+			continue
+		case exploit.Setting == "spoofJWKS" && set("jwksURL") == "":
+			warnings = append(warnings, "\"URL of your key set\" is empty, so the token points to a key set "+
+				"on httpbin.org.")
+		}
+		letters = append(letters, exploit.Letter)
+		exploitLabels = append(exploitLabels, exploit.Label)
+	}
+
+	// Measured: -C with no -d, -p or -kf is an argparse error, so jwt_tool prints its usage and exits
+	// without touching the token. It uses only one of the three, so each one that is set gets a run.
+	crack, verify := truthySetting(settings["crack"]), truthySetting(settings["verify"])
+	if crack {
+		if set("dictionary")+set("password")+set("keyfile") == "" {
+			return nil, []string{"Set a word list, a password or a key file to guess the secret."}
+		}
+		if alg, _ := describeJWT(token); alg != "" && !strings.HasPrefix(alg, "HS") {
+			warnings = append(warnings, "The secret was not guessed, because this token uses "+alg+". Only "+
+				"HS256, HS384 and HS512 tokens have one.")
+		} else {
+			for _, key := range []string{"dictionary", "password", "keyfile"} {
+				if set(key) != "" {
+					add(append(slices.Clone(base), "-C", tool.Options[key].Flag, set(key))...)
+				}
+			}
+		}
+	}
+	if verify {
+		switch {
+		case set("publicKey") != "":
+			add(append(slices.Clone(base), "-V", "-pk", set("publicKey"))...)
+		case set("jwksFile") != "":
+			add(append(slices.Clone(base), "-V", "-jw", set("jwksFile"))...)
+		default:
+			warnings = append(warnings, "\"Check the RSA signature\" was left out. It needs a public key or "+
+				"a key set file.")
+		}
+	}
+
+	forges := len(modes) > 0 || len(letters) > 0
+	if !forges && (crack || verify || len(warnings) > 0) {
+		return runs, warnings
 	}
 
 	// jwt_tool puts its forgery where it finds a token in the request it is about to send, and stops
 	// without sending anything when there is none. The place the token was found in is used unless the
 	// operator's own values already hold one.
-	skip := map[string]bool{}
+	request := slices.Clone(base)
+	skip := map[string]bool{"crack": true, "dictionary": true, "password": true, "keyfile": true, "verify": true}
 	if targetURL != "" && !jwtSettingsHoldToken(settings) {
 		cookie, isCookie := strings.CutPrefix(v.TokenPlace, "Cookie: ")
 		switch name, before, ok := strings.Cut(cookie, "="); {
 		case isCookie && ok:
-			args = append(args, "-rc", joinCookies(stringifySetting(settings["cookies"]), name, before+token))
+			request = append(request, "-rc", joinCookies(stringifySetting(settings["cookies"]), name, before+token))
 			skip["cookies"] = true
 		case !isCookie && v.TokenPlace != "":
-			args = append(args, "-rh", v.TokenPlace+token)
+			request = append(request, "-rh", v.TokenPlace+token)
 		default:
 			return nil, []string{"jwt_tool has to know which cookie or header carries the token, and this " +
 				"one was not seen in either. Put it in this tool's Cookies setting (name=token) or its " +
 				"Header setting (Authorization: Bearer token), then run it again."}
 		}
 	}
-
-	var exploitLabels []string
-	for _, exploit := range jwtExploits {
-		if truthySetting(settings[exploit.Setting]) {
-			args = append(args, "-X", exploit.Letter)
-			exploitLabels = append(exploitLabels, exploit.Label)
-		}
-	}
-
-	// Measured: -C with no -d, -p or -kf is an argparse error, so jwt_tool prints its usage and exits
-	// without touching the token.
-	if truthySetting(settings["crack"]) {
-		hasKeySource := false
-		for _, key := range []string{"dictionary", "password", "keyfile"} {
-			if strings.TrimSpace(stringifySetting(settings[key])) != "" {
-				hasKeySource = true
-			}
-		}
-		if !hasKeySource {
-			return nil, []string{"Set a word list, a password or a key file to guess the secret."}
-		}
-	}
-
-	// What separates a finding from a description.
-	switch {
-	case targetURL == "" && len(exploitLabels) > 0:
-		warnings = append(warnings, "No URL is set, so the changed tokens ("+
-			strings.Join(exploitLabels, ", ")+") are created but not sent. This scan cannot show "+
-			"whether the target accepts them.")
-	case targetURL == "" && truthySetting(settings["crack"]):
-		// Cracking happens offline, so there is nothing to add.
-	case targetURL == "":
-		warnings = append(warnings, "No check is selected, so this scan only shows what the token contains.")
-	case strings.TrimSpace(stringifySetting(settings["canaryValue"])) == "":
-		warnings = append(warnings, "\"Text that shows the token was accepted\" is empty, so a "+
-			"result only means that the page answered. Set a text that only a logged-in user sees.")
-	}
-
-	if truthySetting(settings["spoofJWKS"]) && strings.TrimSpace(stringifySetting(settings["jwksURL"])) == "" {
-		warnings = append(warnings, "\"Own key from a URL\" needs \"URL of your key set\", which is empty.")
-	}
-	if truthySetting(settings["keyConfusion"]) && strings.TrimSpace(stringifySetting(settings["publicKey"])) == "" {
-		warnings = append(warnings, "\"Key confusion\" needs the public key of the server, which "+
-			"is not set, so this attack cannot work.")
-	}
-
 	for _, mode := range jwtScanModes {
 		skip[mode.Setting] = true
 	}
 	for _, exploit := range jwtExploits {
 		skip[exploit.Setting] = true
 	}
-	args = append(args, composeVectorSettings(tool, settings, "", skip, &warnings)...)
+	request = append(request, composeVectorSettings(tool, settings, "", skip, &warnings)...)
 
-	_ = reportPath
-	return args, warnings
+	// What separates a finding from a description.
+	switch {
+	case !forges:
+		warnings = append(warnings, "No check is selected, so this scan only shows what the token contains.")
+	case targetURL == "":
+		warnings = append(warnings, "No URL is set, so the changed tokens ("+
+			strings.Join(exploitLabels, ", ")+") are created but not sent. This scan cannot show "+
+			"whether the target accepts them.")
+	case set("canaryValue") == "":
+		warnings = append(warnings, "\"Text that shows the token was accepted\" is empty, so a "+
+			"result only means that the page answered. Set a text that only a logged-in user sees.")
+	}
+
+	// Without a mode or an attack jwt_tool sends the token as it is. The attacks need that answer too: a
+	// URL that refuses the original token refuses every changed one. The modes ask for it themselves.
+	if len(modes) == 0 && (!forges || targetURL != "") {
+		add(request...)
+	}
+	for _, mode := range modes {
+		add(append(slices.Clone(request), "-M", mode)...)
+	}
+	for _, letter := range letters {
+		add(append(slices.Clone(request), "-X", letter)...)
+	}
+	return runs, warnings
 }
 
 // jwtSettingsHoldToken reports whether the operator already said where the token goes. jwt_tool refuses

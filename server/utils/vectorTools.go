@@ -44,7 +44,14 @@ type VectorOptionMeta struct {
 	// Hidden options are left out of the settings window: they only stop the tool or change output
 	// nobody reads. A stored value still applies.
 	Hidden bool `json:"hidden,omitempty"`
+	// OwnFile is a path that the tool creates, or looks up in folders of its own, so a file that is not
+	// there is no mistake. Every other path has to be there, see missingToolFiles.
+	OwnFile bool `json:"-"`
 }
+
+// wordlistFolderHelp says where a file has to be, because a person cannot see into a tool's container.
+const wordlistFolderHelp = "Put the file in the framework's wordlists folder and write its path as " +
+	"/app/wordlists/name."
 
 // VectorFinding is one result, normalised across tools that agree on nothing.
 type VectorFinding struct {
