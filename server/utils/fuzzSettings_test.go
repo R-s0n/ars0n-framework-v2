@@ -81,6 +81,7 @@ func TestEveryRefusedOptionIsActuallyRefused(t *testing.T) {
 		"extensions": ".map", "recursion": true, "recursionDepth": float64(2),
 		"recursionStrategy": "greedy", "dirsearchMode": true,
 		"inputCmd": "seq 1 10", "inputNum": float64(10), "inputShell": "/bin/sh",
+		"followRedirects": true,
 	}
 	for key, meta := range FuzzOptionMetas {
 		if meta.Kind != "unsupported" {
@@ -92,8 +93,9 @@ func TestEveryRefusedOptionIsActuallyRefused(t *testing.T) {
 			continue
 		}
 		// recursionDepth and inputNum are modifiers: they are refused through the flag they belong to,
-		// which the entries above cover, so they only have to emit nothing on their own.
-		if key == "recursionDepth" || key == "inputNum" || key == "inputShell" {
+		// which the entries above cover, so they only have to emit nothing on their own. A step saved with
+		// followRedirects still runs, with a warning that none are followed.
+		if key == "followRedirects" || key == "recursionDepth" || key == "inputNum" || key == "inputShell" {
 			if got := fuzfOptionArgs(map[string]any{key: v}, "FUZZP01"); len(got) > 1 {
 				t.Errorf("%s must not reach the command line, got %v", key, got)
 			}
