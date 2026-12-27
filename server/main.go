@@ -59,6 +59,10 @@ func min(a, b int) int {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(runCommand(os.Args[1:], os.Stdout, os.Stderr))
+	}
+
 	connStr := os.Getenv("DATABASE_URL")
 	if connStr == "" {
 		log.Fatal("Environment variable DATABASE_URL is not set")
@@ -251,6 +255,8 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/users/collaborators", utils.HandleListWorkspaceUsers).Methods("GET", "OPTIONS")
 	r.HandleFunc("/admin/users", utils.HandleAdminListUsers).Methods("GET", "OPTIONS")
 	r.HandleFunc("/admin/users/{id}", utils.HandleAdminUpdateUser).Methods("PATCH", "OPTIONS")
+	r.HandleFunc("/admin/users/{id}/reset-password", utils.HandleAdminResetPassword).Methods("POST", "OPTIONS")
+	r.HandleFunc("/admin/users/{id}/reset-two-factor", utils.HandleAdminResetTwoFactor).Methods("POST", "OPTIONS")
 	r.HandleFunc("/admin/invites", utils.HandleAdminListInvites).Methods("GET", "OPTIONS")
 	r.HandleFunc("/admin/invites", utils.HandleAdminCreateInvite).Methods("POST", "OPTIONS")
 	r.HandleFunc("/admin/invites/{id}", utils.HandleAdminDeleteInvite).Methods("DELETE", "OPTIONS")

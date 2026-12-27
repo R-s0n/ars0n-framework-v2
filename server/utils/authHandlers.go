@@ -414,7 +414,8 @@ func HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if currentHash.Valid && currentHash.String != "" && !VerifyPassword(req.CurrentPassword, currentHash.String) {
-		WriteError(w, http.StatusUnauthorized, "invalid_password", "Current password is incorrect")
+		// Not a 401: that status means the session is gone, and this one is still good.
+		WriteError(w, http.StatusBadRequest, "invalid_password", "Current password is incorrect")
 		return
 	}
 	newHash, err := HashPassword(req.NewPassword)
@@ -446,7 +447,9 @@ func HandleMFAEnroll(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "crypto_error", "Failed encrypting TOTP secret")
 		return
 	}
-	if _, err := dbPool.Exec(r.Context(), `UPDATE users SET totp_secret_enc = $1, updated_at = NOW() WHERE id = $2`, encSecret, u.ID); err != nil {
+	// The new secret waits here until a code from it is confirmed. The current authenticator keeps
+	// working until then, so closing the dialog halfway locks nobody out.
+	if _, err := dbPool.Exec(r.Context(), `UPDATE users SET totp_pending_secret_enc = $1, updated_at = NOW() WHERE id = $2`, encSecret, u.ID); err != nil {
 		WriteError(w, http.StatusInternalServerError, "db_error", "Failed storing TOTP secret")
 		return
 	}
@@ -466,7 +469,12 @@ func HandleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var encSecret []byte
-	if err := dbPool.QueryRow(r.Context(), `SELECT totp_secret_enc FROM users WHERE id = $1`, u.ID).Scan(&encSecret); err != nil || len(encSecret) == 0 {
+	// First-run setup and an accepted invite store their first secret in totp_secret_enc, which is
+	// what a user without a pending one confirms. Once two-factor is on, only a pending secret counts.
+	if err := dbPool.QueryRow(r.Context(), `
+		SELECT COALESCE(totp_pending_secret_enc, CASE WHEN totp_enabled THEN NULL ELSE totp_secret_enc END)
+		  FROM users WHERE id = $1
+	`, u.ID).Scan(&encSecret); err != nil || len(encSecret) == 0 {
 		WriteError(w, http.StatusBadRequest, "mfa_not_enrolled", "Start MFA enrollment first")
 		return
 	}
@@ -481,7 +489,12 @@ func HandleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	recJSON, _ := json.Marshal(recoveryHashes)
-	if _, err := dbPool.Exec(r.Context(), `UPDATE users SET totp_enabled = TRUE, totp_recovery_hashes = $1::jsonb, updated_at = NOW() WHERE id = $2`, string(recJSON), u.ID); err != nil {
+	if _, err := dbPool.Exec(r.Context(), `
+		UPDATE users
+		   SET totp_enabled = TRUE, totp_secret_enc = $1, totp_pending_secret_enc = NULL,
+		       totp_recovery_hashes = $2::jsonb, updated_at = NOW()
+		 WHERE id = $3
+	`, encSecret, string(recJSON), u.ID); err != nil {
 		WriteError(w, http.StatusInternalServerError, "db_error", "Failed enabling MFA")
 		return
 	}
@@ -794,8 +807,11 @@ func HandleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Disabled    *bool   `json:"disabled"`
 		DisplayName *string `json:"display_name"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		WriteError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
+	// A field this cannot change is refused, not ignored: an ignored one looks like it worked.
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_body", "Send only role, disabled or display_name.")
 		return
 	}
 
