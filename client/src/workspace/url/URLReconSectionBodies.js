@@ -897,7 +897,7 @@ export function URLAttackVectorsBody({ ws }) {
               cardKey="url/attack-vectors/pipeline"
               kind="pipeline"
               title="Consolidate attack vectors"
-              description="Merge discovered inputs into unique attack vectors, probe which ones reflect and rank them for scanning."
+              description="Merge the inputs that were found into attack vectors, then check which ones are worth a scan."
               metrics={metrics}
               steps={steps}
               actions={{
