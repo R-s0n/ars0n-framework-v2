@@ -141,6 +141,17 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 
 	attachFFUFAuth(scopeTargetID, target)
 
+	engagement, err := LoadTargetHTTP(scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	target["http"] = map[string]interface{}{
+		"header_name":  engagement.HeaderName,
+		"header_value": engagement.HeaderValue,
+		"user_agent":   engagement.UserAgent,
+		"max_rps":      engagement.MaxRPS,
+	}
+
 	return json.Marshal(cfg)
 }
 
@@ -767,7 +778,7 @@ func storeProbeResult(scanID, scopeTargetID, status, result, cmdStr, execTime, s
 	              execution_time = $6, posture = $7, requests_sent = $8, trips_used = $9,
 	              schema_version = 2
 	          WHERE scan_id = $10`
-	if _, err := dbPool.Exec(context.Background(), query, status, result, truncateForLog(stdout),
+	if _, err := SaveScanRow(query, status, result, truncateForLog(stdout),
 		truncateForLog(stderr), cmdStr, execTime, posture, requests, trips, scanID); err != nil {
 		log.Printf("[PROBE] Failed to store result: %v", err)
 	}
@@ -1120,7 +1131,7 @@ func UpdateWAFProbeScanStatus(scanID, status, result, errorMsg, stdout, stderr, 
 	query := `UPDATE waf_probe_scans SET status = $1, result = $2, error = $3, stdout = $4,
 	          stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8
 	          AND (status NOT IN ('aborted', 'cancelled') OR $1 IN ('aborted', 'cancelled'))`
-	if _, err := dbPool.Exec(context.Background(), query, status, result, errorMsg,
+	if _, err := SaveScanRow(query, status, result, errorMsg,
 		truncateForLog(stdout), truncateForLog(stderr), command, execTime, scanID); err != nil {
 		log.Printf("[PROBE] Failed to update scan status: %v", err)
 	}

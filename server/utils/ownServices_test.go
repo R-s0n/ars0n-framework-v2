@@ -152,7 +152,7 @@ func TestScanRequestsCannotReachTheFrameworkItself(t *testing.T) {
 	if _, err := SendOrdered(context.Background(), RequestTemplate{Method: "GET", URL: target}); !errors.Is(err, ErrBlockedDestination) {
 		t.Errorf("SendOrdered: %v", err)
 	}
-	if note := preflightTarget("http://docker-broker:23750", nil).Note; !strings.Contains(note, "does not send requests to this address") {
+	if note := preflightTarget(context.Background(), "http://docker-broker:23750", nil).Note; !strings.Contains(note, "does not send requests to this address") {
 		t.Errorf("the ffuf preflight does not say why: %q", note)
 	}
 }

@@ -9,22 +9,19 @@ summary: Every tool, its range and its default.
 <!-- generated:rate-limits -->
 | Tool | Setting key | Default | Min | Max | Step | What it controls |
 | --- | --- | --- | --- | --- | --- | --- |
-| Amass | `amass_rate_limit` | `10` | `1` | `50` | `1` | Requests per second for DNS queries. |
-| httpx | `httpx_rate_limit` | `150` | `50` | `500` | `10` | Concurrent HTTP probing requests. |
-| Subfinder | `subfinder_rate_limit` | `20` | `1` | `100` | `1` | API request rate for passive sources. |
-| GAU | `gau_rate_limit` | `10` | `1` | `50` | `1` | Requests to web archive sources. |
-| Passive OSINT | `sublist3r_rate_limit` | `10` | `1` | `50` | `1` | Request rate for public passive sources. |
-| CTL | `ctl_rate_limit` | `10` | `1` | `50` | `1` | CT log queries (above 10 may trigger temporary IP blocks). |
-| ShuffleDNS | `shuffledns_rate_limit` | `10000` | `1000` | `20000` | `1000` | Concurrent massdns resolves. |
-| CeWL | `cewl_rate_limit` | `10` | `1` | `50` | `1` | Requests when crawling pages for wordlists. |
-| GoSpider | `gospider_rate_limit` | `5` | `1` | `20` | `1` | Concurrent crawling threads. |
-| Subdomainizer | `subdomainizer_rate_limit` | `5` | `1` | `20` | `1` | JavaScript analysis request rate. |
-| Nuclei screenshot | `nuclei_screenshot_rate_limit` | `20` | `1` | `100` | `1` | Concurrent screenshot captures. |
+| Amass | `amass_rate_limit` | `10` | `1` | `50` | `1` | DNS queries per second to each resolver. |
+| Subfinder | `subfinder_rate_limit` | `0` | `0` | `100` | `1` | Requests per second to each source. 0 leaves this to Subfinder. |
+| ShuffleDNS | `shuffledns_rate_limit` | `10000` | `1000` | `20000` | `1000` | DNS names looked up at the same time. |
+| httpx | `httpx_rate_limit` | `150` | `1` | `500` | `1` | Requests per second. |
+| Katana | `katana_rate_limit` | `150` | `1` | `500` | `1` | Requests per second. On a company target it is 10 until you move this slider. |
+| Nuclei | `nuclei_rate_limit` | `150` | `1` | `500` | `1` | Requests per second. |
+| Nuclei screenshot | `nuclei_screenshot_rate_limit` | `5` | `1` | `20` | `1` | Pages open at the same time. |
+| FFUF | `ffuf_rate_limit` | `0` | `0` | `500` | `1` | Requests per second. 0 means no limit. |
 <!-- /generated -->
 
 ## Notes
 
-Changes in **Settings, Rate limits** apply globally to future scans for these tools unless overridden per target in a tool **Configure** modal. Setting CTL above 10 can trigger temporary crt.sh blocks.
+These values count for every new scan. A rate you type in the tool's own **Configure** window wins, then the **Rate limit** of the target under **Engagement rules**, then the slider. Amass, Subfinder and ShuffleDNS do not use the rate of the target, because they ask name servers and other services. GAU, CTL, CeWL, GoSpider, Subdomainizer and the passive sources have no option for a rate.
 
 ## Related pages
 

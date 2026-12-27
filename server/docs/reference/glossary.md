@@ -22,7 +22,7 @@ Common security and Ars0n Framework terms used across the app and documentation:
 | **GOAL_GATE** | MCP server guardrail that holds active hunting tools until a clear, proof-of-concept-backed goal is recorded for the target. |
 | **IDOR (Insecure Direct Object Reference)** | An access control flaw where changing an object identifier (such as an invoice or user ID) lets Account B read or change Account A's data. |
 | **IMDS (Instance Metadata Service)** | A cloud link-local endpoint (`169.254.169.254`) that cloud VMs use for instance metadata and credentials; blocked by default in Ars0n Framework. |
-| **Master KEK** | The 32-byte AES-256-GCM Master Key Encryption Key (`ARS0N_MASTER_KEY` or `api_secrets` volume) that encrypts saved API keys, TOTP secrets, and target tokens in PostgreSQL. |
+| **Master KEK** | The 32-byte AES-256-GCM Master Key Encryption Key (`ARS0N_MASTER_KEY` or `api_secrets` volume) that encrypts saved API keys, TOTP secrets and session keeper passwords in PostgreSQL. It does not encrypt the session tokens or recorded logins of your targets. |
 | **MCP (Model Context Protocol)** | The open protocol Ars0n Framework uses to expose 163 tools and 20 agent roles to AI assistants like Claude Code, Antigravity, Cursor, and Claude Desktop. |
 | **OOB / OAST (Out-of-Band Application Security Testing)** | Testing blind bugs by injecting a unique callback URL or DNS hostname you control and watching for incoming requests from the target server. |
 | **Pointer** | A ranked investigative lead in the URL workflow combining an attack vector with evidence strength (`delta_checked`, `tool_reported`, `probe_observed`, `prior_finding`, `passive_echo`). |

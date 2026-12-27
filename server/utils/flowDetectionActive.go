@@ -2119,7 +2119,7 @@ func updateFlowDetectionProgress(runID string, sent, errors, redirects int, last
 }
 
 func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError string, sent, errors, redirects int) {
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE flow_detection_runs
 		   SET status = $2, abort_reason = NULLIF($3,''), last_error = $4,
 		       sent_count = $5, error_count = $6, redirect_count = $7,
@@ -2129,7 +2129,7 @@ func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError str
 	}
 	// The session is closed whatever the outcome, including a cancel, so the captures it wrote are a
 	// finished recording rather than one that looks like it is still going.
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE manual_crawl_sessions
 		   SET status = 'completed', ended_at = NOW(),
 		       request_count = (SELECT count(*) FROM manual_crawl_captures WHERE session_id = $1),
@@ -2143,8 +2143,8 @@ func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError str
 // cancel arrived at a different process, or after a restart put the in-memory latch out of reach.
 func flowDetectionRunCancelRequested(runID string) bool {
 	var status string
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM flow_detection_runs WHERE id = $1`, runID).Scan(&status); err != nil {
+	if err := readRunValue(context.Background(),
+		`SELECT status FROM flow_detection_runs WHERE id = $1`, runID, &status); err != nil {
 		return false
 	}
 	return status == "cancelling" || status == flowRunCancelled

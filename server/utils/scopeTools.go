@@ -287,12 +287,13 @@ func repeaterScope(scopeTargetID, rawRequest, baseURL string, confirmed bool) (w
 	}
 }
 
-// sendInScope is sendRawRequest for a request that was recorded or saved for a target.
-func sendInScope(scope *ScanScope, rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, float64, error) {
+// sendInScope is sendRawRequestFor for a request that was recorded or saved for a target.
+func sendInScope(scope *ScanScope, scopeTargetID, rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, float64, error) {
 	if why := replayRefusal(scope, rawRequest, baseURL); why != "" {
 		return 0, nil, "", 0, errors.New(why)
 	}
-	return sendRawRequest(rawRequest, baseURL, jar)
+	status, headers, body, _, ms, err := sendRawRequestFor(scopeTargetID, rawRequest, baseURL, jar)
+	return status, headers, body, ms, err
 }
 
 // cewlScopeArgs keeps CeWL out of the denied paths. It stays on the host it is started on by itself, and

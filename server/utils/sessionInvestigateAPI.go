@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -375,6 +377,8 @@ type InvestigatedCredential struct {
 	// a stored row and a runner credential can be recognised as the same token. The published
 	// Fingerprint is of the stored value alone, and the two differ for anything carrying a scheme.
 	wireFingerprint string
+	// companion marks a CSRF, load balancer or bot check cookie.
+	companion bool
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -388,6 +392,7 @@ var credentialKindLabels = map[CredentialKind]string{
 	CredentialKindBranca:       "Branca",
 	CredentialKindSAML:         "SAML assertion",
 	CredentialKindSessionID:    "Server-side session id",
+	CredentialKindSignedCookie: "Signed cookie, the session is in the cookie",
 	CredentialKindOpaqueBearer: "Opaque bearer",
 	CredentialKindAPIKey:       "API key",
 	CredentialKindOAuthAccess:  "OAuth access token",
@@ -526,7 +531,8 @@ func buildSessionInvestigation(scopeTargetID string, tokens []SessionToken, opts
 	// alternative, and the notes say which of the two happened.
 	eligible := []int{}
 	for i := range report.Credentials {
-		if credentialGoesOut(report.Credentials[i], report.Wire.Known) {
+		// A CSRF or load balancer cookie goes out too, but it is not the session, however long it lives.
+		if credentialGoesOut(report.Credentials[i], report.Wire.Known) && !report.Credentials[i].companion {
 			eligible = append(eligible, i)
 		}
 	}
@@ -829,6 +835,7 @@ func investigateOne(tok SessionToken, opts sessionInvestigateOptions, now time.T
 		// The bytes that go out, prefix included, which is what the runner's source fingerprints.
 		// It is the key that identifies one credential across two tables.
 		wireFingerprint: triageCredFingerprint(sessionTokenWireValue(tok)),
+		companion:       tok.TokenRole == tokenRoleCompanion || classifyCookieRole(carrier.Name) == tokenRoleCompanion,
 		// Until a profile says otherwise every lifetime field reads as unmeasured, and the two
 		// rendered strings say the word rather than showing an empty box.
 		Kind:               string(CredentialKindUnknown),
@@ -1151,9 +1158,24 @@ func chooseGoverningCredential(creds []InvestigatedCredential, sendable []int) (
 			len(sendable), creds[best].Name, creds[best].TTLFloorShort)
 	}
 
-	return sendable[0], fmt.Sprintf("nothing has been measured about any of the %d credentials this scan would send; "+
+	// Nothing is measured, so the name decides: a known session cookie before cart_id or theme.
+	first := sendable[0]
+	for _, i := range sendable {
+		if nameSaysSession(creds[i].CarrierName) {
+			first = i
+			break
+		}
+	}
+	return first, fmt.Sprintf("nothing has been measured about any of the %d credentials this scan would send; "+
 		"%s is named so the card says which credential it is silent about",
-		len(sendable), creds[sendable[0]].Name)
+		len(sendable), creds[first].Name)
+}
+
+var reSessionLikeName = regexp.MustCompile(`(?i)(sess|auth|jwt|token|^sid$|[._-]sid$)`)
+
+func nameSaysSession(name string) bool {
+	_, known := knownSessionCookies[strings.ToLower(strings.TrimSpace(name))]
+	return known || reSessionLikeName.MatchString(name)
 }
 
 // sessionTTLMetric renders the Authentication card's tile.
@@ -1449,6 +1471,10 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 			detail = "no session tokens stored"
 		} else if report.Counts.Total > 0 && report.Counts.Active == 0 {
 			detail = fmt.Sprintf("%d stored, none switched on", report.Counts.Total)
+		} else if slices.ContainsFunc(report.Credentials, func(c InvestigatedCredential) bool {
+			return c.companion && credentialGoesOut(c, report.Wire.Known)
+		}) {
+			detail = "only CSRF or load balancer cookies would be sent, and none of them is a session"
 		} else if report.Wire.Known {
 			detail = fmt.Sprintf("nothing the runner would send to %s", report.Wire.Host)
 		} else {
@@ -1456,7 +1482,7 @@ func sessionTTLMetricForEligible(report SessionInvestigation, eligible []int, go
 		}
 		return SessionTTLMetric{
 			Value: "NO SESSION", Known: false, State: "none", Detail: detail,
-			Explain: "Nothing the framework holds for this target would go on the wire, so a scan " +
+			Explain: "No session the framework holds for this target would go on the wire, so a scan " +
 				"started now would measure an anonymous session. " + detail + ".",
 		}
 	}
@@ -1685,7 +1711,7 @@ func investigationNotes(report SessionInvestigation, eligible []int) []string {
 			"Record an auth flow or paste a credential in Manage Sessions.")
 	}
 	if len(eligible) == 0 {
-		notes = append(notes, fmt.Sprintf("%d credential(s) are stored and none of them would be sent. "+
+		notes = append(notes, fmt.Sprintf("%d credential(s) are stored and none of them would be sent as a session. "+
 			"Each row below says why.", report.Counts.Total))
 	}
 	if len(eligible) > 1 && report.Counts.TTLMeasured > 0 && report.Counts.TTLUnknown > 0 {

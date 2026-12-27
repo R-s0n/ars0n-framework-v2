@@ -176,6 +176,9 @@ class Recorder:
             attribution = str(self.g.get("attribution_header") or "").strip()
             if attribution:
                 s.headers[attribution] = "authorized-testing"
+            http = (self.cfg.get("target") or {}).get("http") or {}
+            if http.get("header_name"):
+                s.headers[http["header_name"]] = http.get("header_value", "")
             auth = (self.cfg.get("target") or {}).get("auth") or {}
             for h in auth.get("headers") or []:
                 if h.get("name"):
@@ -208,6 +211,7 @@ class Recorder:
                                 method=method, redirects=[], class_="error", hash="",
                                 http_version="", from_cache=False, phase=phase, label=label)
 
+        self.governor.wait_for_slot()
         sess = session or self.session(identity)
         hdrs = dict(headers or {})
         if ua:

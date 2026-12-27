@@ -18,6 +18,7 @@ import {
   KEY_PROVIDERS,
   KEY_PROVIDER_CATEGORIES,
   formatUsedBySummary,
+  keyProviderById,
   keyProviderByToolName,
   toolsUsingProvider,
 } from '../data/keyProviders';
@@ -83,7 +84,7 @@ export default function SettingsModal({
   const [aiApiKeys, setAiApiKeys] = useState([]);
   const [keysLoading, setKeysLoading] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('All');
-  const [addKeyModalState, setAddKeyModalState] = useState({ open: false, provider: null });
+  const [addKeyModalState, setAddKeyModalState] = useState({ open: false, provider: null, replaceKey: null });
   const [pendingDeleteKey, setPendingDeleteKey] = useState(null);
   const [deletingKey, setDeletingKey] = useState(false);
 
@@ -277,6 +278,7 @@ export default function SettingsModal({
         toolName: k.tool_name,
         category: provider?.category || 'Recon data',
         name: k.api_key_name,
+        unreadable: Boolean(k.unreadable),
         created_at: k.created_at,
       };
     });
@@ -291,6 +293,7 @@ export default function SettingsModal({
         toolName: k.provider,
         category: provider?.category || 'AI',
         name: k.api_key_name,
+        unreadable: Boolean(k.unreadable),
         created_at: k.created_at,
       };
     });
@@ -630,7 +633,22 @@ export default function SettingsModal({
     () => [
       { key: 'providerName', label: 'Provider', sortable: true },
       { key: 'category', label: 'Category', sortable: true },
-      { key: 'name', label: 'Name', sortable: true },
+      {
+        key: 'name',
+        label: 'Name',
+        sortable: true,
+        render: (row) =>
+          row.unreadable ? (
+            <span className="af-a5-inline">
+              {row.name}
+              <span className="af-a5-tag is-warning" title="It was saved with another encryption key.">
+                Cannot be read
+              </span>
+            </span>
+          ) : (
+            row.name
+          ),
+      },
       {
         key: 'usedBy',
         label: 'Used by',
@@ -660,6 +678,14 @@ export default function SettingsModal({
   const keyRowActions = useMemo(
     () =>
       standardRowActions({
+        extra: (row) => [
+          row.unreadable && keyProviderById(row.providerId) && {
+            key: 'replace',
+            label: 'Replace key',
+            icon: 'bi-key',
+            onSelect: () => setAddKeyModalState({ open: true, provider: row.providerId, replaceKey: row }),
+          },
+        ],
         onDelete: (row) => setPendingDeleteKey(row),
         deleteLabel: 'Delete key',
       }),
@@ -823,7 +849,7 @@ export default function SettingsModal({
                 <>
                   <PanelHead
                     title="Rate limits"
-                    lead="Balance scan speed against target rate limits and WAF blocks."
+                    lead="Lower a value when a target blocks you. A rate set in the tool itself wins over these, and so does the rate of a target."
                   />
                   {panelFeedback['rate-limits'] && (
                     <Callout tone={panelFeedback['rate-limits'].tone} compact>
@@ -853,7 +879,7 @@ export default function SettingsModal({
                             }
                           />
                           <span className="af-tabular" style={{ textAlign: 'right' }}>
-                            {formatCount(Number(val))}
+                            {Number(val) === 0 ? 'No limit' : formatCount(Number(val))}
                           </span>
                         </div>
                       );
@@ -878,7 +904,7 @@ export default function SettingsModal({
                 <>
                   <PanelHead
                     title="Custom HTTP"
-                    lead="User-Agent and custom header sent by HTTP-capable tools (httpx, GoSpider, Nuclei, CeWL)."
+                    lead="The User-Agent and header sent with every request to your targets. The help page lists the few tools that cannot send them."
                   />
                   {panelFeedback['custom-http'] && (
                     <Callout tone={panelFeedback['custom-http'].tone} compact>
@@ -1627,12 +1653,14 @@ export default function SettingsModal({
 
       <AddApiKeyModal
         show={addKeyModalState.open}
-        onHide={() => setAddKeyModalState({ open: false, provider: null })}
+        onHide={() => setAddKeyModalState((state) => ({ ...state, open: false }))}
         initialProvider={addKeyModalState.provider}
+        replaceKey={addKeyModalState.replaceKey}
         onSaved={async (provider, name) => {
           await fetchAllKeys();
           onApiKeyDeleted?.();
-          setFeedbackFor('api-keys', 'success', `Added ${provider.name} key "${name}".`);
+          const done = addKeyModalState.replaceKey ? 'Replaced' : 'Added';
+          setFeedbackFor('api-keys', 'success', `${done} ${provider.name} key "${name}".`);
         }}
       />
     </>

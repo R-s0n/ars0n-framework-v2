@@ -3,6 +3,7 @@ package utils
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/mux"
 )
 
 // A pasted request with no Content-Length used to be stored, sent with an empty body, and answered
@@ -190,6 +193,66 @@ func TestResolveBaseURLFallsBackToFlowBase(t *testing.T) {
 	}
 	if got := resolveBaseURL("nonsense", ""); got != "" {
 		t.Errorf("resolveBaseURL = %q, want empty", got)
+	}
+}
+
+// A target saved as a bare domain, and a step on another port, go where the app was seen.
+func TestAFlowWithoutABaseURLUsesTheSchemeThatWasSeen(t *testing.T) {
+	ctx, target := vectorStoreTarget(t, "shop.lab.test")
+	if _, err := dbPool.Exec(ctx, `INSERT INTO consolidated_url_endpoints
+		(scope_target_id, url, normalized_url, method, domain, path, scheme, port) VALUES
+		($1,'http://shop.lab.test/','a','GET','shop.lab.test','/','http',NULL),
+		($1,'https://shop.lab.test:8443/','b','GET','shop.lab.test','/','https',8443),
+		($1,'http://api.lab.test:9000/','c','GET','api.lab.test','/','http',9000)`, target); err != nil {
+		t.Fatal(err)
+	}
+	if host, base := targetBaseURL(ctx, target); host != "shop.lab.test" || base != "http://shop.lab.test" {
+		t.Errorf("target base = %q %q", host, base)
+	}
+	base, err := getFlowBaseURL(refreshProofFlow(t, ctx, target, "", "login", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{
+		"shop.lab.test": "http://shop.lab.test", "shop.lab.test:8443": "https://shop.lab.test:8443",
+		"api.lab.test:9000": "http://api.lab.test:9000", "login.idp.test": "https://login.idp.test",
+	} {
+		if got := resolveBaseURL("GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n", base); got != want {
+			t.Errorf("%s goes to %q, want %q", host, got, want)
+		}
+	}
+	if got := resolveBaseURL("nonsense", base); got != "" {
+		t.Errorf("a step without a host was sent to the scope target: %q", got)
+	}
+}
+
+// "This step needs nothing" has to survive, or the app asks again on every visit.
+func TestAnAnsweredStepIsNotAskedAboutAgain(t *testing.T) {
+	ctx, target := vectorStoreTarget(t, "https://app.example.com")
+	flowID := refreshProofFlow(t, ctx, target, "", "login", []string{
+		"POST /mfa HTTP/1.1\r\nHost: app.example.com\r\n\r\notp=123456"})
+	read := func() AuthFlowStep {
+		t.Helper()
+		w := httptest.NewRecorder()
+		GetAuthFlowSteps(w, mux.SetURLVars(httptest.NewRequest("GET", "/", nil), map[string]string{"flow_id": flowID}))
+		var steps []AuthFlowStep
+		if err := json.Unmarshal(w.Body.Bytes(), &steps); err != nil || len(steps) != 1 {
+			t.Fatalf("%v %s", err, w.Body.String())
+		}
+		return steps[0]
+	}
+	step := read()
+	if step.Interaction != nil || step.SuggestedInteraction == nil {
+		t.Fatalf("no question about a one-time code: %+v", step)
+	}
+	w := httptest.NewRecorder()
+	UpdateAuthFlowStep(w, mux.SetURLVars(httptest.NewRequest("PUT", "/", strings.NewReader(`{"interaction":{"kind":"none"}}`)),
+		map[string]string{"step_id": step.ID}))
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if step = read(); step.SuggestedInteraction != nil || step.Interaction == nil || step.Interaction.needsInput() {
+		t.Errorf("the answer was not kept: %+v %+v", step.Interaction, step.SuggestedInteraction)
 	}
 }
 

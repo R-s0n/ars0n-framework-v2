@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -70,7 +71,8 @@ func ParseMasterKeyMaterial(raw string) ([]byte, error) {
 
 // InitMasterKEK loads the 32-byte Master KEK from (1) /run/secrets/ars0n_master_key (or
 // ARS0N_MASTER_KEY_FILE), (2) ARS0N_MASTER_KEY env var, or (3) in non-public local mode only,
-// a persistent 0600 key file under /app/temp (or os.TempDir fallback).
+// a persistent 0600 key file under /app/temp. When it fails there is no key: nothing is encrypted
+// or decrypted, and the next attempt to do so tries to load it again.
 func InitMasterKEK() error {
 	masterKEKMu.Lock()
 	defer masterKEKMu.Unlock()
@@ -133,27 +135,32 @@ func InitMasterKEK() error {
 	if !os.IsNotExist(err) {
 		return fmt.Errorf("the encryption key file %s cannot be used: %w. Put the key itself in .env as ARS0N_MASTER_KEY=<key> and start again", localPath, err)
 	}
+	// The same goes for a key that is missing while the database holds secrets it encrypted.
+	saved, err := hasEncryptedSecrets(context.Background())
+	if err != nil {
+		return fmt.Errorf("there is no encryption key at %s, and the database could not say if it holds secrets that need one: %w", localPath, err)
+	}
+	if saved {
+		return fmt.Errorf("there is no encryption key at %s, but the database holds secrets that were saved with one. Put that key in .env as ARS0N_MASTER_KEY=<key> and start again", localPath)
+	}
 
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return fmt.Errorf("failed generating local master key: %w", err)
 	}
 	hexKey := hex.EncodeToString(key) + "\n"
-	if err := os.MkdirAll(filepath.Dir(localPath), 0700); err == nil {
-		if werr := os.WriteFile(localPath, []byte(hexKey), 0600); werr == nil {
-			masterKEK = key
-			masterKEKSource = localPath
-			masterKEKExternal = false
-			log.Printf("[WARN] Generated local Master KEK at %s. Set ARS0N_MASTER_KEY or /run/secrets/ars0n_master_key before exposing this instance to the internet.", localPath)
-			return nil
-		}
+	err = os.MkdirAll(filepath.Dir(localPath), 0700)
+	if err == nil {
+		err = os.WriteFile(localPath, []byte(hexKey), 0600)
 	}
-
-	// Last-resort ephemeral in-memory key (for read-only test sandboxes where /app/temp does not exist)
+	// A key that only lives in memory is gone at the next restart, and every secret saved with it too.
+	if err != nil {
+		return fmt.Errorf("a new encryption key could not be written to %s: %w. Make a key of 64 hex characters yourself, put it in .env as ARS0N_MASTER_KEY=<key> and start again", localPath, err)
+	}
 	masterKEK = key
-	masterKEKSource = "ephemeral-memory"
+	masterKEKSource = localPath
 	masterKEKExternal = false
-	log.Printf("[WARN] Could not persist local Master KEK to %s; using ephemeral in-memory key for this process", localPath)
+	log.Printf("[WARN] Generated local Master KEK at %s. Set ARS0N_MASTER_KEY or /run/secrets/ars0n_master_key before exposing this instance to the internet.", localPath)
 	return nil
 }
 
@@ -218,7 +225,7 @@ func currentMasterKEK() ([]byte, error) {
 		return k, nil
 	}
 	if err := InitMasterKEK(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errNoEncryptionKey, err)
 	}
 	masterKEKMu.RLock()
 	k = masterKEK

@@ -229,7 +229,7 @@ var nucleiWildcardBaseArity = map[string]int{
 // this function has already built from nuclei_configs.advanced_config.
 //
 // PRECEDENCE, DECIDED AND STATED: THE WILDCARD SETTING WINS. Every engine option in the Wildcard
-// vocabulary declares a shadowed_by against an advanced_config key, and this runner emits -c, -rl,
+// vocabulary declares a shadowed_by against an advanced_config key, and this runner emits -c,
 // -timeout, -retries, -bs and -mhe on EVERY scan whether or not anything is stored, falling back to
 // hardcoded defaults on a key miss. So if advanced_config won, a Wildcard rate limit could never
 // take effect under any circumstances: it would save successfully, appear in would_add_args, and be
@@ -341,47 +341,35 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	// in; the notes go onto the recorded command and any error so the skip is never silent.
 	var templateNotes []string
 
-	tempFile, err := os.CreateTemp("", "nuclei_targets_*.txt")
-	if err != nil {
-		return nucleiCommand, fmt.Errorf("failed to create temp targets file: %v", err)
-	}
-	defer os.Remove(tempFile.Name())
-	defer tempFile.Close()
-
-	targetsContent := strings.Join(targets, "\n")
-	if _, err := tempFile.WriteString(targetsContent); err != nil {
-		return nucleiCommand, fmt.Errorf("failed to write targets to temp file: %v", err)
-	}
-	tempFile.Close()
-
-	log.Printf("[DEBUG] Created temp targets file: %s with %d targets", tempFile.Name(), len(targets))
-
 	// Per-scan container paths so two concurrent nuclei scans in the shared singleton container cannot
 	// clobber each other's input/output or delete each other's files mid-run. The fixed /targets.txt
 	// and /output.jsonl did exactly that, silently, and still returned success. Mirrors the per-scan
-	// path fix already applied to ffuf. The token is the unique temp-file base name.
-	scanToken := strings.TrimSuffix(filepath.Base(tempFile.Name()), filepath.Ext(tempFile.Name()))
+	// path fix already applied to ffuf.
+	scanToken := "nuclei_" + uuid.New().String()
 	containerTargets := "/tmp/" + scanToken + ".txt"
+	containerSkipped := "/tmp/" + scanToken + "-skip.txt"
 	containerOutput := "/tmp/" + scanToken + ".jsonl"
 	containerCustomDir := "/tmp/custom_templates_" + scanToken
 
-	copyCtx, copyCancel := scanHousekeepingCtx(ctx)
-	copyCmd := exec.CommandContext(
-		copyCtx,
-		"docker", "cp",
-		tempFile.Name(),
-		"ars0n-framework-v2-nuclei-1:"+containerTargets,
-	)
-	copyErr := copyCmd.Run()
-	copyCancel()
-	if copyErr != nil {
-		return nucleiCommand, fmt.Errorf("failed to copy targets file to container: %v", copyErr)
+	defer func() {
+		cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
+		defer cleanCancel()
+		_ = exec.CommandContext(cleanCtx, "docker", "exec", nucleiContainer, "rm", "-rf",
+			containerTargets, containerOutput, containerSkipped, containerCustomDir).Run()
+	}()
+
+	// The container's /tmp is in memory. "docker cp" writes under it, where Nuclei cannot see the file, and
+	// still reports success.
+	writeCtx, writeCancel := scanHousekeepingCtx(ctx)
+	err := writeContainerFile(writeCtx, nucleiContainer, containerTargets, strings.Join(targets, "\n")+"\n")
+	writeCancel()
+	if err != nil {
+		return nucleiCommand, fmt.Errorf("could not send the list of targets to Nuclei: %w", err)
 	}
 
 	var args []string
 	args = append(args, "-list", containerTargets, "-jsonl", "-nh", "-o", containerOutput)
 
-	rateLimit := int(getFloatConfig(advancedConfig, "rate_limit", 150))
 	bulkSize := int(getFloatConfig(advancedConfig, "bulk_size", 25))
 	concurrency := int(getFloatConfig(advancedConfig, "concurrency", 25))
 	timeout := int(getFloatConfig(advancedConfig, "timeout", 10))
@@ -389,7 +377,10 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	maxHostError := int(getFloatConfig(advancedConfig, "max_host_error", 30))
 
 	args = append(args, "-c", fmt.Sprintf("%d", concurrency))
-	args = append(args, "-rl", fmt.Sprintf("%d", rateLimit))
+	// Without one, the shared step fills in the rate of the target or the slider in Settings.
+	if rateLimit := int(getFloatConfig(advancedConfig, "rate_limit", 0)); rateLimit > 0 {
+		args = append(args, "-rl", fmt.Sprintf("%d", rateLimit))
+	}
 	args = append(args, "-timeout", fmt.Sprintf("%d", timeout))
 	args = append(args, "-retries", fmt.Sprintf("%d", retries))
 	args = append(args, "-bs", fmt.Sprintf("%d", bulkSize))
@@ -540,29 +531,13 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 					templateNotes = append(templateNotes, note)
 				}
 
-				tempTemplateFile, err := os.CreateTemp("", fmt.Sprintf("nuclei_template_%d_*.yaml", i))
-				if err != nil {
-					log.Printf("[WARN] Failed to create temp template file %d: %v", i, err)
-					continue
+				templateCtx, templateCancel := scanHousekeepingCtx(ctx)
+				if err := writeContainerFile(templateCtx, nucleiContainer,
+					fmt.Sprintf("%s/custom_%d.yaml", containerCustomDir, i), content); err != nil {
+					log.Printf("[WARN] Custom template %s could not be sent to Nuclei: %v", name, err)
+					templateNotes = append(templateNotes, name+" could not be sent to Nuclei, so it did not run")
 				}
-
-				if _, err := tempTemplateFile.WriteString(content); err != nil {
-					log.Printf("[WARN] Failed to write template content %d: %v", i, err)
-					tempTemplateFile.Close()
-					os.Remove(tempTemplateFile.Name())
-					continue
-				}
-				tempTemplateFile.Close()
-
-				templatePath := fmt.Sprintf("%s/custom_%d.yaml", containerCustomDir, i)
-				cpTplCtx, cpTplCancel := scanHousekeepingCtx(ctx)
-				copyTemplateCmd := exec.CommandContext(cpTplCtx, "docker", "cp", tempTemplateFile.Name(), "ars0n-framework-v2-nuclei-1:"+templatePath)
-				if err := copyTemplateCmd.Run(); err != nil {
-					log.Printf("[WARN] Failed to copy custom template %d to container: %v", i, err)
-				}
-				cpTplCancel()
-
-				os.Remove(tempTemplateFile.Name())
+				templateCancel()
 			}
 		}
 
@@ -585,7 +560,6 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	if len(uploadedTemplates) > 0 {
 		customDir = containerCustomDir
 	}
-	containerSkipped := "/tmp/" + scanToken + "-skip.txt"
 	inScope, scopeNotes, err := nucleiScopeArgs(ctx, scope, scopeTargetID, targets, customDir, containerSkipped)
 	if err != nil {
 		return nucleiCommand, err
@@ -596,7 +570,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	}
 
 	dockerArgs := []string{"exec", "-i", "ars0n-framework-v2-nuclei-1", "nuclei"}
-	dockerArgs = append(dockerArgs, args...)
+	dockerArgs = withTargetHTTPArgs(ctx, append(dockerArgs, args...))
 
 	nucleiCommand = "docker " + MaskedCommand(dockerArgs)
 	log.Printf("[INFO] Executing Nuclei command: %s", nucleiCommand)
@@ -661,39 +635,18 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		capturedStdout.Write(stdoutWriter.buf.Bytes())
 	}
 
-	cpOutCtx, cpOutCancel := scanHousekeepingCtx(ctx)
-	copyOutputCmd := exec.CommandContext(
-		cpOutCtx,
-		"docker", "cp",
-		"ars0n-framework-v2-nuclei-1:"+containerOutput,
-		outputFile,
-	)
-	copyOutErr := copyOutputCmd.Run()
-	cpOutCancel()
-	if copyOutErr != nil {
-		log.Printf("[WARN] Failed to copy output file from container: %v", copyOutErr)
-		catCtx, catCancel := scanHousekeepingCtx(ctx)
-		readOutputCmd := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "cat", containerOutput)
-		outputContent, readErr := readOutputCmd.Output()
-		catCancel()
-		if readErr == nil {
-			if writeErr := os.WriteFile(outputFile, outputContent, 0644); writeErr != nil {
-				return nucleiCommand, fmt.Errorf("failed to copy output from container and write to host: %v", writeErr)
-			}
-			log.Printf("[INFO] Successfully read output directly from container")
-		} else {
-			log.Printf("[WARN] Fallback cat also failed: %v, using captured stdout", readErr)
-			if stdoutWriter.buf.Len() > 0 {
-				if writeErr := os.WriteFile(outputFile, stdoutWriter.buf.Bytes(), 0644); writeErr != nil {
-					return nucleiCommand, fmt.Errorf("failed to write captured stdout to output file: %v", writeErr)
-				}
-				log.Printf("[INFO] Successfully recovered output from captured stdout (%d bytes)", stdoutWriter.buf.Len())
-			} else if isCancelled {
-				_ = os.WriteFile(outputFile, []byte{}, 0644)
-			} else {
-				return nucleiCommand, fmt.Errorf("failed to copy output file from container and no stdout captured: %v", copyOutErr)
-			}
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
+	outputContent, readErr := exec.CommandContext(catCtx, "docker", "exec", nucleiContainer, "cat", containerOutput).Output()
+	catCancel()
+	if readErr != nil {
+		log.Printf("[WARN] Could not read the Nuclei output file, using its stdout: %v", readErr)
+		outputContent = stdoutWriter.buf.Bytes()
+		if len(outputContent) == 0 && !isCancelled {
+			return nucleiCommand, fmt.Errorf("could not read the results of Nuclei: %w", readErr)
 		}
+	}
+	if writeErr := os.WriteFile(outputFile, outputContent, 0644); writeErr != nil {
+		return nucleiCommand, fmt.Errorf("could not save the results of Nuclei: %w", writeErr)
 	}
 
 	log.Printf("[DEBUG] Output file created at: %s", outputFile)
@@ -711,11 +664,6 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	} else {
 		log.Printf("[DEBUG] Output file does not exist: %v", err)
 	}
-
-	cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
-	cleanupCmd := exec.CommandContext(cleanCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-rf", containerTargets, containerOutput, containerSkipped, containerCustomDir)
-	_ = cleanupCmd.Run()
-	cleanCancel()
 
 	if isCancelled {
 		return nucleiCommand, ErrCancelledByOperator

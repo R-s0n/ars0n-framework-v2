@@ -29,6 +29,15 @@ func init() {
 		return
 	}
 	args := strings.Join(os.Args[1:], " ")
+	if path := os.Getenv("URLFLOW_FAKE_LOG"); path != "" {
+		if file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			fmt.Fprintf(file, "%s\n", args)
+			if len(os.Args) > 2 && os.Args[2] == "-i" {
+				_, _ = io.Copy(file, os.Stdin)
+			}
+			file.Close()
+		}
+	}
 	switch {
 	case strings.Contains(args, " grep -vc "):
 		fmt.Println("1")

@@ -308,6 +308,9 @@ func seedAnswer(ctx context.Context, seedURL string, auth crawlAuth) (int, strin
 		return 0, "", err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	if err := labelRequest(ctx, req); err != nil {
+		return 0, "", err
+	}
 	for _, h := range append(append([]NameVal{}, auth.TypedHeaders...), auth.Headers...) {
 		if strings.TrimSpace(h.Name) != "" {
 			req.Header.Set(h.Name, h.Value)
@@ -462,6 +465,7 @@ func executeCrawlerScan(
 		if auth.Withheld != "" {
 			log.Printf("[INFO] %s crawling %s without all credentials: %s", tool, target.Host, auth.Withheld)
 		}
+		cmdArgs = withTargetHTTPArgs(ctx, cmdArgs)
 		res.Command = LoadScopedAuthContext(scopeTargetID).MaskedCommand(cmdArgs)
 		res.Authenticated = auth.sends()
 		res.AuthNote = auth.Withheld

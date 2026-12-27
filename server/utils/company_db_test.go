@@ -435,7 +435,7 @@ func TestScanPartCommandStopsOnlyItsPart(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd, stop := NewTaggedDockerPartCommand(ctx, "s1", "p1", []string{"docker", "exec", "-i", "ars0n-framework-v2-katana-1", "katana"})
-	assertStrings(t, cmd.Args, []string{"docker", "exec", "-e", "ARS0N_SCAN_ID=s1", "-e", "ARS0N_SCAN_PART=p1", "-i", "ars0n-framework-v2-katana-1", "katana"}, "exec")
+	assertStrings(t, cmd.Args, []string{"docker", "exec", "-e", "ARS0N_SCAN_ID=s1", "-e", "ARS0N_SCAN_PART=p1", "-i", "ars0n-framework-v2-katana-1", "katana", "-rl", "150"}, "exec")
 	cancel()
 	stop()
 	if got := <-killed; got != "ars0n-framework-v2-katana-1 part p1" {

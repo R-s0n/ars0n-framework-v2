@@ -54,7 +54,8 @@ func TestReplayKeepsTheLastResponseWithTheVersion(t *testing.T) {
 	}
 
 	send := func(scope string, extra map[string]any) map[string]any {
-		body := map[string]any{"raw_request": raw, "base_url": srv.URL, "scope_target_id": scope, "version_id": version}
+		body := map[string]any{"raw_request": raw, "base_url": srv.URL, "scope_target_id": scope, "version_id": version,
+			"send_out_of_scope": true} // the test server is no host of the target
 		for k, v := range extra {
 			body[k] = v
 		}
@@ -92,7 +93,7 @@ func TestReplayKeepsTheLastResponseWithTheVersion(t *testing.T) {
 		t.Fatalf("a refused connection replaced the response: %v", got)
 	}
 
-	if got := replayPost(t, SendReplayRequestVersion, vars, map[string]any{}); got["status"] != 302.0 {
+	if got := replayPost(t, SendReplayRequestVersion, vars, map[string]any{"send_out_of_scope": true}); got["status"] != 302.0 {
 		t.Fatalf("version send: %v", got)
 	}
 	if got := saved(); got["note"] != nil {
@@ -135,7 +136,7 @@ func TestReplayReadsHTTP2RequestLines(t *testing.T) {
 			t.Errorf("%q as a flow step: %q %s", line, step, problem)
 		}
 	}
-	if got := executeReplaySend("GET /a HTTP/2\r\nHost: app.example.com\r\n\r\n", srv.URL, false); got.Status != 200 || got.Note == "" {
+	if got := executeReplaySend("", "GET /a HTTP/2\r\nHost: app.example.com\r\n\r\n", srv.URL, false); got.Status != 200 || got.Note == "" {
 		t.Errorf("a saved version with HTTP/2: %+v", got)
 	}
 	for _, line := range []string{"GET /a HTTP/1.1", "GET /HTTP/2 HTTP/1.1", "GET /a?b=HTTP/2"} {
@@ -175,7 +176,7 @@ func TestReplaySaysWhenAResponseIsCut(t *testing.T) {
 	}))
 	defer srv.Close()
 	send := func(path string) replaySendResponse {
-		return executeReplaySend("GET "+path+" HTTP/1.1\r\nHost: app.example.com\r\n\r\n", srv.URL, false)
+		return executeReplaySend("", "GET "+path+" HTTP/1.1\r\nHost: app.example.com\r\n\r\n", srv.URL, false)
 	}
 	size = rawResponseBodyCap
 	if got := send("/"); got.SizeBytes != size || got.Note != "" {

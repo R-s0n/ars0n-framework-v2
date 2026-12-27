@@ -858,6 +858,52 @@ class TestCanonicalURL(unittest.TestCase):
         self.assertEqual(self.canonical(app, {app: (302, "https://gone.example.test/")}), (app, True))
 
 
+class TestTargetHTTP(unittest.TestCase):
+    """The header, User-Agent and rate a person set for the target reach every request."""
+
+    HTTP = {"header_name": "X-Bug-Bounty", "header_value": "tester", "user_agent": "Tester/1", "max_rps": 2}
+
+    def _config(self, **target):
+        http = dict(self.HTTP, **target.pop("http", {}))
+        cfg, warnings = config.merge_config({"target": dict(target, url="https://example.test/", http=http)})
+        return cfg, warnings
+
+    def _headers(self, cfg):
+        from probe import governor, http
+        return http.Recorder(cfg, governor.Governor(cfg)).session().headers
+
+    def test_every_session_carries_them(self):
+        headers = self._headers(self._config()[0])
+        self.assertEqual((headers["X-Bug-Bounty"], headers["User-Agent"]), ("tester", "Tester/1"))
+
+    def test_a_header_of_the_probe_itself_wins(self):
+        cfg, _ = self._config(auth={"headers": [{"name": "x-bug-bounty", "value": "own"}]})
+        self.assertEqual(self._headers(cfg)["X-Bug-Bounty"], "own")
+
+    def test_the_rate_is_only_ever_lowered(self):
+        cfg, warnings = self._config()
+        self.assertEqual((cfg["global"]["max_rps"], cfg["global"]["characterisation_rps"]), (2, 2))
+        self.assertFalse(cfg["tests"]["load_burst"]["enabled"])
+        self.assertTrue(any("2 requests per second" in w for w in warnings), warnings)
+        cfg, _ = self._config(http={"max_rps": 500})
+        self.assertEqual(cfg["global"]["max_rps"], config.default_config()["global"]["max_rps"])
+
+    def test_requests_are_spaced_out(self):
+        from unittest import mock
+        from probe import governor
+        g = governor.Governor(self._config()[0], clock=lambda: 100.0)
+        with mock.patch("probe.governor.time.sleep") as sleep:
+            for _ in range(3):
+                g.wait_for_slot()
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.0, 0.5, 1.0])
+
+    def test_nothing_changes_when_nothing_is_set(self):
+        plain, _ = config.merge_config({"target": {"url": "https://example.test/"}})
+        empty, warnings = self._config(http={"header_name": "", "user_agent": "", "max_rps": 0})
+        self.assertEqual((plain["tests"], warnings), (empty["tests"], []))
+        self.assertNotIn("X-Bug-Bounty", self._headers(empty))
+
+
 class TestRegistryIntegrity(unittest.TestCase):
     def test_every_registry_entry_is_dispatchable(self):
         # The runner used to drop an unimplemented test with a bare `continue`: no result, no skip

@@ -973,7 +973,6 @@ function App() {
   // leaveTarget() stops the polls of a target that is closed, and a new poll of a card replaces the old one.
   useEffect(() => cancelAllScanPolls, []);
 
-  const [metaDataScanConfigs, setMetaDataScanConfigs] = useState({});
   const [companyMetaDataScans, setCompanyMetaDataScans] = useState([]);
   const [mostRecentCompanyMetaDataScanStatus, setMostRecentCompanyMetaDataScanStatus] = useState(null);
   const [mostRecentCompanyMetaDataScan, setMostRecentCompanyMetaDataScan] = useState(null);
@@ -1318,15 +1317,6 @@ function App() {
   };
   
   const handleCloseConfigureMetaDataModal = () => setShowConfigureMetaDataModal(false);
-  
-  const handleSaveMetaDataConfig = (config) => {
-    if (!activeTarget) return;
-    // The window stores the steps on the server, where the run reads them.
-    setMetaDataScanConfigs(prev => ({
-      ...prev,
-      [activeTarget.id]: { urls: config.urls }
-    }));
-  };
   
   const refreshApiKeys = async () => {
     try {
@@ -2079,27 +2069,14 @@ function App() {
       }
 
       try {
-        const response = await fetch(`/api/scopetarget/add`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            type: selections.type,
-            mode: 'Passive',
-            scope_target: selections.inputText,
-            active: false,
-            visibility: selections.visibility || 'workspace',
-            workflow_id: selections.workflowId || undefined,
-          }),
+        await apiPost('/api/scopetarget/add', {
+          type: selections.type,
+          mode: 'Passive',
+          scope_target: selections.inputText,
+          active: false,
+          visibility: selections.visibility || 'workspace',
+          workflow_id: selections.workflowId || undefined,
         });
-
-        if (!response.ok) {
-          // A refused target comes back with the reason in plain text.
-          const reason = [400, 409].includes(response.status) ? (await response.text().catch(() => '')).trim() : '';
-          setErrorMessage(reason || 'Could not save the scope target. Try again.');
-          return;
-        }
 
         await fetchScopeTargets();
         handleClose();
@@ -2109,7 +2086,9 @@ function App() {
         });
       } catch (error) {
         console.error('Error:', error);
-        setErrorMessage('Failed to save scope target');
+        // The api says why it refused, except in the bare text of an internal error.
+        const saysWhy = error.body?.message || error.status < 500;
+        setErrorMessage(saysWhy ? error.message : 'Could not save the scope target. Try again.');
       }
     } else {
       setErrorMessage('Please fill in all fields');
@@ -4039,16 +4018,13 @@ function App() {
 
     console.log('[DEBUG] Starting new metadata scan...');
 
-    const config = activeTarget ? metaDataScanConfigs[activeTarget.id] : null;
     return initiateMetaDataScan(
       activeTarget,
       monitorMetaDataScanStatus,
       setIsMetaDataScanning,
       setMetaDataScans,
       setMostRecentMetaDataScanStatus,
-      setMostRecentMetaDataScan,
-      null,
-      config
+      setMostRecentMetaDataScan
     );
   };
 
@@ -8550,6 +8526,7 @@ function App() {
         lastWorkspaceHash={lastWorkspaceHash}
         toolsInitialUrls={toolsInitialUrls}
         onToolsInitialUrlsUsed={clearToolsInitialUrls}
+        settingsOpen={showSettingsModal}
       >
         {activeTarget?.type === 'Company' && <CompanyWorkflow />}
         {activeTarget?.type === 'Wildcard' && <WildcardWorkflow />}
@@ -8577,8 +8554,6 @@ function App() {
           targetURLs={configureMetaDataQuery.data}
           loading={configureMetaDataQuery.isLoading}
           error={configureMetaDataQuery.isLoadingError ? configureMetaDataQuery.error : null}
-          onSaveConfig={handleSaveMetaDataConfig}
-          currentConfig={activeTarget ? metaDataScanConfigs[activeTarget.id] : null}
         />
       </Suspense>
       <Suspense fallback={<div />}>

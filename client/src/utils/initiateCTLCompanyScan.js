@@ -16,7 +16,7 @@ const initiateCTLCompanyScan = async (
   try {
     console.log('[CTL-COMPANY] Initiating CTL Company scan for:', companyName);
     
-    const body = { company_name: companyName };
+    const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
     const response = await targetFetch(

@@ -607,6 +607,11 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	}
 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	if err := labelRequest(ctx, req); err != nil {
+		log.Printf("[ERROR] %v", err)
+		return result
+	}
+	reqStart = time.Now()
 	if applied, _ := material.Apply(req); !applied {
 		// Recorded rather than assumed. A row that says authenticated when nothing went on the wire
 		// is worse than one that admits it was anonymous.
@@ -616,7 +621,7 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	// DoFollowing, not client.Do. This client DOES walk the chain, and net/http abandons the whole
 	// walk when any hop carries a Location it cannot parse: no response, no page, no analysis. The
 	// retry re-sends once without following so at least the hop that broke the chain is recorded.
-	resp, err := DoFollowing(client, req)
+	resp, err := DoFollowing(paceRedirects(ctx, client), req)
 	if err != nil {
 		log.Printf("[ERROR] Failed to request %s: %v", urlStr, err)
 		return result
@@ -958,8 +963,8 @@ func UpdateEndpointInvestigationProgress(scanID, status string, totalEndpoints, 
 // stop a running investigation - the dead-AbortNow defect).
 func investigationCancelled(scanID string) bool {
 	var status string
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM endpoint_investigation_scans WHERE scan_id = $1`, scanID).Scan(&status); err != nil {
+	if err := readRunValue(context.Background(),
+		`SELECT status FROM endpoint_investigation_scans WHERE scan_id = $1`, scanID, &status); err != nil {
 		return false
 	}
 	return status == "cancelled"
@@ -969,7 +974,7 @@ func UpdateEndpointInvestigationStatus(scanID, status string, totalEndpoints, pr
 	query := `UPDATE endpoint_investigation_scans 
 	          SET status = $1, total_endpoints = $2, processed_endpoints = $3, result = $4, error = $5, execution_time = $6 
 	          WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, totalEndpoints, processedEndpoints, result, errorMsg, execTime, scanID)
+	_, err := SaveScanRow(query, status, totalEndpoints, processedEndpoints, result, errorMsg, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update endpoint investigation scan status: %v", err)
 	}

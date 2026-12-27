@@ -7,7 +7,8 @@ summary: The database and the encryption key.
 ## Before you start
 
 - Make sure `ars0n-framework-v2-db-1` is running.
-- Keep your database backup and your Master KEK (`ARS0N_MASTER_KEY` or `.ars0n_master_key`) in safe storage. A database backup by itself cannot decrypt saved API keys, TOTP secrets, or stored session credentials without the matching encryption key.
+- Keep your database backup and your Master KEK (`ARS0N_MASTER_KEY` or `.ars0n_master_key`) in safe storage. Without the matching key, saved API keys, TOTP secrets and session keeper passwords in a backup cannot be read.
+- Store the backup on an encrypted drive. The logins and session tokens of your targets are in it in plain text. See [How secrets are stored](../security/how-secrets-are-stored.md).
 
 > [!WARNING]
 > **Never pipe `pg_dump -Fc > file.dump` in Windows PowerShell 5.1.** PowerShell 5.1 re-encodes stdout redirection and silently corrupts binary dump files. Always write the dump inside the container with `-f /tmp/backup.dump` and copy it out with `docker cp`.

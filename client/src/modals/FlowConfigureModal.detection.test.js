@@ -91,13 +91,13 @@ describe('the Configure modal detection section', () => {
     }
   };
 
-  const openDetection = async () => {
+  const openDetection = async (section = 'Detection run') => {
     await act(async () => {
       root.render(<FlowConfigureModal show handleClose={() => {}} activeTarget={target} />);
     });
     await settle();
     const navButton = Array.from(document.querySelectorAll('button'))
-      .find((b) => b.textContent.includes('Detection run'));
+      .find((b) => b.textContent.includes(section));
     expect(navButton).toBeTruthy();
     await act(async () => { navButton.click(); });
     await settle();
@@ -117,6 +117,18 @@ describe('the Configure modal detection section', () => {
       expect(b.disabled).toBe(false);
       expect(isOn(v)).toBe(true);
     });
+  });
+
+  test('a header taken from the parent target says where it comes from', async () => {
+    const answer = global.fetch;
+    global.fetch = vi.fn((url, init) => (String(url).includes('/engagement')
+      ? respond({
+        overrides: {},
+        effective: { custom_header_name: 'X-Bug-Bounty', source: { custom_header_name: 'parent' } },
+      })
+      : answer(url, init)));
+    await openDetection('Engagement rules');
+    expect(document.body.textContent).toContain('inherited from the parent target');
   });
 
   test('both guards are present and off by default', async () => {
