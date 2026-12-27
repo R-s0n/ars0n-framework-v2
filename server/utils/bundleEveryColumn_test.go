@@ -183,6 +183,11 @@ func plantRows(t *testing.T, ctx context.Context, schema *bundleSchema, id strin
 			row["uploaded_templates"] = []string{plantedToken}
 		case "session_tokens":
 			row["token_value"] = plantedToken
+		case "vector_scan_vectors":
+			// The start of the server rewrites every row whose status is not one of its own words, and
+			// other packages test that on the same database at the same time.
+			row["status"] = "clean"
+			delete(columns, "vector_scan_vectors.status")
 		case "session_keepers":
 			sealed, err := encryptCredential(ctx, plantedPassword)
 			if err != nil {
