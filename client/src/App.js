@@ -5769,8 +5769,8 @@ function App() {
   // ACTIVE FLOW DETECTION now runs from the Request Flow Replay card, not a modal. The Detect Flows
   // button starts a run with the config saved in the Configure modal (empty body -> saved config) and
   // the card shows its progress. detectRun is the latest /status object, or a small locally-made
-  // {status:'starting'|'error', ...} while a start is in flight or has failed; null means nothing has
-  // been shown for this target yet.
+  // {status:'starting', ...} while a start is in flight; null means nothing has been shown for this
+  // target yet.
   const [detectRun, setDetectRun] = useState(null);
   const [detectStarting, setDetectStarting] = useState(false);
   const detectPollRef = useRef(null);
@@ -5841,10 +5841,12 @@ function App() {
       detectPollRef.current = setInterval(() => pollDetectStatus(targetId), 1500);
       pollDetectStatus(targetId);
     } catch (err) {
-      setDetectRun({ status: 'error', last_error: `Could not reach the framework: ${err.message}` });
+      notifyScanError('flow-detection', err);
+      setDetectRun(detectRun);
       setDetectStarting(false);
+      return false;
     }
-  }, [activeTarget, detectStarting, stopDetectPolling, pollDetectStatus]);
+  }, [activeTarget, detectRun, detectStarting, stopDetectPolling, pollDetectStatus]);
 
   const handleCancelDetectFlows = useCallback(async () => {
     if (!activeTarget) return;
@@ -6957,8 +6959,22 @@ function App() {
 
         // The Trim window also deletes network ranges, and the server takes what was trimmed
         // out of both consolidated lists.
-        fetchAmassIntelScans(activeTarget, setAmassIntelScans, setMostRecentAmassIntelScan, setMostRecentAmassIntelScanStatus, setAmassIntelNetworkRanges);
-        fetchMetabigorCompanyScans(activeTarget, setMetabigorCompanyScans, setMostRecentMetabigorCompanyScan, setMostRecentMetabigorCompanyScanStatus, setMetabigorNetworkRanges);
+        monitorAmassIntelScanStatus(
+          activeTarget,
+          setAmassIntelScans,
+          setMostRecentAmassIntelScan,
+          setIsAmassIntelScanning,
+          setMostRecentAmassIntelScanStatus,
+          setAmassIntelNetworkRanges
+        );
+        monitorMetabigorCompanyScanStatus(
+          activeTarget,
+          setMetabigorCompanyScans,
+          setMostRecentMetabigorCompanyScan,
+          setIsMetabigorCompanyScanning,
+          setMostRecentMetabigorCompanyScanStatus,
+          setMetabigorNetworkRanges
+        );
         fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
         fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
 

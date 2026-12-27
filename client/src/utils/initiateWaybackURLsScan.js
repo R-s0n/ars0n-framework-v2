@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorWaybackURLsScanStatus.js';
 
@@ -26,9 +26,7 @@ export const initiateWaybackURLsScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate WaybackURLs scan');
-    }
+    await throwIfRefused(response);
 
     const result = await response.json();
     const scanId = result.scan_id;

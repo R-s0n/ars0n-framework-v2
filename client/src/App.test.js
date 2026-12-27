@@ -7,6 +7,10 @@ import { AuthProvider } from './contexts/AuthContext';
 import { ConfirmProvider, ToastProvider } from './components/ui';
 import { cancelAllScanPolls } from './utils/scanPolling';
 
+vi.mock('./modals/TrimRecordsModal', () => ({
+  default: ({ onRecordsDeleted }) => <button type="button" onClick={onRecordsDeleted}>Records deleted</button>,
+}));
+
 const url = (id, name, active = false) => ({ id, type: 'URL', scope_target: name, active });
 const company = (id, name, active = false) => ({ id, type: 'Company', scope_target: name, active });
 const wildcard = (id, name, active = false) => ({ id, type: 'Wildcard', scope_target: name, active });
@@ -504,5 +508,41 @@ describe('App', () => {
     await click(screen.getByRole('button', { name: 'Probe', hidden: true }));
     await waitFor(() => expect(writes.some((w) => w.path === '/api/httpx/run')).toBe(true));
     expect(writes.find((w) => w.path === '/api/httpx/run').body).not.toHaveProperty('config');
+  });
+
+  test('after trimming records the cards of every company tool are read again', async () => {
+    const slugs = ['amass-intel', 'metabigor-company', 'ctl-company', 'shodan-company', 'katana-company'];
+    const read = new Set();
+    await renderApp([company('t-co', 'Example', true)], '#/company/consolidate-root-domains', Object.fromEntries(
+      slugs.map((slug) => [`GET /api/scopetarget/t-co/scans/${slug}`, () => {
+        read.add(slug);
+        return [];
+      }])
+    ));
+    await screen.findByText('Trim root domains');
+    await click(screen.getAllByRole('button', { name: 'Open' })[0]);
+    const done = await screen.findByRole('button', { name: 'Records deleted' }, { timeout: 4000 });
+    read.clear();
+    await click(done);
+    await waitFor(() => expect([...read].sort()).toEqual([...slugs].sort()));
+  });
+
+  test('a refused Detect flows start says why and keeps the last run on the card', async () => {
+    let start = { status: 200, body: { run_id: 'r-1', status: 'running' } };
+    await renderApp([A], '#/url/request-flows', {
+      'POST /api/flow-detection/t-a/run': () => start,
+      'GET /api/flow-detection/t-a/status': {
+        status: 200, body: { status: 'completed', run_id: 'r-1', started_at: '2026-12-01T10:00:00Z' },
+      },
+    });
+    const detect = await screen.findByRole('button', { name: 'Detect flows' });
+    const card = detect.closest('[data-card]');
+    await click(detect);
+    await waitFor(() => expect(card).toHaveTextContent('Completed'));
+
+    start = { status: 400, body: { message: 'No endpoint is in scope.' } };
+    await click(within(card).getByRole('button', { name: 'Detect flows' }));
+    expect(await screen.findByText('No endpoint is in scope.')).toBeInTheDocument();
+    expect(card).toHaveTextContent('Completed');
   });
 });

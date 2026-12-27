@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorKatanaURLScanStatus.js';
 
@@ -26,9 +26,7 @@ export const initiateKatanaURLScan = async (
       }
     );
 
-    if (!response.ok) {
-      throw new Error('Failed to initiate Katana URL scan');
-    }
+    await throwIfRefused(response);
 
     const result = await response.json();
     const scanId = result.scan_id;

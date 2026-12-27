@@ -1,4 +1,4 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 import { monitorActiveScan, monitorProbeRun } from './monitorWAFProbeScanStatus.js';
 
@@ -64,11 +64,8 @@ export const initiateWAFProbeScan = async (
       }
     );
 
-    if (!response.ok) {
-      // The backend refuses a run whose config would not fit its own deadline, and says why.
-      // Swallowing that message was v1's habit and it made a refusal look like an outage.
-      throw new Error(await response.text() || 'Failed to initiate WAF probe scan');
-    }
+    // The backend refuses a run whose config would not fit its own deadline, and says why.
+    await throwIfRefused(response);
 
     const result = await response.json();
 
