@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1163,20 +1164,32 @@ func TestTheValueShapeOrdersTheLadderAndNeverSuppressesIt(t *testing.T) {
 	}
 }
 
-// A cookie that does not percent-decode gets the whitespace-free forms, and the probes it cannot
-// carry are recorded as unreachable rather than quietly dropped.
-func TestACookieThatDoesNotDecodeGetsTheCommentFormAndSaysWhichProbesItCannotCarry(t *testing.T) {
+// A cookie gets the whitespace-free pair, and the probes it cannot carry are recorded rather than
+// quietly dropped.
+func TestACookieGetsTheCommentFormAndSaysWhichProbesItCannotCarry(t *testing.T) {
 	ctx := sqlTestCtx()
 	ctx.Slot.Kind = triage.KindCookie
 	ctx.Slot.Key = "cookie:theme"
 	ctx.Slot.Name = "theme"
-	ctx.Slot.Constraints.DecodeDepth = 0
+	if r := sqlSkipReason(sqlA1, ctx.PlanCtx); !strings.Contains(r, "SQL-A1w") {
+		t.Errorf("SQL-A1 on a cookie is skipped with %q, which does not name what goes out instead", r)
+	}
+	planned := false
+	for _, rung := range sqlLadderFor(ctx.Slot) {
+		planned = planned || slices.Contains(rung, sqlA1w) && slices.Contains(rung, sqlA2w)
+	}
+	if !planned {
+		t.Error("SQL-A1w and SQL-A2w are announced for a cookie and no rung sends them")
+	}
 
+	ev := &sqlEvidence{byProbe: map[triage.ProbeID][]sqlSeen{sqlA1w: {{}}}}
+	if r := sqlBooleanArmCleanReason(ev, ctx, 3); !strings.Contains(r, "Oracle or SQL Server") {
+		t.Errorf("a clean from the comment form does not name the engines it was never run with: %q", r)
+	}
+
+	ctx.Slot.Constraints.DecodeDepth = 0
 	if r := sqlSkipReason(sqlC3, ctx.PlanCtx); !strings.Contains(r, "decode_depth_0") {
 		t.Errorf("SQL-C3 on a non-decoding cookie is skipped with %q, want a decode_depth_0 reason: the space cannot be delivered", r)
-	}
-	if r := sqlSkipReason(sqlA1, ctx.PlanCtx); !strings.Contains(r, "decode_depth_0") {
-		t.Errorf("SQL-A1 on a non-decoding cookie is skipped with %q", r)
 	}
 	if r := sqlSkipReason(sqlA1w, ctx.PlanCtx); r != "" {
 		t.Errorf("the comment form was skipped on the one slot it exists for: %q", r)
@@ -1186,26 +1199,26 @@ func TestACookieThatDoesNotDecodeGetsTheCommentFormAndSaysWhichProbesItCannotCar
 	}
 }
 
-// The flow probe is never planned unless the operator budgeted a mutating request, and never on a
-// verb that deletes. It writes a value that persists, and that is the one thing the safety rule
-// refuses outright.
-func TestTheSecondOrderFlowProbeIsDeclinedUnlessTheOperatorBudgetedAWrite(t *testing.T) {
+// The flow probe is never planned unless the operator allowed writes, and never on a verb that
+// deletes. It writes a value that persists, and that is the one thing the safety rule refuses
+// outright.
+func TestTheSecondOrderFlowProbeIsDeclinedUnlessTheOperatorAllowedWrites(t *testing.T) {
 	cases := []struct {
 		name    string
 		method  string
-		mutting int
+		writes  bool
 		allowed bool
 	}{
-		{"a GET is never a write", "GET", 4, false},
-		{"a DELETE is refused even with budget", "DELETE", 4, false},
-		{"a POST with no mutating allowance is refused", "POST", 0, false},
-		{"a POST the operator budgeted is allowed", "POST", 4, true},
+		{"a GET is never a write", "GET", true, false},
+		{"a DELETE is refused even with writes on", "DELETE", true, false},
+		{"a POST with writes off is refused", "POST", false, false},
+		{"a POST with writes on is allowed", "POST", true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := sqlTestCtx()
 			ctx.Slot.Method = tc.method
-			ctx.Budget.RemainingMutating = tc.mutting
+			ctx.Budget.AllowWrites, ctx.Budget.AllowDeletes = tc.writes, true
 			if got := sqlFlowProbeAllowed(ctx.PlanCtx); got != tc.allowed {
 				t.Fatalf("allowed=%v want %v", got, tc.allowed)
 			}
