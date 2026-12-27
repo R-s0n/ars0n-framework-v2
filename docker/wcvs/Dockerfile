@@ -14,7 +14,7 @@ RUN git init /src && cd /src \
     && test "$(git rev-parse HEAD)" = 75159ea557772447a7760184e1f08e3cc3395090
 WORKDIR /src
 # The committed go.mod/go.sum in pin/ replace the upstream ones (golang.org/x/net v0.60.0,
-# valyala/fasthttp v1.70.0, klauspost/compress v1.18.7; "go 1.26.0" with no toolchain line).
+# valyala/fasthttp v1.70.0, klauspost/compress v1.20.2; "go 1.26.0" with no toolchain line).
 COPY pin/go.mod pin/go.sum ./
 # One patch: several cookies, headers or parameters on one command line. See the comment in the file.
 COPY repeatable_flags.go pkg/

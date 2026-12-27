@@ -9,7 +9,7 @@
 # measured output line counts in that file should be re-measured before relying on them.
 #
 # go.mod and go.sum next to this file are upstream's at the pinned commit plus `go get` bumps
-# (x/net v0.60.0, pgx/v5 v5.9.2, goldmark v1.7.17, klauspost/compress v1.18.7). -mod=readonly fails
+# (x/net v0.60.0, pgx/v5 v5.9.2, goldmark v1.7.17, klauspost/compress v1.20.2). -mod=readonly fails
 # the build rather than re-resolving anything, and every module is checked against go.sum and the
 # Go checksum DB.
 ARG ARS0N_BASE_CHROMIUM=ars0n-base-chromium:v2

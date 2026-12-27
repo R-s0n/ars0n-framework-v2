@@ -3,9 +3,8 @@
 # hash in docker/cloud_enum/requirements.txt (the fork's own unpinned requirements file is not used).
 # This image handles the operator's AWS keys.
 #
-# dnspython 2.9.0 is younger than the usual 14-day bar: it is the only release fixing HIGH
-# GHSA-45c3-73f7-pv4m, which is reachable here because cloud_enum parses replies from third-party
-# public resolvers (resolvers.txt). Same Trusted Publisher workflow as 2.8.0; recorded as an exception.
+# Keep dnspython current: cloud_enum parses replies from third-party public resolvers (resolvers.txt),
+# so flaws in reading an answer are reachable here.
 ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
 FROM ${ARS0N_BASE_PYTHON311}
 
