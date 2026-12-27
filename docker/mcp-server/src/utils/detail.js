@@ -73,9 +73,7 @@ function pick(row, fields) {
 
 // detailDescription keeps every tool's wording consistent, so an agent learns the parameter once.
 function detailDescription(compactSays, fullSays) {
-  return `compact (default) ${compactSays} full ${fullSays} ` +
-    'A list is compact by default because the cost of a row is multiplied by the row count, and a ' +
-    'listing that exceeds the MCP output cap returns nothing usable at all.';
+  return `compact (default) ${compactSays} full ${fullSays}`;
 }
 
 module.exports = { DETAIL_LEVELS, isFull, dropEmpty, withoutHeavy, pick, detailDescription };

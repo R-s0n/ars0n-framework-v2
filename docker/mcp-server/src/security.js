@@ -60,7 +60,6 @@ const ALWAYS_WRITE_TOOLS = new Set([
   'consolidate_data',
   'start_auto_scan',
   'capture_manual_crawl',
-  'configure_waf_probe',
   'run_waf_probe',
   'consolidate_endpoints',
   'run_endpoint_scan',
@@ -77,56 +76,97 @@ const ALWAYS_WRITE_TOOLS = new Set([
   'enrich_company_assets',
 ]);
 
-// Actions on multi-action manage_* tools that are read-only and allowed with mcp:read alone.
-const READ_ONLY_ACTIONS = new Set([
-  'list', 'get', 'status', 'results', 'summary', 'read', 'preview', 'dry_run',
-  'eligibility', 'option_reference', 'settings', 'section_settings', 'triage_states',
-  'candidate_endpoints', 'denied_endpoints', 'known_endpoints', 'git_endpoints',
-  'upload_candidates', 'found_jwts', 'query_syntax', 'list_findings', 'load_finding',
-  'seed', 'seed_endpoints', 'grammar', 'inspect', 'search', 'coverage', 'list_roles',
-  'current', 'budget', 'board', 'active', 'history', 'events', 'hosts', 'rules',
-  'candidates', 'classify', 'export_preview', 'check', 'stats', 'raw', 'trace', 'traces',
-]);
+// Which actions of a multi-action tool only read. Per tool, because the same word can read in one
+// tool and send traffic in another. An action that is not listed here needs mcp:hunt.
+const VECTOR_READS = ['eligibility', 'option_reference', 'settings', 'section_settings', 'status', 'results'];
 
-// Tools whose outputs contain raw target-controlled HTTP responses, banners, HTML, headers, or scan output.
-const UNTRUSTED_RECON_TOOLS = new Set([
-  'query_target_urls',
-  'query_live_servers',
-  'query_nuclei_findings',
-  'get_scan_results',
-  'get_tool_output',
-  'replay_request',
-  'manage_manual_crawl',
-  'query_endpoints',
-  'query_consolidated_endpoints',
-  'find_interesting_responses',
-  'find_sensitive_files',
-  'find_exposed_panels',
-  'find_api_endpoints',
-  'find_subdomain_takeover',
-  'search_all',
-  'search_global',
-  'manage_attack_vectors',
-  'manage_xss',
-  'manage_sqli',
-  'manage_lfi',
-  'manage_redirect',
-  'manage_cmdi',
-  'manage_cache',
-  'manage_smuggling',
-  'manage_access_bypass',
-  'manage_graphql',
-  'manage_sensitive_leak',
-  'manage_exposed_git',
-  'manage_misc',
-  'manage_fuzz',
-  'manage_detected_flows',
-  'manage_flow_builder',
-  'manage_auth_flows',
-  'replay_auth_flow',
-  'replay_auth_flow_step',
-  'get_waf_probe_results',
-  'get_endpoint_scan_results',
+const READ_ACTIONS = {
+  manage_manual_crawl: ['sessions', 'session_captures', 'target_captures', 'endpoints', 'auth_candidates', 'hosts'],
+  manage_scope_rules: ['list', 'preview', 'syntax'],
+  manage_param_enum: ['targets', 'preview'],
+  manage_vector_selection: ['list'],
+  manage_xss: VECTOR_READS,
+  manage_sqli: VECTOR_READS,
+  manage_cache: VECTOR_READS,
+  manage_cmdi: VECTOR_READS,
+  manage_redirect: VECTOR_READS,
+  manage_lfi: VECTOR_READS,
+  manage_smuggling: VECTOR_READS,
+  manage_access_bypass: [...VECTOR_READS, 'candidate_endpoints', 'denied_endpoints'],
+  manage_graphql: [...VECTOR_READS, 'candidate_endpoints', 'known_endpoints'],
+  manage_sensitive_leak: [...VECTOR_READS, 'candidate_endpoints'],
+  manage_exposed_git: [...VECTOR_READS, 'candidate_endpoints', 'git_endpoints'],
+  manage_misc: [...VECTOR_READS, 'upload_candidates', 'found_jwts'],
+  manage_tool_config: ['get'],
+  manage_wordlists: ['list'],
+  manage_wildcard_tools: ['tools', 'option_reference', 'owned_flags', 'settings'],
+  manage_company_tools: ['tools', 'option_reference', 'settings'],
+  manage_agent_roles: ['list', 'get', 'board'],
+  manage_context: ['budget'],
+  manage_fuzz: ['summary', 'findings', 'finding', 'steps', 'option_reference', 'seed_endpoints', 'seed',
+    'preview', 'status', 'settings', 'flows'],
+  manage_company_domains: ['list'],
+  manage_network_ranges: ['list', 'list_asn'],
+  manage_mcp_config: ['get'],
+  manage_threat_model: ['list', 'list_flow_links', 'list_notes'],
+  manage_threat_model_notes: ['list'],
+  manage_notes: ['list', 'get'],
+  manage_goals: ['list', 'get', 'coverage'],
+  manage_attack_surface_assets: ['counts', 'list'],
+  manage_client_identifiers: ['list'],
+  manage_identity_patterns: ['list', 'get'],
+  manage_policy_access: ['list'],
+  manage_role_access: ['get'],
+  manage_discretionary_access: ['list'],
+  manage_attack_vectors: ['summary', 'list', 'request', 'probe_status', 'reflection'],
+  manage_auth_flows: ['list', 'get'],
+  manage_auth_recording: ['status', 'list', 'requests'],
+  manage_session_tokens: ['list', 'get', 'events'],
+  check_session_tokens: ['refresh_status'],
+  manage_session_keeper: ['list'],
+  configure_waf_probe: ['get'],
+  manage_waf_probe: ['trip_ledger', 'history'],
+  manage_endpoints: [],
+  replay_request: ['search_captures', 'get_capture', 'query_syntax', 'list_findings', 'load_finding'],
+  manage_request_versions: ['list', 'get'],
+  manage_request_variants: ['list'],
+  manage_detected_flows: ['list', 'get', 'run_status'],
+  manage_flow_detection: ['dry_run', 'status', 'list_exclusions'],
+  manage_flow_config: ['list_endpoints', 'endpoint_summary', 'get_engagement'],
+  get_tool_output: ['runs', 'run', 'tools'],
+  hackerone_scope: ['program', 'programs', 'test_key'],
+  manage_flow_builder: ['grammar', 'list_flows', 'get_flow', 'get_step', 'preview'],
+};
+
+// What an action-taking tool does when the call names no action.
+const DEFAULT_ACTIONS = { configure_waf_probe: 'get' };
+
+function isReadAction(toolName, params) {
+  const reads = READ_ACTIONS[toolName];
+  if (!reads) return false;
+  const action = (params && typeof params.action === 'string' && params.action) || DEFAULT_ACTIONS[toolName];
+  // A detected flow runs dry unless the call says otherwise, and a dry run sends nothing.
+  if (toolName === 'manage_detected_flows' && action === 'run') return params.dry_run !== false;
+  return reads.includes(action);
+}
+
+// Tools that never return anything a target wrote: settings, our own documentation, and answers that
+// only say what was started, saved or counted. Every other tool's answer carries the notice below,
+// so a new tool has it unless someone decides otherwise.
+const NO_TARGET_DATA_TOOLS = new Set([
+  'list_targets', 'get_target_summary', 'get_scan_status', 'get_scope_overview', 'get_scope_stats',
+  'add_target', 'delete_target', 'activate_target', 'update_roi_score', 'delete_target_url',
+  'run_scan', 'cancel_scan', 'delete_scan',
+  'run_wildcard_workflow', 'run_company_workflow', 'run_url_workflow', 'consolidate_data',
+  'start_auto_scan', 'get_auto_scan_sessions',
+  'manage_tool_config', 'manage_wordlists', 'manage_wildcard_tools', 'manage_company_tools',
+  'get_methodology', 'get_attack_vector_model', 'get_tool_guidance', 'get_attack_playbook',
+  'get_session_refresh_playbook', 'manage_agent_roles', 'manage_context', 'manage_goals',
+  'browse_knowledge_base', 'read_knowledge_file', 'search_knowledge_base', 'search_docs', 'read_docs',
+  'list_workflows', 'get_workflow', 'list_nuclei_templates', 'get_waf_probe_schema',
+  'manage_database_bundle', 'export_scan_data', 'populate_burp',
+  'manage_mcp_config', 'get_settings', 'update_settings', 'set_api_key', 'delete_api_key',
+  'set_ai_api_key', 'delete_ai_api_key', 'manage_oob_webhook',
 ]);
 
 const UNTRUSTED_RECON_BOUNDARY =
@@ -190,30 +230,16 @@ function hasScope(principal, scope) {
 }
 
 function isWriteToolCall(toolName, params) {
-  if (SECRET_OR_ADMIN_TOOLS.has(toolName) && !(params && params.action === 'get')) {
-    return true;
-  }
-  if (ALWAYS_WRITE_TOOLS.has(toolName)) return true;
-  if (toolName.startsWith('manage_') || toolName === 'replay_request' || toolName === 'check_session_tokens') {
-    const action = params && typeof params.action === 'string' ? params.action.toLowerCase() : '';
-    if (!action) return false;
-    if (toolName === 'manage_detected_flows' && action === 'run' && params.dry_run !== false) {
-      return false;
-    }
-    return !READ_ONLY_ACTIONS.has(action);
-  }
-  return false;
+  if (READ_ACTIONS[toolName]) return !isReadAction(toolName, params);
+  return SECRET_OR_ADMIN_TOOLS.has(toolName) || ALWAYS_WRITE_TOOLS.has(toolName) || toolName.startsWith('manage_');
 }
 
 function checkToolCapability(principal, toolName, params) {
   if (!principal) return { allowed: true };
 
   if (SECRET_OR_ADMIN_TOOLS.has(toolName)) {
-    const isReadOnlyGet =
-      (toolName === 'manage_mcp_config' || toolName === 'manage_wordlists') &&
-      params &&
-      params.action === 'get';
-    if (!isReadOnlyGet) {
+    // Reading the wordlist names or the MCP settings gives nothing away.
+    if (!isReadAction(toolName, params)) {
       if (!principal.isAdmin || !hasScope(principal, 'mcp:secrets')) {
         return {
           allowed: false,
@@ -247,7 +273,7 @@ function checkToolCapability(principal, toolName, params) {
 }
 
 function isUntrustedReconTool(toolName) {
-  return UNTRUSTED_RECON_TOOLS.has(toolName);
+  return !NO_TARGET_DATA_TOOLS.has(toolName);
 }
 
 // Verifies an incoming Bearer token or checks setup posture via the Go API over control-net
@@ -490,6 +516,10 @@ module.exports = {
   assertSqlAllowed,
   hasScope,
   isWriteToolCall,
+  READ_ACTIONS,
+  SECRET_OR_ADMIN_TOOLS,
+  ALWAYS_WRITE_TOOLS,
+  NO_TARGET_DATA_TOOLS,
   checkToolCapability,
   isUntrustedReconTool,
   UNTRUSTED_RECON_BOUNDARY,
