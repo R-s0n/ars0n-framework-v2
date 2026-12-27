@@ -478,7 +478,7 @@ describe('App', () => {
       'POST /api/api/auto-scan/session/s-t-2/cancel': { success: true },
       'GET /api/consolidated-subdomains/t-1': { count: 3, subdomains: ['a.one.example', 'b.one.example', 'c.one.example'] },
       'GET /api/scopetarget/t-1/scans/httpx': {
-        scans: [{ scan_id: 'h-1', status: 'success', created_at: '2026-12-26T10:00:00Z', result: '{}\n{}' }],
+        scans: [{ scan_id: 'h-1', status: 'success', created_at: '2026-12-26T10:00:00Z', result_count: 2 }],
       },
     });
     const of = (end) => writes.filter((w) => w.path.endsWith(end)).map((w) => w.body?.scope_target ?? w.body?.scope_target_id);

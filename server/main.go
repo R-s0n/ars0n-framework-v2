@@ -1336,14 +1336,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			amass_rate_limit,
 			httpx_rate_limit,
 			subfinder_rate_limit,
-			gau_rate_limit,
-			sublist3r_rate_limit,
-			ctl_rate_limit,
 			shuffledns_rate_limit,
-			cewl_rate_limit,
-			gospider_rate_limit,
-			subdomainizer_rate_limit,
+			nuclei_rate_limit,
 			nuclei_screenshot_rate_limit,
+			katana_rate_limit,
+			ffuf_rate_limit,
 			custom_user_agent,
 			custom_header,
 			burp_proxy_ip,
@@ -1355,9 +1352,8 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		LIMIT 1
 	`)
 
-	var amassRateLimit, httpxRateLimit, subfinderRateLimit, gauRateLimit,
-		sublist3rRateLimit, ctlRateLimit, shufflednsRateLimit,
-		cewlRateLimit, gospiderRateLimit, subdomainizerRateLimit, nucleiScreenshotRateLimit,
+	var amassRateLimit, httpxRateLimit, subfinderRateLimit, shufflednsRateLimit,
+		nucleiRateLimit, nucleiScreenshotRateLimit, katanaRateLimit, ffufRateLimit,
 		burpProxyPort, burpApiPort int
 	var customUserAgent, customHeader, burpProxyIP, burpApiIP, burpApiKey sql.NullString
 
@@ -1365,14 +1361,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		&amassRateLimit,
 		&httpxRateLimit,
 		&subfinderRateLimit,
-		&gauRateLimit,
-		&sublist3rRateLimit,
-		&ctlRateLimit,
 		&shufflednsRateLimit,
-		&cewlRateLimit,
-		&gospiderRateLimit,
-		&subdomainizerRateLimit,
+		&nucleiRateLimit,
 		&nucleiScreenshotRateLimit,
+		&katanaRateLimit,
+		&ffufRateLimit,
 		&customUserAgent,
 		&customHeader,
 		&burpProxyIP,
@@ -1388,15 +1381,12 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		settings = map[string]interface{}{
 			"amass_rate_limit":             10,
 			"httpx_rate_limit":             150,
-			"subfinder_rate_limit":         20,
-			"gau_rate_limit":               10,
-			"sublist3r_rate_limit":         10,
-			"ctl_rate_limit":               10,
+			"subfinder_rate_limit":         0,
 			"shuffledns_rate_limit":        10000,
-			"cewl_rate_limit":              10,
-			"gospider_rate_limit":          5,
-			"subdomainizer_rate_limit":     5,
-			"nuclei_screenshot_rate_limit": 20,
+			"nuclei_rate_limit":            150,
+			"nuclei_screenshot_rate_limit": 5,
+			"katana_rate_limit":            150,
+			"ffuf_rate_limit":              0,
 			"custom_user_agent":            "",
 			"custom_header":                "",
 			"burp_proxy_ip":                "127.0.0.1",
@@ -1416,14 +1406,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			"amass_rate_limit":             amassRateLimit,
 			"httpx_rate_limit":             httpxRateLimit,
 			"subfinder_rate_limit":         subfinderRateLimit,
-			"gau_rate_limit":               gauRateLimit,
-			"sublist3r_rate_limit":         sublist3rRateLimit,
-			"ctl_rate_limit":               ctlRateLimit,
 			"shuffledns_rate_limit":        shufflednsRateLimit,
-			"cewl_rate_limit":              cewlRateLimit,
-			"gospider_rate_limit":          gospiderRateLimit,
-			"subdomainizer_rate_limit":     subdomainizerRateLimit,
+			"nuclei_rate_limit":            nucleiRateLimit,
 			"nuclei_screenshot_rate_limit": nucleiScreenshotRateLimit,
+			"katana_rate_limit":            katanaRateLimit,
+			"ffuf_rate_limit":              ffufRateLimit,
 			"custom_user_agent":            customUserAgent.String,
 			"custom_header":                customHeader.String,
 			"burp_proxy_ip":                burpProxyIP.String,
@@ -1500,34 +1487,28 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 			amass_rate_limit = $1,
 			httpx_rate_limit = $2,
 			subfinder_rate_limit = $3,
-			gau_rate_limit = $4,
-			sublist3r_rate_limit = $5,
-			ctl_rate_limit = $6,
-			shuffledns_rate_limit = $7,
-			cewl_rate_limit = $8,
-			gospider_rate_limit = $9,
-			subdomainizer_rate_limit = $10,
-			nuclei_screenshot_rate_limit = $11,
-			custom_user_agent = $12,
-			custom_header = $13,
-			burp_proxy_ip = $14,
-			burp_proxy_port = $15,
-			burp_api_ip = $16,
-			burp_api_port = $17,
-			burp_api_key = CASE WHEN $18 = $19 THEN burp_api_key ELSE $18 END,
+			shuffledns_rate_limit = $4,
+			nuclei_rate_limit = $5,
+			nuclei_screenshot_rate_limit = $6,
+			katana_rate_limit = $7,
+			ffuf_rate_limit = $8,
+			custom_user_agent = $9,
+			custom_header = $10,
+			burp_proxy_ip = $11,
+			burp_proxy_port = $12,
+			burp_api_ip = $13,
+			burp_api_port = $14,
+			burp_api_key = CASE WHEN $15 = $16 THEN burp_api_key ELSE $15 END,
 			updated_at = NOW()
 	`,
 		getIntSetting(settings, "amass_rate_limit", 10),
 		getIntSetting(settings, "httpx_rate_limit", 150),
-		getIntSetting(settings, "subfinder_rate_limit", 20),
-		getIntSetting(settings, "gau_rate_limit", 10),
-		getIntSetting(settings, "sublist3r_rate_limit", 10),
-		getIntSetting(settings, "ctl_rate_limit", 10),
+		getIntSetting(settings, "subfinder_rate_limit", 0),
 		getIntSetting(settings, "shuffledns_rate_limit", 10000),
-		getIntSetting(settings, "cewl_rate_limit", 10),
-		getIntSetting(settings, "gospider_rate_limit", 5),
-		getIntSetting(settings, "subdomainizer_rate_limit", 5),
-		getIntSetting(settings, "nuclei_screenshot_rate_limit", 20),
+		getIntSetting(settings, "nuclei_rate_limit", 150),
+		getIntSetting(settings, "nuclei_screenshot_rate_limit", 5),
+		getIntSetting(settings, "katana_rate_limit", 150),
+		getIntSetting(settings, "ffuf_rate_limit", 0),
 		settings["custom_user_agent"],
 		settings["custom_header"],
 		getStringSetting(settings, "burp_proxy_ip", "127.0.0.1"),
@@ -4317,25 +4298,6 @@ func saveKatanaCompanyConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
 }
 
-// visibleTargetSQL limits scope_targets st to those the caller may open. $2 is configReader(r).
-const visibleTargetSQL = `($2::uuid IS NULL
-						OR COALESCE(st.visibility, 'workspace') = 'workspace'
-						OR st.created_by = $2::uuid
-						OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $2::uuid))`
-
-// configReader returns the user id visibleTargetSQL filters by, or nil for an admin, who sees all.
-// A request without a user gets an id nobody has, so it sees shared targets only.
-func configReader(r *http.Request) interface{} {
-	u := utils.AuthUserFromContext(r.Context())
-	if u == nil {
-		return uuid.Nil.String()
-	}
-	if u.IsAdmin() {
-		return nil
-	}
-	return u.ID
-}
-
 // canWriteConfig reports whether the caller may write a config to targetID.
 func canWriteConfig(r *http.Request, targetID string) bool {
 	u := utils.AuthUserFromContext(r.Context())
@@ -4359,29 +4321,6 @@ func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			var scopeType string
-			typeErr := dbPool.QueryRow(context.Background(),
-				`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
-
-			if typeErr == nil && scopeType == "Wildcard" {
-				fallbackErr := dbPool.QueryRow(context.Background(),
-					`SELECT hc.config FROM httpx_configs hc
-					JOIN scope_targets st ON hc.scope_target_id = st.id
-					WHERE st.type = 'Wildcard' AND hc.scope_target_id != $1::uuid
-						AND `+visibleTargetSQL+`
-					ORDER BY hc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(&configJSON)
-
-				var config map[string]interface{}
-				if fallbackErr == nil && json.Unmarshal(configJSON, &config) == nil {
-					// These can carry the other target's session, or belong to its hosts and DNS only.
-					for _, k := range []string{"customHeaders", "httpProxy", "proxy", "body", "requestMethods", "path", "resolvers"} {
-						delete(config, k)
-					}
-					json.NewEncoder(w).Encode(config)
-					return
-				}
-			}
-
 			json.NewEncoder(w).Encode(map[string]interface{}{})
 			return
 		}
@@ -4488,52 +4427,6 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			log.Printf("[INFO] No Nuclei config found for scope target %s, checking other wildcard targets", scopeTargetID)
-
-			var scopeType string
-			typeErr := dbPool.QueryRow(context.Background(),
-				`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
-
-			if typeErr == nil && scopeType == "Wildcard" {
-				fallbackErr := dbPool.QueryRow(context.Background(),
-					`SELECT nc.targets, nc.templates, nc.severities, nc.uploaded_templates, nc.created_at,
-						COALESCE(nc.target_mode, 'attack_surface'), COALESCE(nc.template_ids, '{}'),
-						COALESCE(nc.exclude_ids, '{}'), COALESCE(nc.exclude_tags, '{}'), COALESCE(nc.advanced_config, '{}')
-					FROM nuclei_configs nc
-					JOIN scope_targets st ON nc.scope_target_id = st.id
-					WHERE st.type = 'Wildcard' AND nc.scope_target_id != $1::uuid
-						AND `+visibleTargetSQL+`
-					ORDER BY nc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(
-					&targets, &templates, &severities, &uploadedTemplates, &createdAt,
-					&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
-
-				if fallbackErr == nil {
-					log.Printf("[INFO] Found fallback Nuclei config from another wildcard target")
-					var advConfig map[string]interface{}
-					if len(advancedConfigJSON) > 0 {
-						json.Unmarshal(advancedConfigJSON, &advConfig)
-					}
-					// These can carry the other target's session or send this target's traffic elsewhere.
-					// The uploaded templates stay behind too: they often hold a session or that target's URLs.
-					for _, k := range []string{"custom_headers", "proxy", "interactsh_server", "interactsh_token"} {
-						delete(advConfig, k)
-					}
-					json.NewEncoder(w).Encode(map[string]interface{}{
-						"targets":            []string{},
-						"templates":          templates,
-						"severities":         severities,
-						"uploaded_templates": []interface{}{},
-						"created_at":         nil,
-						"target_mode":        targetMode.String,
-						"template_ids":       templateIDs,
-						"exclude_ids":        excludeIDs,
-						"exclude_tags":       excludeTags,
-						"advanced_config":    advConfig,
-					})
-					return
-				}
-			}
-
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"targets":            []string{},
 				"templates":          utils.DefaultNucleiTemplates,

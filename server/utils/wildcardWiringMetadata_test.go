@@ -1,6 +1,20 @@
 package utils
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestMetadataLeavesOutSkippedWebServers(t *testing.T) {
+	live := []string{"https://a.example.test", "https://b.example.test:8443"}
+	if got := withoutSkippedURLs(slices.Clone(live), map[string]any{}); !slices.Equal(got, live) {
+		t.Errorf("with nothing saved, got %v, want %v", got, live)
+	}
+	saved := map[string]any{"skipUrls": []any{"https://b.example.test:8443", "https://gone.example.test"}}
+	if got := withoutSkippedURLs(slices.Clone(live), saved); !slices.Equal(got, live[:1]) {
+		t.Errorf("got %v, want %v", got, live[:1])
+	}
+}
 
 func TestMetadataRunOptions(t *testing.T) {
 	defaults := metadataRunOptions{

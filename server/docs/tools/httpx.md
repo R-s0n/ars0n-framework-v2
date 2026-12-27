@@ -30,7 +30,7 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| Global rate limit (Settings, Rate limits) | `150` | 50 to 500 | Concurrent HTTP probing requests. |
+| Global rate limit (Settings, Rate limits) | `150` | 1 to 500 | Requests per second. |
 <!-- /generated -->
 
 ## Read the results

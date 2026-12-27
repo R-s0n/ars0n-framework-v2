@@ -310,7 +310,7 @@ func waitForInvestigation(t *testing.T, target string) map[string]any {
 func replaceLookup(t *testing.T, lookup func(string) fqdnFacts) {
 	t.Helper()
 	before := lookupFQDN
-	lookupFQDN = lookup
+	lookupFQDN = func(_ context.Context, fqdn string) fqdnFacts { return lookup(fqdn) }
 	t.Cleanup(func() { lookupFQDN = before })
 }
 

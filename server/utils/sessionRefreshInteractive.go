@@ -49,7 +49,8 @@ import (
 // ---------------------------------------------------------------------------
 
 // StepInteraction is what a step needs from the user when the flow is refreshed. Stored on
-// auth_flow_steps.interaction; {} (or kind "none") means the step is fully automatable.
+// auth_flow_steps.interaction; {} means nobody has said, and kind "none" means somebody said that the step
+// needs nothing, so it is not asked about again.
 type StepInteraction struct {
 	// none | input   (future: totp_auto | action | browser)
 	Kind string `json:"kind"`
@@ -187,10 +188,12 @@ func validateStepInteraction(si *StepInteraction) string {
 	return ""
 }
 
-// normalizeStepInteractionJSON validates and renders an interaction for storage. A nil or none
-// interaction stores {} so a step with nothing to ask reads back as automatable. Returns the JSON to
+// normalizeStepInteractionJSON validates and renders an interaction for storage. Returns the JSON to
 // store and a problem string (empty when valid).
 func normalizeStepInteractionJSON(si *StepInteraction) ([]byte, string) {
+	if si != nil && strings.EqualFold(strings.TrimSpace(si.Kind), "none") {
+		return []byte(`{"kind":"none"}`), ""
+	}
 	if si.isNone() {
 		return []byte("{}"), ""
 	}
@@ -223,7 +226,11 @@ func normalizeStepInteractionJSON(si *StepInteraction) ([]byte, string) {
 // reStepCodeParam matches the request-side name of a one-time code, so a step that submits one can be
 // suggested as needing input without the operator having to know it. Matched against get/post
 // parameter names in the raw request.
-var reStepCodeParam = regexp.MustCompile(`(?i)\b(otp|totp|mfa|twofa|2fa|one[_-]?time|passcode|verification[_-]?code|auth[_-]?code|security[_-]?code|code)\b`)
+var reStepCodeParam = regexp.MustCompile(`(?i)\b(otp|totp|mfa|twofa|2fa|one[_-]?time|passcode|verification[_-]?code|auth[_-]?code|security[_-]?code)\b`)
+
+// A field named just "code" is a one-time code only when its value looks like one a person types. The
+// same name carries the long code that a sign-in provider puts in the address it sends the browser to.
+var reTypedCode = regexp.MustCompile(`^(\d{3}[ -]?\d{3}|\d{4,10}|[A-Z0-9]{4,10})$`)
 
 // DetectStepInteraction suggests an interaction for a step that looks like it submits a user-supplied
 // code, so the UI can offer to set it. Conservative: it only fires on a request whose body or query
@@ -238,9 +245,9 @@ func DetectStepInteraction(step AuthFlowStep) *StepInteraction {
 		haystack += "\n" + raw[:i] // include the request line (carries the query string)
 	}
 	// name=value or "name": patterns
-	for _, m := range regexp.MustCompile(`(?i)["&?]?([A-Za-z0-9_.-]{2,40})\s*["]?\s*[:=]`).FindAllStringSubmatch(haystack, -1) {
-		name := m[1]
-		if reStepCodeParam.MatchString(name) {
+	for _, m := range regexp.MustCompile(`(?i)["&?]?([A-Za-z0-9_.-]{2,40})\s*["]?\s*[:=]\s*"?(\{\{af:)?([^&"\s,}]*)`).FindAllStringSubmatch(haystack, -1) {
+		// A placeholder is filled in on every run, so no old code is sent.
+		if m[2] == "" && (reStepCodeParam.MatchString(m[1]) || strings.EqualFold(m[1], "code") && reTypedCode.MatchString(m[3])) {
 			return &StepInteraction{
 				Kind:      "input",
 				VarName:   "mfa_code",
@@ -284,8 +291,11 @@ const (
 )
 
 func ClassifyFlowRefreshability(steps []AuthFlowStep) (kind, note string, reasons []string) {
-	interactive := false
+	interactive, unanswered := false, 0
 	for _, s := range steps {
+		if unanswered == 0 && s.Interaction == nil && DetectStepInteraction(s) != nil {
+			unanswered = s.StepOrder
+		}
 		if s.Interaction.needsInput() || (!s.Interaction.isNone() && strings.EqualFold(strings.TrimSpace(s.Interaction.Kind), "action")) {
 			interactive = true
 		}
@@ -325,6 +335,12 @@ func ClassifyFlowRefreshability(steps []AuthFlowStep) (kind, note string, reason
 	if interactive {
 		return flowRefreshInteractive,
 			"This flow needs a value from you when it runs (an MFA/OTP code); refresh will pause and ask.",
+			reasons
+	}
+	if unanswered > 0 {
+		return flowRefreshInteractive,
+			fmt.Sprintf("Step %d looks like it sends a one-time code, and an old code does not work twice. Open the flow "+
+				"in Manual auth flows and say whether this step needs a code from you.", unanswered),
 			reasons
 	}
 	return flowRefreshReplay, "This flow can be refreshed automatically.", reasons
@@ -830,7 +846,7 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		}
 
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+		status, headers, body, _, ms, sendErr := sendRawRequestFor(token.ScopeTargetID, request, effBase, jar)
 		errStr := ""
 		if sendErr != nil {
 			errStr = sendErr.Error()
@@ -1068,12 +1084,28 @@ func CancelSessionRefreshRun(w http.ResponseWriter, r *http.Request) {
 // will only pause for a human who is not watching.
 
 // autoRefreshLead is how far ahead of expiry a token becomes due, so the refresh lands before the old
-// value dies rather than after a scan has already started failing on it.
-const autoRefreshLead = 5 * time.Minute
+// value dies rather than after a scan has already started failing on it. A session that lives less than
+// ten minutes uses half of its life instead, but never less than the loop, which looks once a minute, needs
+// to get there in time.
+const (
+	autoRefreshLead    = 5 * time.Minute
+	autoRefreshMinLead = 90 * time.Second
+)
+
+func autoRefreshLeadFor(tok SessionToken) time.Duration {
+	lead := autoRefreshLead
+	if tok.ExpiresAt != nil && tok.LastRefreshedAt != nil {
+		if half := tok.ExpiresAt.Sub(*tok.LastRefreshedAt) / 2; half > 0 && half < lead {
+			lead = half
+		}
+	}
+	return max(lead, autoRefreshMinLead)
+}
 
 // autoRefreshCooldown keeps one token from being retried every tick when its refresh keeps failing (a
-// flow that has quietly rotted, a target that is down). Best-effort and in-memory: a restart forgets
-// it and the token gets one more attempt, which is harmless.
+// flow that has quietly rotted, a target that is down) or brings a value that is already expired. A refresh
+// that worked ends it. Best-effort and in-memory: a restart forgets it and the token gets one more attempt,
+// which is harmless.
 const autoRefreshCooldown = 15 * time.Minute
 
 // autoRefreshMaxFailures is how many logins in a row may fail before auto-refresh stops. Some apps lock an
@@ -1159,7 +1191,7 @@ func autoRefreshDue(tok SessionToken, flowKind string, now time.Time) (bool, str
 	}
 	// A reason to act: either the clock says it is about to lapse, or the last validation already found
 	// it dead. Without one of those there is nothing to renew, so the loop leaves it alone.
-	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now.Add(autoRefreshLead)) {
+	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now.Add(autoRefreshLeadFor(tok))) {
 		return true, "expires within the lead window"
 	}
 	if sessionTokenRejectedStatuses[strings.ToLower(strings.TrimSpace(tok.LastValidationStatus))] {
@@ -1184,6 +1216,20 @@ func autoRefreshOnCooldown(tokenID string, now time.Time) bool {
 func markAutoRefreshAttempt(tokenID string, now time.Time) {
 	autoRefreshAttemptMu.Lock()
 	autoRefreshAttempts[tokenID] = now
+	autoRefreshAttemptMu.Unlock()
+}
+
+// endAutoRefreshCooldown lets the next refresh follow the lifetime of the value this one brought. No new
+// value, one that is already expired and one that was refused keep the wait.
+func endAutoRefreshCooldown(before SessionToken) {
+	after, err := loadSessionToken(before.ID)
+	if err != nil || after.LastRefreshedAt == nil || after.LastRefreshedAt.Equal(*before.LastRefreshedAt) ||
+		(after.ExpiresAt != nil && !after.ExpiresAt.After(time.Now())) ||
+		sessionTokenRejectedStatuses[strings.ToLower(strings.TrimSpace(after.LastValidationStatus))] {
+		return
+	}
+	autoRefreshAttemptMu.Lock()
+	delete(autoRefreshAttempts, before.ID)
 	autoRefreshAttemptMu.Unlock()
 }
 
@@ -1273,6 +1319,7 @@ func runDueAutoRefreshes() {
 		if _, err := startSessionRefreshRun(tok); err != nil {
 			log.Printf("[SESSION-AUTOREFRESH] Refresh of token %s failed to start: %v", tok.ID, err)
 		}
+		endAutoRefreshCooldown(tok)
 		stopAutoRefresh(context.Background(), tok)
 	}
 }
