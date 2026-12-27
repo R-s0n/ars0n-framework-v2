@@ -374,7 +374,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
       await loadHosts();
       const parts = [];
       if (data.created_count) parts.push(`${data.created_count} URL target${data.created_count === 1 ? '' : 's'} added`);
-      if ((data.skipped || []).length) parts.push(`${data.skipped.length} already existed`);
+      if ((data.skipped || []).length) parts.push(`${data.skipped.length} already in your target list`);
       const failedCount = Object.keys(data.failed || {}).length;
       if (failedCount) parts.push(`${failedCount} failed`);
       setHostNotice(parts.join(', ') || 'Nothing to add.');
