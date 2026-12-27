@@ -34,8 +34,6 @@ export const initiateKatanaCompanyScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[KATANA-COMPANY] Katana Company scan initiated with ID:', scanId);
-
     // Start monitoring the scan status
     monitorActiveScan(
       scanId,
