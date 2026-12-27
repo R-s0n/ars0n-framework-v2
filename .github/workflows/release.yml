@@ -1,8 +1,8 @@
 name: Release Artifacts
 
-# Triggered on version tags (v*). Verifies VERSION sync and supply-chain audit,
-# builds clean source archives (git archive), packages the Chrome Extension ZIP,
-# generates SHA256SUMS.txt, and publishes the GitHub Release.
+# Triggered on version tags (v*). Verifies VERSION sync and supply-chain audit, publishes the
+# container images (release-images.yml), and only when all of them can be pulled for both platforms
+# builds the source archives and the Chrome Extension ZIP and publishes the GitHub Release.
 
 on:
   push:
@@ -10,19 +10,16 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
-  release:
-    name: Build & Publish Release Artifacts
+  check:
+    name: Check Tag and Release Audit
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -39,6 +36,36 @@ jobs:
             exit 1
           fi
           node scripts/supply-chain/release-audit.mjs
+
+  images:
+    name: Images
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/release-images.yml
+    with:
+      tag: ${{ github.ref_name }}
+
+  release:
+    name: Build & Publish Release Artifacts
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
 
       - name: Build clean source archives and Chrome Extension ZIP
         run: |
@@ -66,15 +93,19 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          # v2.0.0-beta.1 is a prerelease, v2.0.0 is not. GitHub never shows a prerelease as "Latest",
+          # which is where the update script of beta-0.1 looks, and that script cannot build v2.
           PRERELEASE_FLAG=""
-          if echo "$TAG" | grep -Eq '-(rc|alpha|beta)'; then
-            PRERELEASE_FLAG="--prerelease"
-          fi
+          case "$TAG" in
+            *-*) PRERELEASE_FLAG="--prerelease" ;;
+          esac
+          NOTES="**Coming from beta-0.1?** Its own update script cannot install v2. Follow [Upgrade from the beta](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/server/docs/run/upgrade-from-the-beta.md), which keeps your data."
           gh release create "$TAG" \
-            dist/ars0n-framework-v2-${TAG}.zip \
-            dist/ars0n-framework-v2-${TAG}.tar.gz \
+            "dist/ars0n-framework-v2-${TAG}.zip" \
+            "dist/ars0n-framework-v2-${TAG}.tar.gz" \
             dist/ars0n-manual-crawl-extension-*.zip \
             dist/SHA256SUMS.txt \
             --title "Ars0n Framework ${TAG}" \
+            --notes "$NOTES" \
             --generate-notes \
             ${PRERELEASE_FLAG}
