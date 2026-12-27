@@ -138,11 +138,11 @@ export const COMPANY_SECTIONS = [
     inputs: [],
     kbArticle: null,
     howItWorks:
-      'These tools need an API key or a paid plan. Each finds root domains the company owns that no-key sources miss. Keys live in Settings, API keys; a card without its key says so and links there.',
+      'These tools need an API key or a paid plan. Each finds root domains the company owns that no-key sources miss. An admin saves the keys in Settings, API keys; a card without its key says so.',
     helpKey: 'companyRootDomainDiscoveryAPI',
-    actions: (ws) => [
+    actions: (ws) => (ws.isAdmin ? [
       { label: 'API keys', onClick: () => ws.handleOpenSettingsApiKeys?.() },
-    ],
+    ] : []),
     jobs: [
       { key: 'securitytrails-company' },
       { key: 'github-recon' },

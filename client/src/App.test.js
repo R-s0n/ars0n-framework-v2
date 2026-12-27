@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
@@ -104,6 +104,23 @@ const deferred = () => {
   const promise = new Promise((r) => { resolve = r; });
   return { promise, resolve };
 };
+
+// The loop waits several seconds between its steps, so its clock is a fake one.
+async function startSlowburn() {
+  await click(await screen.findByRole('radio', { name: 'Slowburn' }, { timeout: 4000 }));
+  fireEvent.change(screen.getByLabelText('HackerOne API key'), { target: { value: 'me:token' } });
+  await click(screen.getByRole('button', { name: 'Verify key' }));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  await click(screen.getByRole('button', { name: /^Start Slowburn/ }));
+  return {
+    pass: (seconds) => act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000); }),
+    cancel: async () => {
+      await click(screen.getByRole('button', { name: 'Cancel Slowburn' }));
+      await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel Slowburn' }));
+    },
+  };
+}
 
 describe('App', () => {
   test('Add scope target works on the first click with the preselected type', async () => {
@@ -370,16 +387,23 @@ describe('App', () => {
     await waitFor(() => expect(card).toHaveTextContent(/(2Cloud domains|Cloud domains2)/));
   });
 
-  test('a new browser is ready to use an API key that is already saved', async () => {
+  test.each([
+    ['an admin', 'admin', 1],
+    ['a member', 'member', 0],
+  ])('the key cards show %s which key is missing', async (_, role, links) => {
     await renderApp([company('c-1', 'One Corp', true)], '#/company/root-domains-api-key', {
-      'GET /api/api/api-keys': [{
-        id: 'k-1', tool_name: 'SecurityTrails', api_key_name: 'Main', key_values: { api_key: '****' },
-        created_at: '2026-12-01T10:00:00Z',
-      }],
+      'GET /api/auth/status': { authenticated: true, user: { id: 'u-1', role } },
+      'GET /api/api/api-keys': { status: 403, body: { error: 'forbidden' } },
+      'GET /api/api/api-keys/status': [
+        ...['SecurityTrails', 'GitHub', 'Censys'].map((tool_name) => ({ tool_name, has_key: true })),
+        { tool_name: 'Shodan', has_key: false },
+      ],
     });
-    await waitFor(() => expect(requests()).toContain('/api/api/api-keys'));
     await waitFor(() => expect(screen.queryByText(/Needs a SecurityTrails API key/)).toBeNull());
-    expect(screen.getByText(/Needs a Shodan API key/)).toBeInTheDocument();
+    expect(screen.getByText(/Needs a .* API key/)).toHaveTextContent(/Shodan/);
+    expect(screen.queryAllByText(/Ask an admin to add one/)).toHaveLength(1 - links);
+    expect(screen.queryAllByRole('button', { name: 'Add key' })).toHaveLength(links);
+    expect(screen.queryAllByRole('button', { name: 'API keys' })).toHaveLength(links);
   });
 
   test('an Auto scan the server refuses shows the reason', async () => {
@@ -425,6 +449,75 @@ describe('App', () => {
     // The warning goes in an effect after the button is gone.
     await waitFor(() => expect(leave()).toBe(false));
     expect(writes.filter((w) => w.path.endsWith('/session/start'))).toHaveLength(1);
+  }, 20000);
+
+  test('Slowburn scans the wildcards of a program one after the other, and Cancel stops the running one', async () => {
+    const scope = (asset_type, asset_identifier, eligible_for_submission = true) => ({
+      type: 'structured-scope', attributes: { asset_type, asset_identifier, eligible_for_submission },
+    });
+    const step = { 't-1': 'idle', 't-2': 'idle' };
+    await renderApp([wildcard('w-1', '*.mine.example', true)], '#/global-scans', {
+      'POST /api/api/hackerone/test-key': { success: true },
+      'GET /api/api/hackerone/programs': { data: [{ id: '1', attributes: { handle: 'example', offers_bounties: true } }], links: {} },
+      'GET /api/api/hackerone/program': {
+        relationships: { structured_scopes: { data: [
+          scope('URL', 'www.example.test'),
+          scope('WILDCARD', '*.closed.example', false),
+          scope('WILDCARD', '*.one.example'),
+          scope('WILDCARD', '*.two.example'),
+        ] } },
+      },
+      'POST /api/api/auto-scan/session/start': (body) => {
+        step[body.scope_target_id] = 'amass';
+        return { session_id: `s-${body.scope_target_id}` };
+      },
+      'GET /api/api/auto-scan-state/t-1': () => ({ current_step: step['t-1'] }),
+      'GET /api/api/auto-scan-state/t-2': () => ({ current_step: step['t-2'] }),
+      'GET /api/api/auto-scan/sessions': () => (step['t-2'] === 'amass'
+        ? [{ id: 's-t-2', status: 'running', scope_target_id: 't-2' }] : []),
+      'POST /api/api/auto-scan/session/s-t-2/cancel': { success: true },
+      'GET /api/consolidated-subdomains/t-1': { count: 3, subdomains: ['a.one.example', 'b.one.example', 'c.one.example'] },
+      'GET /api/scopetarget/t-1/scans/httpx': {
+        scans: [{ scan_id: 'h-1', status: 'success', created_at: '2026-12-26T10:00:00Z', result: '{}\n{}' }],
+      },
+    });
+    const of = (end) => writes.filter((w) => w.path.endsWith(end)).map((w) => w.body?.scope_target ?? w.body?.scope_target_id);
+    const { pass, cancel } = await startSlowburn();
+    await pass(10);
+    expect(of('/scopetarget/add')).toEqual(['*.one.example']);
+    expect(of('/session/start')).toEqual(['t-1']);
+
+    step['t-1'] = 'completed';
+    await pass(15);
+    expect(screen.getByText(/one\.example results - 3 subdomains, 2 live servers/)).toBeInTheDocument();
+    expect(of('/scopetarget/add')).toEqual(['*.one.example', '*.two.example']);
+    expect(of('/session/start')).toEqual(['t-1', 't-2']);
+
+    await cancel();
+    await pass(15);
+    expect(of('/cancel')).toHaveLength(1);
+    expect(writes.at(-1).path).toBe('/api/api/auto-scan/session/s-t-2/cancel');
+    expect(screen.queryByRole('button', { name: 'Cancel Slowburn' })).toBeNull();
+    expect(of('/session/start')).toHaveLength(2);
+  }, 20000);
+
+  test('Slowburn pauses before it asks HackerOne for another program', async () => {
+    let asked = 0;
+    await renderApp([wildcard('w-1', '*.mine.example', true)], '#/global-scans', {
+      'POST /api/api/hackerone/test-key': { success: true },
+      'GET /api/api/hackerone/programs': () => {
+        asked += 1;
+        if (asked > 50) throw new Error('too many requests');
+        return { data: [{ id: '1', attributes: { handle: 'example', offers_bounties: false } }], links: {} };
+      },
+    });
+    const { pass, cancel } = await startSlowburn();
+    await pass(5);
+    expect(asked).toBeGreaterThan(1);
+    expect(asked).toBeLessThan(10);
+    await cancel();
+    await pass(5);
+    expect(screen.queryByRole('button', { name: 'Cancel Slowburn' })).toBeNull();
   }, 20000);
 
   test('Send to URL populator fills in one URL per line', async () => {
