@@ -1911,10 +1911,11 @@ func triageBudgetFrom(p TriagePacing) triage.TriageBudget {
 
 func triageOOBFrom(o TriageOOB) triage.OOBConfig {
 	return triage.OOBConfig{
-		Mode:          triage.OOBMode(o.Mode),
-		Base:          o.Base,
-		GraceWindow:   time.Duration(o.GraceSeconds) * time.Second,
-		ServesContent: o.ServesContent,
+		Mode:           triage.OOBMode(o.Mode),
+		Base:           o.Base,
+		GraceWindow:    time.Duration(o.GraceSeconds) * time.Second,
+		ServesContent:  o.ServesContent,
+		ReadsCallbacks: triageRunnerIngestsCallbacks,
 	}
 }
 
