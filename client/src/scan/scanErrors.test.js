@@ -10,6 +10,7 @@ describe('explainScanError', () => {
     ['ctl-company', 'crt.sh is temporarily unavailable (503 Service Unavailable). Database timeout occurred due to query complexity', 'crt-sh-unavailable'],
     ['ctl-company', 'crt.sh gateway/timeout error (504). This suggests:\n\n\u2022 Request timeout due to query complexity', 'crt-sh-timeout'],
     ['ctl', 'context deadline exceeded', 'crt-sh-timeout'],
+    ['ctl', 'both Certificate Transparency sources failed. crt.sh: crt.sh returned status 502. certspotter fallback: certspotter returned status 429', 'crt-sh-unavailable'],
     ['censys-company', 'Censys API returned 401: invalid credentials', 'censys-invalid-credentials'],
     ['github-recon', 'GitHub rejected the token. It is wrong, expired or revoked.', 'github-invalid-key'],
   ])('%s: %s', (tool, raw, fix) => {
@@ -45,6 +46,15 @@ describe('explainScanError', () => {
     ['shodan-company', 'The Shodan API key is empty. Save it again in Settings, API keys.'],
   ])('%s says that no key is set: %s', (tool, raw) => {
     expect(explainScanError(tool, raw).summary).toBe(NO_KEY);
+  });
+
+  // The last line of what a tool printed.
+  it.each([
+    ['amass-enum', 'docker-shim broker error: Post "http://docker-broker:23750/v1/exec": dial tcp: connection refused', /Docker service/],
+    ['gau', 'fork/exec /usr/bin/docker: resource temporarily unavailable', /ran out of processes/],
+    ['gospider', 'dial tcp 192.0.2.4:4010: connect: connection refused', /GoSpider stopped with an error/],
+  ])('%s: %s', (tool, raw, summary) => {
+    expect(explainScanError(tool, raw).summary).toMatch(summary);
   });
 
   it('does not blame one request when a tool failed for a domain', () => {

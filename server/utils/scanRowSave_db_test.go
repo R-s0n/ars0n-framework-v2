@@ -135,12 +135,44 @@ func TestARowThatItsRunnerLeftOpenIsClosed(t *testing.T) {
 	}
 }
 
-// Every kind that has a run table must accept the statement that closes its row.
+// Every kind that has a run table must accept the statements that run after its last runner ended.
 func TestEveryKindOfScanRowCanBeClosed(t *testing.T) {
 	ctx := wildcardTestDB(t)
 	for _, kind := range ScanKinds() {
 		if err := closeAbandonedScanRow(ctx, kind, uuid.New().String()); err != nil {
 			t.Errorf("%s: %v", kind.Key, err)
+		}
+		if err := storeFailureReason(ctx, kind, uuid.New().String()); err != nil {
+			t.Errorf("%s: %v", kind.Key, err)
+		}
+	}
+}
+
+func TestAFailedRunSaysWhy(t *testing.T) {
+	ctx := wildcardTestDB(t)
+	targetID := wildcardTestTarget(t, ctx, "Wildcard", "*."+uuid.New().String()+".test", "workspace", nil)
+	crash := "[INF] starting\nfatal error: newosproc\n\n" + strings.Repeat("goroutine 1 [running]:\n", 2000) + "rip    0x7f298164af63"
+	for _, c := range []struct{ status, stored, stderr, want string }{
+		{"error", "", "\x1b[34mbanner\x1b[0m\ncrt.sh returned status 502\n\n", "crt.sh returned status 502"},
+		{"failed", "", crash, "fatal error: newosproc"},
+		{"error", "", "refused with Bearer abcdefghijklmnop1234", "refused with Bearer [REDACTED]"},
+		{"error", "The tool was not found.", "exit status 1", "The tool was not found."},
+		{"error", "", " \n", ""},
+		{"success", "", "3 sources did not answer", ""},
+	} {
+		id := insertScanRow(t, ctx, "ctl_scans", targetID, c.status)
+		if _, err := dbPool.Exec(ctx, `UPDATE ctl_scans SET error = $2, stderr = $3 WHERE scan_id = $1`, id, c.stored, c.stderr); err != nil {
+			t.Fatal(err)
+		}
+		_, end := BeginScanRun("ctl", id)
+		end()
+		kind, _ := ScanKindByKey("ctl")
+		if err := storeFailureReason(ctx, kind, id); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := dbPool.QueryRow(ctx, `SELECT COALESCE(error, '') FROM ctl_scans WHERE scan_id = $1`, id).Scan(&got); err != nil || got != c.want {
+			t.Errorf("%s run with %.40q says %q (%v), want %q", c.status, c.stderr, got, err, c.want)
 		}
 	}
 }
