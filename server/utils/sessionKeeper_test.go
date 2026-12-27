@@ -20,6 +20,8 @@ func TestSuffixesByEffectSplitsInScopeFromAuth(t *testing.T) {
 		},
 	}
 	allow, auth := s.SuffixesByEffect()
+	open := &ScanScope{primary: s.primary, domains: s.domains, extra: s.extra, rules: s.rules[:1]}
+	ownBoundary, _ := open.SuffixesByEffect()
 
 	has := func(list []string, v string) bool {
 		for _, x := range list {
@@ -30,9 +32,13 @@ func TestSuffixesByEffectSplitsInScopeFromAuth(t *testing.T) {
 		return false
 	}
 
-	for _, want := range []string{"app.example.com", "example.com", "api.example.net", "partner.example.org"} {
-		if !has(allow, want) {
-			t.Errorf("allow side missing %q: %v", want, allow)
+	// An allow rule replaces the target's own boundary. Without one, that boundary is what is allowed.
+	if !has(allow, "partner.example.org") || has(allow, "example.com") {
+		t.Errorf("allow side with an allow rule: %v", allow)
+	}
+	for _, want := range []string{"app.example.com", "example.com", "api.example.net"} {
+		if !has(ownBoundary, want) {
+			t.Errorf("allow side missing %q: %v", want, ownBoundary)
 		}
 	}
 	for _, want := range []string{"okta.com", "cognito-idp.us-east-1.amazonaws.com"} {

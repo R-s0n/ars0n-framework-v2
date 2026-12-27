@@ -316,6 +316,13 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		return "", ErrCancelledByOperator
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	targets, leftOut := scope.Keep(targets)
+	if len(targets) == 0 {
+		return "", nothingInScope{scope}
+	}
+	defer NoteLeftOut("nuclei", scanID, leftOut)
+
 	log.Printf("[DEBUG] Starting Nuclei scan with %d targets", len(targets))
 	log.Printf("[DEBUG] Targets: %v", targets)
 	log.Printf("[DEBUG] Templates: %v", templates)
@@ -388,12 +395,8 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	args = append(args, "-bs", fmt.Sprintf("%d", bulkSize))
 	args = append(args, "-mhe", fmt.Sprintf("%d", maxHostError))
 
-	if getBoolConfig(advancedConfig, "follow_redirects", false) {
-		args = append(args, "-fr")
-	}
-	if getBoolConfig(advancedConfig, "follow_host_redirects", false) {
-		args = append(args, "-fhr")
-	}
+	// follow_redirects and follow_host_redirects are not read: nucleiScopeArgs always follows redirects on
+	// the same host, and never to another one, which Nuclei cannot check against the scope.
 
 	maxRedirects := int(getFloatConfig(advancedConfig, "max_redirects", 10))
 	if maxRedirects != 10 {
@@ -578,6 +581,19 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 		log.Printf("[INFO] Nuclei wildcard settings: %s", note)
 	}
 	args, pagesNote := limitHeadlessPages(args)
+	customDir := ""
+	if len(uploadedTemplates) > 0 {
+		customDir = containerCustomDir
+	}
+	containerSkipped := "/tmp/" + scanToken + "-skip.txt"
+	inScope, scopeNotes, err := nucleiScopeArgs(ctx, scope, scopeTargetID, targets, customDir, containerSkipped)
+	if err != nil {
+		return nucleiCommand, err
+	}
+	args = append(args, inScope...)
+	for _, note := range scopeNotes {
+		defer noteOnRun("nuclei", scanID, note)
+	}
 
 	dockerArgs := []string{"exec", "-i", "ars0n-framework-v2-nuclei-1", "nuclei"}
 	dockerArgs = append(dockerArgs, args...)
@@ -697,7 +713,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	}
 
 	cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
-	cleanupCmd := exec.CommandContext(cleanCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-rf", containerTargets, containerOutput, containerCustomDir)
+	cleanupCmd := exec.CommandContext(cleanCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "rm", "-rf", containerTargets, containerOutput, containerSkipped, containerCustomDir)
 	_ = cleanupCmd.Run()
 	cleanCancel()
 

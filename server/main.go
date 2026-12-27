@@ -3651,7 +3651,8 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var requestBody struct {
-		URLs []string `json:"urls"`
+		URLs          []string `json:"urls"`
+		ScopeTargetID string   `json:"scope_target_id"`
 	}
 
 	err := json.NewDecoder(r.Body).Decode(&requestBody)
@@ -3663,6 +3664,14 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 	if len(requestBody.URLs) == 0 {
 		http.Error(w, "No URLs provided", http.StatusBadRequest)
 		return
+	}
+	leftOut := 0
+	if requestBody.ScopeTargetID != "" {
+		scope := utils.LoadScanScope(requestBody.ScopeTargetID)
+		if requestBody.URLs, leftOut = scope.Keep(requestBody.URLs); len(requestBody.URLs) == 0 {
+			http.Error(w, scope.NothingInScope(), http.StatusConflict)
+			return
+		}
 	}
 
 	result, err := utils.PopulateBurpsuiteWithContext(r.Context(), requestBody.URLs)
@@ -3685,6 +3694,8 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 		"failed":    result.Failed,
 		"skipped":   result.Skipped,
 		"attempted": result.Attempted,
+
+		"out_of_scope": leftOut,
 		"truncated": result.Truncated,
 		"errors":    result.Errors,
 	})

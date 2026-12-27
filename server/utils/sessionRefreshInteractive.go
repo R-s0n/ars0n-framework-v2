@@ -772,6 +772,7 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 	// Read fresh on every execution, a resume included, because the stored rows may have changed.
 	seedStoredTokenVars(vars, token)
 
+	scope := LoadScanScope(token.ScopeTargetID)
 	failed := 0
 	succeeded := 0
 	for i := run.CompletedSteps; i < len(steps); i++ {
@@ -830,7 +831,7 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		}
 
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+		status, headers, body, ms, sendErr := sendInScope(scope, request, effBase, jar)
 		errStr := ""
 		if sendErr != nil {
 			errStr = sendErr.Error()

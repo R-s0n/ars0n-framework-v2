@@ -42,7 +42,7 @@ const (
 
 // Whole path segments that make a GET destructive despite GET being nominally safe. `GET /logout`
 // is doubly damaging: it destroys the session and turns every subsequent verdict into a login wall.
-var destructiveSegment = regexp.MustCompile(`(?i)^(logout|signout|sign-out|signoff|revoke|delete|destroy|remove|reset|purge|truncate|deactivate|cancel|disable|drop|wipe|terminate|unsubscribe|approve|publish|send|invalidate|expire)$`)
+var destructiveSegment = regexp.MustCompile(`(?i)^(log[-_]?(?:out|off)|sign[-_]?(?:out|off)|revoke|delete|destroy|remove|reset|purge|truncate|deactivate|cancel|disable|drop|wipe|terminate|unsubscribe|approve|publish|send|invalidate|expire)$`)
 
 type ValidationVerdict struct {
 	EndpointID   string

@@ -830,6 +830,8 @@ type replayVersionSendPayload struct {
 	// Empty means "use the version's own base_url".
 	BaseURL string `json:"base_url"`
 	RawMode bool   `json:"raw_mode"`
+	// The answer to an out_of_scope response, see replaySendPayload.
+	SendOutOfScope bool `json:"send_out_of_scope"`
 }
 
 // The same JSON keys POST /replay-request/send returns, so one response component renders both.
@@ -844,6 +846,7 @@ type replayVersionSendResponse struct {
 	TimeMs      float64             `json:"time_ms"`
 	SizeBytes   int                 `json:"size_bytes"`
 	Error       string              `json:"error"`
+	OutOfScope  bool                `json:"out_of_scope,omitempty"`
 	Note        string              `json:"note,omitempty"`
 }
 
@@ -890,7 +893,12 @@ func SendReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 		baseURL = baseURLForTarget(r.Context(), version.ScopeTargetID, version.RawRequest)
 	}
 
-	result := executeReplaySend(version.RawRequest, baseURL, payload.RawMode)
+	var result replaySendResponse
+	if warning, _ := repeaterScope(version.ScopeTargetID, version.RawRequest, baseURL, payload.SendOutOfScope); warning != "" {
+		result = replaySendResponse{Error: warning, OutOfScope: true, Headers: map[string][]string{}}
+	} else {
+		result = executeReplaySend(version.RawRequest, baseURL, payload.RawMode)
+	}
 	saveReplayVersionResponse(version.ScopeTargetID, version.ID, baseURL, result)
 	json.NewEncoder(w).Encode(replayVersionSendResponse{
 		VersionID:   version.ID,
@@ -902,6 +910,7 @@ func SendReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 		TimeMs:      result.TimeMs,
 		SizeBytes:   result.SizeBytes,
 		Error:       result.Error,
+		OutOfScope:  result.OutOfScope,
 		Note:        result.Note,
 	})
 }

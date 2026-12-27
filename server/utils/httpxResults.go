@@ -118,6 +118,29 @@ func httpxLinesWithinDomain(output, domain string) (lines []string, results []ma
 	return lines, results, outside
 }
 
+// httpxAddresses gives the one address of a host that decides whether httpx may ask it. httpx asks every
+// host on the same ports and paths, so a host with one of them out of scope is left out.
+func httpxAddresses(scope *ScanScope, cfg *HttpxScanConfig) func(host string) string {
+	ports, paths := defaultHttpxPorts, []string{"/"}
+	if cfg != nil {
+		if len(cfg.Ports) > 0 {
+			ports = cfg.Ports
+		}
+		if cfg.Path != "" {
+			paths = strings.Split(cfg.Path, ",")
+		}
+	}
+	return func(host string) string {
+		var addresses []string
+		for _, port := range ports {
+			for _, path := range paths {
+				addresses = append(addresses, fmt.Sprintf("https://%s:%d/%s", host, port, strings.TrimPrefix(strings.TrimSpace(path), "/")))
+			}
+		}
+		return scope.deciding(addresses)
+	}
+}
+
 // webOrigin is the scheme, host and port of an address in one spelling, so that
 // https://app.example.com and https://app.example.com:443 are the same server.
 func webOrigin(address string) (origin, hostPort string, ok bool) {

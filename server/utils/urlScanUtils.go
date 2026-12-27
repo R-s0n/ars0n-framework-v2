@@ -692,6 +692,10 @@ func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanI
 			outOfScope++
 			continue
 		}
+		// Asking for /logout or /delete can change something, also with HEAD.
+		if destructiveSegmentIn(endpoints[i].Path) != "" {
+			continue
+		}
 		endpoints[i].StatusCode = fetchStatusCode(fetchCtx, endpoints[i].URL)
 		// A 401 or 403 seen here is the framework being refused, which is exactly what the access
 		// bypass section needs and exactly what used to be discarded as just another status code.

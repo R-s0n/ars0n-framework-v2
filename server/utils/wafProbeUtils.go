@@ -131,6 +131,9 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 		cfg["target"] = target
 	}
 	target["url"] = url
+	// The probe asks paths of its own, such as /admin, so it gets the scope as patterns.
+	allow, deny := LoadScanScope(scopeTargetID).requestPatterns(url)
+	target["scope"] = map[string]interface{}{"allow": allow, "deny": deny}
 
 	if endpointCount > 1 {
 		divideRunBudgets(cfg, endpointCount)
@@ -320,10 +323,11 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 	}
 	defer rows.Close()
 
+	scope := LoadScanScope(scopeTargetID)
 	allowed := map[string]string{}
 	for rows.Next() {
 		var u, host string
-		if err := rows.Scan(&u, &host); err != nil {
+		if err := rows.Scan(&u, &host); err != nil || !scope.AllowsURL(u) {
 			continue
 		}
 		allowed[u] = host
@@ -337,7 +341,7 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		}
 		host, ok := allowed[ep.URL]
 		if !ok {
-			return nil, est, fmt.Errorf("this endpoint did not answer 200 during a crawl, or its host is out of scope: %s", ep.URL)
+			return nil, est, fmt.Errorf("this endpoint did not answer 200 during a crawl, or it is out of scope: %s", ep.URL)
 		}
 		seen[ep.URL] = true
 		ep.Host = host
@@ -614,6 +618,10 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 
 	log.Printf("[PROBE] Starting probe for %s (scan %s)", targetURL, scanID)
 	start := time.Now()
+	if scope := LoadScanScope(scopeTargetID); !scope.AllowsURL(targetURL) {
+		UpdateWAFProbeScanStatus(scanID, "error", "", scope.NothingInScope(), "", "", "", "")
+		return
+	}
 
 	timeout := probeTimeout(cfgJSON)
 	checkpoint := fmt.Sprintf("/tmp/%s.partial.json", scanID)

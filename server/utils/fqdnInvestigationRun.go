@@ -129,6 +129,14 @@ func ExecuteFQDNInvestigation(scanID, scopeTargetID string) {
 		finishFQDNInvestigation(scanID, "error", "The list of domains could not be read: "+err.Error(), 0, started)
 		return
 	}
+	scope := LoadScanScope(scopeTargetID)
+	found := len(hosts)
+	hosts, leftOut := KeepInScope(scope, hosts, func(host fqdnAsset) string { return host.FQDN })
+	if len(hosts) == 0 && found > 0 {
+		finishFQDNInvestigation(scanID, "error", scope.NothingInScope(), 0, started)
+		return
+	}
+	defer NoteLeftOut(fqdnInvestigationKind, scanID, leftOut)
 	ReportScanProgress(ctx, fqdnInvestigationKind, scanID, 0, len(hosts), fqdnInvestigationLabel, "")
 
 	var done, stored atomic.Int64

@@ -102,7 +102,7 @@ func (j bypassScopeJudge) InScope(rawURL string) bool {
 	if host == "" {
 		return false
 	}
-	return bypassHostAllowed(j.scope, j.denied, host)
+	return bypassHostAllowed(j.scope, j.denied, host) && j.scope.AllowsURL(rawURL)
 }
 
 // Describe renders the boundary the badges were judged against, so "why is this marked out of

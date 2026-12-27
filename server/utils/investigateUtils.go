@@ -120,6 +120,14 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	domains, leftOut := scope.Keep(domains)
+	if len(domains) == 0 {
+		UpdateInvestigateScanStatus(scanID, "error", "[]", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("investigate", scanID, leftOut)
+
 	// Get company name from scope target
 	var companyName string
 	err = dbPool.QueryRow(context.Background(), `
@@ -172,7 +180,7 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		}
 
 		// Get HTTP info and check for company match
-		if httpInfo, companyMatch := getHTTPInfo(ctx, domain, companyName); httpInfo != nil {
+		if httpInfo, companyMatch := getHTTPInfo(ctx, scope, domain, companyName); httpInfo != nil {
 			result.HTTP = httpInfo
 			result.CompanyMatch = companyMatch
 		}
@@ -312,19 +320,14 @@ func getASNInfo(ctx context.Context, domain string) *InvestigateASN {
 	return nil
 }
 
-func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bool) {
+func getHTTPInfo(ctx context.Context, scope *ScanScope, domain, companyName string) (*HTTPInfo, bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: WrapTransportWithEgressGuard(nil),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
+		Timeout:       10 * time.Second,
+		Transport:     WrapTransportWithEgressGuard(nil),
+		CheckRedirect: scope.FollowInScope(3),
 	}
 
 	// DoFollowing, not client.Get: this client follows up to three hops, and net/http throws the
