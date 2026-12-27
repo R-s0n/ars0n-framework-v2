@@ -4,6 +4,7 @@ import {
   Button,
   DataTable,
   FilterBar,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -350,7 +351,7 @@ export function AmassResultsSheet({
   const leadParts = [];
   if (scopeTarget) leadParts.push(scopeTarget);
   leadParts.push('Active enumeration');
-  if (scan?.created_at) leadParts.push(`completed ${formatTimestamp(scan.created_at)}`);
+  if (scan?.created_at) leadParts.push(`started ${formatTimestamp(scan.created_at)}`);
   const lead = leadParts.join(' \u00b7 ');
 
   const effectiveFooterMeta =
@@ -390,6 +391,7 @@ export function AmassResultsSheet({
         />
       }
     >
+      <OlderRunNote run={scan} />
       {scan && (
         <div className="af-metric-grid mb-3">
           <div className="af-metric-cell">

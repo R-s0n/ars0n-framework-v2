@@ -4,6 +4,7 @@ import {
   Button,
   DataTable,
   MetricGrid,
+  OlderRunNote,
   StatusPill,
   showToast,
   standardRowActions,
@@ -330,6 +331,7 @@ export const HttpxResultsModal = ({
       closeInFooter
       footerMeta={footerMeta || `${formatCount(parsedRows.length)} live web servers`}
     >
+      <OlderRunNote run={httpxResults} />
       <DataTable
         tableId="httpx-results"
         noun={{ one: 'web server', many: 'web servers' }}

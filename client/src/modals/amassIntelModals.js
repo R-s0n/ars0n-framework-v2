@@ -7,6 +7,7 @@ import {
   ErrorBanner,
   LoadingState,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -96,7 +97,7 @@ export const AmassIntelResultsModal = ({
   const leadParts = [];
   if (amassIntelResults?.company_name) leadParts.push(amassIntelResults.company_name);
   if (amassIntelResults?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(amassIntelResults.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(amassIntelResults.created_at)}`);
   }
 
   const tabs = useMemo(
@@ -135,6 +136,7 @@ export const AmassIntelResultsModal = ({
         ) : null
       }
     >
+      <OlderRunNote run={amassIntelResults} />
       {amassIntelResults && (
         <div className="af-metric-grid mb-3">
           <div className="af-metric-cell">

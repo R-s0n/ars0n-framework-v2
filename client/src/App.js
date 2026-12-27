@@ -29,6 +29,7 @@ import { createScanStore } from './scan/scanStore.js';
 import ScanStateProvider from './scan/ScanStateProvider.js';
 import { buildScanSources } from './scan/scanSources.js';
 import { useScanBridge } from './scan/useScanBridge.js';
+import { resultRun } from './scan/resultRun';
 import { ToolPreferencesProvider, useToolPreferencesState } from './scan/useToolPreferences.js';
 import { workflowForTargetType } from './data/targetTypes.js';
 import { apiPost, notifyScanError } from './utils/apiClient.js';
@@ -2130,7 +2131,7 @@ function App() {
         return scanDate > new Date(latest.created_at) ? scan : latest;
       }, amassScans[0]);
 
-      const scanId = mostRecentScan?.scan_id;
+      const scanId = resultRun(mostRecentScan, amassScans)?.scan_id;
       if (scanId) {
         const [subRes, cloudRes, dnsRes] = await Promise.allSettled([
           targetFetch(`/api/amass/${scanId}/subdomain`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
@@ -9221,7 +9222,7 @@ function App() {
         show={Boolean(amassResultsTab)}
         onHide={handleCloseAmassResults}
         scopeTarget={activeTarget?.scope_target || ''}
-        scan={mostRecentAmassScan}
+        scan={resultRun(mostRecentAmassScan, amassScans)}
         subdomains={subdomains}
         dnsRecords={dnsRecords}
         cloudDomains={cloudDomains}
@@ -9238,7 +9239,7 @@ function App() {
       {showAmassIntelResultsModal && (<Suspense fallback={null}><AmassIntelResultsModal
         showAmassIntelResultsModal={showAmassIntelResultsModal}
         handleCloseAmassIntelResultsModal={handleCloseAmassIntelResultsModal}
-        amassIntelResults={mostRecentAmassIntelScan}
+        amassIntelResults={resultRun(mostRecentAmassIntelScan, amassIntelScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9251,38 +9252,38 @@ function App() {
       {showHttpxResultsModal && (<Suspense fallback={null}><HttpxResultsModal
         showHttpxResultsModal={showHttpxResultsModal}
         handleCloseHttpxResultsModal={handleCloseHttpxResultsModal}
-        httpxResults={mostRecentHttpxScan}
+        httpxResults={resultRun(mostRecentHttpxScan, httpxScans)}
         onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
 
       {showGauResultsModal && (<Suspense fallback={null}><GauResultsModal
         showGauResultsModal={showGauResultsModal}
         handleCloseGauResultsModal={handleCloseGauResultsModal}
-        gauResults={mostRecentGauScan}
+        gauResults={resultRun(mostRecentGauScan, gauScans)}
       /></Suspense>)}
 
       {showSublist3rResultsModal && (<Suspense fallback={null}><Sublist3rResultsModal
         showSublist3rResultsModal={showSublist3rResultsModal}
         handleCloseSublist3rResultsModal={handleCloseSublist3rResultsModal}
-        sublist3rResults={mostRecentSublist3rScan}
+        sublist3rResults={resultRun(mostRecentSublist3rScan, sublist3rScans)}
       /></Suspense>)}
 
       {showAssetfinderResultsModal && (<Suspense fallback={null}><AssetfinderResultsModal
         showAssetfinderResultsModal={showAssetfinderResultsModal}
         handleCloseAssetfinderResultsModal={handleCloseAssetfinderResultsModal}
-        assetfinderResults={mostRecentAssetfinderScan}
+        assetfinderResults={resultRun(mostRecentAssetfinderScan, assetfinderScans)}
       /></Suspense>)}
 
       {showCTLResultsModal && (<Suspense fallback={null}><CTLResultsModal
         showCTLResultsModal={showCTLResultsModal}
         handleCloseCTLResultsModal={handleCloseCTLResultsModal}
-        ctlResults={mostRecentCTLScan}
+        ctlResults={resultRun(mostRecentCTLScan, ctlScans)}
       /></Suspense>)}
 
       {showCTLCompanyResultsModal && (<Suspense fallback={null}><CTLCompanyResultsModal
         showCTLCompanyResultsModal={showCTLCompanyResultsModal}
         handleCloseCTLCompanyResultsModal={handleCloseCTLCompanyResultsModal}
-        ctlCompanyResults={mostRecentCTLCompanyScan}
+        ctlCompanyResults={resultRun(mostRecentCTLCompanyScan, ctlCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9295,7 +9296,7 @@ function App() {
       {showCloudEnumResultsModal && (<Suspense fallback={null}><CloudEnumResultsModal
         showCloudEnumResultsModal={showCloudEnumResultsModal}
         handleCloseCloudEnumResultsModal={handleCloseCloudEnumResultsModal}
-        cloudEnumResults={mostRecentCloudEnumScan}
+        cloudEnumResults={resultRun(mostRecentCloudEnumScan, cloudEnumScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9309,7 +9310,7 @@ function App() {
         show={showAmassEnumCompanyResultsModal}
         handleClose={handleCloseAmassEnumCompanyResultsModal}
         activeTarget={activeTarget}
-        mostRecentAmassEnumCompanyScan={mostRecentAmassEnumCompanyScan}
+        mostRecentAmassEnumCompanyScan={resultRun(mostRecentAmassEnumCompanyScan, amassEnumCompanyScans)}
       /></Suspense>)}
 
       {showAmassEnumCompanyHistoryModal && (<Suspense fallback={null}><AmassEnumCompanyHistoryModal
@@ -9322,7 +9323,7 @@ function App() {
         show={showDNSxCompanyResultsModal}
         handleClose={handleCloseDNSxCompanyResultsModal}
         activeTarget={activeTarget}
-        mostRecentDNSxCompanyScan={mostRecentDNSxCompanyScan}
+        mostRecentDNSxCompanyScan={resultRun(mostRecentDNSxCompanyScan, dnsxCompanyScans)}
       /></Suspense>)}
 
       {showDNSxCompanyHistoryModal && (<Suspense fallback={null}><DNSxCompanyHistoryModal
@@ -9334,28 +9335,28 @@ function App() {
       {showSubfinderResultsModal && (<Suspense fallback={null}><SubfinderResultsModal
         showSubfinderResultsModal={showSubfinderResultsModal}
         handleCloseSubfinderResultsModal={handleCloseSubfinderResultsModal}
-        subfinderResults={mostRecentSubfinderScan}
+        subfinderResults={resultRun(mostRecentSubfinderScan, subfinderScans)}
       /></Suspense>)}
 
       {showShuffleDNSResultsModal && (<Suspense fallback={null}><ShuffleDNSResultsModal
         showShuffleDNSResultsModal={showShuffleDNSResultsModal}
         handleCloseShuffleDNSResultsModal={handleCloseShuffleDNSResultsModal}
-        shuffleDNSResults={mostRecentShuffleDNSScan}
+        shuffleDNSResults={resultRun(mostRecentShuffleDNSScan, shuffleDNSScans)}
       /></Suspense>)}
 
       {showReconResultsModal && (<Suspense fallback={null}><ReconResultsModal
         showReconResultsModal={showReconResultsModal}
         handleCloseReconResultsModal={handleCloseReconResultsModal}
         amassResults={{ status: mostRecentAmassScan?.status, result: subdomains, execution_time: mostRecentAmassScan?.execution_time }}
-        sublist3rResults={mostRecentSublist3rScan}
-        assetfinderResults={mostRecentAssetfinderScan}
-        gauResults={mostRecentGauScan}
-        ctlResults={mostRecentCTLScan}
-        subfinderResults={mostRecentSubfinderScan}
-        shuffleDNSResults={mostRecentShuffleDNSScan}
-        gospiderResults={mostRecentGoSpiderScan}
-        subdomainizerResults={mostRecentSubdomainizerScan}
-        cewlResults={mostRecentShuffleDNSCustomScan}
+        sublist3rResults={resultRun(mostRecentSublist3rScan, sublist3rScans)}
+        assetfinderResults={resultRun(mostRecentAssetfinderScan, assetfinderScans)}
+        gauResults={resultRun(mostRecentGauScan, gauScans)}
+        ctlResults={resultRun(mostRecentCTLScan, ctlScans)}
+        subfinderResults={resultRun(mostRecentSubfinderScan, subfinderScans)}
+        shuffleDNSResults={resultRun(mostRecentShuffleDNSScan, shuffleDNSScans)}
+        gospiderResults={resultRun(mostRecentGoSpiderScan, gospiderScans)}
+        subdomainizerResults={resultRun(mostRecentSubdomainizerScan, subdomainizerScans)}
+        cewlResults={resultRun(mostRecentShuffleDNSCustomScan, shuffleDNSCustomScans)}
       /></Suspense>)}
 
       {showUniqueSubdomainsModal && (<Suspense fallback={null}><UniqueSubdomainsModal
@@ -9375,19 +9376,19 @@ function App() {
       {showCeWLResultsModal && (<Suspense fallback={null}><CeWLResultsModal
         showCeWLResultsModal={showCeWLResultsModal}
         handleCloseCeWLResultsModal={handleCloseCeWLResultsModal}
-        cewlResults={mostRecentShuffleDNSCustomScan}
+        cewlResults={resultRun(mostRecentShuffleDNSCustomScan, shuffleDNSCustomScans)}
       /></Suspense>)}
 
       {showGoSpiderResultsModal && (<Suspense fallback={null}><GoSpiderResultsModal
         showGoSpiderResultsModal={showGoSpiderResultsModal}
         handleCloseGoSpiderResultsModal={handleCloseGoSpiderResultsModal}
-        gospiderResults={mostRecentGoSpiderScan}
+        gospiderResults={resultRun(mostRecentGoSpiderScan, gospiderScans)}
       /></Suspense>)}
 
       {showSubdomainizerResultsModal && (<Suspense fallback={null}><SubdomainizerResultsModal
         showSubdomainizerResultsModal={showSubdomainizerResultsModal}
         handleCloseSubdomainizerResultsModal={handleCloseSubdomainizerResultsModal}
-        subdomainizerResults={mostRecentSubdomainizerScan}
+        subdomainizerResults={resultRun(mostRecentSubdomainizerScan, subdomainizerScans)}
       /></Suspense>)}
 
       <AppShell
@@ -9452,7 +9453,7 @@ function App() {
       {showMetabigorCompanyResultsModal && (<Suspense fallback={null}><MetabigorCompanyResultsModal
         showMetabigorCompanyResultsModal={showMetabigorCompanyResultsModal}
         handleCloseMetabigorCompanyResultsModal={handleCloseMetabigorCompanyResultsModal}
-        metabigorCompanyResults={mostRecentMetabigorCompanyScan}
+        metabigorCompanyResults={resultRun(mostRecentMetabigorCompanyScan, metabigorCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9506,7 +9507,7 @@ function App() {
         <Suspense fallback={null}><SecurityTrailsCompanyResultsModal
           show={showSecurityTrailsCompanyResultsModal}
           handleClose={handleCloseSecurityTrailsCompanyResultsModal}
-          scan={mostRecentSecurityTrailsCompanyScan}
+          scan={resultRun(mostRecentSecurityTrailsCompanyScan, securityTrailsCompanyScans)}
         /></Suspense>
       )}
 
@@ -9519,7 +9520,7 @@ function App() {
       {showCensysCompanyResultsModal && (<Suspense fallback={null}><CensysCompanyResultsModal
         show={showCensysCompanyResultsModal}
         handleClose={handleCloseCensysCompanyResultsModal}
-        scan={mostRecentCensysCompanyScan}
+        scan={resultRun(mostRecentCensysCompanyScan, censysCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
 
@@ -9531,7 +9532,7 @@ function App() {
       {showGitHubReconResultsModal && (<Suspense fallback={null}><GitHubReconResultsModal
         show={showGitHubReconResultsModal}
         handleClose={handleCloseGitHubReconResultsModal}
-        scan={mostRecentGitHubReconScan}
+        scan={resultRun(mostRecentGitHubReconScan, gitHubReconScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
       {showGitHubReconHistoryModal && (<Suspense fallback={null}><GitHubReconHistoryModal
@@ -9542,7 +9543,7 @@ function App() {
       {showShodanCompanyResultsModal && (<Suspense fallback={null}><ShodanCompanyResultsModal
         show={showShodanCompanyResultsModal}
         handleClose={handleCloseShodanCompanyResultsModal}
-        scan={mostRecentShodanCompanyScan}
+        scan={resultRun(mostRecentShodanCompanyScan, shodanCompanyScans)}
         setShowToast={setShowToast}
       /></Suspense>)}
       {showShodanCompanyHistoryModal && (<Suspense fallback={null}><ShodanCompanyHistoryModal
@@ -9792,6 +9793,7 @@ function App() {
       {showRefreshSessionModal && (<Suspense fallback={null}><RefreshSessionModal
         show={showRefreshSessionModal}
         handleClose={handleCloseRefreshSessionModal}
+        onManageSessions={() => { handleCloseRefreshSessionModal(); handleOpenManageSessionsModal(); }}
         scopeTargetId={activeTarget?.id}
         scopeTargetUrl={activeTarget?.scope_target}
       /></Suspense>)}

@@ -586,7 +586,8 @@ export function ActivityButton() {
       onClick={toggleDrawer}
     >
       {anyRunning && <span className="af-tb-spin" aria-hidden="true" />}
-      <span>Activity</span>
+      {!anyRunning && <i className="bi bi-activity af-tb-phone-ico" aria-hidden="true" />}
+      <span className="af-tb-label">Activity</span>
       {liveCount > 0 && (
         <span className="af-badge af-tb-activity-count">{formatCount(liveCount)}</span>
       )}
