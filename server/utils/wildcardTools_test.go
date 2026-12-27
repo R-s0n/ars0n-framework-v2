@@ -198,7 +198,7 @@ func TestWildcardVocabularySizes(t *testing.T) {
 	// tool's vocabulary must.
 	atLeast := map[string]int{
 		"gau": 12, "ctl": 13, "shuffledns": 10, "cewl": 22, "gospider": 23,
-		"subdomainizer": 9, "nuclei": 43,
+		"subdomainizer": 9, "nuclei": 42,
 	}
 	for key, want := range atLeast {
 		tool := mustTool(t, key)
@@ -490,7 +490,7 @@ func TestWildcardNucleiHasNoTemplateOrTargetSelection(t *testing.T) {
 		"rateLimit", "bulkSize", "concurrency", "timeout", "retries", "maxHostError",
 		"followRedirects", "followHostRedirects", "maxRedirects", "customHeaders", "proxy",
 		"noInteractsh", "interactshServer", "interactshToken", "headless", "headlessBulkSize",
-		"headlessConcurrency", "scanStrategy", "stopAtFirstMatch", "systemResolvers", "leaveDefaultPorts",
+		"headlessConcurrency", "scanStrategy", "stopAtFirstMatch", "leaveDefaultPorts",
 	} {
 		meta, ok := nuclei.Options[key]
 		if !ok {

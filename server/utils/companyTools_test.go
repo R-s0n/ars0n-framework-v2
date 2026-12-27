@@ -262,7 +262,7 @@ func TestCompanyVocabularySizes(t *testing.T) {
 		"amass_intel": 6, "metabigor_company": 4, "ip_port_scan": 8, "ctl_company": 16,
 		"securitytrails_company": 12, "github_recon": 14, "shodan_company": 12, "censys_company": 13,
 		"amass_enum_company": 14, "dnsx_company": 11, "cloud_enum": 8, "katana_company": 46,
-		"nuclei": 43,
+		"nuclei": 42,
 	}
 	for key, want := range atLeast {
 		tool := mustCompanyTool(t, key)

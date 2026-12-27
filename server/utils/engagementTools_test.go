@@ -159,6 +159,7 @@ func TestNoToolIsStartedAroundTheSharedStep(t *testing.T) {
 		"DetectGraphQLEndpoints":       "adds them itself",
 		"metabigorStdinCommandForTest": "asks an outside service",
 		"nucleiScopeArgs":              "searches the templates",
+		"CountNucleiCategoryTemplates": "counts the templates without running any",
 	}
 	files, _ := filepath.Glob("*.go")
 	for _, name := range files {

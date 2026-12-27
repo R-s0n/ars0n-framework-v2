@@ -19,7 +19,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -697,6 +696,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/scans/nuclei/start", startNucleiScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/nuclei-scan/{scan_id}/status", getNucleiScanStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/nuclei-templates", listNucleiTemplates).Methods("GET", "OPTIONS")
+	r.HandleFunc("/nuclei-templates/count", countNucleiTemplates).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/wildcard-nuclei-targets", getWildcardNucleiTargets).Methods("GET", "OPTIONS")
 
 	// Katana Company scan routes
@@ -3734,6 +3734,9 @@ func getCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		MutationsFilePath   string                 `json:"mutations_file_path"`
 		BruteFilePath       string                 `json:"brute_file_path"`
 		ResolverFilePath    string                 `json:"resolver_file_path"`
+		MutationsFile       *utils.CloudEnumFile   `json:"mutations_file"`
+		BruteFile           *utils.CloudEnumFile   `json:"brute_file"`
+		ResolverFile        *utils.CloudEnumFile   `json:"resolver_file"`
 		SelectedServices    map[string][]string    `json:"selected_services"`
 		SelectedRegions     map[string][]string    `json:"selected_regions"`
 	}
@@ -3803,6 +3806,9 @@ func getCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(servicesJSON, &config.SelectedServices)
 		json.Unmarshal(regionsJSON, &config.SelectedRegions)
 	}
+	config.MutationsFile = utils.DescribeCloudEnumFile(config.MutationsFilePath)
+	config.BruteFile = utils.DescribeCloudEnumFile(config.BruteFilePath)
+	config.ResolverFile = utils.DescribeCloudEnumFile(config.ResolverFilePath)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(config)
@@ -3846,6 +3852,9 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		DNSResolverMode     string                 `json:"dns_resolver_mode"`
 		ResolverConfig      string                 `json:"resolver_config"`
 		AdditionalResolvers string                 `json:"additional_resolvers"`
+		RemoveMutationsFile bool                   `json:"remove_mutations_file"`
+		RemoveBruteFile     bool                   `json:"remove_brute_file"`
+		RemoveResolverFile  bool                   `json:"remove_resolver_file"`
 		SelectedServices    map[string][]string    `json:"selected_services"`
 		SelectedRegions     map[string][]string    `json:"selected_regions"`
 	}
@@ -3857,57 +3866,37 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Handle file uploads
-	var mutationsFilePath, bruteFilePath, resolverFilePath string
-
-	// Create uploads directory if it doesn't exist
-	os.MkdirAll("/tmp/cloud_enum_configs", 0755)
-
-	// Handle mutations file
-	mutationsFile, _, err := r.FormFile("mutations_file")
-	if err == nil {
-		defer mutationsFile.Close()
-
-		mutationsFilePath = fmt.Sprintf("/tmp/cloud_enum_configs/mutations_%s.txt", scopeTargetID)
-		outFile, err := os.Create(mutationsFilePath)
-		if err != nil {
-			log.Printf("[CLOUD-ENUM-CONFIG] Error creating mutations file: %v", err)
-		} else {
-			defer outFile.Close()
-			io.Copy(outFile, mutationsFile)
-			log.Printf("[CLOUD-ENUM-CONFIG] Saved mutations file: %s", mutationsFilePath)
+	// A list stays until another one is uploaded or it is removed.
+	lists := map[string]*cloudEnumList{
+		"mutations": {remove: config.RemoveMutationsFile},
+		"brute":     {remove: config.RemoveBruteFile},
+		"resolver":  {remove: config.RemoveResolverFile},
+	}
+	err = dbPool.QueryRow(r.Context(), `
+		SELECT COALESCE(mutations_file_path, ''), COALESCE(brute_file_path, ''), COALESCE(resolver_file_path, '')
+		FROM cloud_enum_configs WHERE scope_target_id = $1`, scopeTargetID).Scan(
+		&lists["mutations"].old, &lists["brute"].old, &lists["resolver"].old)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		log.Printf("[CLOUD-ENUM-CONFIG] Error reading the stored lists: %v", err)
+		http.Error(w, "Database error", http.StatusInternalServerError)
+		return
+	}
+	for kind, list := range lists {
+		if file, header, err := r.FormFile(kind + "_file"); err == nil {
+			defer file.Close()
+			list.upload, list.name = file, header.Filename
 		}
 	}
-
-	// Handle brute force file
-	bruteFile, _, err := r.FormFile("brute_file")
-	if err == nil {
-		defer bruteFile.Close()
-
-		bruteFilePath = fmt.Sprintf("/tmp/cloud_enum_configs/brute_%s.txt", scopeTargetID)
-		outFile, err := os.Create(bruteFilePath)
-		if err != nil {
-			log.Printf("[CLOUD-ENUM-CONFIG] Error creating brute file: %v", err)
-		} else {
-			defer outFile.Close()
-			io.Copy(outFile, bruteFile)
-			log.Printf("[CLOUD-ENUM-CONFIG] Saved brute file: %s", bruteFilePath)
-		}
+	if resolvers := lists["resolver"]; config.DNSResolverMode == "multiple" && config.ResolverConfig == "custom" &&
+		resolvers.upload == nil && (resolvers.remove || resolvers.old == "") {
+		http.Error(w, "Upload a file with resolvers, or choose another resolver pool.", http.StatusBadRequest)
+		return
 	}
-
-	// Handle resolver file
-	resolverFile, _, err := r.FormFile("resolver_file")
-	if err == nil {
-		defer resolverFile.Close()
-
-		resolverFilePath = fmt.Sprintf("/tmp/cloud_enum_configs/resolvers_%s.txt", scopeTargetID)
-		outFile, err := os.Create(resolverFilePath)
-		if err != nil {
-			log.Printf("[CLOUD-ENUM-CONFIG] Error creating resolver file: %v", err)
-		} else {
-			defer outFile.Close()
-			io.Copy(outFile, resolverFile)
-			log.Printf("[CLOUD-ENUM-CONFIG] Saved resolver file: %s", resolverFilePath)
+	for kind, list := range lists {
+		if list.path, err = list.store(scopeTargetID, kind); err != nil {
+			log.Printf("[CLOUD-ENUM-CONFIG] Error saving the %s file: %v", kind, err)
+			http.Error(w, "The uploaded file could not be saved. Try again.", http.StatusInternalServerError)
+			return
 		}
 	}
 
@@ -3933,15 +3922,15 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 			dns_resolver_mode = EXCLUDED.dns_resolver_mode,
 			resolver_config = EXCLUDED.resolver_config,
 			additional_resolvers = EXCLUDED.additional_resolvers,
-			mutations_file_path = COALESCE(NULLIF(EXCLUDED.mutations_file_path, ''), cloud_enum_configs.mutations_file_path),
-			brute_file_path = COALESCE(NULLIF(EXCLUDED.brute_file_path, ''), cloud_enum_configs.brute_file_path),
-			resolver_file_path = COALESCE(NULLIF(EXCLUDED.resolver_file_path, ''), cloud_enum_configs.resolver_file_path),
+			mutations_file_path = EXCLUDED.mutations_file_path,
+			brute_file_path = EXCLUDED.brute_file_path,
+			resolver_file_path = EXCLUDED.resolver_file_path,
 			selected_services = EXCLUDED.selected_services,
 			selected_regions = EXCLUDED.selected_regions,
 			updated_at = CURRENT_TIMESTAMP
 	`, scopeTargetID, config.Keywords, config.Threads, platformsJSON,
 		config.CustomDNSServer, config.DNSResolverMode, config.ResolverConfig, config.AdditionalResolvers,
-		mutationsFilePath, bruteFilePath, resolverFilePath, servicesJSON, regionsJSON)
+		lists["mutations"].path, lists["brute"].path, lists["resolver"].path, servicesJSON, regionsJSON)
 
 	if err != nil {
 		log.Printf("[CLOUD-ENUM-CONFIG] Error saving config: %v", err)
@@ -3950,9 +3939,33 @@ func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("[CLOUD-ENUM-CONFIG] Configuration saved successfully for scope target: %s", scopeTargetID)
+	answer := map[string]interface{}{"status": "success"}
+	for kind, list := range lists {
+		if list.old != list.path {
+			utils.RemoveCloudEnumFile(scopeTargetID, list.old)
+		}
+		answer[kind+"_file"] = utils.DescribeCloudEnumFile(list.path)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
+	json.NewEncoder(w).Encode(answer)
+}
+
+// cloudEnumList is one uploaded list while the settings are saved. path is the list that stays in use.
+type cloudEnumList struct {
+	old, path, name string
+	remove          bool
+	upload          io.Reader
+}
+
+func (l *cloudEnumList) store(scopeTargetID, kind string) (string, error) {
+	if l.upload != nil {
+		return utils.SaveCloudEnumFile(scopeTargetID, kind, l.name, l.upload)
+	}
+	if l.remove {
+		return "", nil
+	}
+	return l.old, nil
 }
 
 func buildWordlistFromDomains(w http.ResponseWriter, r *http.Request) {
@@ -4802,14 +4815,25 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 		if scanErr != nil {
 			log.Printf("[ERROR] Nuclei scan failed: %v", scanErr)
+			var partial *string
+			if len(findings) > 0 {
+				if found, err := json.Marshal(findings); err == nil {
+					text := string(found)
+					partial = &text
+				}
+			}
+			if outputFile != "" {
+				os.Remove(outputFile)
+			}
 			_, updateErr := utils.SaveScanRow(`
 				UPDATE nuclei_scans SET 
 					status = 'failed', 
 					error = $1, 
 					execution_time = $2,
+					result = COALESCE($4, result),
 					updated_at = NOW() 
 				WHERE scan_id = $3 AND status IS DISTINCT FROM 'cancelled'
-			`, scanErr.Error(), executionTime.String(), scanID)
+			`, scanErr.Error(), executionTime.String(), scanID, partial)
 			if updateErr != nil {
 				log.Printf("[ERROR] Failed to update scan with error: %v", updateErr)
 			}
@@ -4897,84 +4921,33 @@ func getNucleiScanStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
-var nucleiTemplateCache struct {
-	mu          sync.RWMutex
-	templates   []map[string]interface{}
-	directories []map[string]interface{}
-	fetchedAt   time.Time
-}
-
+// listNucleiTemplates lists the templates a person can pick. Those that a scan can never run are left out.
 func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-
-	nucleiTemplateCache.mu.RLock()
-	cachedTemplates := nucleiTemplateCache.templates
-	cachedDirectories := nucleiTemplateCache.directories
-	cacheValid := cachedTemplates != nil && time.Since(nucleiTemplateCache.fetchedAt) < 30*time.Minute
-	nucleiTemplateCache.mu.RUnlock()
-
-	if cacheValid {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"templates":   cachedTemplates,
-			"directories": cachedDirectories,
-			"cached":      true,
-		})
-		return
-	}
-
-	log.Printf("[INFO] Fetching Nuclei template list from container")
-
-	tlCtx, tlCancel := context.WithTimeout(r.Context(), 60*time.Second)
-	cmd := exec.CommandContext(tlCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "nuclei", "-tl")
-	output, err := cmd.Output()
-	tlCancel()
+	all, err := utils.NucleiTemplates(r.Context())
 	if err != nil {
 		log.Printf("[ERROR] Failed to list Nuclei templates: %v", err)
 		http.Error(w, "Failed to list templates", http.StatusInternalServerError)
 		return
 	}
-
-	templates, directories := parseNucleiTemplateList(string(output))
-
-	nucleiTemplateCache.mu.Lock()
-	nucleiTemplateCache.templates = templates
-	nucleiTemplateCache.directories = directories
-	nucleiTemplateCache.fetchedAt = time.Now()
-	nucleiTemplateCache.mu.Unlock()
-
-	log.Printf("[INFO] Found %d Nuclei templates in %d directories", len(templates), len(directories))
-
+	templates, directories := nucleiTemplateRows(all)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"templates":   templates,
 		"directories": directories,
-		"cached":      false,
 	})
 }
 
-// parseNucleiTemplateList turns the output of nuclei -tl into the templates and their directories.
-func parseNucleiTemplateList(output string) (templates, directories []map[string]interface{}) {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
+func nucleiTemplateRows(all []utils.NucleiTemplate) (templates, directories []map[string]interface{}) {
 	dirMap := make(map[string]int)
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		// The scanner prints its banner and update notices around the list.
-		if !strings.HasSuffix(line, ".yaml") && !strings.HasSuffix(line, ".yml") {
+	for _, template := range all {
+		if template.Blocked {
 			continue
 		}
-
-		parts := strings.Split(line, "/")
-		dir := ""
-		if len(parts) > 1 {
-			dir = strings.Join(parts[:len(parts)-1], "/")
-		}
-
-		templateID := strings.TrimSuffix(parts[len(parts)-1], ".yaml")
-		templateID = strings.TrimSuffix(templateID, ".yml")
-
+		parts := strings.Split(template.Path, "/")
+		dir := strings.Join(parts[:len(parts)-1], "/")
 		templates = append(templates, map[string]interface{}{
-			"id":        templateID,
-			"path":      line,
+			"id":        template.ID,
+			"path":      template.Path,
 			"directory": dir,
 		})
 
@@ -4996,6 +4969,32 @@ func parseNucleiTemplateList(output string) (templates, directories []map[string
 		})
 	}
 	return templates, directories
+}
+
+// countNucleiTemplates answers how many templates the chosen categories stand for, for the settings window.
+func countNucleiTemplates(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	list := func(key string) []interface{} {
+		values := []interface{}{}
+		for _, value := range query[key] {
+			values = append(values, value)
+		}
+		return values
+	}
+	count, err := utils.CountNucleiCategoryTemplates(r.Context(), query["category"], query["severity"],
+		query["exclude_id"], query["exclude_tag"], map[string]interface{}{
+			"headless":           query.Get("headless") == "true",
+			"protocol_types":     list("protocol"),
+			"author_filter":      list("author"),
+			"template_condition": query.Get("condition"),
+		})
+	if err != nil {
+		log.Printf("[ERROR] Failed to count Nuclei templates: %v", err)
+		http.Error(w, "Could not count the templates. Check that the Nuclei container runs.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]int{"count": count})
 }
 
 func getWildcardNucleiTargets(w http.ResponseWriter, r *http.Request) {

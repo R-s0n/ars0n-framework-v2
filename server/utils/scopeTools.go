@@ -348,11 +348,9 @@ func cewlScopeArgs(scope *ScanScope, siteURL, typed string) []string {
 	return []string{"--allowed", pattern}
 }
 
-var nucleiTemplateDir = "/root/nuclei-templates"
-
 // nucleiDeniedPaths is the pattern for the lines of a template that ask for a denied path of one of these
-// targets, or "" when no rule names a path. A template writes its paths after the address of the target, or
-// after the method of a raw request.
+// targets, or "" when no rule names a path. A template writes its paths after the address of the target,
+// after the method of a raw request, or in a list of its own.
 func nucleiDeniedPaths(scope *ScanScope, targets []string) string {
 	var alternatives []string
 	add := func(pattern string) {
@@ -381,17 +379,27 @@ func nucleiDeniedPaths(scope *ScanScope, targets []string) string {
 			}
 			for _, path := range paths {
 				path = strings.ReplaceAll(regexp.QuoteMeta(path), "/", "/+")
-				add(`(\}\}|(GET|POST|PUT|HEAD|DELETE|PATCH|OPTIONS) )` + path + `([]/?#;"' ]|$)`)
+				add(`(\}\}|(GET|POST|PUT|HEAD|DELETE|PATCH|OPTIONS) |^ *(- *)?([a-z_-]+: *)?["']?)` + path + `([]/?#;"' ]|$)`)
 			}
 		}
 	}
 	return strings.Join(alternatives, "|")
 }
 
+// nucleiTemplateOutOfScope reports whether an uploaded template asks for a denied path.
+func nucleiTemplateOutOfScope(scope *ScanScope, targets []string, content string) bool {
+	pattern := nucleiDeniedPaths(scope, targets)
+	if pattern == "" {
+		return false
+	}
+	denied, err := regexp.Compile("(?im)" + pattern)
+	return err != nil || denied.MatchString(strings.ReplaceAll(content, "\r\n", "\n"))
+}
+
 // nucleiScopeArgs is what keeps Nuclei in scope once it runs: redirects only on the host that answered, no
-// template that asks for a denied path, and none of the denied hosts inside an address range. notes say
-// what was left out.
-func nucleiScopeArgs(ctx context.Context, scope *ScanScope, scopeTargetID string, targets []string, customDir, listPath string) (args, notes []string, err error) {
+// template that asks for a denied path, and none of the denied hosts inside an address range. outOfScope
+// are the files of those templates. A run that names a template with -it has to leave it out itself.
+func nucleiScopeArgs(ctx context.Context, scope *ScanScope, scopeTargetID string, targets []string, listPath string) (args, outOfScope []string, err error) {
 	args = []string{"-fhr"}
 	if slices.ContainsFunc(targets, isAddressRange) {
 		shutOut := addressesOfDeniedNames(ctx, scopeTargetID, scope)
@@ -406,28 +414,51 @@ func nucleiScopeArgs(ctx context.Context, scope *ScanScope, scopeTargetID string
 	if pattern == "" {
 		return args, nil, nil
 	}
-	dirs := []string{nucleiTemplateDir}
-	if customDir != "" {
-		dirs = append(dirs, customDir)
-	}
-	out, err := exec.CommandContext(ctx, "docker", append([]string{"exec", nucleiContainer,
-		"grep", "-rliE", "--include=*.yaml", "-e", pattern}, dirs...)...).Output()
+	out, err := exec.CommandContext(ctx, "docker", "exec", nucleiContainer,
+		"grep", "-rliE", "--include=*.yaml", "--include=*.yml", "-e", pattern, nucleiTemplateRoot).Output()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) { // 1 is "no match"
 		return nil, nil, fmt.Errorf("the Nuclei templates could not be checked against the scope rules: %w", err)
 	}
-	templates := strings.Fields(string(out))
-	if len(templates) == 0 {
+	outOfScope = strings.Fields(string(out))
+	if len(outOfScope) == 0 {
 		return args, nil, nil
 	}
-	if err := writeContainerFile(ctx, nucleiContainer, listPath, strings.Join(templates, "\n")+"\n"); err != nil {
+	// The folder is a link. Nuclei compares the text of a path, and uses the real folder for a category, so
+	// each file is listed with the path a command names and with its path inside the folder.
+	var list strings.Builder
+	for _, file := range outOfScope {
+		list.WriteString(file + "\n" + strings.TrimPrefix(file, nucleiTemplateRoot) + "\n")
+	}
+	if err := writeContainerFile(ctx, nucleiContainer, listPath, list.String()); err != nil {
 		return nil, nil, fmt.Errorf("the list of templates to leave out could not be sent to Nuclei: %w", err)
 	}
-	note := fmt.Sprintf("%d templates were left out because they request a path that is out of scope.", len(templates))
-	if len(templates) == 1 {
-		note = "1 template was left out because it requests a path that is out of scope."
+	return append(args, "-et", listPath), outOfScope, nil
+}
+
+// nucleiBrowserScopeArgs keeps the browser of Nuclei off the hosts that deny rules shut out. A browser
+// follows every redirect, whatever the redirect flags say, and loads what a page names.
+func nucleiBrowserScopeArgs(scope *ScanScope) []string {
+	if scope == nil {
+		return nil
 	}
-	return append(args, "-et", listPath), []string{note}, nil
+	var rules []string
+	for _, r := range scope.rules {
+		if !r.Enabled || r.Effect != EffectDeny || r.Port != 0 || r.Path != "" || r.Within != "" {
+			continue
+		}
+		if r.Kind == KindHost || r.Kind == KindSubtree {
+			rules = append(rules, "MAP "+r.Value+" ~NOTFOUND")
+		}
+		if r.Kind == KindSubdomains || r.Kind == KindSubtree {
+			rules = append(rules, "MAP *."+r.Value+" ~NOTFOUND")
+		}
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	// Without the quotes Nuclei splits the value at its commas.
+	return []string{"-ho", `"--host-resolver-rules=` + strings.Join(rules, ",") + `"`}
 }
 
 // isAddressRange recognises the two targets that Nuclei turns into many addresses itself.

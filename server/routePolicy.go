@@ -162,6 +162,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/company-tools":             {Kind: PolicyAuth},
 	"/tool-output/tools":         {Kind: PolicyAuth},
 	"/nuclei-templates":          {Kind: PolicyAuth},
+	"/nuclei-templates/count":    {Kind: PolicyAuth},
 	"/waf-probe/config-schema":   {Kind: PolicyAuth},
 	"/waf-probe/trip-ledger":     {Kind: PolicyAuth},
 	"/fuzz/option-reference":     {Kind: PolicyAuth},

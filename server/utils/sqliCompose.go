@@ -70,7 +70,8 @@ func ComposeSqlmap(v VectorInput, settings map[string]any, reportPath string) ([
 		// oracle switched off. Third tool in this codebase with this defect, after commix and ghauri.
 		"--flush-session",
 		"--report-json", reportPath,
-		"--output-dir", "/tmp/sqlmap-out",
+		// A folder of this run, because a second run on the same host would flush the session of the first.
+		"--output-dir", reportPath+".session",
 		"-v", "0",
 	)
 	return args, warnings

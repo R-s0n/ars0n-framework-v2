@@ -260,7 +260,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] ShuffleDNS scan failed for wordlist: %v", err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateShuffleDNSScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateShuffleDNSScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 
@@ -392,7 +392,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] ShuffleDNS scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateShuffleDNSScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
+		UpdateShuffleDNSScanStatus(scanID, "error", "", wildcardAnnotatedStderr(toolErrorText(err, stderr.String()), configNotes), cmd.String(), execTime)
 		return
 	}
 
@@ -654,7 +654,9 @@ func (c *cewlCrawls) addFailure(siteURL string, err error, stderr string) {
 		return
 	}
 	reason := shortReason(stderr)
-	if reason == "" {
+	if toolWasKilled(err) {
+		reason = toolKilledReason
+	} else if reason == "" {
 		reason = err.Error()
 	}
 	c.lines = append(c.lines, siteURL+": failed. "+reason)
@@ -972,7 +974,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		log.Printf("[ERROR] ShuffleDNS custom scan failed: %v", err)
 		log.Printf("[DEBUG] ShuffleDNS stderr: %s", shuffleStderr.String())
 		log.Printf("[DEBUG] ShuffleDNS stdout: %s", shuffleStdout.String())
-		UpdateShuffleDNSCustomScanStatus(shuffleDNSScanID, "error", "", wildcardAnnotatedStderr(shuffleStderr.String(), shuffleNotes), shuffleCmd.String(), shuffleExecTime)
+		UpdateShuffleDNSCustomScanStatus(shuffleDNSScanID, "error", "", wildcardAnnotatedStderr(toolErrorText(err, shuffleStderr.String()), shuffleNotes), shuffleCmd.String(), shuffleExecTime)
 		return
 	}
 

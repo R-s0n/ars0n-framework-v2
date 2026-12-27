@@ -149,15 +149,15 @@ const X8_FIELDS = {
 const NUCLEI_FIELDS = {
   targets: 'What to scan: attack-surface asset ids in "attack_surface" mode, plain URLs in "httpx" mode. ' +
     'Empty means the scan picks them when it starts: the live web servers of a Wildcard target, the address and valid endpoints of a URL target, every attack-surface asset of a Company target.',
-  templates: 'Template categories to run: cves, vulnerabilities, exposures, technologies, misconfiguration, takeovers, network, dns, headless. ' +
+  templates: 'Template categories to run: cves, vulnerabilities, exposures, technologies, misconfiguration, takeovers, network, dns, headless, and custom for the uploaded templates. ' +
     'Defaults to cves, vulnerabilities, exposures, misconfiguration and takeovers. The other four are off by default because network and dns duplicate the port and DNS enumeration stages, technologies is fingerprinting rather than a vulnerability class, and headless needs a browser per template.',
-  severities: 'Severities to report: critical, high, medium, low, info. ' +
+  severities: 'Severities of the category templates to run: critical, high, medium, low, info. Uploaded and picked templates always run. ' +
     'Defaults to everything except info, which is the bulk of Nuclei output and buries the actionable findings.',
-  uploaded_templates: 'Custom templates uploaded through the UI. Objects, passed through untouched.',
+  uploaded_templates: 'Custom templates uploaded through the UI. Objects, passed through untouched. They run next to the categories when templates contains custom, or when templates is empty.',
   target_mode: 'How to read targets: "attack_surface" for asset ids (Company), "httpx" for plain URLs (Wildcard and URL). Empty saves as attack_surface. It does not matter when targets is empty.',
-  template_ids: 'Individual template ids to run, which narrows far harder than a category.',
-  exclude_ids: 'Template ids to skip. Reach for this when one noisy template floods the findings.',
-  exclude_tags: 'Template tags to skip.',
+  template_ids: 'Individual template ids to run next to the categories. To run only these, set templates to [].',
+  exclude_ids: 'Template ids to leave out of the categories. Reach for this when one noisy template floods the findings.',
+  exclude_tags: 'Template tags to leave out of the categories.',
   advanced_config: 'Nested object of runtime settings, merged key by key rather than replaced. See the advanced_config keys below.',
   'advanced_config.rate_limit': 'Requests per second (-rl). Leave it out to use the rate of the target, then the slider in Settings. Shared with the probe.',
   'advanced_config.bulk_size': 'Hosts analysed in parallel (-bs). Shared with the probe.',
@@ -173,7 +173,7 @@ const NUCLEI_FIELDS = {
   'advanced_config.no_interactsh': 'Disable out-of-band detection (-ni). Turning this on silently removes every blind SSRF and blind RCE template\'s ability to confirm anything.',
   'advanced_config.interactsh_server': 'Self-hosted interactsh server URL.',
   'advanced_config.interactsh_token': 'Auth token for that server.',
-  'advanced_config.headless': 'Enable headless browser templates.',
+  'advanced_config.headless': 'Also run the browser templates of the chosen categories. The category headless, and picked or uploaded browser templates, turn the browser on by themselves.',
   'advanced_config.headless_bulk_size': 'Headless hosts in parallel.',
   'advanced_config.headless_concurrency': 'Headless templates in parallel.',
   'advanced_config.scan_strategy': 'auto, host-spray or template-spray.',
@@ -181,7 +181,6 @@ const NUCLEI_FIELDS = {
   'advanced_config.protocol_types': 'Restrict to these protocols, e.g. ["http","dns"].',
   'advanced_config.template_condition': 'DSL filter over template metadata, e.g. contains(tags,\'cve\').',
   'advanced_config.author_filter': 'Only templates by these authors.',
-  'advanced_config.system_resolvers': 'Use the system resolvers (-sr).',
   'advanced_config.leave_default_ports': 'Keep :80 and :443 in the URL (-ldp).',
 };
 
@@ -333,11 +332,10 @@ const HTTPX_FIELDS = {
   filters: 'Nested object: filterCode, filterLength, filterLineCount, filterWordCount, filterString, filterRegex, filterCdn, filterResponseTime, filterCondition, filterDuplicates.',
   matchers: 'Nested object: matchLength, matchLineCount, matchWordCount, matchString, matchRegex, matchCdn, matchResponseTime, matchCondition, matchFavicon.',
   misc: 'Nested object: followRedirects (on the same host only), maxRedirects, probeAllIps, tlsGrab, pipeline, http2, vhost, noFallback, noFallbackScheme, maxHostError.',
-  headless: 'Nested object: screenshot, screenshotTimeout. Headless costs a browser per host.',
   extractors: 'Nested object: extractRegex, extractPreset, extractFqdn.',
   customHeaders: 'Extra headers as [{name, value}].',
   proxy: 'Upstream proxy.',
-  resolvers: 'Custom DNS resolvers.',
+  resolvers: 'DNS servers to ask, comma separated. Leave it out to use the DNS of this computer, which also knows the names of a private network.',
   requestMethods: 'HTTP methods to probe with.',
   requestBody: 'Body to send when probing with a write method.',
 };
@@ -382,6 +380,9 @@ const CLOUD_ENUM_FIELDS = {
   additional_resolvers: 'Extra resolvers, as one string.',
   resolver_config: 'Resolver configuration blob.',
   resolver_file_path: 'Path to a resolver list. Read only: it is set by an upload in the app.',
+  remove_mutations_file: 'true stops using the uploaded mutation wordlist and goes back to the built-in one.',
+  remove_brute_file: 'true stops using the uploaded brute-force wordlist and goes back to the built-in one.',
+  remove_resolver_file: 'true stops using the uploaded resolver list. Refused while resolver_config is "custom".',
 };
 
 
@@ -433,7 +434,7 @@ const TOOLS = {
   cloud_enum: { path: 'cloud-enum-config', fields: CLOUD_ENUM_FIELDS, headerShape: 'none' },
   httpx: {
     path: 'httpx-config', fields: HTTPX_FIELDS, headerShape: 'pair',
-    nested: ['probes', 'filters', 'matchers', 'misc', 'headless', 'extractors'],
+    nested: ['probes', 'filters', 'matchers', 'misc', 'extractors'],
   },
   ffuf: { path: 'ffuf-config', fields: FFUF_FIELDS, headerShape: 'pair' },
   arjun: { path: 'arjun-config', fields: ARJUN_FIELDS, headerShape: 'map', nested: ['verbs'] },

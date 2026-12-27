@@ -38,6 +38,15 @@ func init() {
 			file.Close()
 		}
 	}
+	var replies []dockerReply
+	_ = json.Unmarshal([]byte(os.Getenv("URLFLOW_FAKE_REPLIES")), &replies)
+	for _, reply := range replies {
+		if strings.Contains(args, reply.When) {
+			fmt.Print(reply.Out)
+			fmt.Fprint(os.Stderr, reply.Err)
+			os.Exit(reply.Exit)
+		}
+	}
 	switch {
 	case strings.Contains(args, " grep -vc "):
 		fmt.Println("1")
@@ -55,6 +64,21 @@ func init() {
 		}
 	}
 	os.Exit(0)
+}
+
+// dockerReply is what the stand-in for docker answers to a command that contains When.
+type dockerReply struct {
+	When, Out, Err string
+	Exit           int
+}
+
+func answerDocker(t *testing.T, replies ...dockerReply) {
+	t.Helper()
+	text, err := json.Marshal(replies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("URLFLOW_FAKE_REPLIES", string(text))
 }
 
 func useFakeDocker(t *testing.T, output string, runs time.Duration) {
