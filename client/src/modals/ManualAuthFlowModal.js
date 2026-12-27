@@ -9,6 +9,7 @@ import {
   LoadingState,
   MasterDetail,
   PanelHead,
+  useTypedForm,
 } from '../components/ui';
 import { formatCount, matchesQuery } from '../utils/formatters';
 
@@ -333,8 +334,8 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
   const [searchQuery, setSearchQuery] = useState('');
   const [loadingFlows, setLoadingFlows] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState({ name: '', category: 'login', base_url: '', description: '', auth_type: '' });
-  const [steps, setSteps] = useState([]);
+  const [form, setForm, { dirty: formDirty, load: loadForm, revert: revertForm }] = useTypedForm({ name: '', category: 'login', base_url: '', description: '', auth_type: '' });
+  const [steps, setSteps, { dirty: stepsDirty, load: loadSteps, revert: revertSteps }] = useTypedForm([]);
   const [removedStepIds, setRemovedStepIds] = useState([]);
   const [replayOnSave, setReplayOnSave] = useState(false);
   const [previewKey, setPreviewKey] = useState(null);
@@ -352,13 +353,13 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
 
   const resetToNew = useCallback(() => {
     setEditingId(null);
-    setForm({ name: '', category: 'login', base_url: scopeTargetUrl || '', description: '', auth_type: '' });
-    setSteps([newStep()]);
+    loadForm({ name: '', category: 'login', base_url: scopeTargetUrl || '', description: '', auth_type: '' });
+    loadSteps([newStep()]);
     setRemovedStepIds([]);
     setPreviewKey(null);
     setPendingDeleteFlow(null);
     setError('');
-  }, [scopeTargetUrl, newStep]);
+  }, [scopeTargetUrl, newStep, loadForm, loadSteps]);
 
   const fetchFlows = useCallback(async () => {
     if (!scopeTargetId) return;
@@ -388,7 +389,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
     setNotice('');
     setPendingDeleteFlow(null);
     setEditingId(flow.id);
-    setForm({
+    loadForm({
       name: flow.name || '',
       category: flow.category || 'login',
       base_url: flow.base_url || '',
@@ -401,7 +402,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
       const res = await fetch(`/api/auth-flows/flow/${flow.id}/steps`);
       const data = res.ok ? await res.json() : [];
       const list = Array.isArray(data) ? data : [];
-      setSteps(
+      loadSteps(
         list.length
           ? list.map((s) =>
               newStep({
@@ -415,7 +416,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
           : [newStep()]
       );
     } catch (e) {
-      setSteps([newStep()]);
+      loadSteps([newStep()]);
       setError(`Could not load the flow steps: ${e.message}`);
     }
   };
@@ -466,13 +467,13 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
   };
 
   const save = async () => {
-    if (!scopeTargetId) return;
+    if (!scopeTargetId) return false;
     setError('');
     setNotice('');
 
-    if (!form.name.trim()) { setError('Give the flow a name.'); return; }
+    if (!form.name.trim()) { setError('Give the flow a name.'); return false; }
     const filled = steps.filter((s) => s.text.trim());
-    if (filled.length === 0) { setError('Add at least one step with a request in it.'); return; }
+    if (filled.length === 0) { setError('Add at least one step with a request in it.'); return false; }
 
     const converted = [];
     for (let i = 0; i < filled.length; i += 1) {
@@ -480,7 +481,7 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
         converted.push({ ...filled[i], raw: toRawRequest(filled[i].text) });
       } catch (e) {
         setError(`Step ${i + 1} could not be converted: ${e.message}`);
-        return;
+        return false;
       }
     }
 
@@ -501,14 +502,14 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (!res.ok) { setError((await res.text()) || `Could not update the flow (${res.status}).`); return; }
+        if (!res.ok) { setError((await res.text()) || `Could not update the flow (${res.status}).`); return false; }
       } else {
         const res = await fetch(`/api/auth-flows/${scopeTargetId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (!res.ok) { setError((await res.text()) || `Could not create the flow (${res.status}).`); return; }
+        if (!res.ok) { setError((await res.text()) || `Could not create the flow (${res.status}).`); return false; }
         const created = await res.json();
         flowId = created.id;
         setEditingId(flowId);
@@ -567,12 +568,14 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
       await fetchFlows();
       if (failures.length) {
         setError(`Saved ${savedCount} of ${converted.length} steps. ${failures.length} failed: ${failures.join('; ')}`);
-        return;
+        return false;
       }
       await loadFlowForEdit({ id: flowId, ...payload });
       setNotice(`Saved ${savedCount} ${savedCount === 1 ? 'step' : 'steps'}.${replayOnSave ? ' Each new step was sent as it was saved.' : ''}`);
+      return true;
     } catch (e) {
       setError(`Save failed: ${e.message}`);
+      return false;
     } finally {
       setSaving(false);
     }
@@ -604,6 +607,10 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
     }
   }
 
+  const dirty = formDirty || stepsDirty;
+  const saveBlockedReason = form.name.trim() === '' || !steps.some((s) => s.text.trim())
+    ? 'Give the flow a name and one step with a request to save it.'
+    : null;
   const footerMeta = `${formatCount(flows.length)} ${flows.length === 1 ? 'flow' : 'flows'} \u00b7 Steps are stored as raw HTTP`;
 
   return (
@@ -626,6 +633,9 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
       }
       closeInFooter
       footerMeta={footerMeta}
+      dirty={dirty}
+      onSaveFromGuard={save}
+      guardBlockedReason={saveBlockedReason}
     >
       {!scopeTargetId ? (
         <div className="af-md-empty-wrap">
@@ -647,6 +657,14 @@ export default function ManualAuthFlowModal({ show, handleClose, onHide, scopeTa
               loadFlowForEdit(item);
             }
           }}
+          dirty={dirty}
+          onSaveBeforeSwitch={save}
+          onDiscardBeforeSwitch={() => {
+            revertForm();
+            revertSteps();
+            setRemovedStepIds([]);
+          }}
+          guardBlockedReason={saveBlockedReason}
           listAriaLabel="Auth flows"
           listHead={{
             title: 'Flows',

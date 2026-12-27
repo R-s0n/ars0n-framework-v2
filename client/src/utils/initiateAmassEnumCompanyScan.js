@@ -35,7 +35,7 @@ export const initiateAmassEnumCompanyScan = async (activeTarget, domains, setIsS
     );
 
   } catch (error) {
-    notifyScanError('Amass Enum Company scan', error);
+    notifyScanError('amass-enum-company', error, activeTarget?.id);
     console.error('Error initiating Amass Enum Company scan:', error);
     setIsScanning(false);
     return false;

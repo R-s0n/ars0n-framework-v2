@@ -48,7 +48,7 @@ const initiateCloudEnumScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Cloud Enum scan', error);
+    notifyScanError('cloud-enum', error, activeTarget?.id);
     console.error('[CLOUD-ENUM] Error initiating Cloud Enum scan:', error);
     setIsCloudEnumScanning(false);
     return false;

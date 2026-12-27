@@ -41,7 +41,7 @@ const initiateMetaDataScan = async (
     
     return { success: true };
   } catch (error) {
-    notifyScanError('Meta Data scan', error);
+    notifyScanError('metadata', error, activeTarget?.id);
     console.error('Error initiating Nuclei SSL scan:', error);
     setIsMetaDataScanning(false);
     return false;
@@ -93,7 +93,7 @@ const initiateCompanyMetaDataScan = async (
     
     return { success: true };
   } catch (error) {
-    notifyScanError('company-metadata', error);
+    notifyScanError('company-metadata', error, activeTarget?.id);
     console.error('Error initiating Company metadata scan:', error);
     setIsCompanyMetaDataScanning(false);
     return false;

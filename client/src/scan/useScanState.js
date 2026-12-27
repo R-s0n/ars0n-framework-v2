@@ -4,7 +4,7 @@ import { useNow } from './useNow';
 import { CANCEL_ROUTES, shouldConfirmCancel, buildCancelConfirm } from './cancelRoutes';
 import { WORKFLOW_CARDS } from '../data/workflowCards';
 import { TOOL_NAMES } from '../data/toolNames';
-import { explainScanError } from './scanErrors';
+import { explainStartError } from './scanErrors';
 import { formatRelativeTime } from '../utils/formatters';
 import { showToast } from '../components/ui/ToastProvider';
 
@@ -281,14 +281,13 @@ export function useScanActions(toolKey, options = {}) {
         // The server's sentence already says what to pick or do first.
         const explained = body?.error === 'nothing_to_test'
           ? { summary: err.message, detail: null }
-          : explainScanError(toolKey, err?.message || 'Could not start scan.');
+          : explainStartError(toolKey, err);
         if (store && toolKey) {
           store.setStartError(toolKey, explained);
         }
         const label = current?.jobLabel || TOOL_NAMES[toolKey]?.name || toolKey || 'Scan';
         showToast({
           variant: 'danger',
-          duration: 0,
           title: `${label} didn't start`,
           message: explained?.summary || err?.message || 'Could not start scan.',
         });
@@ -358,7 +357,6 @@ export function useScanActions(toolKey, options = {}) {
         setCancelError(msg);
         showToast({
           variant: 'danger',
-          duration: 0,
           title: `Couldn't cancel ${current.name}`,
           message: msg,
         });
@@ -385,7 +383,6 @@ export function useScanActions(toolKey, options = {}) {
       setCancelError(msg);
       showToast({
         variant: 'danger',
-        duration: 0,
         title: `Couldn't cancel ${current.name}`,
         message: msg,
       });

@@ -43,7 +43,7 @@ export const initiateGoSpiderURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Go Spider URL scan', error);
+    notifyScanError('gospider-url', error, activeTarget?.id);
     console.error('[GOSPIDER-URL] Error initiating GoSpider URL scan:', error);
     setIsGoSpiderURLScanning(false);
     return false;

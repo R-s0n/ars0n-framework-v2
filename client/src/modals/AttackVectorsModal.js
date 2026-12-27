@@ -10,6 +10,7 @@ import {
   Spin,
   Tabs,
   standardRowActions,
+  useTypedForm,
 } from '../components/ui';
 import ReflectionResultsPanel, { survivedSummary } from './ReflectionResultsPanel';
 import {
@@ -271,7 +272,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
   const [sourceFilter, setSourceFilter] = useState('');
   const [signalFilter, setSignalFilter] = useState('');
   const [reflectionFilter, setReflectionFilter] = useState('');
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing, { dirty: editDirty, load: openEditor }] = useTypedForm(null);
   const [busy, setBusy] = useState(false);
   const [requests, setRequests] = useState({});
   const [noteDrafts, setNoteDrafts] = useState({});
@@ -347,14 +348,16 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
       });
       if (!res.ok) {
         setError('That note could not be saved.');
-        return;
+        return false;
       }
       setVectors((prev) => prev.map((x) => (
         x.id === v.id ? { ...x, notes: noteDrafts[v.id] } : x
       )));
       if (onChanged) onChanged();
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setSavingNote('');
     }
@@ -378,7 +381,8 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         notes: editing.notes,
       }),
     }));
-    if (ok) setEditing(null);
+    if (ok) openEditor(null);
+    return ok;
   };
 
   const tally = (values) => {
@@ -557,7 +561,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
             key: 'edit',
             label: 'Edit',
             icon: 'bi-pencil',
-            onSelect: () => setEditing({ ...v, parametersText: (v.parameters || []).join(', ') }),
+            onSelect: () => openEditor({ ...v, parametersText: (v.parameters || []).join(', ') }),
           },
         ],
         onDelete: (v) => remove(v),
@@ -577,6 +581,8 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
     { key: 'probes', label: 'Reflection results' },
   ];
 
+  const changedNotes = vectors.filter((v) => v.id in noteDrafts && noteDrafts[v.id] !== (v.notes || ''));
+
   const leadParts = [];
   if (counts.hosts) leadParts.push(`${formatCount(counts.hosts)} host${counts.hosts === 1 ? '' : 's'}`);
   if (counts.manual) leadParts.push(`${formatCount(counts.manual)} by hand`);
@@ -589,6 +595,14 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         onHide={handleClose}
         size="xl"
         title="Attack vectors"
+        dirty={changedNotes.length > 0}
+        onSaveFromGuard={async () => {
+          for (const v of changedNotes) {
+            // eslint-disable-next-line no-await-in-loop
+            if (!await saveNote(v)) return false;
+          }
+          return true;
+        }}
         lead={leadParts.join(' \u00b7 ') || 'Consolidated attack vectors and per-input reflection probe results'}
         headerActions={
           <Button
@@ -675,20 +689,22 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
 
       <AppModal
         show={Boolean(editing)}
-        onHide={() => setEditing(null)}
+        onHide={() => openEditor(null)}
         size="md"
         title="Edit attack vector"
+        dirty={editDirty}
+        onSaveFromGuard={saveEdit}
         lead="Saving marks this vector as manually curated so future consolidations keep your changes."
-        footerActions={
+        footerActions={({ requestClose }) => (
           <>
             <Button tier="primary" onClick={saveEdit} disabled={busy}>
               {busy ? 'Saving\u2026' : 'Save'}
             </Button>
-            <Button tier="link" onClick={() => setEditing(null)} disabled={busy}>
+            <Button tier="link" onClick={requestClose} disabled={busy}>
               Cancel
             </Button>
           </>
-        }
+        )}
       >
         {editing && (
           <div className="d-flex flex-column gap-3">

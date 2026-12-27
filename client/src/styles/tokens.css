@@ -236,6 +236,11 @@
   /* Toolbar height */
   --toolbar-h: 60px;
 
+  /* The strip at the bottom that holds messages. ToastProvider writes its height, and --view-h is what
+     is left of the window. Use --view-h, never 100vh: that is how a message covers nothing. */
+  --notice-h: 0px;
+  --view-h: calc(100dvh - var(--notice-h));
+
   /* Framework layout, elevation, and progress tokens */
   --surface-sunken: #181818;
   --border-overlay-control: #a6a6a6;
@@ -455,6 +460,18 @@
 /* ============================================================================
  * Base Document & Typography
  * ============================================================================ */
+html {
+  scroll-padding-bottom: var(--notice-h);
+}
+
+body {
+  padding-bottom: var(--notice-h);
+}
+
+.modal {
+  height: var(--view-h);
+}
+
 html,
 body {
   background-color: var(--af-surface-canvas);
@@ -1057,13 +1074,13 @@ html,
 .af-fullscreen-modal .modal-dialog {
   max-width: 100vw;
   width: 100vw;
-  height: 100vh;
+  height: var(--view-h);
   margin: 0;
 }
 
 .modal-dialog.modal-fullscreen .modal-content,
 .af-fullscreen-modal .modal-content {
-  height: 100vh;
+  height: var(--view-h);
   border-radius: 0;
   border: 0;
 }
@@ -1519,18 +1536,48 @@ html,
 
 .af-toast-region {
   position: fixed;
-  top: 1rem;
-  right: 1rem;
-  z-index: 1090;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1210;
   display: flex;
-  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
   gap: 0.5rem;
-  width: min(24rem, calc(100vw - 2rem));
-  pointer-events: none;
+  padding: 0.5rem 1rem;
+  background-color: var(--af-surface-canvas);
+  border-top: 1px solid var(--af-border-hairline);
+}
+
+.af-toast-region:empty {
+  display: none;
+}
+
+.af-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 7rem;
+  overflow-y: auto;
+}
+
+@media (max-width: 719px) {
+  .af-toast-region {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .af-toast-region .af-toast-card {
+    flex: none;
+  }
+
+  .af-toast-text {
+    max-height: 4.5rem;
+  }
 }
 
 .af-toast-card {
-  pointer-events: auto;
+  flex: 0 1 24rem;
+  min-width: 0;
   display: flex;
   align-items: flex-start;
   gap: 0.65rem;

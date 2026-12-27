@@ -21,7 +21,7 @@ export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, se
         setIsScanning(true);
         monitorScanStatus && monitorScanStatus(activeTarget, setAmassIntelScans, setMostRecentAmassIntelScan, setIsScanning, setMostRecentAmassIntelScanStatus, setAmassIntelNetworkRanges);
     } catch (error) {
-        notifyScanError('Amass Intel scan', error);
+        notifyScanError('amass-intel', error, activeTarget?.id);
         console.error('Error initiating Amass Intel scan:', error);
         return false;
     }

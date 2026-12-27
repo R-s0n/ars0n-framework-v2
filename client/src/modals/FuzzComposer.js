@@ -53,6 +53,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
   const [steps, setSteps] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState('');
+  const [draftUnsaved, setDraftUnsaved] = useState(false);
   const [preview, setPreview] = useState(null);
   const { isAdmin } = useAuth();
   const [wordlists, setWordlists] = useState([]);
@@ -81,8 +82,9 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
     onRunControlChange?.({
       running: isRunning,
       canRun: !busy && steps.length > 0 && !isRunning,
+      unsaved: draftUnsaved,
     });
-  }, [busy, steps.length, isRunning, onRunControlChange]);
+  }, [busy, steps.length, isRunning, draftUnsaved, onRunControlChange]);
 
   const loadFlows = useCallback(async () => {
     if (!targetId) return [];
@@ -245,6 +247,17 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
     },
     [loadFlow, loadPreview]
   );
+
+  // The request saves itself when its field is left, and when the window closes over it.
+  const saveDraft = async () => {
+    if (!selected || draft === (selected.raw_request || '')) {
+      setDraftUnsaved(false);
+      return true;
+    }
+    const saved = Boolean(await saveStep(selected.id, { raw_request: draft }));
+    setDraftUnsaved(!saved);
+    return saved;
+  };
 
   const addStep = async (body) => {
     setBusy(true);
@@ -421,8 +434,10 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
     ref,
     () => ({
       runFlow: () => runFlow(false),
+      saveDraft,
     }),
-    [runFlow]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runFlow, selected, draft]
   );
 
   const positionColumns = useMemo(
@@ -839,7 +854,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
                   className="af-mono"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  onBlur={() => saveStep(selected.id, { raw_request: draft })}
+                  onBlur={saveDraft}
                 />
 
                 <div className="af-a5-hint">

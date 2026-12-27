@@ -14,15 +14,15 @@ summary: Bring a whole program in at once.
 
 ### Import directly from HackerOne
 
-1. Open **Scope targets** (or click the **Import** action on the target management toolbar).
-2. Choose **HackerOne** and enter the program handle (for example `northwind`).
+1. Open **Scope targets** and click **Import**.
+2. Choose **Connect HackerOne**, verify your API key, and enter the program handle (for example `northwind`).
 3. Review the fetched structured scope items. Only wildcards and URLs that are eligible for submission are offered.
 4. Select the scope items you want to create and confirm the import.
 
 ### Import from a CSV file
 
 1. Download the scope CSV from your bug bounty platform (for example HackerOne's **Download CSV** button on the program policy page).
-2. Open **Scope targets** and choose **Import CSV** (or **HackerOne CSV**).
+2. Open **Scope targets**, click **Import**, and choose **Upload CSV**.
 3. Select the `.csv` file from your computer.
 4. Review the targets (`Wildcard` for `*.northwind.example`, `URL` for `https://app.northwind.example`). **Not imported** lists the rows that are left out and why, for example because they are not eligible for submission.
 5. Click **Import** to create the selected targets.
@@ -30,7 +30,7 @@ summary: Bring a whole program in at once.
 Rows that are out of scope are listed, not blocked. When a wildcard you import still covers such a host, its scans can reach that host. The review warns about this. Leave the wildcard out, or import only the single hosts that are in scope. If the file has no `eligible_for_submission` column, every row is offered and the review says so.
 
 > [!NOTE]
-> **Looking to load an existing `.rs0n` scan archive instead?** Use **Settings > Data** (or **Import Scan Data**) to upload a `.rs0n` file or pull a raw `.rs0n` URL. See [Import a .rs0n file](./import-a-rs0n-file.md).
+> **Looking to load an existing `.rs0n` scan archive instead?** Use **Import database** under **Settings**, **Data** to upload a `.rs0n` file or pull a raw `.rs0n` URL. See [Import a .rs0n file](./import-a-rs0n-file.md).
 
 ## Check that it worked
 
