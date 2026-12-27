@@ -904,7 +904,7 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
             `| ${cleanText(rl.label)} | \`${rl.key}_rate_limit\` | \`${rl.defaultValue}\` | \`${rl.min}\` | \`${rl.max}\` | \`${rl.step}\` | ${cleanText(rl.desc)} |`
         ),
       ].join('\n'),
-      notes: 'These values count for every new scan. A rate you type in the tool's own **Configure** window wins, then the **Rate limit** of the target under **Engagement rules**, then the slider. Amass, Subfinder and ShuffleDNS do not use the rate of the target, because they ask name servers and other services. GAU, CTL, CeWL, GoSpider, Subdomainizer and the passive sources have no option for a rate.',
+      notes: "These values count for every new scan. A rate you type in the tool's own **Configure** window wins, then the **Rate limit** of the target under **Engagement rules**, then the slider. Amass, Subfinder and ShuffleDNS do not use the rate of the target, because they ask name servers and other services. GAU, CTL, CeWL, GoSpider, Subdomainizer and the passive sources have no option for a rate.",
       related: '- [Slow down or speed up](../guides/slow-down-or-speed-up.md)\n- [Find your error message](../fix/find-your-error-message.md)',
     },
     'reference/custom-http': {
