@@ -70,6 +70,15 @@ func buildHackerOneProgramsListURL(rawPageSize, rawPageNumber string) (string, e
 	return u.String(), nil
 }
 
+// hackeroneReplyStatus passes HackerOne's status on, except a 401 or 403: from this API those speak
+// about the framework's own session, not about the HackerOne key.
+func hackeroneReplyStatus(upstream int) int {
+	if upstream == http.StatusUnauthorized || upstream == http.StatusForbidden {
+		return http.StatusBadGateway
+	}
+	return upstream
+}
+
 func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, hackeroneMaxReqBytes)
 	var requestData struct {
@@ -108,7 +117,7 @@ func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(resp.StatusCode)
+	w.WriteHeader(hackeroneReplyStatus(resp.StatusCode))
 
 	if resp.StatusCode == http.StatusOK {
 		json.NewEncoder(w).Encode(map[string]interface{}{
@@ -126,7 +135,7 @@ func TestHackerOneAPIKey(w http.ResponseWriter, r *http.Request) {
 func GetHackerOneProgram(w http.ResponseWriter, r *http.Request) {
 	apiKey := r.Header.Get("X-HackerOne-API-Key")
 	if apiKey == "" {
-		http.Error(w, "API key required", http.StatusUnauthorized)
+		http.Error(w, "API key required", http.StatusBadRequest)
 		return
 	}
 
@@ -174,14 +183,14 @@ func GetHackerOneProgram(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(resp.StatusCode)
+	w.WriteHeader(hackeroneReplyStatus(resp.StatusCode))
 	w.Write(body)
 }
 
 func ListHackerOnePrograms(w http.ResponseWriter, r *http.Request) {
 	apiKey := r.Header.Get("X-HackerOne-API-Key")
 	if apiKey == "" {
-		http.Error(w, "API key required", http.StatusUnauthorized)
+		http.Error(w, "API key required", http.StatusBadRequest)
 		return
 	}
 
@@ -226,6 +235,6 @@ func ListHackerOnePrograms(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(resp.StatusCode)
+	w.WriteHeader(hackeroneReplyStatus(resp.StatusCode))
 	w.Write(body)
 }

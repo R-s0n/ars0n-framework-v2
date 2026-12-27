@@ -5,6 +5,8 @@ import {
   uninstallAuthFetchInterceptor,
   setCSRFToken,
   clearCSRFToken,
+  isWebAuthnSupported,
+  passkeyBlocker,
 } from '../utils/authClient';
 import { AuthProvider } from '../contexts/AuthContext';
 import AuthGate from './AuthGate';
@@ -66,6 +68,62 @@ describe('Phase 2B Auth Fetch Interceptor & CSRF', () => {
     // Protected route 401 triggers onUnauthorized
     await window.fetch('/api/protected-expired', { method: 'GET' });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays signed in on a 401 that is about something else, and leaves the body readable', async () => {
+    const answers = [
+      () => jsonResponse({ success: false, message: 'Invalid API credentials' }, 401),
+      () => jsonResponse({ error: 'invalid_password', message: 'Current password is incorrect' }, 401),
+      () => new Response('Unauthorized', { status: 401 }),
+    ];
+    const onUnauthorized = vi.fn();
+    window.fetch = vi.fn(async () => answers.shift()());
+    installAuthFetchInterceptor({ onUnauthorized });
+
+    const keyTest = await window.fetch('/api/api/hackerone/test-key', { method: 'POST', body: '{}' });
+    expect(await keyTest.json()).toEqual({ success: false, message: 'Invalid API credentials' });
+    await window.fetch('/api/auth/password', { method: 'POST', body: '{}' });
+    await window.fetch('/api/other');
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe('passkeys on an IP address', () => {
+  const realLocation = window.location;
+  const at = (href) =>
+    Object.defineProperty(window, 'location', { configurable: true, value: new URL(href) });
+
+  beforeEach(() => {
+    vi.stubGlobal('PublicKeyCredential', function PublicKeyCredential() {});
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { create: vi.fn(), get: vi.fn() },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+    delete navigator.credentials;
+    vi.unstubAllGlobals();
+  });
+
+  it('offers passkeys on a hostname and says where to go from an address', () => {
+    at('http://localhost:8080/');
+    expect(isWebAuthnSupported()).toBe(true);
+    expect(passkeyBlocker()).toBe('');
+
+    at('http://127.0.0.1:8080/');
+    expect(isWebAuthnSupported()).toBe(false);
+    expect(passkeyBlocker()).toBe('Passkeys need a hostname. Open http://localhost:8080 instead.');
+
+    for (const href of ['https://192.0.2.10/', 'https://[2001:db8::1]/']) {
+      at(href);
+      expect(isWebAuthnSupported()).toBe(false);
+      expect(passkeyBlocker()).toMatch(/by its name instead of its IP address/);
+    }
+
+    at('https://ars0n.example.com/');
+    expect(passkeyBlocker()).toBe('');
   });
 });
 
