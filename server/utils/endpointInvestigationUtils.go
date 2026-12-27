@@ -323,7 +323,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
 			partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
 			UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), i, string(partial),
-				"Cancelled by operator; partial Tier 0 results saved.", time.Since(startTime).String())
+				"Cancelled by operator. The results until then were kept.", time.Since(startTime).String())
 			log.Printf("[INFO] Investigation %s cancelled at %d/%d; partial results saved", scanID, i, len(endpoints))
 			return
 		}
@@ -345,7 +345,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 		if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
 			partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
 			UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), i, string(partial),
-				"Cancelled by operator; partial Tier 0 results saved.", time.Since(startTime).String())
+				"Cancelled by operator. The results until then were kept.", time.Since(startTime).String())
 			log.Printf("[INFO] Investigation %s cancelled during endpoint %d/%d; partial results saved", scanID, i+1, len(endpoints))
 			return
 		}
@@ -371,7 +371,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	if ScanStopped(ctx, "endpoint_investigation", scanID) || investigationCancelled(scanID) {
 		partial, _ := json.Marshal(map[string]interface{}{"endpoints": results})
 		UpdateEndpointInvestigationStatus(scanID, "cancelled", len(endpoints), len(endpoints), string(partial),
-			"Cancelled by operator; Tier 0 results saved.", time.Since(startTime).String())
+			"Cancelled by operator. The results until then were kept.", time.Since(startTime).String())
 		return
 	}
 

@@ -66,7 +66,7 @@ func noteOnRun(kindKey, runID, note string) {
 	}
 	column := kind.errorCol()
 	if _, err := dbPool.Exec(context.Background(), fmt.Sprintf(
-		`UPDATE %s SET %s = TRIM(COALESCE(%s, '') || ' ' || $1) WHERE %s::text = $2`,
+		`UPDATE %s SET %s = TRIM(REGEXP_REPLACE(COALESCE(%s, ''), '([^.!?\s])\s*$', '\1.') || ' ' || $1) WHERE %s::text = $2`,
 		kind.Table, column, column, kind.idCol()), note, runID); err != nil {
 		log.Printf("[SCOPE] %s %s: could not record what was left out: %v", kindKey, runID, err)
 	}

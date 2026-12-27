@@ -232,7 +232,7 @@ func TestRunnersReadTheRules(t *testing.T) {
 
 	// The list every tool after httpx works from.
 	runID := uuid.New().String()
-	if _, err := dbPool.Exec(ctx, `INSERT INTO httpx_scans (scan_id, domain, status, result, scope_target_id) VALUES ($1, 'example.test', 'success', $2, $3)`,
+	if _, err := dbPool.Exec(ctx, `INSERT INTO httpx_scans (scan_id, domain, status, error, result, scope_target_id) VALUES ($1, 'example.test', 'success', 'Two hosts gave no answer', $2, $3)`,
 		runID, `{"url":"https://app.example.test"}`+"\n"+`{"url":"https://cdn.example.test"}`, target); err != nil {
 		t.Fatal(err)
 	}
@@ -242,8 +242,8 @@ func TestRunnersReadTheRules(t *testing.T) {
 	}
 	NoteLeftOut("httpx", runID, left)
 	var note string
-	if err := dbPool.QueryRow(ctx, `SELECT COALESCE(error, '') FROM httpx_scans WHERE scan_id = $1`, runID).Scan(&note); err != nil || !strings.Contains(note, "1 address") {
-		t.Errorf("the run says %q (%v), so nobody can see that an address was left out", note, err)
+	if err := dbPool.QueryRow(ctx, `SELECT COALESCE(error, '') FROM httpx_scans WHERE scan_id = $1`, runID).Scan(&note); err != nil || note != "Two hosts gave no answer. "+LeftOutOfScope(1) {
+		t.Errorf("the run says %q (%v), which does not show in full sentences that an address was left out", note, err)
 	}
 
 	// The repeater warns, sends nothing, and sends once the person says so.
