@@ -423,7 +423,7 @@ func GetReplayRequestCaptureRaw(w http.ResponseWriter, r *http.Request) {
 	var timestamp time.Time
 
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT COALESCE(url,''), COALESCE(method,''), COALESCE(post_data,''),
+		SELECT COALESCE(url,''), COALESCE(method,''), `+capturePostDataSQL+`,
 		       headers, response_headers, COALESCE(response_body,''),
 		       COALESCE(status_code,0), COALESCE(mime_type,''), COALESCE(duration_ms,0),
 		       COALESCE(request_body_truncated,false), COALESCE(response_body_truncated,false),
@@ -563,7 +563,7 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 		// concludes the target is not vulnerable when they never sent the test.
 		note = replayJoinNotes(note, rawModeFramingNote(request))
 	} else {
-		request = normalizeRawRequest(request)
+		request = decodeBinaryBody(normalizeRawRequest(request))
 	}
 
 	// A request that cannot parse, or has nowhere to go, is an editor problem rather than a network

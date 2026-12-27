@@ -48,7 +48,7 @@ const initiateCeWLScan = async (
     };
 
   } catch (error) {
-    notifyScanError('Ce WL scan', error);
+    notifyScanError('cewl', error, activeTarget?.id);
     console.error('Error initiating CeWL scan:', error);
     setIsCeWLScanning(false);
     return false;

@@ -11,19 +11,21 @@ summary: Renew short-lived tokens while a scan runs.
 
 ## Steps
 
-1. Open your URL target in Ars0n Framework and go to the **Authentication** step.
-2. Select the recorded auth flow or identity whose session expires quickly (for example, 5-minute to 15-minute OAuth or JWT access tokens).
-3. Open **Session Keeper** settings for that flow and choose:
-   - **Refresh cadence:** How often `session-keeper` reloads the target page inside its persistent headless Chromium profile to trigger normal SPA token refresh.
-   - **Auto-login (optional):** Keep this off if a refresh cookie is enough. Turn it on only if you want `session-keeper` to re-submit stored test credentials when the refresh token itself expires.
-4. Click **Start Session Keeper**.
+1. Open your URL target in Ars0n Framework, go to the **Authentication** step, and click **Manage sessions**. Save the session you captured there if it is not in the list yet.
+2. Click **Session keepers**.
+3. Fill in the form at the bottom:
+   - **Account label:** The account this keeper is for, such as `A` or `B`.
+   - **SPA URL:** The page to keep open. Leave it blank to use the target.
+   - **Reload (s):** How often `session-keeper` reloads the target page inside its persistent headless Chromium profile to trigger normal SPA token refresh.
+4. Click **Add keeper**, then **Adopt cookies** on its row to give it the captured session, then **Start**.
+5. Optional: click **Auto-login** on the row. Leave it off if a refresh cookie is enough. Turn it on only if you want `session-keeper` to re-submit stored test credentials when the refresh token itself expires.
 
 ### How `session-keeper` stays isolated and safe
 
 - **Isolated network and IPC:** `session-keeper` runs on `keeper-egress-net` with zero network path to PostgreSQL or `docker-broker`. The API writes desired state to the shared `session_keeper_ipc` volume (`/run/session-keeper/desired/`), and `session-keeper` writes freshly harvested tokens back to `/run/session-keeper/harvest/`.
 - **Persistent browser profile:** Up to 6 concurrent keepers can run at once, each with its own persistent `userDataDir` so rotated refresh cookies survive container restarts.
 - **Network-layer harvesting:** `session-keeper` reloads the unmodified target app and captures refreshed `Authorization` headers and token-endpoint JSON responses directly from the network layer.
-- **Fail-closed scope and SSRF proxy:** Every outbound browser request passes through `egressProxy.mjs`, which allows only `in-scope hosts` plus `classified auth hosts`, attaches custom bug bounty headers only to in-scope app hosts (never to third-party identity providers), and blocks loopback, RFC1918 private IPs, and cloud metadata (`169.254.169.254`) unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is explicitly set.
+- **Fail-closed scope and SSRF proxy:** Every outbound browser request passes through `egressProxy.mjs`, which allows only `in-scope hosts` plus `classified auth hosts`, refuses paths that a scope rule denies, attaches custom bug bounty headers only to in-scope app hosts (never to third-party identity providers), and blocks loopback, RFC1918 private IPs, and cloud metadata (`169.254.169.254`) unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is explicitly set.
 - **Challenge parking:** Opt-in auto-login is capped at 2 attempts per reload cycle and immediately parks in `needs_recapture` if it sees a CAPTCHA, MFA, or OTP challenge so it never locks out your test account.
 
 ## Check that it worked

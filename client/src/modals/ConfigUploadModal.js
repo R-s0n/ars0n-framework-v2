@@ -129,7 +129,7 @@ export default function ConfigUploadModal({
       setParsedTargets(withIds);
       // A target with an original is a guess.
       setSelectedTargets(new Set(withIds.filter((t) => !t.original).map((t) => t.id)));
-      setReview({ skipped: plan.skipped.map((entry, idx) => ({ ...entry, id: `skipped-${idx}` })), notes, rules: plan.rules });
+      setReview({ ...plan, notes });
       setStep(2);
     } catch (err) {
       setError(`Could not parse file: ${err.message}`);
@@ -152,7 +152,7 @@ export default function ConfigUploadModal({
       setStep(1);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      onSuccess?.({ imported_targets: result.success });
+      onSuccess?.({ imported_targets: result.success, first_target_id: result.firstId });
     } catch (err) {
       setError(`Import failed: ${err.message}`);
     } finally {

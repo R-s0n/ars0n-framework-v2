@@ -12,7 +12,7 @@ You will pull a HackerOne program's structured scope into Ars0n Framework v2, cr
 
 - Sign in to Ars0n Framework v2.
 - Read the HackerOne program's policy page for required headers (for example `X-HackerOne-Research: your-handle`), rate limits, and testing restrictions.
-- Either download the program's scope CSV from HackerOne, or add your HackerOne API identifier and token under **Settings > Integrations**.
+- Either download the program's scope CSV from HackerOne, or have your HackerOne API username and token ready. You type them in the import window.
 
 ## Step by step
 
@@ -21,12 +21,12 @@ You will pull a HackerOne program's structured scope into Ars0n Framework v2, cr
 3. Open **Scope targets** and start the HackerOne import (either enter the program handle via API or upload the downloaded `.csv` file). See [Import a scope from HackerOne or a CSV file](../guides/import-a-scope-from-hackerone-or-a-csv-file.md).
 4. Review the preview table:
    - Select the eligible Wildcard (`*.northwind.example`) and URL (`https://app.northwind.example`) items you want to work on.
-   - Verify out-of-scope domains are captured as exclusion rules.
+   - Read **Not imported**. It names the scope rule for each host that is out of scope, and what no rule can hold.
    - Confirm the import.
 5. Open the target switcher and pick where to start:
    - **Pick a Wildcard first** when the program has a wide wildcard scope and you want to discover lesser-tested subdomains (staging, internal tools, secondary APIs).
    - **Pick a specific URL first** when the program focuses on one main SaaS application where business logic and access control bugs pay highest.
-6. Before launching crawlers or active scans on a URL target, open **Starting point > Manual Crawl > Scope rules** and confirm the exclusions block any forbidden hosts or destructive paths.
+6. Before you start a scan, open **Scope rules** in the menu of the target in **Scope targets**. Check the rules, and add one for every path that the program forbids, for example `!/billing`.
 
 ## Check your result
 

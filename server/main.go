@@ -3678,6 +3678,7 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 			"status":  "error",
 			"error":   err.Error(),
 			"result":  result,
+			"out_of_scope": leftOut,
 		})
 		return
 	}
@@ -3697,50 +3698,31 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 }
 
 func processApiEndpoint(w http.ResponseWriter, r *http.Request) {
-	var requestBody struct {
-		Method            string                 `json:"method"`
-		Path              string                 `json:"path"`
-		BaseURL           string                 `json:"baseUrl"`
-		Body              interface{}            `json:"body"`
-		APIKey            string                 `json:"apiKey"`
-		ProxyIP           string                 `json:"proxyIP"`
-		ProxyPort         int                    `json:"proxyPort"`
-		Parameters        []interface{}          `json:"parameters"`
-		ManualInputValues map[string]interface{} `json:"manualInputValues"`
+	if utils.IsPublicMode() && strings.ToLower(strings.TrimSpace(os.Getenv("ARS0N_ENABLE_LOCAL_BURP"))) != "true" {
+		utils.WriteError(w, http.StatusForbidden, "local_burp_disabled", "Burp Suite local bridge is disabled when ARS0N_PUBLIC_MODE=true unless ARS0N_ENABLE_LOCAL_BURP=true")
+		return
 	}
-
-	err := json.NewDecoder(r.Body).Decode(&requestBody)
+	var in utils.BurpRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "invalid_body", "Send JSON with method, url, headers and body.")
+		return
+	}
+	req, err := in.Build(r.Context())
 	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		utils.WriteError(w, http.StatusBadRequest, "invalid_request", "The request cannot be sent: "+err.Error())
 		return
 	}
 
-	if requestBody.Method == "" || requestBody.Path == "" {
-		http.Error(w, "Method and Path are required", http.StatusBadRequest)
-		return
-	}
-
-	err = utils.ProcessApiRequest(
-		requestBody.Method,
-		requestBody.Path,
-		requestBody.BaseURL,
-		requestBody.Body,
-		requestBody.APIKey,
-		requestBody.ProxyIP,
-		requestBody.ProxyPort,
-		requestBody.Parameters,
-		requestBody.ManualInputValues,
-	)
+	status, err := utils.SendRequestToBurp(req)
 	if err != nil {
-		log.Printf("[ERROR] Failed to process API endpoint: %v", err)
-		http.Error(w, fmt.Sprintf("Failed to process API endpoint: %v", err), http.StatusInternalServerError)
+		utils.WriteError(w, http.StatusBadGateway, "burp_request_failed", err.Error())
 		return
 	}
-
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"status":  "success",
-		"message": fmt.Sprintf("Successfully processed %s %s", requestBody.Method, requestBody.Path),
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":      "success",
+		"message":     fmt.Sprintf("Sent %s %s", req.Method, req.URL.Path),
+		"status_code": status,
 	})
 }
 

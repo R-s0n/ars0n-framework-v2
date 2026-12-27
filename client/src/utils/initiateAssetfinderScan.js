@@ -52,7 +52,7 @@ const initiateAssetfinderScan = async (
 
     return { success: true, data };
   } catch (error) {
-    notifyScanError('Assetfinder scan', error);
+    notifyScanError('assetfinder', error, activeTarget?.id);
     console.error('Error initiating Assetfinder scan:', error);
     setIsAssetfinderScanning(false);
     return false;

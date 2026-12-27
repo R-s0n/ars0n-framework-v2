@@ -26,7 +26,7 @@ describe('adding scope targets', () => {
     };
     const targets = Object.keys(answers).map((name) => ({ type: 'Wildcard', scope_target: name }));
     expect(await importScopeTargets(targets)).toEqual({
-      total: 3, success: 1, alreadyAdded: 1, failed: 1, errors: ['bad value: Enter a domain such as *.example.com.'],
+      total: 3, success: 1, alreadyAdded: 1, failed: 1, errors: ['bad value: Enter a domain such as *.example.com.'], firstId: 't-1',
       rules: 0, rulesFailed: [],
     });
   });

@@ -129,17 +129,21 @@ func pointerStrengthFor(rank int) string {
 func pointerStrengthWhy(rank int) string {
 	switch rank {
 	case 5:
-		return "A probe this framework sent, differenced against a measured baseline, so the payload changed something."
+		return "The framework sent a test value and compared the response with a normal one, so the value " +
+			"changed something."
 	case 4:
-		return "An external scanner reported it and ran its own comparison, which we cannot inspect."
+		return "A scanner reported it after a comparison of its own, which cannot be checked here."
 	case 3:
-		return "A probe this framework sent, with no baseline difference behind it, so a string being present is all it shows."
+		return "The framework sent a test value but had no normal response to compare with, so all this " +
+			"shows is that a text was in the response."
 	case 2:
-		return "A tool flagged this vector on an earlier scan. That is a pointer, not a measurement of the application today."
+		return "A tool reported this attack vector in an earlier scan. That is a lead, not a measurement of " +
+			"the application today."
 	case 1:
-		return "The value came back in a response the crawl had already stored. Nothing dangerous was ever sent, so the encoding is untested."
+		return "The value was in a response that the crawl had saved. Nothing dangerous was sent, so it is " +
+			"not known whether the application encodes it."
 	}
-	return "The evidence names no source, which is the shape of a finding nobody can reproduce."
+	return "There is no record of where this came from, so it is hard to repeat."
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -156,8 +160,9 @@ const (
 	pointerClassAccessBypass  = "ACCESS-BYPASS"
 	pointerClassSmuggling     = "SMUGGLING"
 	pointerClassUnclassified  = "UNCLASSIFIED"
-	pointerClassLabelUnmapped = "Unclassified: this tool has no attack class mapping yet"
-	pointerNoToolReason       = "No confirmation tool is mapped for this class, so the next step is a hand review of the request and response."
+	pointerClassLabelUnmapped = "Unclassified: this tool has no attack class yet"
+	pointerNoToolReason       = "No tool here confirms this kind of problem, so the next step is a hand review of the " +
+		"request and the response."
 	// IDOR (object level) is an authorization class, not an injection, so like SECRET, ACCESS-BYPASS
 	// and SMUGGLING it carries its own name here rather than a triage.ClassID.
 	//
@@ -334,10 +339,11 @@ const (
 	// PointerURLNone is no URL at all, which is a pointer nobody can act on and has to say so.
 	PointerURLNone = "none"
 
-	pointerComposedURLNote = "This URL was composed from the vector's scheme, domain and path because no source row " +
-		"stored one. It is where to look, not a request anybody sent: it carries no query string and no payload."
-	pointerNoURLNote = "No source row stored a URL and the vector had no host to compose one from, so this pointer " +
-		"names an attack class without naming a place. Read the vector's captured request."
+	pointerComposedURLNote = "This URL was built from the scheme, domain and path of the attack vector, because no URL " +
+		"was recorded. It shows you where to look. Nobody sent exactly this request, and it has no " +
+		"query string and no payload."
+	pointerNoURLNote = "No URL was recorded and the attack vector has no host to build one from, so this pointer " +
+		"names a kind of attack but not a place. Read the captured request of the attack vector."
 )
 
 // pointerURLWithOrigin picks the most captured URL available and SAYS which one it picked.
@@ -444,57 +450,84 @@ func pointerNextTool(class string, declared []string) (string, string) {
 	}
 	switch class {
 	case triage.ClassXSSReflected.String():
-		return "dalfox", "Dalfox drives the reflection towards an executable position and reports the context it landed in."
+		return "dalfox", "Dalfox tries to get the value into a place where it can run and reports where it landed."
 	case triage.ClassXSSDOM.String():
-		return "domdig", "Only domdig runs a real browser, and a DOM sink is invisible to every request-level check."
+		return "domdig", "domdig loads the page in a real browser. Checks that only read responses cannot see a DOM " +
+			"sink."
 	case triage.ClassXSSStored.String():
-		return "dalfox", "Dalfox, because the echo may surface on a different page than the one that took the input."
+		return "dalfox", "Dalfox, because the value can appear on another page than the one that took it. Turn on its " +
+			"stored XSS mode."
 	case triage.ClassSQL.String():
-		return "sqlmap", "Sqlmap is the confirmation run, around 1690 requests on one vector, which is why it needs pointing."
+		return "sqlmap", "sqlmap confirms the injection. It sends around 1690 requests for one attack vector, so run " +
+			"it where it matters."
 	case triage.ClassNoSQL.String():
-		return "sqlmap", "Sqlmap covers the NoSQL operators once the vector is narrowed to one parameter."
+		return "sqlmap", "sqlmap is the only tool here that tests NoSQL operators. Give it one parameter."
 	case triage.ClassCMDI.String():
-		return "commix", "Commix separates a results-based injection from a timing artefact, which a signature cannot."
+		return "commix", "Commix can tell the output of a command from a delay with another cause. A text match in " +
+			"the response cannot."
 	case triage.ClassSSTI.String():
-		return "sstimap", "SSTImap fingerprints the engine before it claims injection, which is what turns a suspicious arithmetic echo into a finding."
+		return "sstimap", "SSTImap finds out which template engine it is before it reports an injection. That is what " +
+			"turns a suspicious calculation in the response into a finding."
 	case triage.ClassCSTI.String():
-		return "sstimap", "SSTImap covers the client side template engines from the same vector."
+		return "sstimap", "domdig loads the page in a real browser and sees whether its template evaluates an " +
+			"expression. A plain request cannot show that."
 	case triage.ClassLFI.String(), triage.ClassRFI.String(), triage.ClassTraversal.String():
-		return "lfimap", "LFImap sends the traversal and wrapper set this insertion point allows."
+		return "lfimap", "LFImap sends the path traversal and wrapper payloads that fit this insertion point."
 	case triage.ClassCache.String():
-		return "wcvs", "WCVS discovers the cache key per endpoint, so it has to be aimed at one URL."
+		return "wcvs", "WCVS finds out which parts of a request belong to the cache key of an endpoint, so give it " +
+			"this one URL."
 	case triage.ClassRedirect.String():
-		return "nuclei-dast", "Nuclei DAST is the detector here, and REcollapse follows it once a finding gates it."
+		return "nuclei-dast", "nuclei DAST detects open redirects here. REcollapse comes after it, once there is a finding."
 	case triage.ClassSSRF.String():
-		return "ssrfmap", "SSRFmap needs a request that reaches an outbound fetch, which is what this pointer is claiming."
+		return "ssrfmap", "SSRFmap needs a request that makes the server fetch something, and this pointer says that " +
+			"this may be one."
 	case triage.ClassGraphQL.String():
-		return "graphql-cop", "Graphql-cop enumerates the introspection and batching surface for this endpoint."
+		return "graphql-cop", "graphql-cop checks this endpoint for open introspection and batching."
 	case triage.ClassPPClient.String():
-		return "pphack", "Pphack checks whether the polluted property reaches a gadget in the page."
+		return "pphack", "pphack opens the page in a real browser and checks whether a crafted URL changes the " +
+			"prototype."
 	case triage.ClassELI.String():
-		return "nuclei-dast", "Nuclei DAST carries the expression-language templates, and the class has already narrowed the sink to one parameter."
+		return "nuclei-dast", "nuclei DAST has the tests for expression languages, and you already know which parameter to " +
+			"test."
 	case triage.ClassCRLF.String():
-		return "nuclei", "Nuclei is the detector for header injection, and CRLF's own verdict label names it."
+		return "nuclei", "nuclei is the tool here that detects header injection."
 	case triage.ClassHostHeader.String():
-		return "nuclei", "Nuclei replays the routing-header set, which is what turns a reflected Host into a password-reset poisoning."
+		return "nuclei", "nuclei sends the headers that applications use for routing. That shows whether a Host " +
+			"header that is repeated in the page can also poison a password reset."
 	case triage.ClassCORS.String():
-		return "nuclei", "Nuclei checks the origin-reflection matrix, including the null and subdomain-suffix arms a single probe does not cover."
+		return "nuclei", "nuclei checks which origins are accepted, including null and a domain that only ends like " +
+			"the real one. One request does not cover these."
 	case triage.ClassPPServer.String():
-		return "", "No container in this framework tests server side prototype pollution. The next step is a hand review: the class has already shown the polluted property changing a later response, and what it is worth depends on which gadget that property reaches."
+		return "", "No tool here tests server side prototype pollution, so the next step is a hand review. A " +
+			"polluted property already changed a later response. What that is worth depends on which " +
+			"code uses the property."
 	case triage.ClassHPP.String():
-		return "", "No scanner decides this one. The next step is a hand review of which parameter copy the application chose, because HPP is only a finding when the copy that wins is not the copy the front end validated."
+		return "", "No scanner can decide this, so the next step is a hand review: find out which of the " +
+			"repeated parameters the application uses. It is a finding only when that is not the one " +
+			"that the front end checked."
 	case triage.ClassDeser.String():
-		return "", "No container in this framework sends a deserialization gadget chain, and one sent blind is a remote code execution attempt at an unknown target. The next step is a hand review of the format the class identified before anything else is sent."
+		return "", "No tool here sends a deserialization payload, and sending one blindly is an attempt to run " +
+			"code on a server that you do not know. The next step is a hand review of the format that " +
+			"was found, before you send anything else."
 	case triage.ClassORMLeak.String():
-		return "", "No container in this framework detects an ORM keyword leak. The next step is a hand review driving replay_request: re-send the winning request with __startswith on a leaked column and binary-search the value one character at a time. Do NOT follow the harvest's __regex arm."
+		return "", "No tool here detects an ORM leak, so the next step is a hand review. Send the request that " +
+			"worked again with Replay (replay_request), add __startswith to the leaked column and find " +
+			"its value one character at a time with a binary search. Do not use __regex, because its " +
+			"payload can hang the server."
 	case pointerClassAccessBypass:
-		return "nomore403", "Nomore403 replays the refused request through the bypass set, and a soft 403 is checked rather than assumed."
+		return "nomore403", "nomore403 repeats the refused request with many changes, and checks whether a page with " +
+			"another status is still the refusal."
 	case pointerClassSmuggling:
-		return "smugglex", "Smugglex distinguishes a desync from a timeout, and a timeout read as a desync is this section's known trap."
+		return "smugglex", "smugglex can tell a desync from a timeout. Taking a timeout for a desync is the usual " +
+			"mistake with request smuggling."
 	case pointerClassSecret:
-		return "", "A secret is confirmed by reading it and using it, not by another scanner. The response body is the evidence."
+		return "", "You confirm a secret by reading it and using it, not with another scanner. The evidence is " +
+			"in the body of the response."
 	case pointerClassIDOR:
-		return "", "No scanner can decide object ownership, so this is a hand review. Replay this exact request with a SECOND identity's session and diff the response body: another identity's object coming back under your credentials is the finding, while the same object, an empty body or a 403 is the control working."
+		return "", "No scanner can decide who owns an object, so this is a hand review. Send exactly this " +
+			"request again with the session of a second account. If the object of the first account " +
+			"comes back, that is the finding. If you get an empty body, a 403 or only data of the second " +
+			"account, the access check works."
 	}
 	return "", pointerNoToolReason
 }
@@ -532,9 +565,9 @@ func pointerToolFromLabel(declared []string) (string, string) {
 		return "", ""
 	}
 	if len(tools) == 1 {
-		return tools[0], fmt.Sprintf("%s, named by the class's own verdict on this unit rather than by the class in general.", tools[0])
+		return tools[0], fmt.Sprintf("%s. The result of this check names it for what it saw here.", tools[0])
 	}
-	return tools[0], fmt.Sprintf("%s first, then %s. This class named them itself on this unit, from what its own probes saw here.",
+	return tools[0], fmt.Sprintf("%s first, then %s. The result of this check names them for what it saw here.",
 		tools[0], strings.Join(tools[1:], ", "))
 }
 
@@ -672,11 +705,11 @@ func rankPointers(pointers []Pointer) {
 func pointerWhyRanked(p Pointer, total int) string {
 	parts := []string{fmt.Sprintf("%d of %d.", p.Rank, total), pointerStrengthWhy(p.StrengthRank)}
 	if strings.TrimSpace(p.severity) != "" && pointerSeverityWeight(p.severity) > 0 {
-		parts = append(parts, fmt.Sprintf("Its own source grades it %s, which breaks the tie inside that band.",
+		parts = append(parts, fmt.Sprintf("Its source rates it %s, which decides the order among equally strong pointers.",
 			strings.ToLower(strings.TrimSpace(p.severity))))
 	}
 	if !p.Deliverable {
-		parts = append(parts, "Ranked below an equally strong pointer an attacker can trigger with a link.")
+		parts = append(parts, "An equally strong pointer that works with a link ranks higher.")
 	}
 	return strings.Join(parts, " ")
 }
@@ -718,55 +751,66 @@ func pointerPossibleAttacks(class string, deliverable bool) []string {
 	case triage.ClassXSSReflected.String(), triage.ClassXSSDOM.String(),
 		triage.ClassXSSStored.String(), triage.ClassCSTI.String(), triage.ClassPPClient.String():
 		out = []string{
-			"Script in the victim's origin: session theft where the cookie is reachable, and actions taken as the victim where it is not.",
-			"A chain into account takeover if the page exposes an email or password change.",
+			"Run a script in the victim's browser on this site: steal the session if the cookie can be " +
+				"read, or act as the victim if it cannot.",
+			"Take over the account, if the page lets a user change the email address or the password.",
 		}
 		if !deliverable {
-			out = append(out, "Nothing at all until the chain that sets this value is named and demonstrated.")
+			out = append(out, "Nothing, until you show how an attacker sets this value for the victim.")
 		}
 	case triage.ClassSQL.String(), triage.ClassNoSQL.String():
 		out = []string{
-			"Reading rows the account is not entitled to, starting with the table this endpoint queries.",
-			"Stacked statements or file primitives where the driver allows them, which is the difference between an afternoon and a critical.",
+			"Read data that the account should not see, starting with the table that this endpoint uses.",
+			"Run a second statement, or read and write files, if the database driver allows it. That can " +
+				"make the finding critical.",
 		}
 	case triage.ClassCMDI.String():
-		out = []string{"Command execution on the host, and from there whatever credentials the container holds."}
+		out = []string{"Run commands on the host and use the credentials that are stored there."}
 	case triage.ClassSSTI.String():
 		out = []string{
-			"Template evaluation, which is code execution on most engines once the engine is fingerprinted.",
-			"Reading application configuration through the template context before any escape is attempted.",
+			"Evaluate template code. On most engines that means running code, once you know which engine " +
+				"it is.",
+			"Read the configuration of the application from the template, before you try to run code.",
 		}
 	case triage.ClassLFI.String(), triage.ClassRFI.String(), triage.ClassTraversal.String():
 		out = []string{
-			"Reading files the process can read, which on a container usually means the environment and any mounted secret.",
-			"Escalation to execution where a log or upload path can be included.",
+			"Read any file that the process can read. In a container that is usually the environment and " +
+				"the mounted secrets.",
+			"Run code, if a log file or an uploaded file can be included.",
 		}
 	case triage.ClassSSRF.String():
 		out = []string{
-			"Requests issued from inside the network boundary, with the cloud metadata service as the first stop.",
-			"Reaching internal services that are unauthenticated because they were never meant to be reachable.",
+			"Send requests from inside the network. The metadata service of the cloud is the first thing " +
+				"to try.",
+			"Reach internal services that have no sign-in, because nobody was meant to reach them.",
 		}
 	case triage.ClassRedirect.String():
 		out = []string{
-			"Credential phishing on the real domain, and token theft where an OAuth redirect_uri accepts this host.",
+			"Phish for passwords with a link to the real domain, or steal tokens if an OAuth " +
+				"redirect_uri accepts this host.",
 		}
 	case triage.ClassCache.String():
-		out = []string{"A poisoned entry served to every other user of the cache, which turns a self-only bug into a stored one."}
+		out = []string{"Serve a poisoned page to every other user of the cache. A bug that affects only you then " +
+			"affects everyone."}
 	case pointerClassSecret:
 		out = []string{
-			"Direct use of the credential against whatever issued it, with the blast radius set by that service and not by this host.",
+			"Use the credential with the service that issued it. How much damage that does depends on " +
+				"that service and not on this host.",
 		}
 	case pointerClassAccessBypass:
-		out = []string{"Reaching the resource the access control refused, as an identity that should not have it."}
+		out = []string{"Reach the page that was refused, with an account that should not have access."}
 	case pointerClassSmuggling:
-		out = []string{"Requests from other users poisoned on a shared front end connection, which is a stored attack on everyone behind it."}
+		out = []string{"Change the requests of other users who share the same connection to the server. That can " +
+			"hit everyone behind that front end."}
 	case pointerClassIDOR:
 		out = []string{
-			"Reading another identity's object by swapping the id this endpoint trusts, starting with the PII this response already carries.",
-			"Modifying or deleting that object where the same id is accepted on a writing verb, which turns a read into a takeover of the record.",
+			"Read the object of another user by swapping the id in the request, starting with any " +
+				"personal data in this response.",
+			"Change or delete that object, if a request that writes accepts the same id. That gives " +
+				"control over the record.",
 		}
 	default:
-		out = []string{"Not stated: this attack class has no catalogued consequence yet, so read the request and response."}
+		out = []string{"There is no list for this kind of attack yet. Read the request and the response."}
 	}
 	return out
 }
@@ -784,32 +828,34 @@ func pointerAttackPath(p Pointer) PointerAttackPath {
 	deliverable := pointerDeliverable(p.AttackClass, p.InsertionPoint)
 	note := pointerDeliveryNote(p.AttackClass, p.NextTool, p.InsertionPoint)
 
-	where := strings.TrimSpace(p.InsertionPoint)
-	if where == "" {
-		where = "an unrecorded insertion point"
-	}
 	named := strings.TrimSpace(p.Parameter)
 	if named == "" {
 		named = strings.TrimSpace(p.SlotKey)
 	}
-	entry := fmt.Sprintf("The attacker controls the %s value", where)
+	entry := "The insertion point is not recorded. An attacker controls a value"
+	if where := strings.TrimSpace(p.InsertionPoint); where != "" {
+		entry = fmt.Sprintf("An attacker controls the %s value", where)
+	}
 	if named != "" {
 		entry += " " + named
 	}
-	entry += fmt.Sprintf(" on %s %s.", strings.ToUpper(firstNonEmpty(p.Method, "GET")),
-		firstNonEmpty(p.URL, p.Path, "the vector below"))
+	if address := firstNonEmpty(p.URL, p.Path); address != "" {
+		entry += fmt.Sprintf(" on %s %s.", strings.ToUpper(firstNonEmpty(p.Method, "GET")), address)
+	} else {
+		entry += " on the attack vector below."
+	}
 	// A composed URL in a sentence about what the attacker controls reads as a captured request,
 	// and an operator who spends an hour reproducing an inferred URL has been misled by this file.
 	switch p.URLOrigin {
 	case PointerURLComposed:
-		entry += " That URL was composed from the vector, not captured from a request."
+		entry += " This URL was built from the attack vector and not taken from a request."
 	case PointerURLNone:
-		entry += " No source row recorded a URL for it."
+		entry += " No URL was recorded for it."
 	}
 
 	reaches := strings.TrimSpace(p.Rule)
 	if ct := strings.TrimSpace(p.ContentType); ct != "" {
-		reaches += fmt.Sprintf(" The response was %s.", ct)
+		reaches += fmt.Sprintf(" The response was of type %s.", ct)
 	}
 
 	return PointerAttackPath{
@@ -1205,7 +1251,8 @@ func GetAttackVectorPointerDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	if found == nil {
 		writeJSONError(w, http.StatusNotFound, "pointer_not_found",
-			"No pointer with that id on this scope target. Pointers are derived, so one disappears when the row behind it is deleted or re-scanned.")
+			"This pointer does not exist any more. Pointers come from results, so one goes away when its "+
+				"result is deleted or the scan runs again. Refresh the list.")
 		return
 	}
 
@@ -1275,14 +1322,14 @@ func buildPointers(ctx context.Context, scopeTargetID string) ([]Pointer, Pointe
 func pointerCoverageHeadline(total int, cov PointerCoverage) string {
 	// The pointers that sit in no vector denominator, named rather than left for the operator to
 	// discover by finding that 43 pointers do not fit across 28 vectors.
-	offCorpus := ""
+	where := " on"
 	if n := cov.Vectors.PointersWithoutVector + cov.Vectors.PointersOffCorpus; n > 0 {
-		offCorpus = fmt.Sprintf(", plus %d on no vector in this corpus", n)
+		where = fmt.Sprintf(", %d of them on no attack vector in the list. The others are on", n)
 	}
 	return fmt.Sprintf(
-		"%d pointers across %d of %d vectors%s. %d vectors have no conclusion from any source (concluded: %s), and %d of %d probe rows are unknown rather than clean.",
-		total, cov.Vectors.WithPointer, cov.Vectors.Total, offCorpus,
-		cov.Vectors.Unknown, pointerConcludedPhrase(cov.Vectors.ConcludedBySource),
+		"%s%s %d of %d attack vectors. No source has a result for %s yet. Attack vectors with a result: %s. %d of %d reflection results are unknown, which is not the same as clean.",
+		plural(total, "pointer"), where, cov.Vectors.WithPointer, cov.Vectors.Total,
+		plural(cov.Vectors.Unknown, "attack vector"), pointerConcludedPhrase(cov.Vectors.ConcludedBySource),
 		cov.Reflection.Unknown, cov.Reflection.ProbeRows)
 }
 
@@ -1293,11 +1340,11 @@ func pointerSourceLabel(source string) string {
 	case PointerSourceReflection:
 		return "reflection probe"
 	case PointerSourceFinding:
-		return "prior finding"
+		return "earlier finding"
 	case PointerSourceTriage:
 		return "triage"
 	case PointerSourceAuthz:
-		return "authorization model"
+		return "authorization"
 	}
 	return source
 }
@@ -1505,11 +1552,12 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 		// baseline, so it is the delta EvidenceRank's top rank is about.
 		provenance := ProvenanceNativeProbe
 		deltaChecked := true
-		sourceDetail := "active reflection pass: a canary was sent and read back"
+		sourceDetail := "Reflection probe: the framework sent a test value and read the response."
 		if evidenceSource == "passive" {
 			provenance = ProvenancePassiveCorpus
 			deltaChecked = false
-			sourceDetail = "passive reflection pass: no request was sent, the value was found in a stored response"
+			sourceDetail = "Captured traffic: nothing was sent. The value was found in a response that the crawl had " +
+				"saved."
 		}
 		// pointerReflectionURL carries the stale-probe_url rule. See its comment: a passive row's
 		// probe_url is an earlier active attempt's canary URL on 19 of the 34 passive rows here.
@@ -1526,7 +1574,7 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 			AttackClass:      class,
 			AttackClassLabel: pointerClassLabel(class),
 			Grade:            grade,
-			GradeSource:      "XSSCandidateGrade, the server's own reflection grade, carried unchanged",
+			GradeSource:      "The grade comes from the reflection probe.",
 			Strength:         pointerStrengthFor(rank),
 			StrengthRank:     rank,
 			DeltaChecked:     deltaChecked,
@@ -1562,16 +1610,18 @@ func collectReflectionPointers(ctx context.Context, scopeTargetID string) ([]Poi
 func reflectionPointerRule(status, evidenceSource string) string {
 	switch status {
 	case ReflectionRaw:
-		return "The canary came back with at least one of < > \" ' intact, in a response a browser parses as markup."
+		return "The test value came back with at least one of < > \" ' unencoded, in a response that a " +
+			"browser shows as a page."
 	case ReflectionObserved:
 		if evidenceSource == "passive" {
-			return "A value the crawl sent was found echoed in the response the crawl stored. The escaping was never tested, because nothing dangerous was ever sent."
+			return "A value that the crawl sent appears in the response that the crawl saved. Nothing dangerous " +
+				"was sent, so it is not known whether the application encodes it."
 		}
-		return "The input was observed echoed in the response."
+		return "The input appears in the response."
 	case ReflectionEncoded:
-		return "The canary came back encoded."
+		return "The test value came back encoded."
 	}
-	return "Reflection probe status " + status + "."
+	return "Result of the reflection probe: " + strings.ReplaceAll(status, "_", " ") + "."
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1670,11 +1720,11 @@ func collectFindingPointers(ctx context.Context, scopeTargetID string) ([]Pointe
 		p := Pointer{
 			ID:               PointerSourceFinding + ":" + f.ID,
 			Source:           PointerSourceFinding,
-			SourceDetail:     fmt.Sprintf("%s reported %s on an earlier scan", f.Tool, firstNonEmpty(f.Kind, "a finding")),
+			SourceDetail:     fmt.Sprintf("%s reported %s in an earlier scan", f.Tool, firstNonEmpty(f.Kind, "a finding")),
 			AttackClass:      class,
 			AttackClassLabel: pointerClassLabel(class),
 			Grade:            strings.TrimSpace(f.Severity),
-			GradeSource:      f.Tool + "'s own severity, stored unchanged. It is the tool's claim about impact if true, not a measure of how likely it is to be true.",
+			GradeSource:      "The severity comes from " + f.Tool + ". It says how bad this is if it is true, not how likely it is to be true.",
 			Strength:         pointerStrengthFor(rank),
 			StrengthRank:     rank,
 			DeltaChecked:     false,
@@ -1713,8 +1763,10 @@ func collectFindingPointers(ctx context.Context, scopeTargetID string) ([]Pointe
 // sqlmap 126 of 126, domdig 21 of 21, xssfuzz 8 of 9, ghauri 4 of 4, and so on).
 func pointerCanaryNote(cov PointerFindingCoverage) string {
 	note := fmt.Sprintf(
-		"The positive control fires every tool at the framework's own oracle container first, so those hits prove the tool works and are never pointers. %d of %d stored findings here were that control, matched on host %s.",
-		cov.ExcludedCanary, cov.Rows, firstNonEmpty(cov.CanaryHost, "an unset canary host"))
+		"Before a scan, the framework runs each tool against its own test application. Those hits "+
+			"show that the tool works and say nothing about your target, so they are not pointers. %d of "+
+			"%d recorded findings came from that test, on the host %s.",
+		cov.ExcludedCanary, cov.Rows, firstNonEmpty(cov.CanaryHost, "(not set)"))
 	tools := make([]string, 0, len(cov.RowsByTool))
 	for tool := range cov.RowsByTool {
 		tools = append(tools, tool)
@@ -1730,14 +1782,14 @@ func pointerCanaryNote(cov PointerFindingCoverage) string {
 		parts = append(parts, fmt.Sprintf("%s %d of %d", tool, cov.CanaryByTool[tool], cov.RowsByTool[tool]))
 	}
 	if len(parts) > 0 {
-		note += " Per tool: " + strings.Join(parts, ", ") + "."
+		note += " By tool: " + strings.Join(parts, ", ") + "."
 	}
 	if cov.CanaryUncheckable > 0 {
-		note += fmt.Sprintf(" %d finding(s) carry no URL from any source, so the control filter could not be applied to them. They are kept as pointers rather than dropped.",
-			cov.CanaryUncheckable)
+		note += fmt.Sprintf(" %s without a URL could not be checked for this and stayed in the list as pointers.",
+			upperFirst(plural(cov.CanaryUncheckable, "finding")))
 	}
 	if cov.CanaryHost == "" {
-		note += " ARS0N_CANARY_HOST is unset, so nothing could be excluded as the control."
+		note += " ARS0N_CANARY_HOST is not set, so hits on the test application could not be left out."
 	}
 	return note
 }
@@ -1749,7 +1801,7 @@ func pointerCanaryNote(cov PointerFindingCoverage) string {
 func findingPointerRule(tool, kind, detectionMethod string) string {
 	rule := fmt.Sprintf("%s reported %s", tool, vectorKindLabel(tool, kind))
 	if d := strings.TrimSpace(detectionMethod); d != "" {
-		rule += fmt.Sprintf(", by detection method %s", d)
+		rule += fmt.Sprintf(" (detection method %s)", d)
 	}
 	return rule + "."
 }
@@ -1879,11 +1931,11 @@ func collectTriagePointers(ctx context.Context, scopeTargetID string) ([]Pointer
 		out = append(out, Pointer{
 			ID:               PointerSourceTriage + ":" + id,
 			Source:           PointerSourceTriage,
-			SourceDetail:     fmt.Sprintf("triage class %s, state %s, provenance %s", class, state, firstNonEmpty(provenance, "unnamed")),
+			SourceDetail:     fmt.Sprintf("Triage: attack class %s, state %s, method %s", class, state, firstNonEmpty(provenance, "unnamed")),
 			AttackClass:      class,
 			AttackClassLabel: pointerClassLabel(class),
 			Grade:            grade,
-			GradeSource:      "triage's own grade, written by the classifier and carried unchanged",
+			GradeSource:      "The grade comes from triage.",
 			Strength:         pointerStrengthFor(rank),
 			StrengthRank:     rank,
 			DeltaChecked:     deltaChecked,
@@ -1950,38 +2002,44 @@ func triageCoverageStatus(cov PointerTriageCoverage) string {
 func triageCoverageNote(cov PointerTriageCoverage) string {
 	switch triageCoverageStatus(cov) {
 	case PointerTriageUnreadable:
-		what := "The triage tables"
+		what := "The results of triage"
 		if cov.HasRun() {
 			what = "Triage run " + cov.RunID
 		}
-		return fmt.Sprintf("%s could not be read in full (%s), so the triage numbers here are incomplete. An unread count is not a zero, and nothing in this source is a clean result.",
+		return fmt.Sprintf("%s could not be read completely (%s), so these numbers are not complete. Nothing from "+
+			"triage counts as clean. Refresh the list to try again.",
 			what, cov.ReadError)
 	case PointerTriageNoRun:
-		return "No triage run has been started for this scope target, so no pointer in this list comes from triage. Press Investigate to run the classifiers. That is a gap in coverage, not a clean result."
+		return "There is no triage run for this target yet, so no pointer here comes from triage. Click " +
+			"Investigate to start one. Until then this is a gap, not a clean result."
 	}
 
 	note := fmt.Sprintf(
-		"Triage run %s (%s): %d slots, %d covered pairs, %d verdicts, of which %d positive became pointers, %d are unknown and %d rest on a payload that cannot be shown to have reached the wire. %d probes sent across %d of %d planned pairs.",
-		cov.RunID, cov.RunStatus, cov.Slots, cov.Pairs, cov.Verdicts, cov.Positive, cov.Unknown,
-		cov.PayloadUnproven, cov.ProbesSent, cov.CompletedPairs, cov.PlannedPairs)
+		"Triage run %s (%s) sent %s for %d of %d planned combinations of input and attack class. "+
+			"It recorded %s on %s, with %s: %d became pointers, %d are unknown, and for %d it is not "+
+			"certain that the payload was sent unchanged.",
+		cov.RunID, cov.RunStatus, plural(cov.ProbesSent, "request"), cov.CompletedPairs, cov.PlannedPairs,
+		plural(cov.Pairs, "combination"), plural(cov.Slots, "input"), plural(cov.Verdicts, "result"),
+		cov.Positive, cov.Unknown, cov.PayloadUnproven)
 
 	switch triageCoverageStatus(cov) {
 	case PointerTriageRunning:
 		phase := strings.TrimSpace(cov.RunPhase)
 		if phase == "" {
-			phase = "an unnamed phase"
+			phase = "phase unknown"
 		}
-		note += fmt.Sprintf(" The run is still going (%s), so these counts are a snapshot and every pair it has not reached yet is unmeasured rather than clean.", phase)
+		note += fmt.Sprintf(" The run is still going (%s). What it has not reached yet is not tested.", phase)
 	case PointerTriageCancelled:
-		note += " The run was cancelled before it finished, so every pair it did not reach is unmeasured rather than clean."
+		note += " The run was cancelled. What it did not reach is not tested."
 	case PointerTriageRunFailed:
-		note += " The run ended in an error, so every pair it did not reach is unmeasured rather than clean."
+		note += " The run ended with an error. What it did not reach is not tested."
 	default:
 		switch {
 		case !cov.HasVerdicts():
-			note += " The run finished and recorded no verdict at all, which is a gap in coverage and not a clean result."
+			note += " The run finished without a single result. That is a gap, not a clean result."
 		case cov.Positive == 0:
-			note += " The run finished and reached no positive state, so triage contributed no pointer. Read that against the unknown count above rather than as a clean bill."
+			note += " The run found nothing to point a tool at. Look at the number of unknown results before you " +
+				"call this target clean."
 		}
 	}
 	return note
@@ -1989,12 +2047,12 @@ func triageCoverageNote(cov PointerTriageCoverage) string {
 
 // triagePointerRule states what fired, in triage's own words.
 func triagePointerRule(class, state, arm, oracle, reason string) string {
-	rule := fmt.Sprintf("Triage class %s reached state %s", class, state)
+	rule := fmt.Sprintf("Triage tested for %s and ended in the state %s", class, state)
 	if a := strings.TrimSpace(arm); a != "" {
-		rule += " on arm " + a
+		rule += ", in the check " + a
 	}
 	if o := strings.TrimSpace(oracle); o != "" {
-		rule += fmt.Sprintf(", oracle %s", o)
+		rule += fmt.Sprintf(", recognized by %s", o)
 	}
 	rule += "."
 	if r := strings.TrimSpace(reason); r != "" {
@@ -2116,33 +2174,37 @@ func idorCandidateToPointer(c IDORCandidate) Pointer {
 	}
 
 	return Pointer{
-		ID:               PointerSourceAuthz + ":idor:" + authzCandidateKey(c),
-		Source:           PointerSourceAuthz,
-		SourceDetail:     "authorization model: an id-bearing, client-sent, auth-gated endpoint that returns an owned object in the stored corpus",
+		ID:     PointerSourceAuthz + ":idor:" + authzCandidateKey(c),
+		Source: PointerSourceAuthz,
+		SourceDetail: "Authorization: this endpoint needs a sign-in, takes an id and returned an object that " +
+			"belongs to a user.",
 		AttackClass:      pointerClassIDOR,
 		AttackClassLabel: pointerClassLabel(pointerClassIDOR),
 		Grade:            "",
-		GradeSource:      "No grade. IDOR severity is the value of the object an id-swap reaches, which is not known until the swap is run, and schema-level PII on an unfunded account is a surface signal rather than impact.",
-		Strength:         pointerStrengthFor(rank),
-		StrengthRank:     rank,
-		DeltaChecked:     false,
-		VectorID:         c.VectorID,
-		Method:           firstNonEmpty(c.Method, "GET"),
-		URL:              url,
-		URLOrigin:        urlOrigin,
-		URLNote:          urlNote,
-		Path:             c.Path,
-		InsertionPoint:   c.InsertionPoint,
-		Parameter:        c.Param,
-		Rule:             "id-bearing, auth-gated (client-sent) endpoint returns an owned object/PII - swap the id across identities",
-		Evidence:         idorCandidateEvidence(c),
-		Deliverable:      pointerDeliverable(pointerClassIDOR, c.InsertionPoint),
-		DeliveryNote:     pointerDeliveryNote(pointerClassIDOR, nextTool, c.InsertionPoint),
-		NextTool:         nextTool,
-		NextToolReason:   nextReason,
-		severity:         "",
-		rowID:            firstNonEmpty(c.IdentityPatternID, c.VectorID),
-		authzCandidate:   &cc,
+		GradeSource: "There is no grade, because the severity of an IDOR depends on the object that another id " +
+			"returns. Fields for personal data in the response of an account without data are a hint, " +
+			"not an impact.",
+		Strength:       pointerStrengthFor(rank),
+		StrengthRank:   rank,
+		DeltaChecked:   false,
+		VectorID:       c.VectorID,
+		Method:         firstNonEmpty(c.Method, "GET"),
+		URL:            url,
+		URLOrigin:      urlOrigin,
+		URLNote:        urlNote,
+		Path:           c.Path,
+		InsertionPoint: c.InsertionPoint,
+		Parameter:      c.Param,
+		Rule: "This endpoint needs a sign-in and returns an object that belongs to a user for the id in " +
+			"the request. Swap the id and see whether the object of another account comes back.",
+		Evidence:       idorCandidateEvidence(c),
+		Deliverable:    pointerDeliverable(pointerClassIDOR, c.InsertionPoint),
+		DeliveryNote:   pointerDeliveryNote(pointerClassIDOR, nextTool, c.InsertionPoint),
+		NextTool:       nextTool,
+		NextToolReason: nextReason,
+		severity:       "",
+		rowID:          firstNonEmpty(c.IdentityPatternID, c.VectorID),
+		authzCandidate: &cc,
 	}
 }
 
@@ -2157,36 +2219,40 @@ func authzCandidateKey(c IDORCandidate) string {
 func idorCandidateEvidence(c IDORCandidate) string {
 	parts := []string{}
 	if c.HasOwnerField {
-		parts = append(parts, "response carries an owner field")
+		parts = append(parts, "the response names an owner")
 	}
 	if c.HasPII {
-		parts = append(parts, "response carries PII or financial fields")
+		parts = append(parts, "the response has personal or financial fields")
 	}
 	if c.AuthClientSent {
-		parts = append(parts, "request carried client-sent auth")
+		parts = append(parts, "the request sent its own credentials")
 	}
 	if strings.TrimSpace(c.KnownIDValue) != "" {
-		parts = append(parts, "a real id to swap is on hand")
+		parts = append(parts, "a real id to swap is known")
 	}
 	if c.IDLeaked {
-		parts = append(parts, "a sibling response leaks the id")
+		parts = append(parts, "another response shows the id")
 	}
 	if len(parts) == 0 {
 		return strings.Join(c.Reasons, "; ")
 	}
-	return strings.Join(parts, "; ") + "."
+	return upperFirst(strings.Join(parts, "; ")) + "."
 }
 
 // authzCoverageNote writes the sentence from the counts. A read error says so; a double zero is a
 // gap in the model, never a clean result.
 func authzCoverageNote(cov PointerAuthzCoverage) string {
 	if cov.ReadError != "" {
-		return fmt.Sprintf("The authorization model could not be read in full (%s), so no IDOR pointer here is a count of anything. An unread table is not an empty one.", cov.ReadError)
+		return fmt.Sprintf("The authorization results could not be read completely (%s), so IDOR pointers can be "+
+			"missing. This is not a clean result.", cov.ReadError)
 	}
 	if cov.IDORCandidates == 0 {
-		return "No IDOR candidate in the stored corpus on this target, so this source contributed no pointer. Capture id-bearing, auth-gated endpoints and model the identity patterns on the Authorization view to light it up. That is a gap in coverage, not a clean result."
+		return "There is no IDOR candidate for this target yet. Capture requests that need a sign-in and " +
+			"have an id in them, then build the identity patterns in the Authorization section. Until " +
+			"then this is a gap, not a clean result."
 	}
-	return fmt.Sprintf("%d IDOR candidate(s) from the stored corpus. Every one is SURFACED for a hand review, never auto-exploited: the id-swap is yours to run. Auth on the IDOR candidates is client-sent and is NOT proven server-enforced.", cov.IDORCandidates)
+	return fmt.Sprintf("%s from the captured traffic. Nothing was sent to test this, so swap the id yourself. The requests sent their own credentials, and nothing shows yet that the server checks who owns the id.",
+		plural(cov.IDORCandidates, "IDOR candidate"))
 }
 
 // authzPointerDetail assembles the detail for an authz pointer. Only IDOR is served here now.
@@ -2216,51 +2282,60 @@ func idorPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (Pointer
 		d.Request = PointerEvidenceBlob{
 			Raw:    rawReq,
 			Origin: FindingRequestOrigin(rawReq),
-			Note:   "The identity pattern's recorded request, the one whose id is swappable. Replay it under a second identity to test ownership.",
+			Note: "The recorded request of the identity pattern. Its id can be swapped. Send it again with the " +
+				"session of a second account to see who may read the object.",
 		}
 	} else {
 		d.Request = PointerEvidenceBlob{
 			Raw:    "",
 			Origin: "none",
-			Note:   "No single stored request is attached. The id-bearing endpoint and a real id to swap are named below; build the request from the vector's capture and replay it under a second identity.",
+			Note: "No recorded request is attached. The endpoint is listed below, with a real id if one is " +
+				"known. Build the request from the captured request of the attack vector and send it with " +
+				"the session of a second account.",
 		}
 	}
 
-	respNote := "The object this endpoint returned for the recorded identity. The test is whether a DIFFERENT identity's object comes back when the id is swapped."
+	respNote := "This is the object that the endpoint returned to the recorded account. The test is whether " +
+		"the object of another account comes back when you swap the id."
 	if respStatus != nil {
 		respNote = fmt.Sprintf("HTTP %d. ", *respStatus) + respNote
 	}
 	if strings.TrimSpace(respBody) != "" {
 		d.Response = PointerEvidenceBlob{Raw: respBody, Origin: "authz_identity_pattern_response", Note: respNote}
 	} else {
-		d.Response = PointerEvidenceBlob{Raw: p.Evidence, Origin: "idor_candidate_summary", Note: "A summary of what the stored corpus showed on this endpoint. Not a full body."}
+		d.Response = PointerEvidenceBlob{Raw: p.Evidence, Origin: "idor_candidate_summary", Note: "A summary of what the captured traffic shows for this endpoint, not a full response."}
 	}
 
 	d.Baseline = PointerBaseline{
 		Compared: false,
-		What:     "None yet. This is a candidate, not a confirmed read: the id can be swapped and the endpoint returns an owned object, but whether a SECOND identity's object comes back is the two-identity replay you have not run.",
+		What: "This is a possible IDOR and not a confirmed one. The id can be swapped and the endpoint " +
+			"returns the object of a user. Whether the object of another account comes back is what you " +
+			"have to test.",
 	}
 
 	means := []string{}
 	if loc := strings.TrimSpace(c.IDLocation); loc != "" {
-		means = append(means, "The object reference sits in "+loc+".")
+		means = append(means, "Where the id is: "+loc+".")
 	}
 	means = append(means, authzGuessTierSentence(*c))
 	if c.IDLeaked {
-		means = append(means, "The id does not have to be guessed: a sibling collection response leaks it ("+firstNonEmpty(c.IDLeakSource, "an enumerable list endpoint")+").")
+		means = append(means, "You do not have to guess the id, because another response shows it ("+firstNonEmpty(c.IDLeakSource, "a list endpoint")+").")
 	}
 	if v := strings.TrimSpace(c.KnownIDValue); v != "" {
-		means = append(means, "A real id to swap is already on hand: "+v+".")
+		means = append(means, "A real id to swap is already known: "+v+".")
 	}
 	d.Rule = PointerRule{
-		Fired:           p.Rule,
-		Means:           strings.Join(means, " "),
-		DidNotEstablish: "Server-side enforcement. The auth on this request is CLIENT-SENT (a bearer or cookie the caller supplied), and nothing here shows the server CHECKS that the caller owns the id. Schema-level PII on an unfunded account is a surface signal, not impact. Confirm by replaying with a second identity and diffing the body.",
+		Fired: p.Rule,
+		Means: strings.Join(means, " "),
+		DidNotEstablish: "It does not show that the server checks who owns the id. The request sent its own " +
+			"credentials (a token or a cookie), and the server answered. Fields for personal data in the " +
+			"response of an account without data are a hint, not an impact. To confirm it, send the " +
+			"request with the session of a second account and compare the two bodies.",
 	}
 	d.Grade = PointerGrade{
 		Value:  "",
 		Source: "",
-		Why:    "Left ungraded on purpose: see did_not_establish. The value of an IDOR is the object the swap reaches, which the two-identity replay decides.",
+		Why:    "Test it with a second account to find out.",
 	}
 
 	// The IDOR panel. Built from the candidate only, in the same honesty-guarded phrasings used
@@ -2270,9 +2345,9 @@ func idorPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (Pointer
 	objectRef := ""
 	switch {
 	case c.HasOwnerField:
-		objectRef = "an owned object (the body carries an owner/account reference)"
+		objectRef = "an object that names its owner or account"
 	case c.HasPII:
-		objectRef = "a PII-shaped object (schema-level, a surface signal, not proven impact)"
+		objectRef = "an object with fields for personal data (a hint, not a proven impact)"
 	}
 	d.Identity = &PointerIdentity{
 		GuessTier:    c.GuessTier,
@@ -2282,12 +2357,13 @@ func idorPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (Pointer
 		IDLeaked:     c.IDLeaked,
 		IDLeakSource: c.IDLeakSource,
 		KnownIDValue: c.KnownIDValue,
-		AuthCaveat: "the corpus request carried " + idorAuthCaveat +
-			"; nothing here shows the server checks that the caller owns the id",
-		OperatorAction: "Replay this exact request with a SECOND account's session and the same id, then diff the " +
-			"response body: another identity's object coming back under your credentials is the finding; the same " +
-			"object, an empty body, or a 403 is the control working.",
-		OwnershipNote: "Whose object this id points at is for you to settle from the swapped response - it is not asserted here.",
+		AuthCaveat: "The recorded request sent its own credentials. Nothing here shows that the server checks " +
+			"who owns the id.",
+		OperatorAction: "Send exactly this request again with the session of a second account and the same id. If " +
+			"the object of the first account comes back, that is the finding. If you get an empty body, " +
+			"a 403 or only data of the second account, the access check works.",
+		OwnershipNote: "Whose object this id belongs to is not known yet. The response to the swapped request shows " +
+			"it.",
 	}
 	return d, nil
 }
@@ -2297,16 +2373,18 @@ func idorPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (Pointer
 func authzGuessTierSentence(c IDORCandidate) string {
 	switch strings.ToLower(strings.TrimSpace(c.GuessTier)) {
 	case "identifier_sequential", "uuid_v1", "sequential":
-		return "Guessability: the id is sequential or time-ordered, so neighbouring ids can be walked without a leak."
+		return "The id counts up or contains a time, so you can try the ids next to it without a leak."
 	case "object_id":
-		return "Guessability: the id is a MongoDB-style ObjectID, partly time-ordered, so its space is far smaller than it looks."
+		return "The id looks like a MongoDB ObjectID. Part of it is a time, so there are far fewer possible " +
+			"ids than it seems."
 	case "uuid_v4", "uuid", "low":
-		return "Guessability: the id is a UUIDv4, so it cannot be guessed and has to be LEAKED before it can be swapped."
+		return "The id is a random UUID (version 4). It cannot be guessed, so you need a real one from " +
+			"somewhere else before you can swap it."
 	}
 	if t := strings.TrimSpace(c.GuessTier); t != "" {
-		return "Guessability tier: " + t + "."
+		return "How easy the id is to guess: " + t + "."
 	}
-	return "Guessability was not tiered for this id."
+	return "It is not known how easy this id is to guess."
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2355,38 +2433,40 @@ func reflectionPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (P
 	d.Request = PointerEvidenceBlob{
 		Raw:    vectorRawRequest,
 		Origin: FindingRequestOrigin(vectorRawRequest),
-		Note: "The vector's captured request, which is where the real cookies, headers and body are. " +
-			"It is not the probe's own request: the probe substitutes one value into this.",
+		Note: "The captured request of the attack vector, with the real cookies, headers and body. The " +
+			"probe puts its own value in one place of it, so this is not the exact request that the " +
+			"probe sent.",
 	}
 	if evidenceSource == "passive" {
 		d.Response = PointerEvidenceBlob{
 			Raw:    p.Evidence,
 			Origin: "evidence_snippet",
-			Note:   "A window around the match in a response the crawl had already stored. Not the whole body.",
+			Note:   "The part of the saved response around the match, not the whole body.",
 		}
 		d.Baseline = PointerBaseline{
 			Compared: false,
-			What: "None. The passive pass compares nothing: it looks for a value the crawl already sent in a response the crawl already stored. " +
-				"That is why this ranks at the bottom of the evidence order.",
+			What: "Nothing was sent for this. The crawl sent the value and saved the response, and the value " +
+				"was found in it. That is why this is the weakest kind of evidence.",
 		}
 	} else {
 		d.Response = PointerEvidenceBlob{
 			Raw:    p.Evidence,
 			Origin: "evidence_snippet",
-			Note:   "A window around the canary in the probe's own response. Not the whole body.",
+			Note:   "The part of the response around the test value, not the whole body.",
 		}
 		d.Baseline = PointerBaseline{
 			Compared: true,
-			What: "The canary " + canary + ". A unique token the application had never seen cannot have been in the response before the probe sent it, " +
-				"so finding it there is a measured difference and not a signature match.",
+			What: "The probe sent the test value " + canary + ", which the application had never seen. It cannot have been in the response before, so it " +
+				"is there because of the probe.",
 		}
 	}
 
 	d.Rule = PointerRule{
 		Fired: p.Rule,
-		Means: "This input reaches the response body. Whether it reaches it in a position that executes is the next question, and it is the one this probe did not ask.",
-		DidNotEstablish: "Execution. " + detail +
-			" Nothing here says a browser parses the payload as markup, and on a passive row nothing dangerous was ever sent.",
+		Means: "The input reaches the body of the response. The next question is whether it lands in a " +
+			"place where it can run. This check did not test that.",
+		DidNotEstablish: "It does not show that a script can run. " + detail + " Whether a browser runs a payload here was not tested, and for a value from captured " +
+			"traffic nothing dangerous was ever sent.",
 	}
 	d.Grade = PointerGrade{
 		Value:  p.Grade,
@@ -2400,15 +2480,16 @@ func reflectionPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (P
 // status, whether the content type renders, and whether the insertion point is attacker-deliverable.
 func reflectionGradeWhy(p Pointer) string {
 	renders := ReflectionContentTypeRenders(p.ContentType)
-	parts := []string{fmt.Sprintf("Graded %s.", p.Grade)}
+	parts := []string{}
 	if renders {
-		parts = append(parts, fmt.Sprintf("A browser parses %s as markup, so there is somewhere for a payload to render.",
-			firstNonEmpty(p.ContentType, "a response with no content type, which is MIME sniffed")))
+		parts = append(parts, fmt.Sprintf("A browser shows %s as a page, so a payload has a place to run.",
+			firstNonEmpty(p.ContentType, "a response without a content type, which the browser has to guess,")))
 	} else {
-		parts = append(parts, fmt.Sprintf("A browser does not render %s, so a payload here has nowhere to execute unless the content type can be moved.", p.ContentType))
+		parts = append(parts, fmt.Sprintf("A browser does not show %s as a page, so a payload has no place to run unless you can "+
+			"change the content type.", p.ContentType))
 	}
 	if !p.Deliverable {
-		parts = append(parts, "The insertion point is one the victim's own browser sets, so this is self-XSS until a chain is named.")
+		parts = append(parts, "A link alone cannot set this value, so this is self-XSS until you show another way.")
 	}
 	return strings.Join(parts, " ")
 }
@@ -2451,8 +2532,8 @@ func findingPointerDetail(ctx context.Context, p Pointer, d PointerDetail) (Poin
 	d.Response = PointerEvidenceBlob{Raw: rawResp, Origin: responseOrigin}
 	d.Baseline = PointerBaseline{
 		Compared: false,
-		What: tool + " ran its own comparison and this framework did not see it. " +
-			"That is why a prior finding ranks below a probe whose baseline is on hand, however severe the tool called it.",
+		What: tool + " made its own comparison, which is not visible here. That is why an earlier finding ranks " +
+			"below a test whose comparison is known, however severe the tool calls it.",
 	}
 	d.Rule = PointerRule{
 		Fired:           p.Rule,
@@ -2503,25 +2584,27 @@ func triagePointerDetail(ctx context.Context, p Pointer, d PointerDetail) (Point
 	d.Request = PointerEvidenceBlob{
 		Raw:    string(container),
 		Origin: "triage_fidelity_container",
-		Note: fmt.Sprintf("The serialized %s as it was handed to the transport. Asked for %d bytes, %d reached the wire, survival %q.",
+		Note: fmt.Sprintf("The %s as it was sent. The test asked for %d bytes and %d were sent. State of the payload: "+
+			"%s.",
 			firstNonEmpty(containerName, "container"), len(logical), len(wire), survived),
 	}
 	d.Response = PointerEvidenceBlob{
 		Raw:    phrase,
 		Origin: "evidence_phrase",
-		Note:   fmt.Sprintf("The classifier's own evidence phrase, marker form %q, HTTP %d.", markerForm, httpStatus),
+		Note:   fmt.Sprintf("The text in the response that this check found (form %q, HTTP %d).", markerForm, httpStatus),
 	}
 	d.Baseline = PointerBaseline{
 		Compared: deltaChecked,
 		What: map[bool]string{
-			true:  "The response was differenced against a measured baseline, which is what separates a payload changing something from a string being present.",
-			false: "No baseline difference. A string matched, and that string may have been in the baseline all along.",
+			true: "The response was compared with a normal one, so the payload changed something. This is more " +
+				"than a text that was there anyway.",
+			false: "A text matched, and it may have been in the normal response all along.",
 		}[deltaChecked],
 	}
 	d.Rule = PointerRule{
 		Fired:           p.Rule,
-		Means:           firstNonEmpty(provenanceDetail, "Recorded by "+firstNonEmpty(provenance, "an unnamed source")+"."),
-		DidNotEstablish: "Confirmation. A positive triage state is a reason to point a tool here, not a finding.",
+		Means:           firstNonEmpty(provenanceDetail, "Recorded by "+firstNonEmpty(provenance, "a source without a name")+"."),
+		DidNotEstablish: "It does not show that the bug is real. This is a reason to run a tool here, not a finding.",
 	}
 	d.Grade = PointerGrade{Value: p.Grade, Source: p.GradeSource, Why: reason}
 	return d, nil

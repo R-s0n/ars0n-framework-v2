@@ -15,6 +15,7 @@ import { NucleiFindingsTable } from '../modals/NucleiResultsModal';
 import { useWorkspace } from './WorkspaceContext';
 import { AUTO_SCAN_STEP_CONFIG_KEY, AUTO_SCAN_STEP_LABELS } from '../utils/autoScanConstants';
 import { formatCount, formatElapsedClock } from '../utils/formatters';
+import { testHackerOneKey } from '../utils/hackerOne';
 
 async function fetchStatsForTarget(targetId) {
   const s = { subdomains: 0, webServers: 0, nucleiTotal: 0, nucleiImpactful: 0, autoStatus: null };
@@ -156,6 +157,7 @@ export default function GlobalScansPage() {
   // Slowburn config state
   const [slowburnApiKey, setSlowburnApiKey] = useState('');
   const [slowburnApiKeyValid, setSlowburnApiKeyValid] = useState(false);
+  const [slowburnApiKeyError, setSlowburnApiKeyError] = useState('');
   const [slowburnApiKeyTesting, setSlowburnApiKeyTesting] = useState(false);
   const [slowburnBountyOnly, setSlowburnBountyOnly] = useState(true);
   const [slowburnLog, setSlowburnLog] = useState([]);
@@ -340,26 +342,11 @@ export default function GlobalScansPage() {
   const testSlowburnApiKey = async () => {
     if (!slowburnApiKey) return;
     setSlowburnApiKeyTesting(true);
-    try {
-      const res = await fetch('/api/api/hackerone/test-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: slowburnApiKey }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSlowburnApiKeyValid(data.success === true);
-        if (data.success) {
-          showToast({ tone: 'success', title: 'HackerOne API key verified.' });
-        }
-      } else {
-        setSlowburnApiKeyValid(false);
-      }
-    } catch {
-      setSlowburnApiKeyValid(false);
-    } finally {
-      setSlowburnApiKeyTesting(false);
-    }
+    const { success, message } = await testHackerOneKey(slowburnApiKey);
+    setSlowburnApiKeyTesting(false);
+    setSlowburnApiKeyValid(success);
+    setSlowburnApiKeyError(success ? '' : message);
+    if (success) showToast({ tone: 'success', title: 'HackerOne API key verified.' });
   };
 
   const handleStartWildfire = () => {
@@ -760,6 +747,7 @@ export default function GlobalScansPage() {
                           onChange={(e) => {
                             setSlowburnApiKey(e.target.value);
                             setSlowburnApiKeyValid(false);
+                            setSlowburnApiKeyError('');
                           }}
                           style={{ maxWidth: '28rem' }}
                         />
@@ -787,8 +775,8 @@ export default function GlobalScansPage() {
                     />
 
                     {slowburnApiKey && !slowburnApiKeyValid && !slowburnApiKeyTesting && (
-                      <Callout tone="warning" compact>
-                        Verify the HackerOne API key before starting Slowburn.
+                      <Callout tone={slowburnApiKeyError ? 'danger' : 'warning'} compact>
+                        {slowburnApiKeyError || 'Verify the HackerOne API key before starting Slowburn.'}
                       </Callout>
                     )}
                   </div>

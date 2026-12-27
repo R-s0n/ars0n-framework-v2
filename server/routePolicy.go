@@ -130,6 +130,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/api/scope-targets-for-export": {Kind: PolicyAdmin},
 	"/api/maintenance/prune":       {Kind: PolicyAdmin},
 	"/burpsuite/populate":          {Kind: PolicyAdmin},
+	"/api-populator/process":       {Kind: PolicyAdmin}, // goes through the same Burp proxy
 	"/ffuf-wordlists/upload":       {Kind: PolicyAdmin},
 	"/ffuf-wordlists/{wordlist_id}": {Kind: PolicyAdmin},
 	"/oob-webhook/test":            {Kind: PolicyAdmin},
@@ -172,7 +173,6 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/manual-crawl/cleanup":      {Kind: PolicyAuth, ExtScope: "crawl:write"},
 	"/api/auto-scan/sessions":    {Kind: PolicyAuth},
 	"/scope-rules/preview":       {Kind: PolicyTargetBody, TargetOptional: true, ExtScope: "scope_rules:read"},
-	"/api-populator/process":     {Kind: PolicyAuth},
 
 	// --- Scope Target ID in path parameter ---
 	"/scopetarget/delete/{id}":                        {Kind: PolicyTargetParam, ParamName: "id", Write: true},

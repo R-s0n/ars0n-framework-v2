@@ -1,12 +1,8 @@
 import React from 'react';
-import { Callout, DataTable } from './ui';
+import SkippedEntries, { CoveredWarning } from '../modals/SkippedEntries';
+import { Callout } from './ui';
 import { countOf, formatCount } from '../utils/formatters';
 import { COMMON_TLDS } from '../utils/scopeImport';
-
-const SKIPPED_COLUMNS = [
-  { key: 'name', label: 'Entry', type: 'text', mono: true },
-  { key: 'reason', label: 'What happens', type: 'text' },
-];
 
 export const EMPTY_REVIEW = { skipped: [], notes: [], rules: [] };
 
@@ -25,12 +21,7 @@ export function ImportReview({ targets, selected, review, children }) {
           from them yourself.
         </Callout>
       )}
-      {review.skipped.some((entry) => entry.covered) && (
-        <Callout tone="warning" compact>
-          Some entries that are switched off are still covered by a wildcard target below. Leave those hosts
-          alone, or do not import the wildcard.
-        </Callout>
-      )}
+      <CoveredWarning entries={review.skipped} />
       {rules.length > 0 && (
         <Callout tone="info" compact>
           The import also saves {countOf(rules.length, 'scope rules')}, so that no tool visits what is out
@@ -44,19 +35,7 @@ export function ImportReview({ targets, selected, review, children }) {
         </Callout>
       )}
       {children}
-      {review.skipped.length > 0 && (
-        <section className="af-form-stack" aria-label="Not imported">
-          <strong>Not imported ({formatCount(review.skipped.length)})</strong>
-          <DataTable
-            tableId="import-skipped"
-            noun={{ one: 'entry', many: 'entries' }}
-            rows={review.skipped}
-            columns={SKIPPED_COLUMNS}
-            rowKey={(entry) => entry.id}
-            maxHeight="30vh"
-          />
-        </section>
-      )}
+      <SkippedEntries tableId="import-skipped" entries={review.skipped} />
     </>
   );
 }

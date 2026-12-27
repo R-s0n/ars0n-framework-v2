@@ -39,7 +39,9 @@ function AppModal({
   dirty = false,
   onSaveFromGuard = null,
   onDiscardFromGuard = null,
-  guardDescription = "Your changes haven't been saved.",
+  guardDescription = onSaveFromGuard
+    ? "Your changes haven't been saved."
+    : 'It is not saved, and closing this window removes it.',
   guardBlockedReason = null,
   bodyFlush = false,
   initialFocus = 'title',
@@ -83,10 +85,12 @@ function AppModal({
 
   const titleText = typeof title === 'string' ? title : 'this view';
   const guard = useUnsavedGuard({
-    dirty: Boolean(dirty),
+    dirty: Boolean(show && dirty),
     onSave: onSaveFromGuard,
     onDiscard: onDiscardFromGuard,
-    title: `Save your changes to ${titleText}?`,
+    onLeave: onHide,
+    title: onSaveFromGuard ? `Save your changes to ${titleText}?` : 'Discard what you typed?',
+    discardLabel: onSaveFromGuard ? 'Discard changes' : 'Discard',
     description: guardDescription,
     blockedReason: guardBlockedReason,
   });

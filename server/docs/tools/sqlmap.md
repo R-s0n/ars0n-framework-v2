@@ -76,7 +76,7 @@ This table is generated directly from the application registries so names, defau
 | HTTP/2 (`--http2`) | Tool default | On or off | Passed to tool runner. |
 | Ignore status codes (`--ignore-code`) | Tool default | string | Passed to tool runner. |
 | Ignore system proxy (`--ignore-proxy`) | Tool default | On or off | Passed to tool runner. |
-| Ignore redirects (`--ignore-redirects`) | Always on | On or off | A redirect can lead out of scope. |
+| Ignore redirects (`--ignore-redirects`) | Tool default | On or off | Passed to tool runner. |
 | Invalidate with big numbers (`--invalid-bignum`) | Tool default | On or off | Passed to tool runner. |
 | Invalidate with logic (`--invalid-logical`) | Tool default | On or off | Passed to tool runner. |
 | Invalidate with strings (`--invalid-string`) | Tool default | On or off | Passed to tool runner. |

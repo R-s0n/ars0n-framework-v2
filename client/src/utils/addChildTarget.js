@@ -7,14 +7,15 @@ const postJson = (url, body) => fetch(url, {
 });
 
 /**
- * Adds one scope target. Answers false when it is in the list already, and throws the server's reason when
- * it was refused.
+ * Adds one scope target and answers with it. Answers false when it is in the list already, and throws the
+ * server's reason when it was refused.
  */
 export async function addScopeTarget(target) {
   const response = await postJson('/api/scopetarget/add', target);
   if (response.status === 409) return false;
   await throwIfRefused(response);
-  return true;
+  const { id = null } = (await response.json?.().catch(() => null)) || {};
+  return { id };
 }
 
 const andMore = (names) => (names.length > 2 ? `${names[0]} and ${names.length - 1} more targets` : names.join(' and '));
@@ -78,15 +79,17 @@ async function saveImportedRules(rules, result) {
  */
 export async function importScopeTargets(targets, rules = []) {
   const result = {
-    total: targets.length, success: 0, alreadyAdded: 0, failed: 0, errors: [], rules: 0, rulesFailed: [],
+    total: targets.length, success: 0, alreadyAdded: 0, failed: 0, errors: [], firstId: null, rules: 0, rulesFailed: [],
   };
   const added = new Set();
   for (const target of targets) {
     try {
       // eslint-disable-next-line no-await-in-loop
-      if (await addScopeTarget(target)) result.success += 1;
+      const entry = await addScopeTarget(target);
+      if (entry) result.success += 1;
       else result.alreadyAdded += 1;
       added.add(`${target.type} ${target.scope_target}`);
+      result.firstId = result.firstId || entry.id || null;
     } catch (err) {
       result.failed += 1;
       if (result.errors.length < 5) result.errors.push(`${target.scope_target}: ${err.message}`);
@@ -120,7 +123,7 @@ export async function addChildScopeTarget({ parentId, type, value, workflowId = 
   }
 
   const normalized = type === 'Wildcard' && !String(value).startsWith('*.') ? `*.${value}` : value;
-  return addScopeTarget({ type, mode: 'Passive', scope_target: normalized, active: false });
+  return Boolean(await addScopeTarget({ type, mode: 'Passive', scope_target: normalized, active: false }));
 }
 
 export default addChildScopeTarget;

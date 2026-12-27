@@ -292,7 +292,7 @@ func sendInScope(scope *ScanScope, scopeTargetID, rawRequest, baseURL string, ja
 	if why := replayRefusal(scope, rawRequest, baseURL); why != "" {
 		return 0, nil, "", 0, errors.New(why)
 	}
-	status, headers, body, _, ms, err := sendRawRequestFor(scopeTargetID, rawRequest, baseURL, jar)
+	status, headers, body, _, ms, err := sendStoredRequest(scopeTargetID, rawRequest, baseURL, jar)
 	return status, headers, body, ms, err
 }
 

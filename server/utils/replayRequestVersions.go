@@ -321,7 +321,7 @@ func ensureCaptureOriginal(scopeTargetID, captureID string) (string, error) {
 	var urlStr, method, postData string
 	var headersJSON []byte
 	err = dbPool.QueryRow(context.Background(), `
-		SELECT COALESCE(url,''), COALESCE(method,''), COALESCE(post_data,''), headers
+		SELECT COALESCE(url,''), COALESCE(method,''), `+capturePostDataSQL+`, headers
 		FROM manual_crawl_captures
 		WHERE id = $1 AND scope_target_id = $2`, captureID, scopeTargetID).
 		Scan(&urlStr, &method, &postData, &headersJSON)
@@ -1029,7 +1029,7 @@ func executeReplaySend(scopeTargetID, rawRequest, baseURL string, rawMode bool) 
 	if rawMode {
 		result.Note = replayJoinNotes(note, rawModeFramingNote(request))
 	} else {
-		request = normalizeRawRequest(request)
+		request = decodeBinaryBody(normalizeRawRequest(request))
 	}
 
 	parsed, parseErr := http.ReadRequest(bufio.NewReader(strings.NewReader(request)))
@@ -1068,18 +1068,22 @@ func executeReplaySend(scopeTargetID, rawRequest, baseURL string, rawMode bool) 
 // Normalisation and identity
 // ---------------------------------------------------------------------------
 
-// normalizeVersionBytes is the comparison form of a raw request. Deliberately minimal: line endings
-// unified and trailing newlines dropped, because those are artefacts of textareas and of whatever
-// pasted the request, and nothing else.
+// normalizeVersionBytes is the comparison form of a raw request. Deliberately minimal: the line
+// endings of the headers are unified, because every send writes them as CRLF. The body is compared
+// as it is: a line break in it is sent, so changing one is an edit.
 //
 // It does NOT call normalizeRawRequest. That function recomputes Content-Length to match the body,
 // which would make a version whose only edit is a deliberately wrong Content-Length compare equal to
 // its parent and get refused. That edit is the entire content of a request smuggling probe, and a
 // "no changes detected" on it would be the framework telling the operator their test is not a test.
 func normalizeVersionBytes(raw string) string {
-	s := strings.ReplaceAll(raw, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	return strings.TrimRight(s, "\n")
+	head, _, body := splitRawRequestHeadBody(raw)
+	head = strings.ReplaceAll(head, "\r\n", "\n")
+	head = strings.TrimRight(strings.ReplaceAll(head, "\r", "\n"), "\n")
+	if body == "" {
+		return head
+	}
+	return head + "\n\n" + body
 }
 
 // versionsAreIdentical decides whether a proposed version is worth a row.
