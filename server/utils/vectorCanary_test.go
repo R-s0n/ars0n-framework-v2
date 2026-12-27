@@ -245,11 +245,8 @@ func TestControlInsertionPointsAreRealOnes(t *testing.T) {
 // plainly that the result is not clean, rather than burying it in a status field.
 func TestTheFailureMessageRefusesToLetTheResultReadAsClean(t *testing.T) {
 	msg := canaryFailureMessage("ghauri", vectorCanaries["ghauri"], 53)
-	// Case-insensitive: the message opens with "NOT CLEAN" in capitals for emphasis and closes with
-	// "should not be read as clean" in prose. Both carry the point and pinning the exact casing would
-	// only make the test brittle against a wording change that improves it.
 	lower := strings.ToLower(msg)
-	for _, want := range []string{"unverified", "not clean", "53"} {
+	for _, want := range []string{"unverified", "do not trust", "53"} {
 		if !strings.Contains(lower, want) {
 			t.Errorf("the failure message must contain %q so the verdict cannot be misread; got: %s",
 				want, msg)
@@ -371,7 +368,7 @@ func TestCanaryOutcomeIsReportedWhetherOrNotItFired(t *testing.T) {
 	if fired["fired"] != true || fired["hit_count"] != 1 {
 		t.Errorf("a control that fired is not reported as fired: %#v", fired)
 	}
-	if !strings.Contains(fired["meaning"].(string), "NOT findings on your target") {
+	if !strings.Contains(fired["meaning"].(string), "not from your target") {
 		t.Errorf("the passing message does not say these are not target findings: %q", fired["meaning"])
 	}
 
@@ -379,12 +376,12 @@ func TestCanaryOutcomeIsReportedWhetherOrNotItFired(t *testing.T) {
 	if silent["fired"] != false || silent["hit_count"] != 0 {
 		t.Errorf("a control that did not fire is not reported as such: %#v", silent)
 	}
-	if !strings.Contains(silent["meaning"].(string), "unproven") {
+	if !strings.Contains(silent["meaning"].(string), "not confirmed") {
 		t.Errorf("a silent control must say the zero is unproven, got %q", silent["meaning"])
 	}
 
 	unverified := canaryOutcome("ghauri", nil, "UNVERIFIED: the canary did not fire", false, verdictUnverified)
-	if !strings.Contains(unverified["meaning"].(string), "can be trusted") {
+	if !strings.Contains(unverified["meaning"].(string), "cannot be trusted") {
 		t.Errorf("an unverified run must say so plainly, got %q", unverified["meaning"])
 	}
 
@@ -668,13 +665,13 @@ func TestConcurrentScansCannotOverspendOnePass(t *testing.T) {
 // the operator is the one who decides whether that matters.
 func TestTheRecordSaysWhetherTheControlWasFreshOrReused(t *testing.T) {
 	fresh := canaryPassReason("sqlmap", CanaryOutcome{Ran: true, Passed: true})
-	if !strings.Contains(fresh, "PASSED") || strings.Contains(strings.ToUpper(fresh), "REUSED") {
+	if !strings.Contains(fresh, "passed") || strings.Contains(fresh, "same settings") {
 		t.Errorf("a fresh control must not read as a reused one: %q", fresh)
 	}
 
 	reused := canaryPassReason("ghauri", CanaryOutcome{Ran: true, Passed: true, Reused: true,
 		Age: 21 * time.Minute})
-	for _, want := range []string{"PASSED", "REUSED", "21m", "ghauri"} {
+	for _, want := range []string{"passed", "with the same settings", "21m", "ghauri"} {
 		if !strings.Contains(reused, want) {
 			t.Errorf("the reused-control record must contain %q so the weaker claim is legible; "+
 				"got %q", want, reused)
@@ -704,10 +701,10 @@ func TestAReusedControlReadsAsPassedAndSaysItWasReused(t *testing.T) {
 		t.Errorf("a reused pass does not say so: %#v", reused)
 	}
 	meaning := reused["meaning"].(string)
-	if strings.Contains(meaning, "unproven") || strings.Contains(meaning, "No control hit") {
+	if strings.Contains(meaning, "not confirmed") || strings.Contains(meaning, "no self test") {
 		t.Errorf("a passing control renders as a warning: %q", meaning)
 	}
-	if !strings.Contains(meaning, "REUSED") {
+	if !strings.Contains(meaning, "was not run again") {
 		t.Errorf("a reused pass is indistinguishable from a fresh one: %q", meaning)
 	}
 
