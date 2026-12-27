@@ -453,7 +453,7 @@ test('the tab says what the Investigate button does with what is configured here
 test('a point the class never reaches is shown with the reason rather than omitted', async () => {
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('NEWCLASS')).toBeInTheDocument());
-  const never = screen.getByText('cookie never');
+  const never = screen.getByText('not in cookie');
   expect(never).toHaveAttribute('title', 'no cookie parser reaches this sink');
 });
 

@@ -12,7 +12,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
-import { formatCount, formatTimestamp } from '../utils/formatters';
+import { countOf, formatCount, formatTimestamp } from '../utils/formatters';
 
 function summarizeHosts(hosts) {
   const more = hosts.length > 4 ? ` and ${formatCount(hosts.length - 4)} more` : '';
@@ -720,7 +720,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
 
             {captures.length === 0 && allSessions.length > 0 && (
               <Callout tone="info" compact>
-                Found {allSessions.length} session(s) recorded for other scope targets.
+                Found {countOf(allSessions.length, 'sessions')} recorded for other targets.
               </Callout>
             )}
           </div>

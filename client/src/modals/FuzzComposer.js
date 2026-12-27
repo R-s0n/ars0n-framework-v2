@@ -16,7 +16,7 @@ import {
   LoadingState,
   StatusPill,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 import { useAuth } from '../contexts/AuthContext';
 
 const WORDLIST_GROUPS = [
@@ -638,7 +638,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
             <span className="af-a5-hint af-tabular">
               {run.status === 'running'
                 ? `Step ${run.steps_done + 1} of ${run.steps_total}`
-                : `${run.findings_new || 0} new finding(s)`}
+                : countOf(run.findings_new || 0, 'new findings')}
             </span>
           </div>
         )}
@@ -909,7 +909,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
                     </strong>
                   </div>
                   <div className="af-a5-hint">
-                    {s.ffuf_mode || 'clusterbomb'} &middot; {(s.positions || []).length} position(s)
+                    {s.ffuf_mode || 'clusterbomb'} &middot; {countOf((s.positions || []).length, 'positions')}
                   </div>
                   <div className="af-a5-inline mt-1">
                     <Button

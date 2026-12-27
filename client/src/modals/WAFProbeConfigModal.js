@@ -10,7 +10,7 @@ import {
   Spin,
   useConfigDraft,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { formatCount, nounFor } from '../utils/formatters';
 
 const PRESET_BLURBS = {
   passive: 'Read-only. No load, no payloads, no deliberate blocks. The quietest thing that still answers something.',
@@ -500,7 +500,7 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
                 <div className="d-flex flex-column gap-3">
                   <div className="d-flex align-items-center gap-2 flex-wrap">
                     <span className={`af-a2-badge ${tripLedger?.trips_24h ? 'is-warning' : 'is-muted'}`}>
-                      {tripLedger ? tripLedger.trips_24h : '?'} block(s) spent from this egress IP in 24h
+                      {tripLedger ? tripLedger.trips_24h : '?'} {nounFor(tripLedger?.trips_24h, 'blocks')} from this IP address in the last 24 hours
                     </span>
                     <span className="af-option-note">
                       This run may spend up to {config.global.trip_budget} more.

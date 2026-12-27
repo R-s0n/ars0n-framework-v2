@@ -7,6 +7,7 @@ import {
   DataTable,
   Spin,
 } from '../components/ui';
+import { countOf, nounFor } from '../utils/formatters';
 import { TTL_UNKNOWN, summariseSessionTtl } from '../utils/sessionCardHelpers';
 
 export { TTL_UNKNOWN, summariseSessionTtl };
@@ -190,7 +191,7 @@ function WirePanel({ wire }) {
           </span>
           {wire.onWire === null
             ? ' is how many credentials would go out to '
-            : ' credential(s) would go out to '}
+            : ` ${nounFor(wire.onWire, 'credentials')} would be sent to `}
           <span className="af-mono">{wire.host || 'this target'}</span>,
           asked of the runner&apos;s own credential source rather than of the stored list.
           <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
@@ -199,7 +200,7 @@ function WirePanel({ wire }) {
             )}
             {wire.fresh === null
               ? 'How many candidates it held was not reported. '
-              : `${wire.fresh} usable candidate(s). `}
+              : `${countOf(wire.fresh, 'usable credentials')}. `}
             {wire.expired === null
               ? 'How many it rejected as expired was not reported.'
               : `${wire.expired} rejected because their own expiry had passed.`}
@@ -333,8 +334,8 @@ function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {
             <Field label="Observed floor">
               <span className="af-mono">at least {c.ttl_floor_short}</span>
               <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                A lower bound taken from captured traffic, never a lifetime.{' '}
-                {c.observed_samples} distinct value(s) across {c.observed_requests} request(s).
+                Seen in captured traffic. The real life can be longer.{' '}
+                {countOf(c.observed_samples, 'different values')} in {countOf(c.observed_requests, 'requests')}.
                 {c.observed_evidence ? ` ${c.observed_evidence}` : ''}
               </div>
             </Field>
