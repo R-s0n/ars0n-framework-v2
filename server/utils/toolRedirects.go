@@ -90,17 +90,19 @@ func (r redirectsOf) settings(settings map[string]any) map[string]any {
 // stayOnHost is the shared step of all attack tools that keeps their redirects on the host of the vector. It
 // returns the settings to use and the arguments for docker exec.
 func stayOnHost(ctx context.Context, scopeTargetID string, tool VectorTool, v VectorInput, settings map[string]any, folder string) (map[string]any, []string, error) {
-	how := toolRedirects[tool.Key]
+	how, scope := toolRedirects[tool.Key], LoadScanScope(scopeTargetID)
 	method := strings.ToUpper(strings.TrimSpace(v.Method))
 	if how.ask && (method == "" || method == "GET") {
-		if host := redirectsElsewhere(ctx, scopeTargetID, v.TargetURL()); host != "" {
-			return nil, nil, fmt.Errorf("Not tested: this address redirects to %s, and %s would follow it there", host, tool.Name)
+		address := v.TargetURL()
+		auth := resolveCrawlAuth(scopeTargetID, extractDomain(address), true)
+		if next := redirectsElsewhere(ctx, scope, address, auth); next != "" {
+			return nil, nil, fmt.Errorf("Not tested: this address redirects to %s, and %s would follow it there", untilQuery(next), tool.Name)
 		}
 	}
 	if !how.python {
 		return how.settings(settings), nil, nil
 	}
-	args, err := pythonScopeGuard(ctx, LoadScanScope(scopeTargetID), tool.Container, folder, false)
+	args, err := pythonScopeGuard(ctx, scope, tool.Container, folder, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("UNTESTED: %w", err)
 	}
@@ -137,17 +139,16 @@ func withExecArgs(command, args []string) []string {
 	return slices.Concat(command[:2], args, command[2:])
 }
 
-// redirectsElsewhere is the host an address redirects to when that is another one, or "".
-func redirectsElsewhere(ctx context.Context, scopeTargetID, address string) string {
+// redirectsElsewhere is where an address redirects to when that is another host or out of scope, or "".
+func redirectsElsewhere(ctx context.Context, scope *ScanScope, address string, auth crawlAuth) string {
 	host := extractDomain(address)
-	auth := resolveCrawlAuth(scopeTargetID, host, true)
 	for hop := 0; hop < 5; hop++ {
 		_, next, err := seedAnswer(ctx, address, auth)
 		if err != nil || next == "" || next == address {
 			return ""
 		}
-		if there := extractDomain(next); !strings.EqualFold(there, host) {
-			return there
+		if !strings.EqualFold(extractDomain(next), host) || !scope.AllowsURL(next) {
+			return next
 		}
 		address = next
 	}
