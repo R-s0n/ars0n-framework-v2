@@ -56,6 +56,14 @@ func TestInvestigateNeverTestsADeniedPath(t *testing.T) {
 	noneClean(t, target, rows, "GET /billing/pay")
 }
 
+// Before a request with a CSRF token is tested, a fresh one is looked for on the pages around it.
+func TestInvestigateReadsNoTokenFromADeniedPath(t *testing.T) {
+	const token = "q=chair&csrf_token=8f14e45fceea167a5a36dedd4bea2543"
+	requestsWithBillingDenied(t,
+		recordedInput{method: "POST", target: "/items/search", point: "body", param: "q", body: token, header: "Referer: /billing/form"},
+		recordedInput{method: "POST", target: "/billing/search", point: "body", param: "q", body: token})
+}
+
 func TestAScopedClientSendsNothingToADeniedPath(t *testing.T) {
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

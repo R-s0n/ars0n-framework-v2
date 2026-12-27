@@ -90,10 +90,9 @@ var scopeSenders = map[string]string{
 	"redirectProbe.go ssrfProbeClient":                         "runVectorScan",
 	"triageEncode.go SendOrdered":                              "runTriage",
 	"triageEncode.go TriageClient":                             "runTriage",
-	// Not true yet for the pages it looks for a token on: runPrelude has to pass rr.scope.Client(triagePreludeClient()).
-	"triageRun.go triagePreludeClient": "runTriage",
-	"urlCrawlerRun.go seedAnswer":      "crawlStart",
-	"urlScanUtils.go fetchStatusCode":  "processURLGroup",
+	"triageRun.go triagePreludeClient":                         "runTriage",
+	"urlCrawlerRun.go seedAnswer":                              "crawlStart",
+	"urlScanUtils.go fetchStatusCode":                          "processURLGroup",
 
 	"vectorScan.go makeContainerDir": "none: makes a folder in the container of a tool",
 	"vectorScan.go missingToolFiles": "none: looks for files in the container of a tool",
