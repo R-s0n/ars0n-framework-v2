@@ -231,25 +231,13 @@ func (r *autoScanRun) consolidate(stepName string) error {
 	return nil
 }
 
+// liveServerCountQuery counts the servers of a target that answered when they were last asked.
+const liveServerCountQuery = `SELECT count(*) FROM target_urls WHERE scope_target_id = $1 AND NOT COALESCE(no_longer_live, false)`
+
 // httpx probes the consolidated set, then applies the live-server cap.
 func (r *autoScanRun) httpx(stepName string) error {
-	// The stored per-target httpx config, which is where the browser's httpxScanConfig came from
-	// (App.js:3945 reads GET /httpx-config/{id}). Reading it here is what stops a server-driven
-	// httpx from silently running with defaults.
-	var cfg *HttpxScanConfig
-	var raw []byte
-	if err := dbPool.QueryRow(r.ctx,
-		`SELECT config FROM httpx_configs WHERE scope_target_id = $1`, r.targetID).Scan(&raw); err == nil && len(raw) > 0 {
-		var parsed HttpxScanConfig
-		if json.Unmarshal(raw, &parsed) == nil {
-			cfg = &parsed
-		}
-	}
-
+	// RunHttpxScan uses the settings saved for the target when the body names none.
 	body := map[string]interface{}{"scope_target_id": r.targetID, "fqdn": r.domain, "auto_scan_session_id": r.sessionID}
-	if cfg != nil {
-		body["config"] = cfg
-	}
 	code, resp := callHandler(RunHttpxScan, "POST", "/httpx/run", nil, body)
 	if code < 200 || code > 299 {
 		return AutoScanRefusal(code, resp)
@@ -269,7 +257,7 @@ func (r *autoScanRun) httpx(stepName string) error {
 		return errAutoScanStopped
 	}
 
-	count, err := autoScanCount(`SELECT count(*) FROM target_urls WHERE scope_target_id = $1`, r.targetID)
+	count, err := autoScanCount(liveServerCountQuery, r.targetID)
 	if err != nil {
 		return err
 	}
@@ -373,7 +361,7 @@ var AutoScanNucleiStep func(targetID, sessionID string) (string, error)
 
 // nuclei is last and has its own shape: it skips entirely when there is nothing to scan.
 func (r *autoScanRun) nuclei() error {
-	targets, err := autoScanCount(`SELECT count(*) FROM target_urls WHERE scope_target_id = $1`, r.targetID)
+	targets, err := autoScanCount(liveServerCountQuery, r.targetID)
 	if err != nil {
 		return err
 	}
