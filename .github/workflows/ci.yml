@@ -116,6 +116,8 @@ jobs:
       - name: Run Session Keeper unit tests
         working-directory: docker/session-keeper
         run: node --test keeperLib.test.mjs egressProxy.test.mjs
+      - name: Run update script tests
+        run: node --test scripts/update.test.mjs
       - name: Run Chrome Extension unit tests
         working-directory: extension
         run: |
