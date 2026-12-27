@@ -403,12 +403,15 @@ func removeUnseenAttackSurfaceAssets(ctx context.Context, tx pgx.Tx, scopeTarget
 }
 
 // underOwnDomainSQL is true when a host name is one of the target's own root domains or sits under
-// one. DNS answers name other people's servers too, and those must not become scan targets.
+// one. DNS answers name other people's servers too, and those must not become scan targets. It looks
+// up each parent of the host, because comparing every host with every domain takes too long.
 func underOwnDomainSQL(host string) string {
 	return `EXISTS (
-					SELECT 1 FROM consolidated_company_domains own
+					SELECT 1
+					FROM generate_series(1, CARDINALITY(string_to_array(` + host + `, '.'))) label
+					JOIN consolidated_company_domains own
+						ON own.domain = array_to_string((string_to_array(LOWER(` + host + `), '.'))[label:], '.')
 					WHERE own.scope_target_id = $1::uuid
-					AND RIGHT('.' || LOWER(` + host + `), LENGTH(own.domain) + 1) = '.' || LOWER(own.domain)
 				)`
 }
 
