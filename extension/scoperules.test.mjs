@@ -14,9 +14,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import {
-  normalizeAuthority, parseRule, ruleMatches, decide, renderRule,
+  normalizeAuthority, normalizePath, parseRule, ruleMatches, decide, renderRule,
   canonicalText, reciprocalSuggestion, hasNestedQuantifier, validateRegex,
-  BLAST,
+  BLAST, withinDomain,
 } from './lib/scoperules.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,12 +35,20 @@ function check(label, got, want) {
 }
 
 // Vectors accumulate as the tests run, so a case can never be asserted here and forgotten in Go.
-const vectors = { authorities: [], rules: [], decisions: [] };
+const vectors = { authorities: [], paths: [], rules: [], decisions: [] };
 
 function authority(input, scheme, want) {
   const got = normalizeAuthority(input, scheme);
-  check(`normalizeAuthority(${JSON.stringify(input)}, ${JSON.stringify(scheme || '')})`, got, want);
+  check(`normalizeAuthority(${JSON.stringify(input)}, ${JSON.stringify(scheme || '')})`,
+    got && { host: got.host, port: got.port, isIP: got.isIP }, want);
   vectors.authorities.push({ input, scheme: scheme || '', expect: got });
+}
+
+function path(input, want) {
+  const got = normalizePath(input);
+  check(`normalizePath(${JSON.stringify(input)})`, got, want);
+  check(`normalizePath twice (${JSON.stringify(input)})`, normalizePath(got), got);
+  vectors.paths.push({ input, expect: got });
 }
 
 function rule(typed, want) {
@@ -48,6 +56,7 @@ function rule(typed, want) {
   const slim = got.error ? { error: true } : {
     effect: got.effect, kind: got.kind, value: got.value,
     port: got.port, within: got.within, blast: got.blast,
+    ...(got.path ? { path: got.path } : {}),
   };
   check(`parseRule(${JSON.stringify(typed)})`, slim, want);
   vectors.rules.push({ typed, expect: slim });
@@ -56,21 +65,29 @@ function rule(typed, want) {
 // Asserts the full verdict for a subject against a set of typed rules. opts.expectAuth is the
 // expected auth flag (an auth-effect rule matched and the host was not denied); it defaults to false
 // so every pre-existing decision keeps asserting auth:false, which is what allow/deny-only rules give.
+// opts.parentRules are the rules of the parent target, and opts.boundary the domains the target covers
+// without any rule.
 function verdict(typedRules, subjectUrl, wantAllowed, wantReason, opts) {
   const o = opts || {};
-  const parsed = typedRules.map((t) => {
+  const parse = (level) => (t) => {
     const r = parseRule(t);
     if (r.error) throw new Error(`test bug: rule ${JSON.stringify(t)} did not parse: ${r.error}`);
-    return r;
-  });
+    return { ...r, level };
+  };
+  const parsed = typedRules.map(parse(0)).concat((o.parentRules || []).map(parse(1)));
   const subject = normalizeAuthority(subjectUrl);
-  const got = decide(parsed, subject, o);
+  const got = decide(parsed, subject, {
+    ...o,
+    boundary: o.boundary && ((host) => o.boundary.some((d) => withinDomain(host, d))),
+  });
   const wantAuth = !!o.expectAuth;
   check(`decide(${JSON.stringify(typedRules)}, ${JSON.stringify(subjectUrl)})`,
     { allowed: got.allowed, reason: got.reason, auth: !!got.auth },
     { allowed: wantAllowed, reason: wantReason, auth: wantAuth });
   vectors.decisions.push({
     rules: typedRules,
+    ...(o.parentRules ? { parentRules: o.parentRules } : {}),
+    ...(o.boundary ? { boundary: o.boundary } : {}),
     subject: subjectUrl,
     admitObserved: !!o.admitObserved,
     observed: o.observed ? Array.from(o.observed) : [],
@@ -155,6 +172,117 @@ rule('example.com within acme.io', { error: true }); // within only applies to c
 // Anchors are accepted and normalised away rather than rejected, so a regex-literate operator's
 // first attempt works.
 rule('re:^prod-[0-9]+\\.acme\\.io$', { effect: 'allow', kind: 'regex', value: 'prod-[0-9]+\\.acme\\.io', port: null, within: null, blast: BLAST.WIDE });
+
+// A path limits a rule to that path and what is below it. A URL with a path is never the whole host.
+const pathRule = (effect, kind, value, path, more) => ({
+  effect, kind, value, port: null, within: null,
+  blast: effect === 'deny' || kind === 'host' ? BLAST.NARROW : BLAST.BOUNDED, path, ...more,
+});
+rule('!https://app.example.com/logout', pathRule('deny', 'subtree', 'app.example.com', '/logout'));
+rule('!=app.example.com:8443/admin/', pathRule('deny', 'host', 'app.example.com', '/admin', { port: 8443 }));
+rule('*.example.com/shop/*', pathRule('allow', 'subdomains', 'example.com', '/shop'));
+rule('app.example.com/shop?tab=1#top', pathRule('allow', 'subtree', 'app.example.com', '/shop'));
+rule('!//app.example.com/a//b/../%6Cogout;x=1', pathRule('deny', 'subtree', 'app.example.com', '/a/logout'));
+rule('!/logout', pathRule('deny', 'any', '*', '/logout'));
+rule('=10.0.0.18/admin', pathRule('allow', 'host', '10.0.0.18', '/admin'));
+
+// Without a path, or with only a slash, a URL is the host. Its scheme does not limit the rule to a port.
+const wholeHost = { kind: 'subtree', value: 'app.example.com', port: null, within: null };
+rule('https://app.example.com', { effect: 'allow', ...wholeHost, blast: BLAST.BOUNDED });
+rule('!https://app.example.com/', { effect: 'deny', ...wholeHost, blast: BLAST.NARROW });
+rule('!http://app.example.com/*', { effect: 'deny', ...wholeHost, blast: BLAST.NARROW });
+rule('=https://app.example.com:8443/', { effect: 'allow', kind: 'host', value: 'app.example.com', port: 8443, within: null, blast: BLAST.NARROW });
+rule('@https://login.example.com/oauth/token', { effect: 'auth', kind: 'subtree', value: 'login.example.com', port: null, within: null, blast: BLAST.BOUNDED });
+
+rule('/shop', { error: true });                              // an allow needs a host
+rule('@/oauth', { error: true });
+rule('!/', { error: true });                                 // would deny everything
+rule('!app.example.com/user/*/delete', { error: true });     // only the start of a path
+rule('!app.example.com/log*', { error: true });
+rule('!https://app.example.com/?page=logout', { error: true }); // would deny the whole host
+rule('!https://app.example.com/#/logout', { error: true });
+rule('!10.0.0.0/24', { error: true });                       // a range, not the path /24
+rule('app.example.com/logout within example.com', { error: true });
+
+/* ================================================================= one path, one spelling */
+
+path('', '/');
+path('/', '/');
+path('/logout', '/logout');
+path('/logout/', '/logout');
+path('//logout', '/logout');
+path('/./a//b/../logout', '/a/logout');
+path('/../../logout', '/logout');
+path('/%6Cogout', '/logout');
+path('/%6cog%6Fut', '/logout');
+path('/%256Cogout', '/logout');
+path('/%25252525256Cogout', '/logout');
+path('/%%36cogout', '/logout');
+path('/a%2F..%2Flogout', '/logout');
+path('/a/%2e%2e/logout', '/logout');
+path('/a/..;/logout', '/logout');
+path('/logout;jsessionid=1', '/logout');
+path('/logout%3Bx', '/logout');
+path('/a\\logout', '/a/logout');
+path('/100%25', '/100%');
+path('/100%', '/100%');
+path('/a b', '/a%20b');
+path('/a%20b', '/a%20b');
+path('/what%3f%23', '/what%3F%23');
+path('/caf\u00e9', '/caf%C3%A9');
+path('/caf%c3%a9', '/caf%C3%A9');
+path('/Logout', '/Logout');
+
+/* ================================================================= paths */
+
+const target = { boundary: ['example.com'] };
+for (const spelling of ['/logout', '/logout/', '/logout?next=/', '/logout/all', '//logout', '/%6Cogout',
+  '/a/../logout', '/logout;x=1', '/LogOut', '/a%2F..%2Flogout']) {
+  verdict(['!app.example.com/logout'], 'https://app.example.com' + spelling, false, 'rule_deny', target);
+  verdict(['!/logout'], 'http://other.example.com:8080' + spelling, false, 'rule_deny', target);
+}
+verdict(['!app.example.com/logout'], 'https://app.example.com/', true, 'target_boundary', target);
+verdict(['!app.example.com/logout'], 'https://app.example.com/logouts', true, 'target_boundary', target);
+verdict(['!app.example.com/logout'], 'https://api.example.com/logout', true, 'target_boundary', target);
+verdict(['!https://app.example.com/logout'], 'http://app.example.com/logout', false, 'rule_deny', target);
+// A question about the host alone is not a question about the path.
+verdict(['!app.example.com/logout'], 'app.example.com', true, 'target_boundary', target);
+// Deny beats allow, on a path as on a host.
+verdict(['app.example.com', '!app.example.com/logout'], 'https://app.example.com/logout', false, 'rule_deny');
+verdict(['app.example.com/shop', '!app.example.com'], 'https://app.example.com/shop', false, 'rule_deny');
+// An allow with a path opens that path and nothing else, not even for a question about the host.
+verdict(['app.example.com/shop'], 'https://app.example.com/shop/1', true, 'rule_allow', target);
+verdict(['app.example.com/shop'], 'https://app.example.com/', false, 'default_deny', target);
+verdict(['app.example.com/shop'], 'https://app.example.com/shopping', false, 'default_deny', target);
+verdict(['app.example.com/shop'], 'https://app.example.com/Shop', false, 'default_deny', target);
+verdict(['app.example.com/shop'], 'https://app.example.com/shop/../admin', false, 'default_deny', target);
+verdict(['app.example.com/shop'], 'https://app.example.com/shop/..;/admin', false, 'default_deny', target);
+verdict(['app.example.com/shop'], 'app.example.com', false, 'default_deny', target);
+
+/* ================================================================= the target's own boundary */
+
+// Only deny rules: the target keeps what it had, less what is denied.
+verdict(['!cdn.example.com'], 'https://app.example.com/', true, 'target_boundary', target);
+verdict(['!cdn.example.com'], 'https://cdn.example.com/', false, 'rule_deny', target);
+verdict(['!cdn.example.com'], 'https://other.test/', false, 'default_deny', target);
+verdict(['@idp.test'], 'https://app.example.com/', true, 'target_boundary', target);
+verdict(['@idp.test'], 'https://idp.test/', false, 'rule_auth', { ...target, expectAuth: true });
+// An allow rule takes the boundary's place.
+verdict(['=api.example.com'], 'https://app.example.com/', false, 'default_deny', target);
+verdict(['=api.partner.test'], 'https://api.partner.test/', true, 'rule_allow', target);
+
+/* ================================================================= rules of a parent target */
+
+verdict([], 'https://cdn.example.com/', false, 'rule_deny', { ...target, parentRules: ['!cdn.example.com'] });
+verdict(['cdn.example.com'], 'https://cdn.example.com/', false, 'rule_deny', { ...target, parentRules: ['!cdn.example.com'] });
+verdict([], 'https://app.example.com/', true, 'target_boundary', { ...target, parentRules: ['!cdn.example.com'] });
+// When the parent has allow rules, they have to agree as well.
+verdict([], 'https://app.example.com/', true, 'target_boundary', { ...target, parentRules: ['example.com'] });
+verdict([], 'https://app.example.com/', false, 'default_deny', { ...target, parentRules: ['=api.example.com'] });
+verdict(['app.example.com'], 'https://app.example.com/', false, 'default_deny', { ...target, parentRules: ['=api.example.com'] });
+verdict(['app.example.com'], 'https://app.example.com/', true, 'rule_allow', { ...target, parentRules: ['example.com'] });
+// They do not open anything the target itself does not cover.
+verdict([], 'https://partner.test/', false, 'default_deny', { ...target, parentRules: ['partner.test'] });
 
 /* ================================================================= INV-1: deny beats allow */
 
@@ -288,6 +416,10 @@ check('render deny', renderRule(parseRule('!cdn.acme.io')),
   'DENY cdn.acme.io and every subdomain of it');
 check('render contains bounded', renderRule(parseRule('~tracking within acme.io')),
   'DENY'.slice(0, 0) + 'Allow any host under acme.io whose name contains "tracking"');
+check('render path', renderRule(parseRule('!=app.example.com/logout')),
+  'DENY /logout and everything below it on app.example.com exactly, not its subdomains');
+check('render path on every host', renderRule(parseRule('!/logout')),
+  'DENY /logout and everything below it on every host of this target');
 check('render port', renderRule(parseRule('=10.0.0.18:8443')),
   'Allow 10.0.0.18 exactly, not its subdomains on port 8443 only');
 
@@ -295,7 +427,8 @@ check('render port', renderRule(parseRule('=10.0.0.18:8443')),
 // form drift and the UI shows something the engine did not agree to.
 for (const typed of ['example.com', '*.example.com', '=api.example.com', '=app.example.com:8443',
                      '~jivo', '~jivo within acme.io', '!cdn.example.com', '!=cdn.example.com',
-                     '!*.cdn.example.com', 're:prod-[0-9]+\\.acme\\.io']) {
+                     '!*.cdn.example.com', 're:prod-[0-9]+\\.acme\\.io', '!/logout',
+                     '!https://app.example.com/a%20b/', '=app.example.com:8443/shop', '*.example.com/shop']) {
   const once = parseRule(typed);
   const text = canonicalText(once);
   const twice = parseRule(text);
@@ -311,9 +444,9 @@ check('reciprocal host', reciprocalSuggestion(parseRule('=api.example.com')).tex
 if (process.argv.includes('--emit')) {
   const dir = join(here, '..', 'scope');
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, 'vectors.json');
-  writeFileSync(path, JSON.stringify(vectors, null, 2) + '\n', 'utf8');
-  console.log(`wrote ${path}: ${vectors.authorities.length} authorities, `
+  const file = join(dir, 'vectors.json');
+  writeFileSync(file, JSON.stringify(vectors, null, 2) + '\n', 'utf8');
+  console.log(`wrote ${file}: ${vectors.authorities.length} authorities, `
     + `${vectors.rules.length} rules, ${vectors.decisions.length} decisions`);
 }
 

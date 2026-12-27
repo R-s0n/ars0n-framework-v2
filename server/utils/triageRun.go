@@ -6148,7 +6148,7 @@ func (rr *triageRunner) runPrelude(ctx context.Context, u *triageUnitPlan) triag
 	if rr.scope != nil {
 		_ = rr.scope.http.wait(ctx)
 	}
-	res := FetchPreludeTokens(ctx, triagePreludeClient(), PreludeSpec{
+	res := FetchPreludeTokens(ctx, rr.scope.Client(triagePreludeClient()), PreludeSpec{
 		URL:      u.Template.URL,
 		Method:   http.MethodGet,
 		Header:   header,

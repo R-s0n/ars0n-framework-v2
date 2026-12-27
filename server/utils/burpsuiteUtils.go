@@ -124,10 +124,8 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 	}
 	defer transport.CloseIdleConnections()
 
-	client := &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: transport,
-	}
+	// Only what was asked for goes through the proxy. A redirect can lead out of scope.
+	client := NewNoFollowClient(&http.Client{Timeout: 20 * time.Second, Transport: transport})
 
 	log.Printf("[INFO] Starting Burpsuite population for %d URLs through proxy %s", len(validURLs), shownProxy)
 

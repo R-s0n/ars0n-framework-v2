@@ -208,6 +208,16 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 		return
 	}
 
+	scope := shuffleDNSScope(ctx, scanID)
+	allowedNames := "/tmp/shuffledns-" + scanID + "-in-scope.txt"
+	wordlistInScope, leftOut, err := shuffleDNSWordlistInScope(ctx, scope, domain, containerWordlist, allowedNames)
+	if err != nil {
+		UpdateShuffleDNSScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
+		return
+	}
+	defer removeShuffleDNSFile(ctx, allowedNames)
+	defer noteOnRun("shuffledns", scanID, namesLeftOut(leftOut))
+
 	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, []string{
@@ -217,7 +227,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 		"shuffledns",
 		"-duc", // runner-owned: no update check (phone-home) on any run
 		"-d", domain,
-		"-w", containerWordlist,
+		"-w", wordlistInScope,
 		"-r", "/app/wordlists/resolvers.txt",
 		"-silent",
 		"-massdns", "/usr/local/bin/massdns",
@@ -231,7 +241,7 @@ func ExecuteAndParseShuffleDNSWithWordlist(scanID, domain, wordlist string) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
@@ -345,6 +355,14 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	if ScanStopped(ctx, "shuffledns", scanID) {
 		return
 	}
+	allowedNames := "/tmp/shuffledns-" + scanID + "-in-scope.txt"
+	leftOut, err := keepShuffleDNSInScope(ctx, shuffleDNSScope(ctx, scanID), domain, argv, allowedNames)
+	if err != nil {
+		UpdateShuffleDNSScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
+		return
+	}
+	defer removeShuffleDNSFile(ctx, allowedNames)
+	defer noteOnRun("shuffledns", scanID, namesLeftOut(leftOut))
 	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
 	defer runCancel()
 	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
@@ -355,7 +373,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	stopWatch()
 	execTime := time.Since(startTime).String()
 
@@ -672,12 +690,16 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	shuffleSettings := wildcardStoredSettings(ctx, scopeTargetID, "shuffledns")
 
 	// First, get all live web servers from the latest httpx scan
-	urls, err := LatestLiveWebServers(ctx, scopeTargetID)
+	urls, leftOut, err := LiveWebServersInScope(ctx, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get httpx results: %v", err)
 		UpdateCeWLScanStatus(scanID, "error", "", noLiveServersReason(err), "", time.Since(startTime).String())
 		return
 	}
+
+	defer NoteLeftOut("cewl", scanID, leftOut)
+	scope := LoadScanScope(scopeTargetID)
+	typedPaths, _ := cewlSettings["allowed"].(string)
 
 	log.Printf("[DEBUG] Processing %d URLs from httpx results", len(urls))
 
@@ -728,6 +750,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		baseArgs := append(cewlArgs(siteURL), excludeArgs...)
 
 		cmdArgs, urlNotes := wildcardCommandWithSettings(baseArgs, "cewl", cewlSettings)
+		cmdArgs = append(cmdArgs, cewlScopeArgs(scope, siteURL, typedPaths)...)
 		cmdArgs, httpNotes, _ := targetHTTPCommand(ctx, cmdArgs)
 		urlNotes = append(urlNotes, httpNotes...)
 		if len(executedCommands) == 0 {
@@ -910,6 +933,14 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 	for _, note := range shuffleNotes {
 		log.Printf("[WARN] [ShuffleDNS config] CeWL-fed run: %s", note)
 	}
+	allowedNames := "/tmp/shuffledns-" + shuffleDNSScanID + "-in-scope.txt"
+	namesOut, err := keepShuffleDNSInScope(shuffleBaseCtx, scope, domain, shuffleArgv, allowedNames)
+	if err != nil {
+		UpdateShuffleDNSCustomScanStatus(shuffleDNSScanID, "error", "", err.Error(), "", time.Since(startTime).String())
+		return
+	}
+	defer removeShuffleDNSFile(shuffleBaseCtx, allowedNames)
+	defer noteOnRun("shufflednscustom", shuffleDNSScanID, namesLeftOut(namesOut))
 
 	if ScanStopped(shuffleBaseCtx, "shufflednscustom", shuffleDNSScanID) {
 		return

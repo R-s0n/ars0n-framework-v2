@@ -87,10 +87,8 @@ const PROBE_FIELDS = [
 ];
 
 const MISC_FIELDS = [
-  { key: 'followRedirects', label: 'Follow redirects (-fr)', desc: 'Follow HTTP redirects' },
+  { key: 'followRedirects', label: 'Follow redirects (-fhr)', desc: 'Follow redirects on the same host' },
   { key: 'probeAllIps', label: 'Probe all IPs (-pa)', desc: 'Probe all IPs for same host' },
-  { key: 'tlsProbe', label: 'TLS probe (-tls-probe)', desc: 'Probe extracted TLS domains' },
-  { key: 'cspProbe', label: 'CSP probe (-csp-probe)', desc: 'Probe extracted CSP domains' },
   { key: 'tlsGrab', label: 'TLS grab (-tls-grab)', desc: 'Perform TLS data grabbing' },
   { key: 'pipeline', label: 'Pipeline (-pipeline)', desc: 'Check HTTP/1.1 pipeline support' },
   { key: 'http2', label: 'HTTP/2 (-http2)', desc: 'Check HTTP/2 support' },

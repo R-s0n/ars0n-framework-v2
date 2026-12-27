@@ -206,6 +206,8 @@ class TestUtil(unittest.TestCase):
         self.assertEqual(util.classify_response(200, "hello"), "ok")
         self.assertEqual(util.classify_response(429, ""), "rate_limited")
         self.assertEqual(util.classify_response(403, ""), "blocked")
+        self.assertEqual(util.classify_response(401, ""), "auth_required")
+        self.assertFalse(util.is_block_class("auth_required"), "a 401 asks for a sign-in")
         self.assertEqual(util.classify_response(404, ""), "not_found")
         self.assertEqual(util.classify_response(0, ""), "error")
         self.assertEqual(util.classify_response(200, "Just a moment... checking your browser"),
@@ -801,6 +803,33 @@ class TestUnreachableTarget(unittest.TestCase):
         self.assertEqual(doc["verdict"]["posture"], "UNREACHABLE")
         self.assertIsNone(doc["verdict"]["safe_rps"])
         self.assertEqual(doc["recommendations"]["by_tool"], {})
+
+
+class TestScope(unittest.TestCase):
+    """The probe asks paths of its own, so it checks each address against the target's scope rules."""
+
+    def test_an_address_out_of_scope_is_not_asked(self):
+        from unittest import mock
+        from probe import governor, http
+
+        cfg = config.default_config()
+        cfg["target"]["url"] = "https://app.example.test/"
+        start = r"(?i)^[a-z]+://(?:[^/?#@]*@)?"
+        cfg["target"]["scope"] = {
+            "allow": start + r"(?:(?:[^/?#:@]+\.)?example\.test(?::[0-9]+)?(?:[/?#]|$))",
+            "deny": start + r"(?:[^/?#]+/+admin(?:[/?#;]|$))",
+        }
+        rec = http.Recorder(cfg, governor.Governor(cfg))
+        answer = mock.Mock(status_code=200, headers={}, content=b"ok", url="", history=[], raw=None)
+        session = mock.Mock()
+        session.request.return_value = answer
+        for url, count in (("https://app.example.test/admin", True), ("https://other.test/", False)):
+            resp = rec.get(url, session=session, count=count)
+            self.assertTrue(util.was_refused(resp), url)
+        session.request.assert_not_called()
+        self.assertEqual(rec.out_of_scope, 2)
+        rec.get("https://app.example.test/administration", session=session)
+        session.request.assert_called_once()
 
 
 class TestCanonicalURL(unittest.TestCase):

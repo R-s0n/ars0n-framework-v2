@@ -211,6 +211,7 @@ describe('TargetsPage (BUILD-SPEC 1.12, 1.17 A9)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Actions for https://app.northwind.example' }));
     expect(screen.getByRole('menuitem', { name: 'Make active' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Manage access' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Scope rules' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Open target URL' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Copy/i })).toBeNull();

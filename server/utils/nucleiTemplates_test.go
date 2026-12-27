@@ -160,6 +160,65 @@ func TestNucleiScanStopsWhenNothingCouldRun(t *testing.T) {
 	}
 }
 
+// A denied path stays out of every run of a scan. Nuclei runs what is named with -it also when -et leaves
+// it out, so a picked or uploaded template has to be taken out before.
+func TestNucleiAsksForNoDeniedPathInAnyRun(t *testing.T) {
+	ctx := wildcardTestDB(t)
+	useFakeDocker(t, "", 0)
+	forgetNucleiTemplates(t)
+	answerDocker(t,
+		dockerReply{When: " grep -rliE ", Out: "/root/nuclei-templates/http/exposures/old-file-name.yaml\n"},
+		dockerReply{When: " grep -rE ", Out: nucleiTemplateKeys},
+		dockerReply{When: " -jsonl ", Err: "[INF] Templates loaded for current scan: 1"})
+	target := targetWithHTTP(t, ctx, TargetHTTP{})
+	saveRules(t, ctx, target, "!/admin", "!cdn.example.com")
+	scan := uuid.New().String()
+	companyMustExec(t, ctx, `INSERT INTO nuclei_scans (scan_id, scope_target_id, status, targets, templates) VALUES ($1, $2, 'running', '{}', '{}')`, scan, target)
+	var address string
+	if err := dbPool.QueryRow(ctx, `SELECT scope_target FROM scope_targets WHERE id = $1`, target).Scan(&address); err != nil {
+		t.Fatal(err)
+	}
+	log := dockerCommands(t, func() {
+		if _, err := executeNucleiScan(ctx, scan, []string{address}, []string{"headless", "custom"}, nil, []string{"old-file-name", "screenshot"}, nil, nil,
+			[]map[string]any{
+				{"name": "bad.yaml", "content": "id: bad\r\nhttp:\r\n  - path: ['{{BaseURL}}/admin']\r\n"},
+				{"name": "good.yaml", "content": "id: good\nhttp:\n  - path: ['{{BaseURL}}/login']\n"},
+			}, nil, filepath.Join(t.TempDir(), "out"), nil, target); err != nil {
+			t.Error(err)
+		}
+	})
+	if runs := strings.Count(log, " -jsonl "); runs != 3 {
+		t.Errorf("%d runs, want the picked, the uploaded and the category templates", runs)
+	}
+	for _, line := range strings.Split(log, "\n") {
+		argv := strings.Fields(line)
+		if !strings.Contains(line, " -jsonl ") {
+			continue
+		}
+		if argvIndex(argv, "-fhr") < 0 || !strings.HasSuffix(argvValue(argv, "-et"), "-skip.txt") || strings.Contains(line, "old-file-name") && argvIndex(argv, "-t") >= 0 {
+			t.Errorf("this run can leave the scope: %s", line)
+		}
+	}
+	if argvIndex(commandWith(t, log, "-jsonl", "-tags headless"), "-headless") < 0 {
+		t.Error("the category headless ran without a browser")
+	}
+	if with, without := strings.Count(log, "-ho \"--host-resolver-rules=MAP cdn.example.com "), strings.Count(log, " -headless "); with != without || with == 0 {
+		t.Errorf("%d of %d runs with a browser keep it off the denied host", with, without)
+	}
+	if !strings.Contains(log, "/root/nuclei-templates/http/exposures/old-file-name.yaml\nhttp/exposures/old-file-name.yaml\n") {
+		t.Errorf("the list needs both paths of a template:\n%s", log)
+	}
+	if strings.Contains(log, "id: bad") || !strings.Contains(log, "id: good") {
+		t.Errorf("the uploaded templates in the container:\n%s", log)
+	}
+	note := strings.Join(companyColumn(t, ctx, `SELECT COALESCE(error, '') FROM nuclei_scans WHERE scan_id = $1`, scan), "")
+	for _, part := range []string{"out of scope: exposed-config.", "bad.yaml did not run, because it requests a path that is out of scope.", "templates of the categories that request a path out of scope"} {
+		if !strings.Contains(note, part) {
+			t.Errorf("the scan does not say %q: %q", part, note)
+		}
+	}
+}
+
 // A restart of the container ends every tool in it with exit status 137 and an empty stderr.
 func TestAScanSaysThatItsContainerStopped(t *testing.T) {
 	ctx := wildcardTestDB(t)

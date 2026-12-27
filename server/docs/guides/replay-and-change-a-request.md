@@ -29,7 +29,7 @@ You can paste a request line that ends in `HTTP/2` or `HTTP/3`. It is sent as HT
 ## If something goes wrong
 
 - If the target redirects you to a login page, refresh your recorded session in [Keep a session alive](./keep-a-session-alive.md).
-- If a host is blocked by scope rules, inspect [Set scope rules](./set-scope-rules.md).
+- If the address is out of scope, the repeater asks before it sends. See [Set scope rules](./set-scope-rules.md).
 - For raw error codes, see [Find your error message](../fix/find-your-error-message.md).
 
 ## Background and questions

@@ -59,6 +59,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (path.endsWith('/capture/batch') || path === '/auth-recording/capture') framework.uploads += 1;
     return answer(401, { message: 'token expired' });
   }
+  if (path.startsWith('/scope-rules/') && framework.scope) return answer(200, framework.scope);
   if (path === '/manual-crawl/start') return answer(200, { sessionId: 's1', scopeTargetId: TARGET });
   if (path === '/manual-crawl/capture/batch') {
     framework.stored.push(...body.captures);
@@ -141,6 +142,21 @@ check('the login keeps its cookie', byPath('/login')[0].responseHeaders['set-coo
 check('and its password', byPath('/login')[0].postData, 'user=a&password=b');
 check('the page after it has its own headers', byPath('/me')[0].headers['x-hop'], '1');
 check('a redirect out of scope says where it went', byPath('/sso')[0].responseHeaders.location, 'https://idp.example.org/start');
+
+/* ------------------------------------------------------------------ scope rules */
+
+const rule = (canonical, more) => ({ id: canonical, canonical, enabled: true, ...more });
+framework.scope = { rules: [rule('!/logout')], inherited_rules: [rule('!app.example.test/admin', { level: 1 })] };
+await popup({ action: 'refreshScopeRules' });
+browse([[`${APP}/Logout?next=/`, 'GET', 200]]);
+browse([[`${APP}/admin/users`, 'GET', 200]]);
+browse([[`${APP}/after-rules`, 'GET', 200]]);
+await until(() => byPath('/after-rules').length > 0);
+check('denied paths are not recorded, and the host list still holds without an allow rule',
+  [byPath('/Logout').length, byPath('/admin/users').length], [0, 0]);
+check('a host with a denied path is not offered as one to add', (await state()).observedOutOfScope['app.example.test'], undefined);
+framework.scope = { rules: [] };
+await popup({ action: 'refreshScopeRules' });
 
 /* ------------------------------------------------------------------ the token stops working */
 

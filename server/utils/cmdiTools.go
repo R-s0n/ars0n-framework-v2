@@ -112,7 +112,7 @@ var commixOptions = map[string]VectorOptionMeta{
 	"abortCode":       {Kind: "string", Group: "Request", Label: "Stop at these status codes", Flag: "--abort-code", Placeholder: "401,403"},
 	"forceSSL":        {Kind: "bool", Group: "Request", Label: "Always use HTTPS", Flag: "--force-ssl"},
 	"ignoreProxy":     {Kind: "bool", Group: "Request", Label: "Do not use the system proxy", Flag: "--ignore-proxy"},
-	"ignoreRedirects": {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "--ignore-redirects"},
+	"ignoreRedirects": {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "--ignore-redirects", Placeholder: "always on", Help: "A redirect can lead out of scope."},
 	"dropSetCookie":   {Kind: "bool", Group: "Request", Label: "Ignore new cookies from the target", Flag: "--drop-set-cookie"},
 	"paramDel":        {Kind: "string", Group: "Request", Label: "Character between parameters", Flag: "--param-del"},
 	"cookieDel":       {Kind: "string", Group: "Request", Label: "Character between cookies", Flag: "--cookie-del"},

@@ -88,7 +88,6 @@ var nomore403Options = map[string]VectorOptionMeta{
 	"hostDelay":     {Kind: "int", Group: "Request", Label: "Shortest pause for each host", Flag: "--host-delay", Help: "In milliseconds."},
 	"maxGoroutines": {Kind: "int", Group: "Request", Label: "Requests at the same time", Flag: "-m", Placeholder: "50", Help: "Lower it for a fragile target."},
 	"timeout":       {Kind: "int", Group: "Request", Label: "Request timeout", Flag: "--timeout", Placeholder: "6000 milliseconds"},
-	"redirect":      {Kind: "bool", Group: "Request", Label: "Follow redirects", Flag: "-r", Placeholder: "off"},
 	"rateLimit":     {Kind: "bool", Group: "Request", Label: "Stop at status code 429", Flag: "-l", Help: "The target answers 429 when it gets too many requests."},
 	"retryCount":    {Kind: "int", Group: "Request", Label: "Retries", Flag: "--retry-count", Placeholder: "2"},
 	"retryBackoff":  {Kind: "int", Group: "Request", Label: "Pause before a retry", Flag: "--retry-backoff-ms", Placeholder: "500 milliseconds"},
@@ -106,6 +105,8 @@ var nomore403Options = map[string]VectorOptionMeta{
 }
 
 var nomore403Owned = map[string]string{
+	"-r":         "Not available, because a redirect can lead out of scope.",
+	"--redirect": "Not available, because a redirect can lead out of scope.",
 	// Verified in the source rather than taken from --help: rawHTTP is declared once and read once,
 	// where it appends the string "raw-http" to a list of flag names printed in verbose mode. It
 	// gates no technique. raw-duplicates, raw-authority and raw-desync are in the default -k set and
