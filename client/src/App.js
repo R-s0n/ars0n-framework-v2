@@ -169,6 +169,9 @@ import { WIRED_CATEGORIES } from './data/wiredCategories';
 import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers';
 import { summariseSessionTtl } from './utils/sessionCardHelpers';
 import { addScopeTarget } from './utils/addChildTarget';
+import { addCompanyDomains, describeLeftOut } from './utils/addCompanyDomains';
+import { hackerOnePage, readProgram } from './utils/hackerOne';
+import { assetsOfProgram, readHackerOneAssets } from './utils/scopeImport';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
 const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
@@ -973,7 +976,6 @@ function App() {
   // leaveTarget() stops the polls of a target that is closed, and a new poll of a card replaces the old one.
   useEffect(() => cancelAllScanPolls, []);
 
-  const [metaDataScanConfigs, setMetaDataScanConfigs] = useState({});
   const [companyMetaDataScans, setCompanyMetaDataScans] = useState([]);
   const [mostRecentCompanyMetaDataScanStatus, setMostRecentCompanyMetaDataScanStatus] = useState(null);
   const [mostRecentCompanyMetaDataScan, setMostRecentCompanyMetaDataScan] = useState(null);
@@ -1318,15 +1320,6 @@ function App() {
   };
   
   const handleCloseConfigureMetaDataModal = () => setShowConfigureMetaDataModal(false);
-  
-  const handleSaveMetaDataConfig = (config) => {
-    if (!activeTarget) return;
-    // The window stores the steps on the server, where the run reads them.
-    setMetaDataScanConfigs(prev => ({
-      ...prev,
-      [activeTarget.id]: { urls: config.urls }
-    }));
-  };
   
   const refreshApiKeys = async () => {
     try {
@@ -2079,37 +2072,26 @@ function App() {
       }
 
       try {
-        const response = await fetch(`/api/scopetarget/add`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            type: selections.type,
-            mode: 'Passive',
-            scope_target: selections.inputText,
-            active: false,
-            visibility: selections.visibility || 'workspace',
-            workflow_id: selections.workflowId || undefined,
-          }),
+        const added = await apiPost('/api/scopetarget/add', {
+          type: selections.type,
+          mode: 'Passive',
+          scope_target: selections.inputText,
+          active: false,
+          visibility: selections.visibility || 'workspace',
+          workflow_id: selections.workflowId || undefined,
         });
 
-        if (!response.ok) {
-          // A refused target comes back with the reason in plain text.
-          const reason = [400, 409].includes(response.status) ? (await response.text().catch(() => '')).trim() : '';
-          setErrorMessage(reason || 'Could not save the scope target. Try again.');
-          return;
-        }
-
-        await fetchScopeTargets();
         handleClose();
         setSelections({
           type: 'Wildcard',
           inputText: '',
         });
+        await openAddedTarget(added?.id);
       } catch (error) {
         console.error('Error:', error);
-        setErrorMessage('Failed to save scope target');
+        // The api says why it refused, except in the bare text of an internal error.
+        const saysWhy = error.body?.message || error.status < 500;
+        setErrorMessage(saysWhy ? error.message : 'Could not save the scope target. Try again.');
       }
     } else {
       setErrorMessage('Please fill in all fields');
@@ -2182,10 +2164,12 @@ function App() {
           console.error('Error setting active scope target:', error);
         }
       }
+      return list;
     } catch (error) {
       console.error('Error fetching scope targets:', error);
       setTargetsLoadError(true);
       setTargetsLoaded(true);
+      return [];
     }
   };
 
@@ -2794,6 +2778,7 @@ function App() {
     let maxPage = 1;
     let discoveredMaxPage = false;
     let firstTry = true;
+    const seenPrograms = new Set();
 
     while (!slowburnCancelledRef.current) {
       try {
@@ -2807,17 +2792,7 @@ function App() {
         addSlowburnLog(setSlowburnProgress, 'Fetching random program from HackerOne...', 'info');
 
         const randomPage = discoveredMaxPage ? Math.floor(Math.random() * maxPage) + 1 : 1;
-        const programsRes = await fetch(`/api/api/hackerone/programs?page[size]=100&page[number]=${randomPage}`, {
-          headers: { 'X-HackerOne-API-Key': apiKey }
-        });
-
-        if (!programsRes.ok) {
-          addSlowburnLog(setSlowburnProgress, `Failed to fetch programs (page ${randomPage}), retrying...`, 'error');
-          await new Promise(r => setTimeout(r, 5000));
-          continue;
-        }
-
-        const programsData = await programsRes.json();
+        const programsData = await hackerOnePage(apiKey, randomPage);
         const programs = programsData.data || [];
 
         // Discover max page from pagination links
@@ -2842,8 +2817,12 @@ function App() {
         }
 
         // Pick a random program from the page
-        const randomProgram = programs[Math.floor(Math.random() * programs.length)];
-        const handle = randomProgram.attributes?.handle || randomProgram.id;
+        const handleOf = (program) => program.attributes?.handle || program.id;
+        const unseen = programs.filter((program) => !seenPrograms.has(handleOf(program)));
+        const pool = unseen.length > 0 ? unseen : programs;
+        const randomProgram = pool[Math.floor(Math.random() * pool.length)];
+        const handle = handleOf(randomProgram);
+        seenPrograms.add(handle);
 
         // Check bounty filter
         if (bountyOnly) {
@@ -2860,29 +2839,23 @@ function App() {
         if (slowburnCancelledRef.current) break;
 
         // Fetch program details with structured scopes
-        const programRes = await fetch(`/api/api/hackerone/program?handle=${encodeURIComponent(handle)}`, {
-          headers: { 'X-HackerOne-API-Key': apiKey }
-        });
-
-        if (!programRes.ok) {
-          addSlowburnLog(setSlowburnProgress, `Failed to fetch program details for ${handle}`, 'error');
+        let programData;
+        try {
+          programData = await readProgram(handle, apiKey);
+        } catch (err) {
+          // A program can be closed to this key. Every other refusal is about all of them.
+          if (err.status !== 403 && err.status !== 404) throw err;
+          addSlowburnLog(setSlowburnProgress, `Skipping ${handle}: ${err.message}`, 'info');
           continue;
         }
 
-        const programData = await programRes.json();
-        // Scopes are in relationships.structured_scopes.data, not in included
-        const structuredScopes = programData.relationships?.structured_scopes?.data || [];
-
-        // Find wildcard scope targets
-        const wildcardScopes = structuredScopes.filter(item => {
-          if (item.type !== 'structured-scope') return false;
-          const attrs = item.attributes || {};
-          if (attrs.eligible_for_submission !== true) return false;
-          const assetType = (attrs.asset_type || '').toUpperCase();
-          const identifier = attrs.asset_identifier || '';
-          return (assetType === 'URL' || assetType === 'DOMAIN' || assetType === 'WILDCARD') &&
-                 identifier.startsWith('*.');
+        const { targets, skipped } = readHackerOneAssets(assetsOfProgram(programData).filter((asset) => (
+          asset.eligible && (asset.type === 'WILDCARD' || String(asset.name || '').includes('*')))));
+        skipped.forEach(({ name, reason }) => {
+          addSlowburnLog(setSlowburnProgress, `Left out ${name}: ${reason}`, 'info');
         });
+        // Nobody reviews these, so a guessed ending of *.example.* is not scanned.
+        const wildcardScopes = targets.filter((target) => target.type === 'Wildcard' && !target.original);
 
         if (wildcardScopes.length === 0) {
           addSlowburnLog(setSlowburnProgress, `No wildcard targets found for ${handle}, moving on...`, 'info');
@@ -2894,10 +2867,9 @@ function App() {
         setSlowburnProgress(prev => prev ? { ...prev, programsScanned } : null);
 
         // Scan each wildcard target
-        for (const scope of wildcardScopes) {
+        for (const { scope_target: domain } of wildcardScopes) {
           if (slowburnCancelledRef.current) break;
 
-          const domain = scope.attributes.asset_identifier;
           addSlowburnLog(setSlowburnProgress, `Adding and scanning ${domain}...`, 'info');
           setSlowburnProgress(prev => prev ? { ...prev, currentTarget: domain, currentTargetId: null } : null);
 
@@ -3003,9 +2975,16 @@ function App() {
         }
 
       } catch (err) {
-        addSlowburnLog(setSlowburnProgress, `Unexpected error: ${err.message}`, 'error');
+        if (err.status === 401 || err.status === 403) {
+          addSlowburnLog(setSlowburnProgress, `${err.message} Slowburn stops here.`, 'error');
+          break;
+        }
+        const wait = Math.max(5, Math.ceil((err.waitMs || 0) / 1000), err.status === 429 ? 60 : 0);
+        addSlowburnLog(setSlowburnProgress, `${err.status ? err.message : `Unexpected error: ${err.message}`} Next try in ${countOf(wait, 'seconds')}.`, 'error');
         console.error('[Slowburn] Unexpected error:', err);
-        await new Promise(r => setTimeout(r, 5000));
+        for (let left = wait; left > 0 && !slowburnCancelledRef.current; left -= 1) {
+          await new Promise(r => setTimeout(r, 1000));
+        }
       }
     }
 
@@ -3721,51 +3700,28 @@ function App() {
     setShowGoogleDorkingManualModal(true);
   };
 
-  const handleGoogleDorkingDomainAdd = async (domain) => {
-    if (!activeTarget) {
-      setGoogleDorkingError('No active target selected');
-      return;
+  // Both company forms that take domains by hand. Answers with the names that were left out.
+  const addPastedDomains = async (path, text, refresh, setError) => {
+    const targetId = activeTarget?.id;
+    if (!targetId) {
+      setError('No active target selected');
+      return [];
     }
-
-    // Check if domain already exists in the current list
-    const domainExists = googleDorkingDomains.some(existingDomain => 
-      existingDomain.domain.toLowerCase() === domain.toLowerCase()
-    );
-
-    if (domainExists) {
-      setGoogleDorkingError(`Domain "${domain}" already exists in the list`);
-      return;
+    const { added, leftOut } = await addCompanyDomains((domain) => targetFetch(`/api/api/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope_target_id: targetId, domain }),
+    }), text);
+    if (added.length > 0) {
+      await refresh();
+      pushGlobalToast({ variant: 'success', title: `Added ${countOf(added.length, 'domains')}` });
     }
-
-    try {
-      const response = await targetFetch(`/api/api/google-dorking-domains`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          scope_target_id: activeTarget.id,
-          domain: domain,
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to add domain');
-      }
-
-      // Refresh the domains list
-      await fetchGoogleDorkingDomains();
-      setGoogleDorkingError('');
-      setToastTitle('Success');
-      setToastMessage('Domain added successfully');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
-    } catch (error) {
-      console.error('Error adding domain:', error);
-      setGoogleDorkingError(error.message || 'Failed to add domain');
-    }
+    setError(describeLeftOut(leftOut));
+    return leftOut.map((entry) => entry.name);
   };
+
+  const handleGoogleDorkingDomainAdd = (text) => (
+    addPastedDomains('google-dorking-domains', text, fetchGoogleDorkingDomains, setGoogleDorkingError));
 
   const fetchGoogleDorkingDomains = async () => {
     if (!activeTarget) return;
@@ -4039,16 +3995,13 @@ function App() {
 
     console.log('[DEBUG] Starting new metadata scan...');
 
-    const config = activeTarget ? metaDataScanConfigs[activeTarget.id] : null;
     return initiateMetaDataScan(
       activeTarget,
       monitorMetaDataScanStatus,
       setIsMetaDataScanning,
       setMetaDataScans,
       setMostRecentMetaDataScanStatus,
-      setMostRecentMetaDataScan,
-      null,
-      config
+      setMostRecentMetaDataScan
     );
   };
 
@@ -4138,17 +4091,8 @@ function App() {
     setShowAPIIntegrationModal(false);
   };
 
-  const handleImportSuccess = async (result) => {
-    await fetchScopeTargets();
-  };
-
-  const handleConfigUploadSuccess = async (result) => {
-    await fetchScopeTargets();
-  };
-
-  const handleAPIIntegrationSuccess = async (result) => {
-    await fetchScopeTargets();
-  };
+  const handleImportSuccess = () => openAddedTarget();
+  const handleScopeImportSuccess = (result) => openAddedTarget(result?.first_target_id);
 
   const handleOpenSettingsApiKeys = () => {
     setSettingsModalInitialTab('api-keys');
@@ -4288,6 +4232,23 @@ function App() {
       navigate(withTarget(sectionHash || `#/${wf}/${resolveRememberedSection(wf, target.id)}`));
     }
     await handleActiveSelect(target);
+  };
+
+  // A new target is what people want to work on next. Without an id it is the first one that is new in
+  // the list, as after an import.
+  const openAddedTarget = async (id = null) => {
+    const known = new Set(scopeTargetsRef.current.map((target) => target.id));
+    const added = (await fetchScopeTargets()).find((target) => (id ? target.id === id : !known.has(target.id)));
+    if (!added) return;
+    // The first target of an empty list is selected by the fetch itself.
+    if (activeTargetRef.current?.id !== added.id) {
+      await selectTarget(added);
+    } else if (route.view !== 'workspace') {
+      const workflow = workflowForTargetType(added.type);
+      navigate(serializeHashRoute({
+        view: 'workspace', workflow, sectionId: resolveRememberedSection(workflow, added.id), targetId: added.id,
+      }));
+    }
   };
 
   // Pages that do not depend on a target: title and scroll position once per visit.
@@ -4459,51 +4420,8 @@ function App() {
     setShowReverseWhoisManualModal(true);
   };
 
-  const handleReverseWhoisDomainAdd = async (domain) => {
-    if (!activeTarget) {
-      setReverseWhoisError('No active target selected');
-      return;
-    }
-
-    // Check if domain already exists in the current list
-    const domainExists = reverseWhoisDomains.some(existingDomain => 
-      existingDomain.domain.toLowerCase() === domain.toLowerCase()
-    );
-
-    if (domainExists) {
-      setReverseWhoisError(`Domain "${domain}" already exists in the list`);
-      return;
-    }
-
-    try {
-      const response = await targetFetch(`/api/api/reverse-whois-domains`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          scope_target_id: activeTarget.id,
-          domain: domain,
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to add domain');
-      }
-
-      // Refresh the domains list
-      await fetchReverseWhoisDomains();
-      setReverseWhoisError('');
-      setToastTitle('Success');
-      setToastMessage('Domain added successfully');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
-    } catch (error) {
-      console.error('Error adding domain:', error);
-      setReverseWhoisError(error.message || 'Failed to add domain');
-    }
-  };
+  const handleReverseWhoisDomainAdd = (text) => (
+    addPastedDomains('reverse-whois-domains', text, fetchReverseWhoisDomains, setReverseWhoisError));
 
   const fetchReverseWhoisDomains = async () => {
     if (!activeTarget) return;
@@ -8329,7 +8247,7 @@ function App() {
         <ConfigUploadModal
           show={showConfigUploadModal}
           handleClose={handleCloseConfigUploadModal}
-          onSuccess={handleConfigUploadSuccess}
+          onSuccess={handleScopeImportSuccess}
           initialFileType={configUploadFileType}
         />
       </Suspense>
@@ -8338,7 +8256,7 @@ function App() {
         <APIIntegrationModal
           show={showAPIIntegrationModal}
           handleClose={handleCloseAPIIntegrationModal}
-          onSuccess={handleAPIIntegrationSuccess}
+          onSuccess={handleScopeImportSuccess}
         />
       </Suspense>
 
@@ -8551,6 +8469,7 @@ function App() {
         lastWorkspaceHash={lastWorkspaceHash}
         toolsInitialUrls={toolsInitialUrls}
         onToolsInitialUrlsUsed={clearToolsInitialUrls}
+        settingsOpen={showSettingsModal}
       >
         {activeTarget?.type === 'Company' && <CompanyWorkflow />}
         {activeTarget?.type === 'Wildcard' && <WildcardWorkflow />}
@@ -8578,8 +8497,6 @@ function App() {
           targetURLs={configureMetaDataQuery.data}
           loading={configureMetaDataQuery.isLoading}
           error={configureMetaDataQuery.isLoadingError ? configureMetaDataQuery.error : null}
-          onSaveConfig={handleSaveMetaDataConfig}
-          currentConfig={activeTarget ? metaDataScanConfigs[activeTarget.id] : null}
         />
       </Suspense>
       <Suspense fallback={<div />}>

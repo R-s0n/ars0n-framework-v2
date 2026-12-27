@@ -36,26 +36,21 @@ type GitHubReconScanStatus struct {
 func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[GITHUB-RECON] [INFO] Starting GitHub Recon scan request handling")
 	var payload struct {
-		CompanyName       string  `json:"company_name" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id"`
+		CompanyName       string  `json:"company_name"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.CompanyName == "" {
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Invalid request body: %v", err)
-		http.Error(w, "Invalid request body. `company_name` is required.", http.StatusBadRequest)
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `company_name`.", http.StatusBadRequest)
 		return
 	}
 
-	companyName := payload.CompanyName
+	scopeTargetID, companyName, ok := companyRunTarget(w, r, payload.ScopeTargetID, payload.CompanyName)
+	if !ok {
+		return
+	}
 	log.Printf("[GITHUB-RECON] [INFO] Processing GitHub Recon scan for company: %s", companyName)
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
-	var scopeTargetID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&scopeTargetID)
-	if err != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] No matching company scope target found for company %s: %v", companyName, err)
-		http.Error(w, "No matching company scope target found.", http.StatusBadRequest)
-		return
-	}
 	log.Printf("[GITHUB-RECON] [INFO] Found scope target ID: %s for company: %s", scopeTargetID, companyName)
 
 	scanID := uuid.New().String()
@@ -70,7 +65,7 @@ func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO github_recon_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, companyName, "pending", scopeTargetID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to create scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -356,7 +351,7 @@ func UpdateGitHubReconScanStatus(scanID, status, result, stdout, stderr, command
 	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6,
 		error = COALESCE(NULLIF($8, ''), error) WHERE scan_id = $7` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stdout, stderr, command, execTime, scanID, errText)
+	_, err := SaveScanRow(query, status, result, stdout, stderr, command, execTime, scanID, errText)
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to update GitHub Recon scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[GITHUB-RECON] [ERROR] Update attempted with: status=%s, result_length=%d, stdout_length=%d, stderr_length=%d, command_length=%d, execTime=%s",

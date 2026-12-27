@@ -22,11 +22,11 @@ You will run all three discovery rounds on a Wildcard target (`*.northwind.examp
    Click **Consolidate** to merge every subdomain discovered so far, then run **httpx** to verify which subdomains answer over HTTP or HTTPS.
 5. Open **Brute force** (nested under round 1).
    Run **CeWL** against live sites to build a target-specific wordlist, then run **ShuffleDNS** to brute-force additional subdomains with wildcard filtering.
-6. Open **Consolidate and probe, round 2**, click **Consolidate**, and run **httpx** again to probe only newly discovered subdomains.
+6. Open **Consolidate and probe, round 2**, click **Consolidate**, and run **httpx** again. Every round probes the whole list, not only the new subdomains, so a long list takes several minutes each time.
 7. Open **JavaScript and link discovery** and run **GoSpider** and **Subdomainizer** to extract hostnames and endpoints referenced inside live pages and JavaScript bundles.
 8. Open **Consolidate and probe, round 3**, click **Consolidate**, and run **httpx** one last time.
 9. Open **Decision point**.
-   Run **Screenshots** and **Metadata** capture to gather TLS details, security headers, tech stacks, and visual previews, then review the **ROI Report** to see which live servers score highest (login portals, API gateways, admin panels, staging hosts).
+   Click **Capture** on **Metadata reconnaissance** to gather TLS details, security headers, tech stacks, and screenshots. Then open **ROI report** in the **More actions** menu of the card to see which live servers score highest (login portals, API gateways, admin panels, staging hosts).
 10. Open **URL workflow** (nested under **Decision point**), pick the top 2 or 3 high-ROI servers (for example `https://app.northwind.example`), and add them as child URL targets.
 11. Optional: open **Nuclei scanning** to run curated vulnerability templates against the live web server list.
 
@@ -36,7 +36,7 @@ You will run all three discovery rounds on a Wildcard target (`*.northwind.examp
 ## Check your result
 
 - Each consolidation round grows or stabilizes your unique subdomain count, and **httpx** lists every responding host with status codes and titles.
-- **Decision point** displays screenshots, technology fingerprints, and sorted ROI scores.
+- The **ROI report** shows screenshots, technology fingerprints, and ROI scores, highest first.
 - Your chosen URL targets appear indented under `*.northwind.example` in the target switcher.
 
 ## What to try next

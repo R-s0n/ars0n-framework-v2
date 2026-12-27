@@ -4,10 +4,16 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestParseMasterKeyMaterialAcceptsHexAndBase64(t *testing.T) {
@@ -146,5 +152,36 @@ func TestLocalKeyFileThatCannotBeUsedStopsTheStart(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Errorf("first start wrote no key: %v", err)
+	}
+
+	// A folder that is a file: the new key cannot be written, so it must not be used either.
+	SetTestMasterKEK(nil, false)
+	t.Setenv("ARS0N_LOCAL_KEY_FILE", filepath.Join(fresh, "below", "key"))
+	if err := InitMasterKEK(); err == nil || !strings.Contains(err.Error(), "ARS0N_MASTER_KEY") {
+		t.Errorf("a key that cannot be kept was accepted: %v", err)
+	}
+	if enc, err := EncryptSecretString("api_keys", "row-1", "api_key_value", "secret"); err == nil {
+		t.Errorf("a secret was encrypted without a key: %q", enc)
+	}
+}
+
+func TestDatabaseUnavailable(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nothing wrong", nil, false},
+		{"no such row", fmt.Errorf("user: %w", pgx.ErrNoRows), false},
+		{"a refused value", &pgconn.PgError{Code: "22P02"}, false},
+		{"a value of another type", pgx.ScanArgError{Err: errors.New("x")}, false},
+		{"shutting down", &pgconn.PgError{Code: "57P01"}, true},
+		{"starting", fmt.Errorf("connect: %w", &pgconn.PgError{Code: "57P03"}), true},
+		{"no free connection", &pgconn.PgError{Code: "53300"}, true},
+		{"cut off", io.ErrUnexpectedEOF, true},
+	} {
+		if got := DatabaseUnavailable(c.err); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }

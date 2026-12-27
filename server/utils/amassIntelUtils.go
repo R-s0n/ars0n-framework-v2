@@ -50,22 +50,17 @@ type IntelASNResponse struct {
 
 func RunAmassIntelScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		CompanyName       string  `json:"company_name" binding:"required"`
+		ScopeTargetID     string  `json:"scope_target_id"`
+		CompanyName       string  `json:"company_name"`
 		AutoScanSessionID *string `json:"auto_scan_session_id,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.CompanyName == "" {
-		http.Error(w, "Invalid request body. `company_name` is required.", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body. Send `scope_target_id` or `company_name`.", http.StatusBadRequest)
 		return
 	}
 
-	companyName := payload.CompanyName
-
-	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
-	var requestID string
-	err := dbPool.QueryRow(context.Background(), query, companyName).Scan(&requestID)
-	if err != nil {
-		log.Printf("[ERROR] No matching company scope target found for company %s", companyName)
-		http.Error(w, "No matching company scope target found.", http.StatusBadRequest)
+	requestID, companyName, ok := companyRunTarget(w, r, payload.ScopeTargetID, payload.CompanyName)
+	if !ok {
 		return
 	}
 
@@ -79,7 +74,7 @@ func RunAmassIntelScan(w http.ResponseWriter, r *http.Request) {
 		insertQuery = `INSERT INTO amass_intel_scans (scan_id, company_name, status, scope_target_id) VALUES ($1, $2, $3, $4)`
 		args = []interface{}{scanID, companyName, "pending", requestID}
 	}
-	_, err = dbPool.Exec(context.Background(), insertQuery, args...)
+	_, err := dbPool.Exec(context.Background(), insertQuery, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create amass intel scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -252,7 +247,7 @@ func UpdateIntelScanStatus(scanID, status, result, stderr, command, execTime str
 	log.Printf("[INFO] Updating Intel scan status for %s to %s", scanID, status)
 	query := `UPDATE amass_intel_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5,
 		error = CASE WHEN $1 = 'error' THEN NULLIF($3, '') ELSE error END WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Intel scan status for %s: %v", scanID, err)
 	} else {

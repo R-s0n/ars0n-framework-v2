@@ -24,7 +24,7 @@ Every MCP token and OAuth 2.1 grant enforces three least-privilege scopes:
 ### 2. Create a scoped token or approve OAuth scopes
 
 1. Open **Account security** from the top-right account menu (or **Settings > MCP server**).
-2. Click **Create token** (or **New MCP token**), enter a descriptive name (such as `Claude Code - Read Only`), and check only the scopes you want.
+2. Click **Create a token**, enter a descriptive name (such as `Claude Code - Read Only`), and check only the scopes you want.
 3. Click **Create** and store the `ars0n_mcp_...` value in your client config.
 
 If you use OAuth 2.1 over HTTPS, select the exact scopes on the `/oauth/authorize` consent page when your client connects.

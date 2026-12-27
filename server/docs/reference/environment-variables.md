@@ -19,7 +19,7 @@ Total environment variables declared across the Compose files: **17**.
 | `ARS0N_ENABLE_LOCAL_BURP` | `false` | `docker-compose.prod.yml` | Runtime configuration variable read by the Compose stack. |
 | `ARS0N_HTTP_PORT` | `80` | `docker-compose.yml` | Port of the web app on your computer. Set 8080 if port 80 is in use. |
 | `ARS0N_IMAGE_TAG` | `latest` | `docker-compose.ghcr.yml` | Version of the ready-made images, for example v2.0.0-beta.1. Empty means latest, which is always the newest version, betas included. |
-| `ARS0N_MASTER_KEY` | `Set ARS0N_MASTER_KEY (64 hex chars / 32 bytes)` | `docker-compose.prod.yml`, `docker-compose.yml` | 64-hex-character AES-256-GCM key encrypting API keys, tokens, and session credentials. |
+| `ARS0N_MASTER_KEY` | `Set ARS0N_MASTER_KEY (64 hex chars / 32 bytes)` | `docker-compose.prod.yml`, `docker-compose.yml` | 64-hex-character AES-256-GCM key that encrypts API keys, webhook keys, second-factor secrets and session keeper passwords. Session tokens and recorded logins are not encrypted. |
 | `ARS0N_MCP_PORT` | `3001` | `docker-compose.yml` | Port of the MCP server on your computer. Set another one if port 3001 is in use. |
 | `ARS0N_PUBLIC_MODE` | `false` | `docker-compose.yml` | Set true for internet-facing deployments to block private/loopback target egress and enforce external master key. |
 | `ARS0N_REGISTRY` | `ghcr.io/r-s0n` | `docker-compose.ghcr.yml` | Runtime configuration variable read by the Compose stack. |

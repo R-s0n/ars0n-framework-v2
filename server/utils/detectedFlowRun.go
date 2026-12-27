@@ -605,7 +605,8 @@ func planDetectedFlowRun(in detectedFlowPlanInput) *DetectedFlowRunPlan {
 		overridden := false
 		if edited, ok := in.Options.Overrides[node.CaptureID]; ok {
 			used[node.CaptureID] = true
-			raw = edited
+			// The same as in a single replay. With the recorded Content-Length a longer body would be cut.
+			raw = normalizeRawRequest(edited)
 			overridden = true
 		}
 
@@ -783,7 +784,7 @@ func detectedFlowPlanNotes(plan *DetectedFlowRunPlan, in detectedFlowPlanInput) 
 	}
 
 	switch source := in.Engagement.Source["custom_user_agent"]; source {
-	case EngagementFromTarget, EngagementFromGlobal:
+	case EngagementFromTarget, EngagementFromParent, EngagementFromGlobal:
 		notes = append(notes, fmt.Sprintf("The User-Agent is set by this engagement config (%s), so "+
 			"it replaces the one in the recording.", source))
 	default:
@@ -887,8 +888,7 @@ func applyEngagementToRequest(req *http.Request, engagement ResolvedEngagementCo
 	}
 
 	recorded := req.Header.Get("User-Agent")
-	source := engagement.Source["custom_user_agent"]
-	configured := source == EngagementFromTarget || source == EngagementFromGlobal
+	configured := engagement.IsSet("custom_user_agent")
 
 	if engagement.UserAgentMode == "append" && strings.TrimSpace(engagement.CustomUserAgent) != "" {
 		// APPEND means custom_user_agent is a TAG glued onto a base. For a replay the honest base is
@@ -1112,7 +1112,7 @@ func sendDetectedFlowRequest(ctx context.Context, raw, capturedURL string, jar h
 
 	out := detectedFlowResponse{}
 
-	req, body, err := readRawRequest(raw)
+	req, body, err := readRawRequest(decodeBinaryBody(raw))
 	if err != nil {
 		return out, fmt.Errorf("these bytes are not a request an HTTP client can send: %w", err)
 	}

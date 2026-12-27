@@ -101,6 +101,8 @@ func (r *autoScanRun) recordStepStart(kind, step, scanID string) {
 // The terminal set is deliberately wide. Different tools end differently -- nuclei writes 'failed'
 // rather than 'error', metadata writes an interim 'running', gau writes an interim 'processing' --
 // and treating an unknown status as terminal would end a step early.
+//
+// A row that no runner works on will never change by itself, so it is closed after abandonedAfter.
 func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 	if scanID == "" {
 		return errors.New("It started without a scan id, so its result is unknown.")
@@ -108,6 +110,7 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 	query := fmt.Sprintf(`SELECT status, COALESCE(error, ''), COALESCE(stderr, '') FROM %s WHERE scan_id = $1`, table)
 	seen := false
 	misses := 0
+	var idleSince time.Time
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -148,7 +151,25 @@ func (r *autoScanRun) waitForScanRow(table, scanID string) error {
 		if isAutoScanStepFinished(status) {
 			return autoScanRowFailure(status, scanError, stderr)
 		}
+		idleSince = r.closeIfAbandoned(table, scanID, idleSince)
 	}
+}
+
+// closeIfAbandoned looks at a row that still reads as live. It returns since when no runner has worked
+// on it, and closes the row when that is too long ago, so the next poll reads why the step failed.
+func (r *autoScanRun) closeIfAbandoned(table, scanID string, idleSince time.Time) time.Time {
+	if ScanRunAlive(scanID) {
+		return time.Time{}
+	}
+	if idleSince.IsZero() {
+		return time.Now()
+	}
+	if kind, ok := ScanKindByTable(table); ok && time.Since(idleSince) >= abandonedAfter {
+		if err := closeAbandonedScanRow(r.ctx, kind, scanID); err != nil {
+			log.Printf("[AUTO-SCAN] %s could not close %s row %s: %v", r.sessionID, table, scanID, err)
+		}
+	}
+	return idleSince
 }
 
 // runTool is the shape thirteen of the nineteen steps share: call the handler, wait for the row.
@@ -215,7 +236,7 @@ func (r *autoScanRun) consolidate(stepName string) error {
 		return fmt.Errorf("The subdomains could not be merged: %s", autoScanAnswerText(code, resp))
 	}
 
-	count, err := autoScanCount(`SELECT count(*) FROM consolidated_subdomains WHERE scope_target_id = $1`, r.targetID)
+	count, err := autoScanCount(r.ctx, `SELECT count(*) FROM consolidated_subdomains WHERE scope_target_id = $1`, r.targetID)
 	if err != nil {
 		return err
 	}
@@ -257,7 +278,7 @@ func (r *autoScanRun) httpx(stepName string) error {
 		return errAutoScanStopped
 	}
 
-	count, err := autoScanCount(liveServerCountQuery, r.targetID)
+	count, err := autoScanCount(r.ctx, liveServerCountQuery, r.targetID)
 	if err != nil {
 		return err
 	}
@@ -281,9 +302,9 @@ func (r *autoScanRun) cewl() error {
 	// Snapshot the latest shufflednscustom scan_id BEFORE starting CeWL so a repeat run on this
 	// target never matches an older already-completed row before CeWL inserts its new chained row.
 	var prevShuffleID string
-	_ = dbPool.QueryRow(r.ctx, `
+	_ = autoScanRead(r.ctx, `
 		SELECT scan_id::text FROM shufflednscustom_scans
-		WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, r.targetID).Scan(&prevShuffleID)
+		WHERE scope_target_id = $1 ORDER BY created_at DESC LIMIT 1`, r.targetID, &prevShuffleID)
 
 	code, resp := callHandler(RunCeWLScan, "POST", "/cewl/run",
 		nil, map[string]interface{}{"scope_target_id": r.targetID, "fqdn": r.domain, "auto_scan_session_id": r.sessionID})
@@ -300,7 +321,7 @@ func (r *autoScanRun) cewl() error {
 	// deleted, or failed CeWL never inserts a shufflednscustom row, so return early rather than
 	// sitting out the deadline.
 	var cewlStatus string
-	if err := dbPool.QueryRow(r.ctx, `SELECT status FROM cewl_scans WHERE scan_id = $1`, cewlScanID).Scan(&cewlStatus); err != nil || cewlStatus != "success" {
+	if err := autoScanRead(r.ctx, `SELECT status FROM cewl_scans WHERE scan_id = $1`, cewlScanID, &cewlStatus); err != nil || cewlStatus != "success" {
 		log.Printf("[AUTO-SCAN] %s cewl finished with status %q (err=%v); skipping shufflednscustom wait", r.sessionID, cewlStatus, err)
 		return nil
 	}
@@ -310,6 +331,7 @@ func (r *autoScanRun) cewl() error {
 	spawnDeadline := time.Now().Add(2 * time.Minute)
 	deadline := time.Now().Add(2 * time.Hour)
 	seenNew := false
+	var idleSince time.Time
 	for time.Now().Before(deadline) {
 		if !r.sleep(scanPollInterval) {
 			return errAutoScanStopped
@@ -324,7 +346,7 @@ func (r *autoScanRun) cewl() error {
 			if r.ctx.Err() != nil {
 				return errAutoScanStopped
 			}
-			if !seenNew && time.Now().After(spawnDeadline) {
+			if !seenNew && errors.Is(err, pgx.ErrNoRows) && time.Now().After(spawnDeadline) {
 				log.Printf("[AUTO-SCAN] %s no chained shufflednscustom row appeared after cewl; continuing", r.sessionID)
 				return nil
 			}
@@ -338,6 +360,7 @@ func (r *autoScanRun) cewl() error {
 			}
 			return autoScanRowFailure(status, scanError, stderr)
 		}
+		idleSince = r.closeIfAbandoned("shufflednscustom_scans", newScanID, idleSince)
 	}
 	return errors.New("The brute force with the CeWL word list did not finish within 2 hours.")
 }
@@ -361,7 +384,7 @@ var AutoScanNucleiStep func(targetID, sessionID string) (string, error)
 
 // nuclei is last and has its own shape: it skips entirely when there is nothing to scan.
 func (r *autoScanRun) nuclei() error {
-	targets, err := autoScanCount(liveServerCountQuery, r.targetID)
+	targets, err := autoScanCount(r.ctx, liveServerCountQuery, r.targetID)
 	if err != nil {
 		return err
 	}
@@ -414,11 +437,12 @@ func (r *autoScanRun) cancelled() bool {
 	return err == nil && cancelled
 }
 
+// paused waits for the database, because a run that cannot read the flag must not go on.
 func (r *autoScanRun) paused() bool {
 	var paused bool
-	err := dbPool.QueryRow(context.Background(),
+	err := autoScanRead(r.ctx,
 		`SELECT COALESCE(is_paused, false) FROM auto_scan_state WHERE scope_target_id = $1`,
-		r.targetID).Scan(&paused)
+		r.targetID, &paused)
 	return err == nil && paused
 }
 
@@ -443,7 +467,7 @@ func (r *autoScanRun) waitWhilePaused(stepName string) bool {
 		if r.cancelled() {
 			return false
 		}
-		if !r.paused() {
+		if !r.paused() && r.ctx.Err() == nil {
 			log.Printf("[AUTO-SCAN] %s resumed at %s", r.sessionID, stepName)
 			return true
 		}

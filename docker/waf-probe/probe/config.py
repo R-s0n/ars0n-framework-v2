@@ -539,8 +539,38 @@ def merge_config(incoming):
             base["tests"].setdefault(tid, {})[k] = v
 
     _resolve_attribution(base["global"])
+    _apply_target_http(base, warnings)
 
     return base, warnings
+
+
+def _apply_target_http(cfg, warnings):
+    """Apply what a person set for all traffic to this target. The server fills in target.http.
+
+    The probe's own User-Agent setting wins over it. The limit is an upper limit, so tests that only
+    say something above it are turned off rather than run at a rate that proves nothing.
+    """
+    http = cfg["target"].get("http") or {}
+    g = cfg["global"]
+    turn_off = []
+    if http.get("user_agent") and not g["user_agent"]:
+        g["user_agent"] = http["user_agent"]
+        turn_off.append(("waf_bot_persona", "a User-Agent is set for this target"))
+    limit = float(http.get("max_rps") or 0)
+    if limit > 0:
+        g["max_rps"] = min(float(g["max_rps"]), limit)
+        g["characterisation_rps"] = min(float(g["characterisation_rps"]), limit)
+        reason = f"this target allows {limit:g} requests per second"
+        turn_off += [("load_burst", reason), ("load_concurrency", reason)]
+    for tid, reason in turn_off:
+        if cfg["tests"][tid].get("enabled"):
+            cfg["tests"][tid]["enabled"] = False
+            warnings.append(f"{TEST_BY_ID[tid]['name']} was not run, because {reason}.")
+
+
+def target_limit(cfg):
+    """Requests per second a person allowed for this target, or 0 when none is set."""
+    return float(((cfg.get("target") or {}).get("http") or {}).get("max_rps") or 0)
 
 
 def _resolve_attribution(g):
@@ -654,6 +684,10 @@ def estimate_cost(cfg):
     # Cooldowns between the phases that are actually populated.
     phases = {TEST_BY_ID[t]["phase"] for t in counted}
     seconds += max(0, len(phases) - 1) * (cfg["global"]["cooldown_between_phases_ms"] / 1000.0)
+
+    limit = target_limit(cfg)
+    if limit > 0:
+        seconds = max(seconds, requests / limit)
 
     return {
         "requests": requests,

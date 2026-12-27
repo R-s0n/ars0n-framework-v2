@@ -316,7 +316,7 @@ func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bo
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	client := &http.Client{
+	client := paceRedirects(ctx, &http.Client{
 		Timeout:   10 * time.Second,
 		Transport: WrapTransportWithEgressGuard(nil),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -325,27 +325,28 @@ func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bo
 			}
 			return nil
 		},
+	})
+	get := func(url string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err == nil {
+			err = labelRequest(ctx, req)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return DoFollowing(client, req)
 	}
 
 	// DoFollowing, not client.Get: this client follows up to three hops, and net/http throws the
 	// whole response away when any hop carries a Location it cannot parse. Falling through to the
 	// http:// attempt on that error would report the host as HTTPS-less when it answered fine.
-	url := "https://" + domain
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	var resp *http.Response
-	if err == nil {
-		resp, err = DoFollowing(client, req)
-	}
+	resp, err := get("https://" + domain)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, false
 		}
 		// Try HTTP if HTTPS fails
-		url = "http://" + domain
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err == nil {
-			resp, err = DoFollowing(client, req)
-		}
+		resp, err = get("http://" + domain)
 		if err != nil {
 			log.Printf("[WARN] Failed to get HTTP info for %s: %v", domain, err)
 			return nil, false
@@ -387,7 +388,7 @@ func getHTTPInfo(ctx context.Context, domain, companyName string) (*HTTPInfo, bo
 
 func UpdateInvestigateScanStatus(scanID, status, result, stderr, command, execTime string) {
 	query := `UPDATE investigate_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update investigate scan status: %v", err)
 	}

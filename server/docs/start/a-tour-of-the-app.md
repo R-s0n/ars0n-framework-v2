@@ -36,7 +36,7 @@ When you are juggling multiple wildcards, child URL targets, background scans, a
 ![Ars0n Framework workspace on a Wildcard target showing the parent path, step tree, and tool cards](../images/tour-workspace.png)
 
 - **Step header:** Shows the step title, parent context, and a **Help** / **Hide help** button.
-- **Tool cards:** Each card shows its status, latest run timestamp, result count, a **Configure** button (when options exist), a `?` button that opens that exact tool's doc in the Help panel, **Start** / **Cancel**, and **Results**.
+- **Tool cards:** Each card shows its status, latest run timestamp, result count, a **Configure** button (when options exist), a `?` button that opens that exact tool's doc in the Help panel, a button that starts it (**Scan**, **Probe** or **Capture**), **Cancel** while it runs, and **Results**.
 - **Failed-scan fixes:** Whenever a scan fails, its run strip displays a **How to fix it** button that opens the Help panel straight to **Problems** with the matching fix.
 - **Right Help panel (432 px):** Stays open across steps with **This step**, **Tools**, and **Problems** tabs, following whichever step you select.
 

@@ -158,6 +158,9 @@ const (
 	// CredentialKindSessionID is a classic server-side session identifier: PHPSESSID, JSESSIONID,
 	// ASP.NET_SessionId, a Rails _session, connect.sid. There is no readable expiry, by design.
 	CredentialKindSessionID CredentialKind = "opaque_session_id"
+	// CredentialKindSignedCookie is a cookie that holds the session itself, signed or encrypted by the
+	// framework that set it. The server keeps no copy, so a logout often does not end it.
+	CredentialKindSignedCookie CredentialKind = "signed_cookie"
 	// CredentialKindOpaqueBearer is a bearer value with no structure we recognise.
 	CredentialKindOpaqueBearer CredentialKind = "opaque_bearer"
 	// CredentialKindAPIKey is a value matching a published API key format. These frequently never
@@ -242,6 +245,8 @@ const (
 	// IssuedAtBrancaTimestamp is the cleartext timestamp in a Branca header, which the format
 	// defines as the issue time.
 	IssuedAtBrancaTimestamp IssuedAtSource = "branca_timestamp"
+	// IssuedAtSignedCookie is the timestamp that Flask and Django put into a signed cookie.
+	IssuedAtSignedCookie IssuedAtSource = "signed_cookie_timestamp"
 	// IssuedAtSAMLNotBefore is the Conditions NotBefore of an assertion.
 	IssuedAtSAMLNotBefore IssuedAtSource = "saml_not_before"
 	// IssuedAtIssuingResponse is the moment the captured response that set THIS exact value was
@@ -257,6 +262,7 @@ var issuedAtSources = map[IssuedAtSource]struct {
 	IssuedAtClaimIat:        {true, "the iat claim of the token, which is when the issuer says it minted it"},
 	IssuedAtClaimNbf:        {false, "the nbf claim of the token; nbf is not-before rather than issued-at, and an issuer that backdates it for clock skew puts it EARLIER than the mint, so it is a lower bound on the issue time and not the issue time"},
 	IssuedAtBrancaTimestamp: {true, "the cleartext timestamp in the Branca header, which the format defines as the issue time"},
+	IssuedAtSignedCookie:    {true, "the timestamp in the signed cookie, which is when the application signed it"},
 	IssuedAtSAMLNotBefore:   {false, "the Conditions NotBefore of the assertion; that is the earliest moment it may be presented rather than when it was minted"},
 	IssuedAtIssuingResponse: {true, "the moment the captured response that set this exact value was received"},
 }
@@ -757,6 +763,7 @@ func profileCredentialBytes(c Credential, carrier CredentialCarrier, now time.Ti
 	// is the recogniser firing on noise, and the kind drives how the rest of the screen reads.
 	case !carrierNamesTheFrameworkThatMintedIt(carrier) && profileAsBranca(&p, body):
 	case profileAsSAML(&p, body):
+	case carrier.Kind == "cookie" && profileAsSignedCookie(&p, body, carrier.Name):
 	default:
 		profileAsOpaque(&p, body, carrier)
 	}
@@ -845,18 +852,18 @@ type joseClaims struct {
 	ExpiresIn json.Number `json:"expires_in"`
 }
 
-// numericDate turns a NumericDate into a time, tolerating a fractional value.
+// numericDate turns a NumericDate into a time, tolerating a fractional value and milliseconds.
 func numericDate(n json.Number) (time.Time, bool) {
 	s := strings.TrimSpace(n.String())
 	if s == "" {
 		return time.Time{}, false
 	}
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || f <= 0 {
+	if err != nil {
 		return time.Time{}, false
 	}
-	sec := int64(f)
-	return time.Unix(sec, int64((f-float64(sec))*1e9)).UTC(), true
+	t, ok := unixDate(f)
+	return t.UTC(), ok
 }
 
 // profileAsJOSE handles both compact JOSE serialisations and reports whether it matched.
@@ -1023,7 +1030,7 @@ func applyJOSEClaims(p *SessionTokenProfile, payload []byte, claims joseClaims) 
 	if !p.TTLKnown {
 		if s := strings.TrimSpace(claims.ExpiresIn.String()); s != "" {
 			if secs, err := strconv.ParseInt(s, 10, 64); err == nil && secs > 0 {
-				p.TTL, p.TTLKnown = time.Duration(secs)*time.Second, true
+				p.TTL, p.TTLKnown = lifetimeSeconds(secs), true
 				p.TTLProvenance = ProvParsed
 				p.TTLEvidence = "the expires_in claim of the token"
 				applyExpiryImpliedByLifetime(p, "the expires_in claim")
@@ -1806,6 +1813,62 @@ func credentialNamePrincipalSegment(name string) string {
 	return ""
 }
 
+var (
+	// payload.timestamp.signature with an HMAC-SHA1 signature, and a leading dot when it is compressed.
+	reFlaskCookie = regexp.MustCompile(`^\.?[A-Za-z0-9_-]+\.([A-Za-z0-9_-]{6})\.[A-Za-z0-9_-]{27}$`)
+	// payload:timestamp:signature, SHA-1 or SHA-256.
+	reDjangoCookie = regexp.MustCompile(`^\.?[A-Za-z0-9_-]+:([A-Za-z0-9]{6}):(?:[A-Za-z0-9_-]{27}|[A-Za-z0-9_-]{43})$`)
+	// base64--hexdigest is signed, and base64--iv--tag is encrypted.
+	reRailsSigned    = regexp.MustCompile(`^[A-Za-z0-9+/=_-]+--(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	reRailsEncrypted = regexp.MustCompile(`^[A-Za-z0-9+/]{8,}={0,2}--[A-Za-z0-9+/]{16}--[A-Za-z0-9+/]{22}==$`)
+)
+
+// profileAsSignedCookie recognises the cookies that hold the session themselves: Flask, Django, Rails and
+// Express cookie-session. An Express "s:id.signature" is not one, because its session stays on the server.
+func profileAsSignedCookie(p *SessionTokenProfile, tok, name string) bool {
+	if plain, err := url.QueryUnescape(strings.ReplaceAll(tok, "+", "%2B")); err == nil {
+		tok = plain
+	}
+	issued := time.Time{}
+	what := ""
+	if m := reFlaskCookie.FindStringSubmatch(tok); m != nil {
+		if raw, err := base64.RawURLEncoding.DecodeString(m[1]); err == nil && len(raw) == 4 {
+			issued = time.Unix(int64(binary.BigEndian.Uint32(raw)), 0).UTC()
+			what = "a payload, a timestamp and a signature with dots between them, as Flask signs its session"
+		}
+	} else if m := reDjangoCookie.FindStringSubmatch(tok); m != nil {
+		var seconds int64
+		for _, c := range m[1] {
+			seconds = seconds*62 + int64(strings.IndexRune("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", c))
+		}
+		issued = time.Unix(seconds, 0).UTC()
+		what = "a payload, a timestamp and a signature with colons between them, as Django signs its session"
+	} else if reRailsSigned.MatchString(tok) {
+		what = "a base64 payload and a hex signature with two dashes between them, as Rails signs a cookie"
+	} else if reRailsEncrypted.MatchString(tok) {
+		what = "three base64 parts with two dashes between them, as Rails encrypts its session"
+	} else if raw, err := base64.StdEncoding.DecodeString(tok); err == nil && nameSaysSession(name) {
+		// The signature of this one is in a second cookie, so only the name tells it from a settings cookie.
+		// Laravel writes iv and mac, and that value holds the id of a session on the server.
+		fields := map[string]json.RawMessage{}
+		if json.Unmarshal(raw, &fields) == nil && (fields["iv"] == nil || fields["mac"] == nil) {
+			what = "base64 of a JSON object, as Express cookie-session writes it"
+		}
+	}
+	// The shape alone also fits a random value. A timestamp that is no recent date says that it is one.
+	if what == "" || (!issued.IsZero() && !brancaIssueTimeIsPlausible(issued, p.ProfiledAt)) {
+		return false
+	}
+	p.Kind = CredentialKindSignedCookie
+	p.KindEvidence = "the value is " + what
+	if !issued.IsZero() {
+		p.IssuedAt, p.IssuedAtKnown, p.IssuedAtSource = issued, true, IssuedAtSignedCookie
+	}
+	p.Warnings = append(p.Warnings,
+		"the session is in the cookie itself, so the server decides how old it may be and the value does not say it")
+	return true
+}
+
 // profileAsOpaque classifies a value with no readable structure, which is the case this engine is
 // most often going to be in.
 func profileAsOpaque(p *SessionTokenProfile, tok string, carrier CredentialCarrier) {
@@ -1949,7 +2012,7 @@ func ParseSetCookieLifetime(setCookie string, issuedAt time.Time) CookieLifetime
 				out.Style = ExpiryStyleAbsolute
 				return out
 			}
-			out.TTL, out.TTLKnown = time.Duration(secs)*time.Second, true
+			out.TTL, out.TTLKnown = lifetimeSeconds(secs), true
 			out.Style = ExpiryStyleAbsolute
 			out.Evidence = "the Max-Age attribute, which RFC 6265 gives precedence over Expires"
 			if expires != "" {
@@ -2085,13 +2148,13 @@ func jsonSeconds(v json.RawMessage) (time.Duration, bool) {
 	var n json.Number
 	if json.Unmarshal(v, &n) == nil {
 		if secs, err := strconv.ParseInt(n.String(), 10, 64); err == nil && secs > 0 {
-			return time.Duration(secs) * time.Second, true
+			return lifetimeSeconds(secs), true
 		}
 	}
 	var s string
 	if json.Unmarshal(v, &s) == nil {
 		if secs, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil && secs > 0 {
-			return time.Duration(secs) * time.Second, true
+			return lifetimeSeconds(secs), true
 		}
 	}
 	return 0, false
@@ -3566,9 +3629,11 @@ func AttachSessionTokenProfiles(ctx context.Context, tokens []SessionToken) {
 	}
 	for i := range tokens {
 		stored, err := LoadSessionTokenProfile(ctx, tokens[i].ID)
-		if err == nil && !stored.ProfiledAt.IsZero() && stored.Fingerprint == NewCredential(tokens[i].TokenValue).Fingerprint() {
+		if err == nil && !stored.ProfiledAt.IsZero() && stored.Fingerprint == NewCredential(tokens[i].TokenValue).Fingerprint() &&
+			dateFitsJSON(stored.ExpiresAt) && dateFitsJSON(stored.IssuedAt) {
 			// The stored measurement describes THIS value. A fingerprint mismatch means the value
-			// was replaced since, and a profile of the previous credential is worse than none.
+			// was replaced since, and a profile of the previous credential is worse than none. A date
+			// far in the future was stored when milliseconds were still read as seconds.
 			p := stored
 			tokens[i].Profile = &p
 			continue

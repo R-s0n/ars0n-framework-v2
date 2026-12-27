@@ -207,7 +207,7 @@ type activityStateResult struct {
 func activityState(in activityStateInput) activityStateResult {
 	raw := strings.ToLower(strings.TrimSpace(in.RawStatus))
 	switch raw {
-	case "pending", "queued", "starting":
+	case "pending", "queued", "planned", "starting":
 		return activityStateResult{State: "queued"}
 	case "awaiting_approval":
 		if in.Kind == "scan_approval" {
@@ -260,7 +260,7 @@ func activityState(in activityStateInput) activityStateResult {
 		if in.Kind == "scan_approval" {
 			return activityStateResult{State: "completed", OmitFromActivityList: true}
 		}
-	case "partial":
+	case "partial", TriageRunIncomplete:
 		return activityStateResult{State: "partial"}
 	case "error", "failed", "timeout":
 		if strings.HasPrefix(strings.TrimSpace(in.Error), activityRestartPrefix) {
@@ -1227,7 +1227,7 @@ func GetScanRunState(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(cerr, pgx.ErrNoRows) && user.IsAdmin() {
 				allowed = true
 			} else {
-				WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+				WriteTargetLookupFailed(w, cerr)
 				return
 			}
 		}

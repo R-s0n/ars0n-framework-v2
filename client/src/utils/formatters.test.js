@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, test, expect } from 'vitest';
 import {
   SCAN_STATUS,
@@ -184,6 +186,16 @@ describe('UI Formatters', () => {
     expect(isTerminalStatus('error')).toBe(true);
     expect(isTerminalStatus('throttled')).toBe(true);
     expect(isTerminalStatus('cancelled')).toBe(true);
+  });
+
+  test('knows every status word the server stores for a run', () => {
+    const words = ['triageStore.go', 'flowDetectionActive.go', 'detectedFlowRun.go'].flatMap((file) => [
+      ...readFileSync(resolve(__dirname, '../../../server/utils', file), 'utf8')
+        .matchAll(/^\s*(?:TriageRun|flowRun|detectedFlowRun)[A-Z]\w*\s*=\s*"([a-z_]+)"/gm),
+    ].map((m) => m[1]));
+    expect(words).toContain('incomplete');
+    expect(words.filter((word) => normalizeScanStatus(word).unrecognized)).toEqual([]);
+    expect(normalizeScanStatus('incomplete')).toEqual(SCAN_STATUS.partial);
   });
 
   test('matchesQuery and parseQuery implement every case of BUILD-SPEC 3.2', () => {

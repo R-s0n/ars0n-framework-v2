@@ -225,28 +225,40 @@ func insertScopeTarget(ctx context.Context, user *AuthUser, t newScopeTarget) (i
 	}
 	defer tx.Rollback(ctx)
 
+	matchKey := strings.ToLower
+	if t.Type == "URL" {
+		matchKey = normalizeURLMatchKey
+	}
+	wanted := matchKey(t.Value)
 	// Two adds of one value sent together (a double click, two open tabs) take turns here.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
-		"scope_target:"+t.Type+":"+strings.ToLower(t.Value)); err != nil {
+		"scope_target:"+t.Type+":"+wanted); err != nil {
 		return "", false, err
 	}
 	userID, seesAll := "", true
 	if user != nil {
 		userID, seesAll = user.ID, user.IsAdmin()
 	}
-	// Only a URL's path is case sensitive, so only URLs are compared letter for letter.
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM scope_targets st
-			 WHERE st.type = $1
-			   AND (st.scope_target = $2 OR ($1 <> 'URL' AND LOWER(st.scope_target) = LOWER($2)))
-			   AND ($4
-			        OR COALESCE(st.visibility, 'workspace') = 'workspace'
-			        OR st.created_by::text = $3
-			        OR EXISTS (SELECT 1 FROM scope_target_members m
-			                    WHERE m.scope_target_id = st.id AND m.user_id::text = $3)))`,
-		t.Type, t.Value, userID, seesAll).Scan(&exists); err != nil || exists {
-		return "", exists, err
+	rows, err := tx.Query(ctx, `
+		SELECT st.scope_target FROM scope_targets st
+		 WHERE st.type = $1
+		   AND ($3
+		        OR COALESCE(st.visibility, 'workspace') = 'workspace'
+		        OR st.created_by::text = $2
+		        OR EXISTS (SELECT 1 FROM scope_target_members m
+		                    WHERE m.scope_target_id = st.id AND m.user_id::text = $2))`,
+		t.Type, userID, seesAll)
+	if err != nil {
+		return "", false, err
+	}
+	visible, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", false, err
+	}
+	for _, value := range visible {
+		if matchKey(value) == wanted {
+			return "", true, nil
+		}
 	}
 	if id, err = t.insert(ctx, tx); err != nil {
 		return "", false, err

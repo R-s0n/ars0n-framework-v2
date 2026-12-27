@@ -898,6 +898,8 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 		// name seeds exactly these cookies. Optional; '' leaves them unassigned (the single-account
 		// keeper still picks them up via its untagged fallback). See keeperCookieSeed.
 		KeeperName string `json:"keeper_name"`
+		// Host is where the values came from, for a login that runs on another host than the target.
+		Host string `json:"host"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
@@ -908,6 +910,9 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, host := payload.Raw, scopeTargetHost(scopeTargetID)
+	if h := strings.TrimSpace(payload.Host); h != "" {
+		host = h
+	}
 	if isCurlCommand(raw) {
 		lines, curlHost, err := curlCredentialLines(raw)
 		if err != nil {
@@ -1483,7 +1488,7 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 				"succeeds with it, not an honoured/not-honoured check.", evidence
 	}
 
-	_, host, base := ScopeTargetBase(token.ScopeTargetID)
+	host, base := targetBaseURL(context.Background(), token.ScopeTargetID)
 	if host == "" || base == "" {
 		return tokenStatusError,
 			"Could not work out this scope target's base URL, so there was nowhere to send the " +
@@ -1962,7 +1967,7 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 		}
 
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+		status, headers, body, _, ms, sendErr := sendStoredRequest(token.ScopeTargetID, request, effBase, jar)
 
 		errStr := ""
 		if sendErr != nil {
@@ -2441,6 +2446,9 @@ func scanSessionToken(row interface{ Scan(...interface{}) error }) (SessionToken
 	if t.ScopeDomains == nil {
 		t.ScopeDomains = []string{}
 	}
+	if t.ExpiresAt != nil && !dateFitsJSON(*t.ExpiresAt) {
+		t.ExpiresAt = nil
+	}
 	return t, err
 }
 
@@ -2496,11 +2504,12 @@ func cookieExpiry(c *http.Cookie) *time.Time {
 	// Max-Age wins over Expires. That is RFC 6265's rule and also the practical one: a server that
 	// sends both is normally sending Expires for the benefit of ancient clients and means Max-Age.
 	if c.MaxAge > 0 {
-		expiry := time.Now().Add(time.Duration(c.MaxAge) * time.Second)
+		// UTC, because the column keeps no time zone.
+		expiry := time.Now().UTC().Add(lifetimeSeconds(int64(c.MaxAge)))
 		return &expiry
 	}
 	if !c.Expires.IsZero() {
-		expiry := c.Expires
+		expiry := c.Expires.UTC()
 		return &expiry
 	}
 	// A session cookie. It lives until the browser closes, which has no wall-clock answer, and
@@ -2521,9 +2530,16 @@ func sameSiteName(mode http.SameSite) string {
 }
 
 func writeSessionTokenJSON(w http.ResponseWriter, status int, payload interface{}) {
+	// Encoded first: once the status is out, a value that cannot be encoded leaves an empty 200.
+	body, err := json.Marshal(payload)
+	if err != nil {
+		log.Printf("[SESSION-TOKEN] Failed to encode response: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", "The answer could not be written. The api log says why.")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(payload); err != nil {
+	if _, err := w.Write(append(body, '\n')); err != nil {
 		log.Printf("[SESSION-TOKEN] Failed to write response: %v", err)
 	}
 }

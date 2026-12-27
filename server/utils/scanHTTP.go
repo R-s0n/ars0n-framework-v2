@@ -180,6 +180,15 @@ func NewScanClient(budget *HostBudget, timeout time.Duration, userAgent string, 
 	}
 }
 
+// targetHTTP gives the header, User-Agent and rate for this target. A client without a scope takes them
+// from the context.
+func (c *ScanClient) targetHTTP(ctx context.Context) *targetHTTPSource {
+	if c.scope != nil && c.scope.http != nil {
+		return c.scope.http
+	}
+	return targetHTTPOf(ctx)
+}
+
 // Do issues one request, blocking on the host's rate budget first.
 func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 	method := strings.ToUpper(strings.TrimSpace(req.Method))
@@ -209,12 +218,23 @@ func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 		return out
 	}
 
+	source := c.targetHTTP(ctx)
+	target, err := source.get()
+	if err != nil {
+		out.Err = err
+		return out
+	}
+
 	// Pacing happens before the request is even built, so a blocked budget costs nothing.
 	if c.budget != nil {
 		if err := c.budget.Wait(ctx, parsed.Hostname()); err != nil {
 			out.Err = err
 			return out
 		}
+	}
+	if err := source.wait(ctx); err != nil {
+		out.Err = err
+		return out
 	}
 
 	timeout := req.Timeout
@@ -250,6 +270,7 @@ func (c *ScanClient) Do(ctx context.Context, req ScanRequest) ScanResponse {
 	httpReq.Header.Set("Accept-Encoding", c.pinnedEncoding)
 	httpReq.Header.Set(c.attribution, "endpoint-workflow")
 	httpReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
+	target.addToRequest(httpReq)
 	for k, v := range req.Headers {
 		httpReq.Header.Set(k, v)
 	}

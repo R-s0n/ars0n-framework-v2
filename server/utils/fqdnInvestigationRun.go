@@ -46,12 +46,12 @@ type fqdnFacts struct {
 }
 
 // lookupFQDN asks the network about one host. Tests replace it.
-var lookupFQDN = func(fqdn string) fqdnFacts {
+var lookupFQDN = func(ctx context.Context, fqdn string) fqdnFacts {
 	var facts fqdnFacts
 	facts.ResolvedIPs, facts.DNS = getDNSInfoFast(fqdn)
 	facts.SSL = getSSLInfoFast(fqdn)
 	facts.ASN, facts.ASNOrganization = getASNInfoFast(fqdn)
-	facts.StatusCode, facts.Title, facts.WebServer = getHTTPInfoFast(fqdn)
+	facts.StatusCode, facts.Title, facts.WebServer = getHTTPInfoFast(ctx, fqdn)
 	return facts
 }
 
@@ -139,7 +139,7 @@ func ExecuteFQDNInvestigation(scanID, scopeTargetID string) {
 		go func() {
 			defer workers.Done()
 			for host := range queue {
-				if err := investigateFQDN(host); err != nil {
+				if err := investigateFQDN(context.WithoutCancel(ctx), host); err != nil {
 					log.Printf("[INVESTIGATE] %s: %v", host.FQDN, err)
 				} else {
 					stored.Add(1)
@@ -168,12 +168,12 @@ func ExecuteFQDNInvestigation(scanID, scopeTargetID string) {
 }
 
 func finishFQDNInvestigation(scanID, status, message string, stored int, started time.Time) {
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE fqdn_investigation_runs SET result_count = $2, execution_time = $3
 		WHERE scan_id = $1`, scanID, stored, time.Since(started).Round(time.Millisecond).String()); err != nil {
 		log.Printf("[INVESTIGATE] %s: could not store the result count: %v", scanID, err)
 	}
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE fqdn_investigation_runs SET status = $2, error = NULLIF($3, '')
 		WHERE scan_id = $1 AND status <> 'cancelled'`, scanID, status, message); err != nil {
 		log.Printf("[INVESTIGATE] %s: could not store the end of the run: %v", scanID, err)
@@ -219,13 +219,13 @@ func fqdnsToInvestigate(ctx context.Context, scopeTargetID string) ([]fqdnAsset,
 
 // investigateFQDN looks one host up and stores the answer. A panic in a worker would end the whole
 // server, so it only fails this host.
-func investigateFQDN(host fqdnAsset) (err error) {
+func investigateFQDN(ctx context.Context, host fqdnAsset) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			err = fmt.Errorf("panic: %v\n%s", rec, debug.Stack())
 		}
 	}()
-	return storeFQDNFacts(host.ID, lookupFQDN(host.FQDN))
+	return storeFQDNFacts(host.ID, lookupFQDN(ctx, host.FQDN))
 }
 
 func storeFQDNFacts(assetID string, facts fqdnFacts) error {

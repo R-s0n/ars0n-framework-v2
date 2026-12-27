@@ -42,7 +42,40 @@ import (
 // consistent by construction and enforcing FKs mid-load would only force a topological sort that
 // self-referential tables (replay_request_versions.parent_version_id) and cycles would break anyway.
 
-const bundleFormatVersion = "2.0"
+// Files from 2.1 on end with export_end. Without it a file that broke off can look like a whole one.
+const bundleFormatVersion = "2.1"
+
+// bundleEnd is the last thing in a file: how many rows it has of each table.
+type bundleEnd struct {
+	Rows map[string]int `json:"rows"`
+}
+
+// ErrBundleIncomplete means that a file has no proper end, or fewer rows than its end says.
+var ErrBundleIncomplete = errors.New("the export file is incomplete")
+
+// brokenOff turns "the file ended here" from a reader into ErrBundleIncomplete. Only for errors of
+// reading the file: a lost database connection gives the same io error.
+func brokenOff(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("%w: %v", ErrBundleIncomplete, err)
+	}
+	return err
+}
+
+func checkBundleEnd(version string, end *bundleEnd, read map[string]int) error {
+	if end == nil {
+		if version == "" || version == "2.0" {
+			return nil // written before there was an end mark
+		}
+		return fmt.Errorf("%w: it has no end mark", ErrBundleIncomplete)
+	}
+	for table, rows := range end.Rows {
+		if read[table] != rows {
+			return fmt.Errorf("%w: it has %d of %d rows of %s", ErrBundleIncomplete, read[table], rows, table)
+		}
+	}
+	return nil
+}
 
 // safeIdent guards every identifier interpolated into SQL. Names come from information_schema, so they
 // are already trusted; this is defence in depth against a future caller passing something else.
@@ -62,6 +95,7 @@ type bundleFile struct {
 	ExportMetadata ExportMetadata               `json:"export_metadata"`
 	ScopeTargets   []json.RawMessage            `json:"scope_targets"`
 	TableData      map[string][]json.RawMessage `json:"table_data"`
+	ExportEnd      *bundleEnd                   `json:"export_end,omitempty"`
 }
 
 type fkEdge struct {
@@ -570,6 +604,7 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 
 	totalRecords := len(prep.scopeTargets)
 	var tablesExported []string
+	end := bundleEnd{Rows: map[string]int{"scope_targets": totalRecords}}
 	firstTable := true
 
 	streamTable := func(table, where string, args ...interface{}) error {
@@ -583,8 +618,7 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 		}
 		rows, err := dbPool.Query(ctx, sqlStr, args...)
 		if err != nil {
-			log.Printf("[BUNDLE] stream export skip %s: %v", table, err)
-			return nil
+			return err
 		}
 		defer rows.Close()
 
@@ -636,6 +670,7 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 			}
 			tablesExported = append(tablesExported, table)
 			totalRecords += rowCount
+			end.Rows[table] += rowCount
 		}
 		return nil
 	}
@@ -682,7 +717,11 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 		}
 	}
 
-	if _, err := io.WriteString(w, "}}"); err != nil {
+	endBytes, err := json.Marshal(end)
+	if err != nil {
+		return meta, fmt.Errorf("marshal export_end: %w", err)
+	}
+	if _, err := fmt.Fprintf(w, `},"export_end":%s}`, endBytes); err != nil {
 		return meta, err
 	}
 
@@ -810,8 +849,7 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		if schema.perTarget[table] {
 			raws, err := selectWhere(table, "scope_target_id = ANY($1)", scopeTargetIDs)
 			if err != nil {
-				log.Printf("[BUNDLE] export skip %s: %v", table, err)
-				continue
+				return nil, fmt.Errorf("export %s: %w", table, err)
 			}
 			if len(raws) > 0 {
 				remember(table, raws)
@@ -849,8 +887,7 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		}
 		raws, err := selectWhere(table, strings.Join(conds, " OR "), args...)
 		if err != nil {
-			log.Printf("[BUNDLE] export child skip %s: %v", table, err)
-			continue
+			return nil, fmt.Errorf("export %s: %w", table, err)
 		}
 		fresh := dedupeNewRows(raws, schema.pk[table], rowKeys[table])
 		if len(fresh) > 0 {
@@ -869,9 +906,11 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 
 	// Content-addressed body blobs: no scope_target_id, no FK, referenced by captures' sha256 values.
 	if schema.allTables["manual_crawl_body_blobs"] {
-		if blobRaws, err := exportBodyBlobs(ctx, out); err != nil {
-			log.Printf("[BUNDLE] export body blobs: %v", err)
-		} else if len(blobRaws) > 0 {
+		blobRaws, err := exportBodyBlobs(ctx, out)
+		if err != nil {
+			return nil, fmt.Errorf("export manual_crawl_body_blobs: %w", err)
+		}
+		if len(blobRaws) > 0 {
 			if out.TableData["manual_crawl_body_blobs"], err = redactSlice("manual_crawl_body_blobs", blobRaws); err != nil {
 				return nil, err
 			}
@@ -890,6 +929,10 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		}
 	}
 
+	out.ExportEnd = &bundleEnd{Rows: map[string]int{"scope_targets": len(out.ScopeTargets)}}
+	for table, rows := range out.TableData {
+		out.ExportEnd.Rows[table] = len(rows)
+	}
 	out.ExportMetadata = ExportMetadata{
 		ExportedAt:     time.Now().UTC(),
 		Version:        bundleFormatVersion,
@@ -996,75 +1039,6 @@ func tryEnableReplicaRole(ctx context.Context, tx pgx.Tx) (bool, error) {
 	}
 	_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT "+sp)
 	return true, nil
-}
-
-// importBundle loads a v2 snapshot in topological parent-first order. Superuser roles use
-// session_replication_role='replica'; non-superuser roles load cleanly with live FK enforcement and
-// two-pass self-referential FK updates.
-func importBundle(ctx context.Context, bundle *bundleFile) (imported int, tables int, failed int, skipped int, err error) {
-	schema, err := collectBundleSchema(ctx)
-	if err != nil {
-		return 0, 0, 0, 0, err
-	}
-
-	conn, err := dbPool.Acquire(ctx)
-	if err != nil {
-		return 0, 0, 0, 0, err
-	}
-	defer conn.Release()
-
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return 0, 0, 0, 0, err
-	}
-	defer tx.Rollback(ctx)
-
-	replicaMode, err := tryEnableReplicaRole(ctx, tx)
-	if err != nil {
-		return 0, 0, 0, 0, err
-	}
-
-	// scope_targets first, and a failure here is FATAL. It is the parent every per-target table
-	// hangs off, so committing child rows against a scope_targets that only partly loaded would
-	// leave them orphaned; a root that did not fully land aborts the whole restore rather than
-	// commit an inconsistent graph.
-	if n, fail, skip, terr := importBundleTableWithMode(ctx, tx, schema, "scope_targets", bundle.ScopeTargets, replicaMode); terr != nil {
-		return 0, 0, 0, 0, fmt.Errorf("import scope_targets: %w", terr)
-	} else if fail > 0 {
-		return 0, 0, 0, 0, fmt.Errorf("import scope_targets: %d row(s) could not be loaded, so the restore was aborted to avoid orphaned child rows", fail)
-	} else {
-		imported += n
-		skipped += skip
-	}
-
-	tableList := make([]string, 0, len(bundle.TableData))
-	for table := range bundle.TableData {
-		if table == "scope_targets" {
-			continue
-		}
-		tableList = append(tableList, table)
-	}
-	for _, table := range topologicalSortTables(schema, tableList) {
-		raws := bundle.TableData[table]
-		n, fail, skip, terr := importBundleTableWithMode(ctx, tx, schema, table, raws, replicaMode)
-		imported += n
-		failed += fail
-		skipped += skip
-		if terr != nil {
-			// A transaction-level failure means the transaction can no longer commit, so continuing
-			// to other tables would only pile up failures against a dead tx. Surface it instead of
-			// committing a half-restore as success.
-			return 0, 0, 0, 0, fmt.Errorf("import %s: %w", table, terr)
-		}
-		if n > 0 {
-			tables++
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, 0, 0, 0, fmt.Errorf("commit: %w", err)
-	}
-	return imported, tables, failed, skipped, nil
 }
 
 // Batch bounds, shared by the buffered importBundleTable and the streaming importer. A batch is cut
@@ -1453,12 +1427,10 @@ func tryBundleExec(ctx context.Context, tx pgx.Tx, sql string, batch []json.RawM
 
 // importBundleStreamV2 restores a v2 bundle by STREAMING it: it walks the JSON with a decoder and
 // imports each table's rows in byte-bounded batches as they are read, so peak memory is one batch
-// (tens of MB) regardless of file size. The buffered importBundle holds the whole parsed bundle in
-// RAM at once (~5x the file size), which is what capped import size; this does not. jsonStream is
-// the DECOMPRESSED bundle (the caller owns the gzip reader). Its return shape matches
-// processBundleImportJSON (scopeTargets, tables, records, failed) so a handler can use either. The
-// transaction handling, FK-trigger disabling, the scope_targets-is-fatal rule, batching and
-// failed-row accounting reuse the same helpers as importBundle so behaviour cannot drift.
+// (tens of MB) regardless of file size. jsonStream is the DECOMPRESSED bundle (the caller owns the
+// gzip reader). Its return shape matches processBundleImportJSON (scopeTargets, tables, records,
+// failed) so a handler can use either. A file that breaks off gives ErrBundleIncomplete, and then
+// nothing of it is stored.
 // ImportBundleStreamForTest exposes the streaming v2 importer for integration tests in package main.
 func ImportBundleStreamForTest(ctx context.Context, jsonStream io.Reader) (int, int, int, int, int, error) {
 	return importBundleStreamV2(ctx, jsonStream)
@@ -1484,6 +1456,9 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 		return 0, 0, 0, 0, 0, err
 	}
 
+	var version string
+	var end *bundleEnd
+	read := map[string]int{} // rows in the file, by table
 	seenTables := map[string]bool{}
 	deferred := map[string][]json.RawMessage{}
 
@@ -1494,15 +1469,16 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 	for dec.More() {
 		keyTok, terr := dec.Token()
 		if terr != nil {
-			return 0, 0, 0, 0, 0, terr
+			return 0, 0, 0, 0, 0, brokenOff(terr)
 		}
 		key, _ := keyTok.(string)
 		switch key {
 		case "scope_targets":
 			var rows []json.RawMessage
 			if derr := dec.Decode(&rows); derr != nil {
-				return 0, 0, 0, 0, 0, fmt.Errorf("decode scope_targets: %w", derr)
+				return 0, 0, 0, 0, 0, fmt.Errorf("decode scope_targets: %w", brokenOff(derr))
 			}
+			read["scope_targets"] += len(rows)
 			n, fail, skip, ferr := importBundleTableWithMode(ctx, tx, schema, "scope_targets", rows, replicaMode)
 			if ferr != nil {
 				return 0, 0, 0, 0, 0, fmt.Errorf("import scope_targets: %w", ferr)
@@ -1515,13 +1491,15 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 			records += n
 			skipped += skip
 		case "table_data":
-			if t, terr := dec.Token(); terr != nil || t != json.Delim('{') {
+			if t, terr := dec.Token(); terr != nil {
+				return 0, 0, 0, 0, 0, brokenOff(terr)
+			} else if t != json.Delim('{') {
 				return 0, 0, 0, 0, 0, fmt.Errorf("table_data is not a JSON object")
 			}
 			for dec.More() {
 				tnTok, terr := dec.Token()
 				if terr != nil {
-					return 0, 0, 0, 0, 0, terr
+					return 0, 0, 0, 0, 0, brokenOff(terr)
 				}
 				table, _ := tnTok.(string)
 
@@ -1545,13 +1523,14 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 				if shouldDefer {
 					var rows []json.RawMessage
 					if derr := dec.Decode(&rows); derr != nil {
-						return 0, 0, 0, 0, 0, fmt.Errorf("decode deferred %s: %w", table, derr)
+						return 0, 0, 0, 0, 0, fmt.Errorf("decode deferred %s: %w", table, brokenOff(derr))
 					}
+					read[table] += len(rows)
 					deferred[table] = append(deferred[table], rows...)
 					continue
 				}
 
-				n, fail, skip, ferr := streamImportTable(ctx, tx, schema, table, dec)
+				n, fail, skip, ferr := streamImportTable(ctx, tx, schema, table, dec, read)
 				records += n
 				failed += fail
 				skipped += skip
@@ -1564,15 +1543,35 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 				}
 			}
 			if _, terr := dec.Token(); terr != nil { // closing } of table_data
-				return 0, 0, 0, 0, 0, terr
+				return 0, 0, 0, 0, 0, brokenOff(terr)
+			}
+		case "export_metadata":
+			var md ExportMetadata
+			if derr := dec.Decode(&md); derr != nil {
+				return 0, 0, 0, 0, 0, fmt.Errorf("decode export_metadata: %w", brokenOff(derr))
+			}
+			version = md.Version
+		case "export_end":
+			if derr := dec.Decode(&end); derr != nil {
+				return 0, 0, 0, 0, 0, fmt.Errorf("decode export_end: %w", brokenOff(derr))
 			}
 		default:
-			// export_metadata, or any unknown top-level key: consume and discard.
+			// Any unknown top-level key: consume and discard.
 			var skip json.RawMessage
 			if derr := dec.Decode(&skip); derr != nil {
-				return 0, 0, 0, 0, 0, derr
+				return 0, 0, 0, 0, 0, brokenOff(derr)
 			}
 		}
+	}
+	if _, terr := dec.Token(); terr != nil { // closing } of the file
+		return 0, 0, 0, 0, 0, brokenOff(terr)
+	}
+	// The gzip checksum comes last, and it is only compared when everything was read.
+	if _, cerr := io.Copy(io.Discard, jsonStream); cerr != nil {
+		return 0, 0, 0, 0, 0, brokenOff(cerr)
+	}
+	if err := checkBundleEnd(version, end, read); err != nil {
+		return 0, 0, 0, 0, 0, err
 	}
 
 	if len(deferred) > 0 {
@@ -1603,8 +1602,10 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 // streamImportTable reads one table's JSON array element by element from the decoder and imports it
 // in byte-bounded batches using schema-aware column intersection, so a table of any size costs one
 // batch of memory and omitted NOT NULL DEFAULT columns stay intact across schema upgrades.
-func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, dec *json.Decoder) (imported int, failed int, skipped int, fatal error) {
-	if t, terr := dec.Token(); terr != nil || t != json.Delim('[') {
+func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, dec *json.Decoder, read map[string]int) (imported int, failed int, skipped int, fatal error) {
+	if t, terr := dec.Token(); terr != nil {
+		return 0, 0, 0, brokenOff(terr)
+	} else if t != json.Delim('[') {
 		return 0, 0, 0, fmt.Errorf("table %s is not a JSON array", table)
 	}
 	known := schema != nil && schema.importableTables[table] && !isBundleDeniedTable(table)
@@ -1626,8 +1627,9 @@ func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 	for dec.More() {
 		var row json.RawMessage
 		if derr := dec.Decode(&row); derr != nil {
-			return imported, failed, skipped, derr
+			return imported, failed, skipped, brokenOff(derr)
 		}
+		read[table]++
 		if !known {
 			// The target does not have this table: drain the array without importing and COUNT the
 			// rows as skipped, matching importBundleTable, so the restore never reports them as loaded.
@@ -1646,7 +1648,7 @@ func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 		return imported, failed, skipped, ferr
 	}
 	if _, terr := dec.Token(); terr != nil { // closing ] of the array
-		return imported, failed, skipped, terr
+		return imported, failed, skipped, brokenOff(terr)
 	}
 
 	if !known {
@@ -1689,25 +1691,15 @@ func peekBundleVersion(r io.Reader) (string, error) {
 	return "", nil
 }
 
-// processBundleImportJSON is the single entry point both import handlers (file upload and URL) call. It
-// picks the engine by format version: v2 goes through the generic importBundle; anything older falls
-// back to the legacy importDatabaseData so bundles exported before this overhaul still import.
+// processBundleImportJSON imports a file that is already unpacked in memory: from a URL, from the
+// assistant server, and every v1 file. v2 goes through the same streaming import as an upload.
 func processBundleImportJSON(ctx context.Context, jsonData []byte) (scopeTargets, tables, records, failed, skipped int, err error) {
-	var probe struct {
-		ExportMetadata ExportMetadata `json:"export_metadata"`
+	version, err := peekBundleVersion(bytes.NewReader(jsonData))
+	if err != nil {
+		return 0, 0, 0, 0, 0, brokenOff(err)
 	}
-	_ = json.Unmarshal(jsonData, &probe)
-
-	if strings.HasPrefix(probe.ExportMetadata.Version, "2") {
-		var bundle bundleFile
-		if err := json.Unmarshal(jsonData, &bundle); err != nil {
-			return 0, 0, 0, 0, 0, fmt.Errorf("invalid v2 bundle: %w", err)
-		}
-		imp, tbl, fail, skip, err := importBundle(ctx, &bundle)
-		if err != nil {
-			return 0, 0, 0, 0, 0, err
-		}
-		return len(bundle.ScopeTargets), tbl, imp, fail, skip, nil
+	if strings.HasPrefix(version, "2") {
+		return importBundleStreamV2(ctx, bytes.NewReader(jsonData))
 	}
 
 	// Legacy v1 bundle (uuids stored as byte arrays, hand-maintained table set).

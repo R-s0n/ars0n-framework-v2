@@ -432,7 +432,7 @@ func finishReflectionRun(ctx context.Context, runID, status string, completed in
 		sort.Strings(hosts)
 		runErr = strings.TrimSpace(runErr + " Out of scope, not probed: " + strings.Join(hosts, ", ") + ".")
 	}
-	if _, err := dbPool.Exec(ctx, `
+	if _, err := SaveScanRow(`
 		UPDATE vector_reflection_runs
 		SET status = $2, phase = '', completed_probes = $3, error = NULLIF($4,''), completed_at = NOW()
 		WHERE id = $1`, runID, status, completed, runErr); err != nil {
@@ -447,9 +447,8 @@ func finishReflectionRun(ctx context.Context, runID, status string, completed in
 // truth about them.
 func reflectionRunCancelled(ctx context.Context, runID string) bool {
 	var requested bool
-	if err := dbPool.QueryRow(ctx,
-		`SELECT cancel_requested FROM vector_reflection_runs WHERE id = $1`, runID).
-		Scan(&requested); err != nil {
+	if err := readRunValue(ctx,
+		`SELECT cancel_requested FROM vector_reflection_runs WHERE id = $1`, runID, &requested); err != nil {
 		return false
 	}
 	return requested

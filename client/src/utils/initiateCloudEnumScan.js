@@ -16,7 +16,7 @@ const initiateCloudEnumScan = async (
   try {
     console.log('[CLOUD-ENUM] Initiating Cloud Enum scan for:', companyName);
     
-    const body = { company_name: companyName };
+    const body = { scope_target_id: activeTarget.id, company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
     const response = await targetFetch(
@@ -48,7 +48,7 @@ const initiateCloudEnumScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Cloud Enum scan', error);
+    notifyScanError('cloud-enum', error, activeTarget?.id);
     console.error('[CLOUD-ENUM] Error initiating Cloud Enum scan:', error);
     setIsCloudEnumScanning(false);
     return false;

@@ -9,12 +9,9 @@ import (
 )
 
 func TestCeWLCrawlsTheAddressHttpxFound(t *testing.T) {
-	args := cewlArgs("https://www.example.com:443", "tester")
+	args := cewlArgs("https://www.example.com:443")
 	if !slices.Contains(args, "https://www.example.com:443") {
 		t.Errorf("the address was changed: %v", args)
-	}
-	if args[len(args)-2] != "--ua" || args[len(args)-1] != "tester" {
-		t.Errorf("the user agent is missing: %v", args)
 	}
 }
 
