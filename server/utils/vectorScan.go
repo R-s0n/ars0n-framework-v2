@@ -535,7 +535,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		}
 	}
 	if unreachable > 0 {
-		summary := fmt.Sprintf("UNTESTED: %d of %d vectors could not be tested. %s",
+		summary := fmt.Sprintf("Not tested: %d of %d vectors. %s",
 			unreachable, len(order), unreachableWhy)
 		if _, dbErr := dbPool.Exec(ctx, `
 			UPDATE vector_scans SET error = COALESCE(NULLIF(error, ''), $2) WHERE id = $1`,
@@ -1122,7 +1122,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// The composer refused this run and said why in warnings. When it refuses all of them
 			// nothing was sent, and that is not a clean result.
 			if refused++; refused == len(runs) {
-				return all, nil, fmt.Errorf("UNTESTED: %s", strings.Join(warnings, " "))
+				return all, nil, fmt.Errorf("Not tested: %s", strings.Join(warnings, " "))
 			}
 			continue
 		}
@@ -1134,7 +1134,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// Read again here, because a retry or a second run can be many minutes after the last check.
 			if !vector.IsCanary {
 				if why := vectorScopeRefusal(LoadScanScope(scopeTargetID), vector); why != "" {
-					return all, warnings, fmt.Errorf("UNTESTED: %s", why)
+					return all, warnings, fmt.Errorf("Not tested: %s", why)
 				}
 			}
 			runCtx, cancel := context.WithTimeout(ctx, limit)
@@ -1238,18 +1238,14 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// learns to ignore errors is back where they started.
 		producedNothing := err != nil || (tool.UsesReportFile && strings.TrimSpace(report) == "")
 		if !timedOut && producedNothing && refusedItsCommandLine(string(output)) {
-			exit := exitDescription(err)
-			if err == nil {
-				exit = "0"
-			}
-			return all, warnings, fmt.Errorf("%s did not accept its settings (exit %s), so nothing "+
-				"was tested: %s", tool.Name, exit, tailOf(string(output)))
+			return all, warnings, fmt.Errorf("%s did not accept its settings (%s), so nothing "+
+				"was tested: %s", tool.Name, exitInWords(err), tailOf(string(output)))
 		}
 
 		// The process that should have run the tool never did, twice.
 		if !timedOut && neverStarted(string(output), err) {
 			return all, warnings, fmt.Errorf("%s could not be started (%s), so this vector was not "+
-				"tested. Run it again: %s", tool.Name, exitDescription(err), tailOf(string(output)))
+				"tested. Run it again: %s", tool.Name, exitInWords(err), tailOf(string(output)))
 		}
 
 		// A tool that DIED is not a clean result either, and it is the same defect one layer down: the
@@ -1273,8 +1269,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			if !crashed(string(output)) {
 				how = "was stopped before it finished"
 			}
-			return all, warnings, fmt.Errorf("%s %s (exit %s), so this vector was not fully tested: %s",
-				tool.Name, how, exitDescription(err), tailOf(string(output)))
+			return all, warnings, fmt.Errorf("%s %s (%s), so this vector was not fully tested: %s",
+				tool.Name, how, exitInWords(err), tailOf(string(output)))
 		}
 
 		// A tool that says its own run was INCOMPLETE is not a clean result. Checked before parsing so
@@ -1297,7 +1293,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		if tool.Inconclusive != nil {
 			if why := tool.Inconclusive(string(output), vector); why != "" {
 				all = append(all, tool.Parse(string(output), report, vector)...)
-				return all, warnings, fmt.Errorf("UNTESTED: %s", why)
+				return all, warnings, fmt.Errorf("Not tested: %s", why)
 			}
 		}
 
@@ -1326,9 +1322,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// timedOut is excluded for the same reason the guards above exclude it: a run stopped at
 		// its limit already says so in a warning, and for CacheBoom that is its normal ending.
 		if !timedOut && saidNothingAtAll(tool, string(output), len(parsed)) {
-			return all, warnings, fmt.Errorf("%s returned nothing (exit %s), so this vector was not "+
-				"tested", tool.Name,
-				exitDescription(err))
+			return all, warnings, fmt.Errorf("%s returned nothing (%s), so this vector was not "+
+				"tested", tool.Name, exitInWords(err))
 		}
 
 		all = append(all, parsed...)
@@ -1505,6 +1500,14 @@ func betweenWords(line, prefix, suffix string) string {
 func exitDescription(err error) string {
 	if err == nil {
 		return "0 (success)"
+	}
+	return err.Error()
+}
+
+// exitInWords is the exit for a message, where exitDescription is the value stored with a trace.
+func exitInWords(err error) string {
+	if err == nil {
+		return "exit status 0"
 	}
 	return err.Error()
 }

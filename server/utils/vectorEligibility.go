@@ -363,7 +363,7 @@ func nothingToTest(tool VectorTool, report VectorEligibilityReport) string {
 	if tool.RowSource != nil {
 		unit = "targets"
 	}
-	return fmt.Sprintf("%s can test none of the %d %s here. %s", tool.Name, report.Total, unit, main)
+	return fmt.Sprintf("%s cannot test any of the %s here (%d). %s", tool.Name, unit, report.Total, main)
 }
 
 func joinAnd(items []string) string {
