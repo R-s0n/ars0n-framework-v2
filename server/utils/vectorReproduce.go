@@ -94,9 +94,9 @@ func BuildFindingReproduction(f FindingForRepro) FindingReproduction {
 // reconstructedCaveat is the sentence a composed request always carries. Worded for someone about to
 // paste the bytes into a report: the danger is not that the request is useless, it is that it gets
 // quoted as "the request the scanner sent" when nothing observed it going out.
-const reconstructedCaveat = "RECONSTRUCTED, not captured: these request bytes were composed by this " +
-	"framework from the attack vector the scan was aimed at plus what the tool reported. Send them " +
-	"and read the response before quoting this finding as evidence."
+const reconstructedCaveat = "Reconstructed, not captured: the framework built this request from the attack vector and " +
+	"from what the tool reported. Send it and read the response before you use this finding as " +
+	"evidence."
 
 func buildFindingReproductionFor(f FindingForRepro) FindingReproduction {
 	switch f.Tool {
@@ -139,30 +139,28 @@ func reproduceBypass(f FindingForRepro) FindingReproduction {
 	// The header's value is a PATH. Resolved against the target's origin so step one is a command
 	// the operator can actually run: `curl -i '/admin/'` is not a URL and fails immediately.
 	protected := absoluteAgainst(target, bypassProtectedPathFrom(header))
-	firstStep := "Request the protected resource directly and record the refusal, then note its " +
-		"exact status and response length."
+	firstStep := "Request the protected page directly. Note the status and the length of the refusal."
 	if protected != "" {
-		firstStep = fmt.Sprintf("Request the protected resource directly and record the refusal: "+
-			"`curl -i %s`. Note the exact status and the response length.", quoteForShell(protected))
+		firstStep = fmt.Sprintf("Request the protected page directly: `curl -i %s`. Note the status and the length of the "+
+			"refusal.", quoteForShell(protected))
 	}
 	out.Steps = []string{
 		firstStep,
-		fmt.Sprintf("Request %s with NO extra header and record it: `curl -i %s`. This is the "+
-			"control arm, and it is the one most people skip.", quoteForShell(target), quoteForShell(target)),
-		"Now send the request below, which differs from the control only by the added header.",
-		"Compare all three BODIES, not the status codes. A bypass means the third response contains " +
-			"the protected content that the first one withheld.",
-		"If the third response is byte-identical to the control, the header did nothing and this is " +
-			"a false positive: the tool only saw that the length differed from the 403 page.",
+		fmt.Sprintf("Request %s without any extra header: `curl -i %s`. This is the control, and it is the step "+
+			"most people skip.", quoteForShell(target), quoteForShell(target)),
+		"Send the request below. It differs from the control only in the added header.",
+		"Compare all three response bodies, not the status codes. In a bypass, the third response " +
+			"shows the protected content that the first one refused.",
+		"If the third response is the same as the control, the header did nothing and this is a " +
+			"false positive.",
 	}
 	if header != "" {
-		out.Steps = append(out.Steps, fmt.Sprintf("The header under test is %q. Try it against other "+
-			"paths too: on this class of bug the check is usually applied to the request path while "+
-			"the application routes on the header.", header))
+		out.Steps = append(out.Steps, fmt.Sprintf("The header is %q. Try it on other paths too. In this kind of bug the check usually looks at "+
+			"the path of the request, while the application follows the header.", header))
 	}
 	if out.Curl == "" {
-		out.Caveat = "This tool recorded no request bytes and no curl, so the exact request could " +
-			"not be rebuilt. The URL above is the one it reported."
+		out.Caveat = "This tool recorded no request, so the exact request could not be rebuilt. The URL above is " +
+			"the one it reported."
 	}
 	return out
 }
@@ -183,19 +181,19 @@ func reproducePphack(f FindingForRepro) FindingReproduction {
 	// hard-coded example matches one finding and misleads on the next.
 	key := pollutionKeyFrom(poc)
 	out.Steps = []string{
-		"Open the URL above in a browser. This one CANNOT be checked with curl: the pollution is " +
-			"performed by the page's own JavaScript, so the returned HTML looks identical either way.",
+		"Open the URL above in a browser. This finding cannot be checked with curl: the JavaScript " +
+			"of the page changes the prototype, so the HTML looks the same either way.",
 		"Open the developer tools console.",
-		fmt.Sprintf("In the console, read the injected property back: `Object.prototype.%s`. A "+
-			"polluted prototype carries a property no ordinary object should have.", key),
-		fmt.Sprintf("Confirm it is the PROTOTYPE and not just one object: `({}).%s` should return "+
+		fmt.Sprintf("Read the injected property in the console: `Object.prototype.%s`. A normal page has no such "+
+			"property.", key),
+		fmt.Sprintf("Check that the prototype has changed and not just one object: `({}).%s` returns "+
 			"the injected value, because an empty object inherits it.", key),
-		"Load the same page WITHOUT the payload and repeat the check. The property must be absent, " +
-			"or the page sets it itself and this is not pollution.",
-		"pphack is NOT deterministic: measured at 3 hits in 6 identical runs against a URL it does " +
-			"detect. If the console check fails, reload a few times before concluding anything.",
-		"To turn the primitive into an impact, find a gadget: a place where the page reads a " +
-			"property it never set and uses it, for example as the src of a script it adds.",
+		"Load the same page without the payload and check again. If the property is still there, the " +
+			"page sets it itself and this is not pollution.",
+		"pphack is not deterministic: it finds the same problem in about half of its runs. If the " +
+			"check in the console fails, reload the page a few times.",
+		"To show an impact, find a place where the page reads a property that it never set, for " +
+			"example as the address of a script that it adds.",
 	}
 	return out
 }
@@ -246,38 +244,36 @@ func reproduceSQLi(f FindingForRepro) FindingReproduction {
 	switch {
 	case blind && timed:
 		out.Steps = append(out.Steps,
-			"This technique is read from the CLOCK and not from the page. Send the payload with its "+
-				"delay and again without it, and compare how long the two take.",
-			arm("SLOW arm", first), arm("FAST arm", second),
-			"Repeat both at least twice. The slow arm has to be slow every time and the fast arm fast "+
-				"every time. One slow answer is a busy server.")
+			"This technique measures time, not content. Send the payload with its delay and once without "+
+				"it, and compare how long the two requests take.",
+			arm("With the delay", first), arm("Without the delay", second),
+			"Repeat both at least twice. The request with the delay has to be slow every time and the "+
+				"other one fast every time. One slow answer can be a busy server.")
 	case blind:
 		out.Steps = append(out.Steps,
-			"This technique proves nothing from ONE request. It infers one bit at a time, so you "+
-				"must send a TRUE arm and a FALSE arm and compare.",
-			arm("TRUE arm", first), arm("FALSE arm", second))
+			"One request proves nothing here. Send one request with a true condition and one with a "+
+				"false condition, and compare them.",
+			arm("True condition", first), arm("False condition", second))
 		out.Steps = append(out.Steps,
-			"Compare the two response BODIES and their lengths. A real injection makes the true arm "+
-				"match the ordinary page and the false arm differ, consistently, on repeat requests.",
-			"Repeat both arms at least twice. A page whose length varies on its own, for example one "+
-				"carrying a nonce or a rotating banner, produces the same difference by accident.",
-			"Check what the FALSE arm actually returned. On a single page application every path that "+
-				"does not exist answers 200 with the same shell, so a payload that breaks the route "+
-				"produces a length difference that looks exactly like a boolean oracle. If the false "+
-				"arm is the application's generic shell rather than a real page, this is that.")
+			"Compare the bodies and the lengths of the two responses. In a real injection the true one "+
+				"looks like the normal page and the false one differs, every time.",
+			"Repeat both at least twice. A page that changes on its own, for example with a banner, "+
+				"shows the same difference by accident.",
+			"Look at what the false request returned. Many single page applications answer every unknown "+
+				"path with 200 and the same start page. If you see that page, the payload broke the address "+
+				"and this is not an injection.")
 	default:
 		out.Steps = append(out.Steps,
-			"This technique RETURNS data rather than inferring it, so the response body itself is "+
-				"the evidence. Look for the injected marker or the retrieved values in the body.",
-			"Send the same request with the payload removed and diff the two responses. What appears "+
-				"only in the injected response is what the database returned.")
+			"This technique returns data, so the response body is the evidence. Look for the injected "+
+				"marker or the values from the database.",
+			"Send the same request without the payload and compare the two responses. What appears only "+
+				"with the payload came from the database.")
 	}
 	out.Steps = append(out.Steps,
-		"Do not escalate beyond confirming the injection. Reading table contents is a separate "+
-			"decision with its own authorisation.")
+		"Stop once the injection is confirmed. Read table contents only if you are allowed to.")
 	if param == "" {
-		out.Caveat = "No parameter name was recorded on this finding, so the payload could not be " +
-			"placed. The URL is the one the tool reported."
+		out.Caveat = "The tool did not report a parameter, so the payload could not be placed. The URL is the one " +
+			"the tool reported."
 	}
 	return out
 }
@@ -350,35 +346,31 @@ func reproduceReflected(f FindingForRepro) FindingReproduction {
 	static := f.Tool == "dalfox" && f.Kind == "A"
 	out.Steps = []string{
 		firstStep,
-		"If nothing executes, view source and find where the payload landed. The CONTEXT decides " +
-			"whether it is exploitable: inside a script string, inside an attribute, or as text.",
-		"Read the RAW response, not the rendered page. A payload that comes back percent-encoded, " +
-			"as %3Csvg rather than <svg, is inert: it renders as literal characters and cannot " +
-			"execute. Five reported XSS on one target were exactly that, and nothing but the bytes " +
-			"showed it.",
-		"Send the same URL with a harmless value in place of the payload and diff the two responses. " +
-			"What changed is your injection point.",
+		"If nothing runs, view the source and find the payload. Where it landed decides whether it " +
+			"can be used: inside a script, inside an attribute, or as text.",
+		"Read the raw response, not the page in the browser. A payload that comes back encoded, such " +
+			"as %3Csvg instead of <svg, is harmless.",
+		"Send the same URL with a harmless value in place of the payload and compare the two " +
+			"responses. What changed is the injection point.",
 	}
 	if static {
 		out.Steps = append([]string{
-			"NOTE this finding came from dalfox's static analysis of inline scripts, not from a " +
-				"request it sent and observed. There is no stored request or response because none " +
-				"was made for it. Treat it as a lead and confirm it in a browser first.",
+			"Dalfox found this with static analysis of the scripts on the page. It sent no request for " +
+				"it, so there is no stored request or response. Confirm it in a browser first.",
 		}, out.Steps...)
-		out.Caveat = "Static AST finding: no request was sent, so no raw exchange exists. The URL is " +
-			"reconstructed from the vector and the payload."
+		out.Caveat = "Found with static analysis: no request was sent. The URL was built from the vector and the " +
+			"payload."
 	}
 	if f.Tool == "xssfuzz" {
 		out.Steps = append(out.Steps,
-			"xssFuzz reports that dangerous characters came back unencoded. That is REFLECTION, not "+
-				"execution. Confirm the characters really are unencoded in the body, then decide "+
-				"whether the context lets them do anything.")
+			"xssFuzz reports that dangerous characters came back unencoded. That is a reflection, not a "+
+				"script that ran. Check the characters in the body, then decide whether the place allows a "+
+				"script.")
 	}
 	if f.Tool == "dalfox" && f.Kind == "V" {
 		out.Steps = append(out.Steps,
-			"dalfox v3 has no headless browser. Its V means the payload reached an executable "+
-				"position in a PARSED response, not that script ran. The browser check above is what "+
-				"turns it into a proven finding.")
+			"Dalfox has no headless browser. It means that the payload reached a place where it can run, "+
+				"not that it ran. The check in the browser above proves it.")
 	}
 	return out
 }
@@ -399,19 +391,16 @@ func reproduceDomdig(f FindingForRepro) FindingReproduction {
 	out.Curl = curlForFinding(out.RawRequest, target)
 	out.Steps = []string{
 		"Open the URL above in a browser with the developer tools console open.",
-		"domdig drives a real Chromium and reported that this EXECUTED, so unlike the other XSS " +
-			"tools its findings are execution rather than reflection. You should see the effect in " +
-			"the page rather than only in the source.",
-		"For a template injection payload such as {{this+{0}+this}}, look for the expression having " +
-			"been EVALUATED in the rendered output rather than printed literally. Seeing the braces " +
-			"echoed back verbatim means it was not evaluated.",
-		"Confirm the framework is present: template injection needs a client-side template engine, " +
-			"so check the page for AngularJS and for an ng-app attribute on an ancestor element.",
-		"Load the same page with a harmless value in the same parameter and confirm the effect stops.",
+		"domdig uses a real Chromium browser and reported that the payload ran. You should see the " +
+			"effect on the page and not only in the source.",
+		"For a template payload such as {{this+{0}+this}}" + ", check that the page shows the result of the expression. If you see the braces, it was not " +
+			"evaluated.",
+		"Check that the page uses a client-side template framework, such as AngularJS with an ng-app " +
+			"attribute.",
+		"Load the same page with a harmless value in the same parameter. The effect should be gone.",
 	}
-	out.Caveat = "domdig records neither a request URL nor the exchange, so this URL is rebuilt from " +
-		"the vector and the payload. Check that the parameter and path match what you expect before " +
-		"trusting it."
+	out.Caveat = "domdig records neither the URL nor the request, so this URL was built from the vector and " +
+		"the payload. Check the parameter and the path before you trust it."
 	return out
 }
 
@@ -449,22 +438,19 @@ func reproduceGeneric(f FindingForRepro) FindingReproduction {
 		out.Curl = curlForFinding(composed, target)
 	}
 	out.Steps = []string{
-		"Send the request below and compare it against the same request with the payload removed.",
-		"The difference between the two responses is the evidence. If there is no difference, the " +
-			"finding does not stand up.",
-		"Read the response BODY rather than the status code. On a single page application every " +
-			"path that does not exist answers 200 with the same shell, so a status or length " +
-			"difference is usually that shell rather than a vulnerability.",
+		"Send the request below, then the same request without the payload, and compare them.",
+		"The difference between the two responses is the evidence. Without a difference, the finding " +
+			"is not confirmed.",
+		"Read the response body, not only the status code. Many single page applications answer " +
+			"every unknown path with 200 and the same start page.",
 	}
 	switch {
 	case param != "" && f.Payload == "" && (f.RawRequest == "" || f.composed):
-		out.Steps = append([]string{firstNonEmpty(f.Tool, "The tool") + " did not report the payload it " +
-			"used. The request below is the one it was aimed at, so put a payload of your own in the " +
-			param + " value before you send it."}, out.Steps...)
-	case f.RawRequest == "" && strings.Contains(note, "NOT placed"):
-		out.Caveat = "The payload could not be placed into the request below, so it is the request " +
-			"the scan was aimed at rather than the one that found this. The payload is on the " +
-			"finding itself and has to be inserted by hand."
+		out.Steps = append([]string{firstNonEmpty(f.Tool, "The tool") + " did not report its payload. This is the request it started from, so put your own payload " +
+			"in the " + param + " value before you send it."}, out.Steps...)
+	case f.RawRequest == "" && strings.Contains(note, requestWithoutPayload):
+		out.Caveat = "The payload could not be placed in the request below. This is the request that the scan " +
+			"started from. Add the payload from the finding yourself."
 	}
 	return out
 }
@@ -517,16 +503,15 @@ func MarkReconstructedRequest(tool, note, raw string) string {
 	var b strings.Builder
 	b.WriteString(reconstructedRequestBanner + "\n")
 	b.WriteString("# " + firstNonEmpty(tool, "This tool") + " reported this finding without any " +
-		"request bytes, so the framework composed\n")
-	b.WriteString("# the request below from the attack vector the scan was aimed at and this " +
-		"finding's own\n")
-	b.WriteString("# parameter and payload. It is what the scan was ASKED to send, not a recording " +
-		"of what\n")
-	b.WriteString("# went out: any header the tool added and any encoding it applied is missing here.\n")
+		"a request, so the framework built\n")
+	b.WriteString("# the request below from the attack vector and from the parameter and payload of " +
+		"the finding.\n")
+	b.WriteString("# It can differ from what was sent: headers and encoding that the tool added are " +
+		"missing.\n")
 	if strings.TrimSpace(note) != "" {
 		b.WriteString("# How it was built: " + strings.TrimSpace(note) + "\n")
 	}
-	b.WriteString("# Send it and read the response before quoting this finding as evidence.\n")
+	b.WriteString("# Send it and read the response before you use this finding as evidence.\n")
 	b.WriteString(strings.Repeat("#", len(reconstructedRequestBanner)) + "\n")
 	b.WriteString(raw)
 	return b.String()
@@ -649,8 +634,8 @@ func ComposeFindingRequest(f FindingForRepro) (string, string) {
 		if target == "" {
 			return "", ""
 		}
-		note := "composed from the finding's own URL. This vector has no captured request, so there " +
-			"are no cookies here and it reproduces a logged-out session."
+		note := "composed from the URL of the finding. This vector has no captured request, so there " +
+			"are no cookies here and you are not logged in."
 		if placeable && placesInQuery(point, target, param) {
 			target = withQueryParam(target, param, value)
 			note = "composed from the finding's URL with the payload placed in the " + param +
@@ -687,11 +672,11 @@ func ComposeFindingRequest(f FindingForRepro) (string, string) {
 			"the vector's captured request sent to the URL " + firstNonEmpty(f.Tool, "the tool") +
 				" reported, which carries the payload in its path."
 	}
-	return base, "the vector's captured request with the payload NOT placed: nothing here says where " +
-		"a " + firstNonEmpty(point, "value") + " payload belongs in it, so this is the request the " +
-		"scan was aimed at rather than the one that produced the finding. The payload is on the " +
-		"finding itself."
+	return base, requestWithoutPayload + ", because the finding does not say where in the " +
+		firstNonEmpty(point, "request") + " it belongs. The payload is on the finding itself."
 }
+
+const requestWithoutPayload = "the vector's captured request without the payload"
 
 // urlCarries reports whether a URL's path already holds the payload.
 func urlCarries(rawURL, value string) bool {
