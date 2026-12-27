@@ -27,6 +27,10 @@ summary: Bring a whole program in at once.
 4. Review the targets (`Wildcard` for `*.northwind.example`, `URL` for `https://app.northwind.example`). **Not imported** lists the rows that are left out and why, for example because they are not eligible for submission.
 5. Click **Import** to create the selected targets.
 
+### When the program allows only one host
+
+A URL target also covers the other hosts of its domain, so tools may send requests to `api.northwind.example` when `https://app.northwind.example` links to it. If the program lists only that one host, add the rule `=app.northwind.example` to the target before you start. See [Set scope rules](./set-scope-rules.md).
+
 ### What happens to rows that are out of scope
 
 They never become a target. When a target you import would reach such a host, the import saves a deny rule for it on that target, and the review shows the rule before you import. You find the rules later under **Scope rules** in the menu of the target. See [Set scope rules](./set-scope-rules.md).

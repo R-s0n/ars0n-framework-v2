@@ -37,6 +37,7 @@ A pasted address with a path becomes a rule for that path, never for the whole h
 
 - A deny rule always wins.
 - Without an allow rule, the target itself is the boundary, and deny rules take away from it.
+- **The boundary of a URL is its whole domain**, plus the hosts you recorded in a manual crawl. For `https://app.northwind.example` that is every host of `northwind.example`: when a page links to `api.northwind.example`, tools may send requests there too. If your program allows only the one host, add the rule `=app.northwind.example` before you start.
 - The first allow rule replaces that boundary. From then on, only what an allow rule names is in scope. So add an allow rule for everything you may test, not only for the new host.
 - Rules on a Company also apply to its Wildcards and URLs, and rules on a Wildcard to its URLs. You see them in the list with the target they are set on, and change them there.
 

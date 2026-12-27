@@ -94,7 +94,7 @@ export const TARGET_TYPES = [
     phrase: 'a single URL',
     oneLine: 'One web application at a single address.',
     unlocks: 'Unlocks crawling, attack vectors and the attack tools.',
-    inputHint: 'Full address, starting with https:// or http://. Add the port if it has one.',
+    inputHint: 'Full address with https:// or http://, and the port if it has one. Tools may also send requests to other hosts of the same domain. To keep to this host, add it under Scope rules with = in front.',
     placeholder: 'https://app.northwind.example',
     validate: (raw) => {
       const val = String(raw || '').trim();
