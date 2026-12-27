@@ -411,6 +411,10 @@ module.exports = {
       investigate_fqdns: {
         tool: 'Resolves DNS, SSL, whois and HTTP for every consolidated FQDN, which is what turns a '
           + 'name into an asset worth scanning.',
+        next: 'investigate_status until it has ended, then query_attack_surface_assets',
+      },
+      investigate_status: {
+        tool: 'Status, domains done and domains in total of the last investigate_fqdns run.',
         next: 'query_attack_surface_assets',
       },
       build_wordlist: {
