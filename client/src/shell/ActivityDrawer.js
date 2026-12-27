@@ -335,13 +335,13 @@ function FinishedJobRow({
   onCloseDrawer,
 }) {
   const metaParts = [];
+  // The reason of a failure can take several lines, so it gets its own line above the time.
+  const failure = job.status === 'failed' ? job.error : '';
   if (job.status === 'completed') {
     if (job.resultSummary) metaParts.push(job.resultSummary);
     if (job.durationMs) metaParts.push(formatDuration(job.durationMs));
   } else if (job.status === 'partial') {
     if (job.partialReason) metaParts.push(job.partialReason);
-  } else if (job.status === 'failed') {
-    if (job.error) metaParts.push(job.error);
   } else if (job.status === 'cancelled') {
     if (job.stop) {
       metaParts.push(formatActivityCancelledLine(job));
@@ -390,6 +390,7 @@ function FinishedJobRow({
       {isAgentStarted(job.startedBy) && (
         <span className="af-activity-hint">Started by AI agent</span>
       )}
+      {failure && <div className="af-activity-hint">{failure}</div>}
       <div className="af-activity-hint">
         {metaParts.length > 0 && (
           <>

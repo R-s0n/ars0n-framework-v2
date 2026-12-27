@@ -1106,7 +1106,7 @@ var (
 			Key:          "endpoint_investigation",
 			Aliases:      []string{"endpoint-investigation"},
 			Tool:         "endpoint-investigation",
-			Label:        "Investigate endpoints (Tier 0)",
+			Label:        "Investigate endpoints",
 			Workflow:     "url",
 			Section:      "url/endpoints",
 			Placements:   []string{"url/endpoints"},

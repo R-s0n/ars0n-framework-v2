@@ -102,7 +102,7 @@ export function QueryLanguageHelpBody({ onExample, extra = null }) {
   const fieldCols = useMemo(
     () => [
       { key: 'name', label: 'Field', type: 'text', mono: true, sortable: false },
-      { key: 'meaning', label: 'Meaning', type: 'text', sortable: false },
+      { key: 'meaning', label: 'Meaning', type: 'text', wrap: true, sortable: false },
       { key: 'example', label: 'Example', type: 'text', mono: true, sortable: false },
     ],
     []
@@ -111,7 +111,7 @@ export function QueryLanguageHelpBody({ onExample, extra = null }) {
   const opCols = useMemo(
     () => [
       { key: 'symbol', label: 'Operator', type: 'text', mono: true, sortable: false },
-      { key: 'meaning', label: 'Meaning', type: 'text', sortable: false },
+      { key: 'meaning', label: 'Meaning', type: 'text', wrap: true, sortable: false },
       { key: 'example', label: 'Example', type: 'text', mono: true, sortable: false },
     ],
     []
