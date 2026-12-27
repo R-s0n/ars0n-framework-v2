@@ -90,6 +90,7 @@ var scopeSenders = map[string]string{
 	"redirectProbe.go ssrfProbeClient":                         "runVectorScan",
 	"triageEncode.go SendOrdered":                              "runTriage",
 	"triageEncode.go TriageClient":                             "runTriage",
+	// Not true yet for the pages it looks for a token on, see TestInvestigateReadsNoTokenFromADeniedPath.
 	"triageRun.go triagePreludeClient":                         "runTriage",
 	"urlCrawlerRun.go seedAnswer":                              "crawlStart",
 	"urlScanUtils.go fetchStatusCode":                          "processURLGroup",
