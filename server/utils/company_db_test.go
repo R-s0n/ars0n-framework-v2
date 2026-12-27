@@ -11,7 +11,6 @@ import (
 	"ars0n-framework-v2-server/migrations"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // companyTestDB connects to TRIAGE_TEST_DATABASE_URL (never DATABASE_URL) with every migration
@@ -23,20 +22,9 @@ func companyTestDB(t *testing.T) context.Context {
 		triageNotMeasured(t, triageFacilityDatabase, "no TRIAGE_TEST_DATABASE_URL in the environment")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	if _, err := migrations.Apply(ctx, pool); err != nil {
-		pool.Close()
+	if _, err := migrations.Apply(ctx, useTestPool(t, ctx, dsn)); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	prev := dbPool
-	InitDB(pool)
-	t.Cleanup(func() {
-		pool.Close()
-		InitDB(prev)
-	})
 	return ctx
 }
 

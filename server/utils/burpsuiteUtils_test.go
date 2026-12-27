@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -21,8 +22,11 @@ func burpTestProxy(t *testing.T) *[]string {
 		t.Fatalf("this test needs 127.0.0.2 (on a Mac: sudo ifconfig lo0 alias 127.0.0.2): %v", err)
 	}
 	seen := &[]string{}
+	var mu sync.Mutex
 	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
 		*seen = append(*seen, r.Method+" "+r.RequestURI+" "+r.Header.Get("Content-Type")+" "+r.Header.Get("Cookie")+" "+string(body))
 		switch r.URL.Host {
 		case "down.example.test":

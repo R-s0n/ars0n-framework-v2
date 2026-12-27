@@ -70,6 +70,9 @@ func readRunValue(ctx context.Context, query, runID string, value interface{}) e
 	})
 }
 
+// startRowCheck is a variable so that a test can wait for the check it starts.
+var startRowCheck = func(kindKey, runID string) { go closeRowLeftOpen(kindKey, runID) }
+
 // closeRowLeftOpen runs after the last runner of a run ended. A row that still reads as live then would
 // stay so until the api restarts, and an Auto scan would wait for it, so it is closed with a reason.
 func closeRowLeftOpen(kindKey, runID string) {

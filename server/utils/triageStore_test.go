@@ -11,7 +11,6 @@ import (
 
 	"ars0n-framework-v2-server/utils/triage"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // These tests run against the REAL database, because the things they check are database
@@ -45,19 +44,9 @@ func triageTestDB(t *testing.T) context.Context {
 			"no TRIAGE_TEST_DATABASE_URL or DATABASE_URL in the environment, so the triage store was not exercised against a database at all")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
+	if err := useTestPool(t, ctx, dsn).Ping(ctx); err != nil {
 		t.Fatalf("ping %s: %v", dsn, err)
 	}
-	prev := dbPool
-	InitDB(pool)
-	t.Cleanup(func() {
-		pool.Close()
-		InitDB(prev)
-	})
 	if err := EnsureTriageSchema(ctx); err != nil {
 		t.Fatalf("apply schema: %v", err)
 	}
