@@ -120,6 +120,24 @@ func (r OOBWebhookRecord) effectiveListeningURL() string {
 	return ""
 }
 
+// keepsSecretFor reports whether the saved key or auth header may be sent to this results URL. A key
+// belongs to the provider and the host it was saved for, and to nothing else.
+func (r OOBWebhookRecord) keepsSecretFor(provider, resultsURL string) bool {
+	if provider == "" || provider != r.Provider {
+		return false
+	}
+	saved, err := url.Parse(r.effectiveResultsURL())
+	if err != nil || saved.Host == "" {
+		return false
+	}
+	next, err := url.Parse(strings.TrimSpace(resultsURL))
+	return err == nil && strings.EqualFold(saved.Scheme, next.Scheme) && strings.EqualFold(saved.Host, next.Host)
+}
+
+func (r OOBWebhookRecord) hasSecret() bool {
+	return strings.TrimSpace(r.APIKey) != "" || strings.TrimSpace(r.AuthHeader) != ""
+}
+
 func (r OOBWebhookRecord) toPublicView() OOBWebhookPublicView {
 	listen := r.effectiveListeningURL()
 	results := r.effectiveResultsURL()
@@ -320,20 +338,6 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	apiKey := existing.APIKey
-	if req.ClearAPIKey {
-		apiKey = ""
-	} else if strings.TrimSpace(req.APIKey) != "" {
-		apiKey = strings.TrimSpace(req.APIKey)
-	}
-
-	authHeader := existing.AuthHeader
-	if req.ClearAuthHeader {
-		authHeader = ""
-	} else if strings.TrimSpace(req.AuthHeader) != "" {
-		authHeader = strings.TrimSpace(req.AuthHeader)
-	}
-
 	wildcard := existing.WildcardDNS
 	if req.WildcardDNS != nil {
 		wildcard = *req.WildcardDNS
@@ -361,6 +365,26 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 	}); len(problems) > 0 {
 		writeJSONError(w, http.StatusBadRequest, "invalid_webhook", strings.Join(problems, " "))
 		return
+	}
+
+	apiKey, authHeader := "", ""
+	sameReceiver := existing.keepsSecretFor(provider, results)
+	if sameReceiver {
+		apiKey, authHeader = existing.APIKey, existing.AuthHeader
+	}
+	if req.ClearAPIKey {
+		apiKey = ""
+	} else if strings.TrimSpace(req.APIKey) != "" {
+		apiKey = strings.TrimSpace(req.APIKey)
+	}
+	if req.ClearAuthHeader {
+		authHeader = ""
+	} else if strings.TrimSpace(req.AuthHeader) != "" {
+		authHeader = strings.TrimSpace(req.AuthHeader)
+	}
+	message := ""
+	if !sameReceiver && existing.hasSecret() && !req.ClearAPIKey && !req.ClearAuthHeader && apiKey == "" && authHeader == "" {
+		message = "Saved. The old key was removed because it belongs to another provider or host. Enter the key for this one if it needs one."
 	}
 
 	encAuthHeader, encErr := EncryptSecretString("oob_webhook_settings", "global", "auth_header", authHeader)
@@ -396,6 +420,7 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 	updated := loadGlobalOOBWebhook(r.Context())
 	json.NewEncoder(w).Encode(map[string]any{
 		"saved":    true,
+		"message":  message,
 		"settings": updated.toPublicView(),
 	})
 }
@@ -425,7 +450,11 @@ func resolveRs0nAPIKey(ctx context.Context, override string) string {
 	if strings.TrimSpace(override) != "" {
 		return strings.TrimSpace(override)
 	}
-	return strings.TrimSpace(loadGlobalOOBWebhook(ctx).APIKey)
+	saved := loadGlobalOOBWebhook(ctx)
+	if saved.Provider != OOBProviderRs0nIO {
+		return "" // A key that was saved for another provider is not for rs0n.io.
+	}
+	return strings.TrimSpace(saved.APIKey)
 }
 
 func callRs0nWebhookAPI(ctx context.Context, method, path, apiKey string, body any) (int, []byte, error) {
@@ -594,24 +623,27 @@ func TestOOBWebhook(w http.ResponseWriter, r *http.Request) {
 		provider = existing.Provider
 	}
 	listen := strings.TrimSpace(req.ListeningURL)
-	if listen == "" {
-		listen = existing.effectiveListeningURL()
-	}
 	results := strings.TrimSpace(req.ResultsURL)
-	if results == "" {
-		results = existing.effectiveResultsURL()
+	if provider == existing.Provider {
+		if listen == "" {
+			listen = existing.effectiveListeningURL()
+		}
+		if results == "" {
+			results = existing.effectiveResultsURL()
+		}
 	}
+	if results == "" && provider == OOBProviderRs0nIO {
+		results = rs0nAPIBaseURL + "/captures"
+	}
+	sameReceiver := existing.keepsSecretFor(provider, results)
 	apiKey := strings.TrimSpace(req.APIKey)
-	if apiKey == "" {
+	if apiKey == "" && sameReceiver {
 		apiKey = existing.APIKey
 	}
 	authHeader := strings.TrimSpace(req.AuthHeader)
 	if provider == OOBProviderRs0nIO && apiKey != "" {
 		authHeader = "Authorization: Bearer " + apiKey
-		if results == "" {
-			results = rs0nAPIBaseURL + "/captures"
-		}
-	} else if authHeader == "" {
+	} else if authHeader == "" && sameReceiver {
 		authHeader = existing.effectiveAuthHeader()
 	}
 	pollAfter := strings.TrimSpace(req.PollAfterParam)
@@ -639,11 +671,15 @@ func TestOOBWebhook(w http.ResponseWriter, r *http.Request) {
 	// Step 1: verify results endpoint is readable (HTTP 2xx, not 302 login or 401/403).
 	since := time.Now().UTC().Add(-5 * time.Second)
 	if _, err := CheckWebhookResultsSince(r.Context(), testSettings, map[string]string{}, since); err != nil {
+		problem := err.Error()
+		if authHeader == "" && !sameReceiver && existing.hasSecret() {
+			problem += " The saved key was not sent, because it belongs to another provider or host. Enter the key for this one and test again."
+		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"ok":            false,
 			"poll_ok":       false,
 			"round_trip_ok": false,
-			"error":         err.Error(),
+			"error":         problem,
 		})
 		return
 	}
