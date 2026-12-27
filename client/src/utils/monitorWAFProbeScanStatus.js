@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 
 // The probe has four terminal states, not two. `partial` and `aborted` both carry a real result
 // (the probe checkpoints after every phase and flushes on SIGTERM), so treating them as failures
@@ -19,7 +19,7 @@ const monitorWAFProbeScanStatus = async (
   if (!activeTarget) return;
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/waf-probe`
     );
 
@@ -47,6 +47,17 @@ const monitorWAFProbeScanStatus = async (
       setMostRecentWAFProbeScanStatus(mostRecentScan.status);
 
       setIsWAFProbeScanning(isRunningProbeStatus(mostRecentScan.status));
+      if (isRunningProbeStatus(mostRecentScan.status)) {
+        const watch = mostRecentScan.run_id ? monitorProbeRun : monitorActiveScan;
+        watch(
+          mostRecentScan.run_id || mostRecentScan.scan_id,
+          setIsWAFProbeScanning,
+          setWAFProbeScans,
+          setMostRecentWAFProbeScan,
+          setMostRecentWAFProbeScanStatus,
+          activeTarget
+        );
+      }
     } else {
       setMostRecentWAFProbeScan(null);
       setMostRecentWAFProbeScanStatus(null);
@@ -68,7 +79,7 @@ export const monitorActiveScan = async (
 ) => {
   const poll = async () => {
     try {
-      const response = await fetch(
+      const response = await targetFetch(
         `/api/waf-probe/status/${scanId}`
       );
 
@@ -99,7 +110,7 @@ export const monitorActiveScan = async (
         }
         if (activeTarget && setWAFProbeScans) {
           try {
-            const refreshResponse = await fetch(
+            const refreshResponse = await targetFetch(
               `/api/scopetarget/${activeTarget.id}/scans/waf-probe`
             );
             if (refreshResponse.ok) {
@@ -150,7 +161,7 @@ export const monitorProbeRun = async (
   const refreshList = async () => {
     if (!activeTarget || !setWAFProbeScans) return;
     try {
-      const res = await fetch(`/api/scopetarget/${activeTarget.id}/scans/waf-probe`);
+      const res = await targetFetch(`/api/scopetarget/${activeTarget.id}/scans/waf-probe`);
       if (!res.ok) return;
       const scans = await res.json();
       if (Array.isArray(scans)) setWAFProbeScans(scans);
@@ -161,7 +172,7 @@ export const monitorProbeRun = async (
 
   const poll = async () => {
     try {
-      const res = await fetch(`/api/waf-probe/run/${runId}/results`);
+      const res = await targetFetch(`/api/waf-probe/run/${runId}/results`);
       if (!res.ok) throw new Error('Failed to fetch run status');
 
       const run = await res.json();
@@ -170,8 +181,11 @@ export const monitorProbeRun = async (
       // The last endpoint that actually produced something. Endpoints run in order, so this walks
       // forward as the run progresses and the card always shows the newest real result.
       const finished = endpoints.filter((e) => isTerminalProbeStatus(e.status) && e.result);
-      if (finished.length > 0) {
-        const latest = finished[finished.length - 1];
+      const latest = finished[finished.length - 1]
+        // Without any result yet, the row of this run still has to replace the row of an older probe.
+        || endpoints.find((e) => isRunningProbeStatus(e.status))
+        || endpoints[endpoints.length - 1];
+      if (latest) {
         setMostRecentWAFProbeScan(latest);
         setMostRecentWAFProbeScanStatus(latest.status);
       }

@@ -1,0 +1,342 @@
+import React, { lazy, Suspense, useRef } from 'react';
+import { ErrorBanner, LoadingState } from '../components/ui';
+import { workflowForTargetType } from '../data/targetTypes';
+import { useWorkspace } from '../workspace/WorkspaceContext';
+import { getWorkflow } from '../workspace/sections';
+import { displayIndex } from '../workspace/sections/derive';
+import EmptyWorkspace from '../workspace/EmptyWorkspace';
+import TargetsPage from '../workspace/TargetsPage';
+import GlobalScansPage from '../workspace/GlobalScansPage';
+import AddTargetMethodChooser from '../workspace/AddTargetMethodChooser';
+import Toolbar from './Toolbar';
+import TargetBar from './TargetBar';
+import WorkflowRail from './WorkflowRail';
+import ActivityDrawer from './ActivityDrawer';
+import HelpPanel from './HelpPanel';
+import { HelpPanelProvider, useOptionalHelpPanel } from '../contexts/HelpPanelContext';
+import { serializeHashRoute } from './useHashRoute';
+import { useResizablePane } from './useResizablePane';
+
+const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
+const DocsPage = lazy(() => import('../workspace/DocsPage'));
+const ToolsPage = lazy(() => import('../workspace/ToolsPage'));
+const WorkflowsPage = lazy(() => import('../workspace/WorkflowsPage'));
+const WorkflowEditorPage = lazy(() => import('../workspace/WorkflowEditorPage'));
+const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
+
+/**
+ * Top-level workspace frame (BUILD-SPEC 1.4).
+ * Renders skip link, 60px Toolbar, 56px TargetBar, sticky WorkflowRail, and single-section pane.
+ */
+export default function AppShell(props) {
+  return (
+    <HelpPanelProvider>
+      <AppShellInner {...props} />
+    </HelpPanelProvider>
+  );
+}
+
+function AppShellInner({
+  route,
+  navigate,
+  lastWorkspaceHash,
+  children = null,
+  activitySlot = null,
+  drawerSlot = null,
+  toolsInitialUrls = '',
+  onToolsInitialUrlsUsed,
+}) {
+  const ws = useWorkspace();
+  const helpPanel = useOptionalHelpPanel();
+  const {
+    targetsLoaded,
+    targetsLoadError,
+    scopeTargets,
+    activeTarget,
+    autoScan,
+    isWildfireRunning,
+    fetchScopeTargets,
+    handleOpen,
+    selectTarget,
+    handleOpenSettingsModal,
+    setShowNotesModal,
+    setShowAccountSecurityModal,
+    setShowTeamAdminModal,
+    methodChooserIntent,
+    setMethodChooserIntent,
+  } = ws;
+
+  const hasTargets = Array.isArray(scopeTargets) && scopeTargets.length > 0;
+  const activeWorkflowKey = activeTarget ? workflowForTargetType(activeTarget.type) : null;
+  const activeWorkflowDef = ws.activeWorkflowDef || (activeWorkflowKey ? getWorkflow(activeWorkflowKey) : null);
+  const brandHref = activeWorkflowKey
+    ? serializeHashRoute({ view: 'workspace', workflow: activeWorkflowKey, sectionId: 'overview', targetId: activeTarget?.id })
+    : '#/';
+  const workspaceHref = lastWorkspaceHash?.current || brandHref;
+
+  // Build up to 3-level parent path for the top of the rail (Board 5).
+  const railPath = React.useMemo(() => {
+    if (!activeTarget || !activeTarget.parent_id || !Array.isArray(scopeTargets)) return null;
+    const byId = new Map(scopeTargets.map((t) => [t.id, t]));
+    const chain = [];
+    const seen = new Set([activeTarget.id]);
+    let curr = activeTarget;
+    while (curr?.parent_id && byId.has(curr.parent_id) && chain.length < 2) {
+      if (seen.has(curr.parent_id)) break;
+      seen.add(curr.parent_id);
+      const parent = byId.get(curr.parent_id);
+      chain.unshift({ parent, child: curr });
+      curr = parent;
+    }
+    if (chain.length === 0) return null;
+
+    const nodes = chain.map(({ parent, child }) => {
+      const parentWf = workflowForTargetType(parent.type);
+      const stepId = child.type === 'Wildcard' ? 'wildcard-workflow' : 'url-workflow';
+      const parentDef = parentWf ? getWorkflow(parentWf) : null;
+      const stepSec = parentDef?.sections?.find((s) => s.id === stepId);
+      const stepIdx = stepSec && parentDef ? displayIndex(stepSec, parentDef) : '';
+      const stepLabel = stepIdx ? `${parent.type}, step ${stepIdx}` : parent.type;
+      return {
+        id: parent.id,
+        name: parent.scope_target,
+        sublabel: stepLabel,
+        onClick: () => selectTarget?.(parent, `#/${parentWf}/${stepId}`),
+      };
+    });
+    nodes.push({
+      id: activeTarget.id,
+      name: activeTarget.scope_target,
+      sublabel: activeTarget.type,
+    });
+    return nodes;
+  }, [activeTarget, scopeTargets, selectTarget]);
+
+  const handleSelectRailChild = (child) => {
+    const cid = child?.target_id || child?.id;
+    if (!cid) return;
+    const found = (scopeTargets || []).find((t) => t.id === cid) || {
+      id: cid,
+      type: route?.sectionId === 'wildcard-workflow' ? 'Wildcard' : 'URL',
+      scope_target: child.name || child.scope_target,
+      parent_id: activeTarget?.id || null,
+    };
+    selectTarget?.(found);
+  };
+
+  const isEmpty = targetsLoaded && !targetsLoadError && !hasTargets;
+  const isError = targetsLoaded && targetsLoadError;
+  const isLoading = !targetsLoaded;
+  const isGlobalScans = route?.view === 'global-scans';
+  const isKnowledgeBase = route?.view === 'knowledge-base';
+  const isDocs = route?.view === 'docs';
+  const isTools = route?.view === 'tools';
+  const isWorkflows = route?.view === 'workflows';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const helpOpen = Boolean(helpPanel?.open) && !isDocs;
+
+  const helpWidthRef = useRef(432);
+  const railPane = useResizablePane({
+    storageKey: 'ars0n.layout.railWidth',
+    defaultWidth: 320,
+    minWidth: 220,
+    maxWidth: 440,
+    side: 'left',
+    getDynamicMax: () => {
+      if (typeof window === 'undefined') return 440;
+      const helpReserve = helpOpen && window.innerWidth >= 1280 ? helpWidthRef.current : 0;
+      return window.innerWidth - helpReserve - 420;
+    },
+  });
+  const helpPane = useResizablePane({
+    storageKey: 'ars0n.layout.helpWidth',
+    defaultWidth: 432,
+    minWidth: 320,
+    maxWidth: 640,
+    side: 'right',
+    getDynamicMax: () => {
+      if (typeof window === 'undefined') return 640;
+      if (window.innerWidth < 1280) return window.innerWidth - 64;
+      const railReserve = showRail ? railPane.width : 0;
+      return window.innerWidth - railReserve - 420;
+    },
+  });
+  helpWidthRef.current = helpPane.width;
+
+  const workStyle = {
+    '--workspace-rail-w': `${railPane.width}px`,
+    '--help-w': `${helpPane.width}px`,
+  };
+
+  const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows
+    ? route.view
+    : isEmpty || isLoading || isError
+      ? 'empty'
+      : route?.view === 'targets'
+        ? 'targets'
+        : 'workspace';
+
+  let paneContent = null;
+  if (isWorkflows) {
+    paneContent = route?.sectionId ? (
+      <Suspense fallback={<LoadingState message="Loading workflow editor…" />}>
+        <WorkflowEditorPage
+          workflowId={route.sectionId}
+          onBack={() => navigate?.('#/workflows')}
+          onOpenEditor={(id) => navigate?.(serializeHashRoute({ view: 'workflows', sectionId: id }))}
+        />
+      </Suspense>
+    ) : (
+      <Suspense fallback={<LoadingState message="Loading workflows…" />}>
+        <WorkflowsPage
+          onOpenEditor={(id) => navigate?.(serializeHashRoute({ view: 'workflows', sectionId: id }))}
+        />
+      </Suspense>
+    );
+  } else if (isKnowledgeBase) {
+    // The same files whatever is selected, so it does not wait for the target list.
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading knowledge base…" />}>
+        <KnowledgeBasePage
+          articlePath={route.sectionId}
+          onOpenArticle={(path) => navigate?.(serializeHashRoute({ view: 'knowledge-base', sectionId: path }))}
+        />
+      </Suspense>
+    );
+  } else if (isDocs) {
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading documentation…" />}>
+        <DocsPage
+          docPath={route.sectionId}
+          headingId={route.headingId || null}
+          errorId={route.errorId || null}
+          onNavigateDoc={(p, opts = {}) =>
+            navigate?.(
+              serializeHashRoute({
+                view: 'docs',
+                sectionId: p || null,
+                headingId: opts.heading || null,
+                errorId: opts.errorId || null,
+              })
+            )
+          }
+        />
+      </Suspense>
+    );
+  } else if (isTools) {
+    paneContent = (
+      <Suspense fallback={<LoadingState message="Loading tools…" />}>
+        <ToolsPage initialUrls={toolsInitialUrls} onInitialUrlsUsed={onToolsInitialUrlsUsed} />
+      </Suspense>
+    );
+  } else if (isLoading) {
+    paneContent = <LoadingState message="Loading scope targets…" />;
+  } else if (isError) {
+    paneContent = (
+      <ErrorBanner
+        error="Couldn't load scope targets."
+        onRetry={fetchScopeTargets}
+      />
+    );
+  } else if (isGlobalScans) {
+    paneContent = <GlobalScansPage />;
+  } else if (isEmpty) {
+    paneContent = (
+      <EmptyWorkspace
+        onAddTarget={handleOpen}
+        onOpenMethodChooser={(intent) => setMethodChooserIntent(intent)}
+      />
+    );
+  } else if (route?.view === 'targets') {
+    paneContent = <TargetsPage />;
+  } else {
+    paneContent = children;
+  }
+
+  return (
+    <div className="af-shell" data-bs-theme="dark">
+      <a className="af-skip-link" href="#af-main">
+        Skip to content
+      </a>
+
+      <Toolbar
+        view={route?.view || 'workspace'}
+        brandHref={brandHref}
+        workspaceHref={workspaceHref}
+        onOpenNotes={() => setShowNotesModal(true)}
+        onOpenSettings={() => handleOpenSettingsModal()}
+        onOpenAccountSecurity={() => setShowAccountSecurityModal(true)}
+        onOpenTeamAdmin={() => setShowTeamAdminModal(true)}
+        onToggleHelp={isDocs ? null : () => helpPanel?.toggleHelp()}
+        helpOpen={Boolean(helpPanel?.open) && !isDocs}
+        activitySlot={activitySlot}
+      />
+
+      <TargetBar
+        targetsLoaded={targetsLoaded}
+        activeTarget={activeTarget}
+        hasTargets={hasTargets}
+        scopeTargets={scopeTargets}
+        view={route?.view || 'workspace'}
+        autoScan={autoScan}
+        isWildfireRunning={isWildfireRunning}
+        onSelectTarget={selectTarget}
+        onAddTarget={handleOpen}
+        showAutoScanHistoryAndConfigure={false}
+      />
+
+      <div
+        className={`af-work${showRail ? '' : ' af-work--single'}${helpOpen ? ' has-help-panel' : ''}`}
+        style={workStyle}
+        data-view={workDataView}
+      >
+        {showRail && (
+          <WorkflowRail
+            workflow={activeWorkflowDef}
+            sectionId={route?.sectionId || 'overview'}
+            ws={ws}
+            onNavigate={navigate}
+            lockedSections={ws.sectionLocks}
+            freshlyUnlocked={ws.freshlyUnlockedSections}
+            railPath={railPath}
+            childTargetsBySection={ws.childTargetsBySection}
+            onSelectChildTarget={handleSelectRailChild}
+            hrefForSection={ws.hrefForSection}
+            resizeHandleProps={railPane.handleProps}
+          />
+        )}
+        <main id="af-main" className="af-pane" tabIndex={-1}>
+          {paneContent}
+        </main>
+        <HelpPanel
+          route={route}
+          activeWorkflowDef={activeWorkflowDef}
+          onNavigate={navigate}
+          onOpenSettings={(tab) => handleOpenSettingsModal?.(tab)}
+          resizeHandleProps={helpPane.handleProps}
+        />
+      </div>
+
+      {drawerSlot !== null ? drawerSlot : <ActivityDrawer />}
+
+      <AddTargetMethodChooser
+        show={Boolean(methodChooserIntent)}
+        initialIntent={methodChooserIntent || 'file'}
+        onClose={() => setMethodChooserIntent(null)}
+        ws={ws}
+      />
+
+      {autoScan?.showConfigModal && (
+        <Suspense fallback={null}>
+          <AutoScanConfigModal
+            show={autoScan.showConfigModal}
+            handleClose={() => autoScan.setShowConfigModal(false)}
+            config={autoScan.config}
+            onSave={autoScan.handleConfigSaved}
+            loading={false}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}

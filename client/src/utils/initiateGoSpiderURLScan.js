@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 import { monitorActiveScan } from './monitorGoSpiderURLScanStatus.js';
 
 export const initiateGoSpiderURLScan = async (
@@ -15,7 +17,7 @@ export const initiateGoSpiderURLScan = async (
   setIsGoSpiderURLScanning(true);
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/gospider-url/run`, 
       {
         method: 'POST',
@@ -43,8 +45,10 @@ export const initiateGoSpiderURLScan = async (
     );
 
   } catch (error) {
+    notifyScanError('Go Spider URL scan', error);
     console.error('[GOSPIDER-URL] Error initiating GoSpider URL scan:', error);
     setIsGoSpiderURLScanning(false);
+    return false;
   }
 };
 

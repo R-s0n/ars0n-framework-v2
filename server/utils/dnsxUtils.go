@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -93,6 +92,11 @@ func RunDNSxCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID string) {
 	log.Printf("[DNSX-COMPANY] [INFO] Starting DNSx Company scan (scan ID: %s) for %d domains", scanID, len(domains))
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("dnsx_company", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "dnsx_company", scanID) {
+		return
+	}
 
 	UpdateDNSxCompanyScanStatus(scanID, "running", "", "", "", "")
 
@@ -134,6 +138,10 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 	failedDomains := 0
 
 	for i, domain := range domains {
+		if ScanStopped(ctx, "dnsx_company", scanID) {
+			break
+		}
+		ReportScanProgress(ctx, "dnsx_company", scanID, i, len(domains), "Domain", domain)
 		log.Printf("[DNSX-COMPANY] [INFO] Processing domain %d/%d: %s", i+1, len(domains), domain)
 
 		argv, configNotes := dnsxCompanyCommandArgs(tool, settings)
@@ -142,7 +150,8 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 			companyLogNotes("DNSX-COMPANY", notes)
 			settingsRecorded = true
 		}
-		cmd := exec.Command(argv[0], argv[1:]...)
+		runCtx, runCancel := context.WithTimeout(ctx, 15*time.Minute)
+		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 		commandsExecuted = append(commandsExecuted, cmd.String())
 		log.Printf("[DNSX-COMPANY] [INFO] Executing command: %s with domain: %s", cmd.String(), domain)
@@ -153,6 +162,11 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 		cmd.Stdin = strings.NewReader(domain + "\n")
 
 		err := cmd.Run()
+		stopWatch()
+		runCancel()
+		if ScanStopped(ctx, "dnsx_company", scanID) {
+			break
+		}
 		if err != nil {
 			// Fails open at the domain level, exactly like the amass step: the domain is skipped and the
 			// scan is still finalised as a success. The count is now recorded on the scan row.
@@ -176,6 +190,7 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 			dnsRecords := ParseDNSxResultsDomainCentric(scopeTargetID, domain, result, scanID)
 			allDNSRecords = append(allDNSRecords, dnsRecords...)
 		}
+		ReportScanProgress(ctx, "dnsx_company", scanID, i+1, len(domains), "Domain", domain)
 	}
 
 	log.Printf("[DNSX-COMPANY] [INFO] Found %d DNS records", len(allDNSRecords))
@@ -223,7 +238,11 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 		commandsStr += "\n" + preamble
 	}
 
-	UpdateDNSxCompanyScanStatus(scanID, "success", string(resultJSON), "", commandsStr, execTime)
+	finalStatus := "success"
+	if ScanStopped(ctx, "dnsx_company", scanID) {
+		finalStatus = "cancelled"
+	}
+	UpdateDNSxCompanyScanStatus(scanID, finalStatus, string(resultJSON), "", commandsStr, execTime)
 
 	log.Printf("[DNSX-COMPANY] [INFO] DNSx Company scan completed (scan ID: %s) in %s", scanID, execTime)
 }
@@ -434,7 +453,7 @@ func InsertDNSxCompanyDNSRecord(scopeTargetID, rootDomain, record, recordType st
 }
 
 func UpdateDNSxCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
-	query := `UPDATE dnsx_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE dnsx_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[DNSX-COMPANY] [ERROR] Failed to update scan status: %v", err)

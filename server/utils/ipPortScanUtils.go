@@ -158,6 +158,13 @@ func RunIPPortScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteIPPortScan(scanID, scopeTargetID string) {
 	log.Printf("[IP-PORT-SCAN] [INFO] Starting IP/Port scan execution for scope target: %s", scopeTargetID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("ip_port_scan", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "ip_port_scan", scanID) {
+		return
+	}
+	scanCtx, scanCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
+	defer scanCancel()
 
 	// Get consolidated network ranges
 	networkRanges, err := getConsolidatedNetworkRanges(scopeTargetID)
@@ -171,16 +178,12 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 		return
 	}
 
+	if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+		return
+	}
+
 	log.Printf("[IP-PORT-SCAN] [INFO] Found %d consolidated network ranges", len(networkRanges))
 
-	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
-	// both write. Absent is the normal case and produces exactly the ScanConfig and the two port lists
-	// this scanner has always used.
-	//
-	// This scanner has NO command line, so there is nothing for a command column to record and nothing
-	// for an operator to reconstruct after the fact. When something IS configured the effective plan is
-	// written onto the scan row, and every note - a narrowed host-discovery list, a dropped port, the
-	// pre-existing mismatch between the two lists - is logged against the scan.
 	plan := companyIPPortScanPlan(scopeTargetID)
 	if plan.Configured || len(plan.Notes) > 0 {
 		companyLogNotes("IP-PORT-SCAN", plan.Notes)
@@ -192,32 +195,65 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 	}
 
 	// Update scan with total ranges
-	updateIPPortScanProgress(scanID, "discovering_ips", len(networkRanges), 0, 0, 0, 0)
+	updateIPPortScanProgress(scanID, "running", len(networkRanges), 0, 0, 0, 0)
+	ReportScanProgress(scanCtx, "ip_port_scan", scanID, 0, len(networkRanges), "Finding live IPs", "")
 
 	// Phase 1: Discover live IPs
-	liveIPs, err := discoverLiveIPs(scanID, networkRanges, plan)
+	liveIPs, err := discoverLiveIPs(scanCtx, scanID, networkRanges, plan)
 	if err != nil {
+		if cause, ok := ScanStopCauseOf(scanCtx); ok && cause.By == "limit" {
+			RecordScanStop(context.Background(), "ip_port_scan", scanID, cause)
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), 0, len(liveIPs), 0, 0)
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
+		}
+		if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), 0, len(liveIPs), 0, 0)
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
+		}
 		updateIPPortScanStatus(scanID, "error", fmt.Sprintf("IP discovery failed: %v", err))
 		return
 	}
 
+	if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+		updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), 0, 0)
+		updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+		return
+	}
+
 	log.Printf("[IP-PORT-SCAN] [INFO] Discovered %d live IPs", len(liveIPs))
-	updateIPPortScanProgress(scanID, "port_scanning", len(networkRanges), len(networkRanges), len(liveIPs), 0, 0)
+	updateIPPortScanProgress(scanID, "running", len(networkRanges), len(networkRanges), len(liveIPs), 0, 0)
+	ReportScanProgress(scanCtx, "ip_port_scan", scanID, len(networkRanges), len(networkRanges), "Scanning ports", "")
 
 	// Phase 2: Port scan for web services
-	liveWebServers, err := discoverLiveWebServers(scanID, liveIPs, plan)
+	liveWebServers, err := discoverLiveWebServers(scanCtx, scanID, liveIPs, plan)
 	if err != nil {
+		totalPortsScanned := len(liveIPs) * len(plan.WebPorts)
+		if cause, ok := ScanStopCauseOf(scanCtx); ok && cause.By == "limit" {
+			RecordScanStop(context.Background(), "ip_port_scan", scanID, cause)
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), totalPortsScanned, len(liveWebServers))
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
+		}
+		if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+			updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), totalPortsScanned, len(liveWebServers))
+			updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
+			return
+		}
 		updateIPPortScanStatus(scanID, "error", fmt.Sprintf("Port scanning failed: %v", err))
+		return
+	}
+
+	if ScanStopped(scanCtx, "ip_port_scan", scanID) {
+		totalPortsScanned := len(liveIPs) * len(plan.WebPorts)
+		updateIPPortScanProgress(scanID, "cancelled", len(networkRanges), len(networkRanges), len(liveIPs), totalPortsScanned, len(liveWebServers))
+		updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
 		return
 	}
 
 	log.Printf("[IP-PORT-SCAN] [INFO] Found %d live web servers", len(liveWebServers))
 
-	// Update final status.
-	//
-	// Still an ASSUMPTION rather than a measurement - live IPs times the length of the web-port list,
-	// not a count of dials - and it now uses the list that was actually scanned rather than the
-	// package literal, so a configured list does not make this figure a lie on top of being an estimate.
 	totalPortsScanned := len(liveIPs) * len(plan.WebPorts)
 	updateIPPortScanProgress(scanID, "success", len(networkRanges), len(networkRanges), len(liveIPs), totalPortsScanned, len(liveWebServers))
 	updateIPPortScanExecutionTime(scanID, time.Since(startTime).String())
@@ -255,136 +291,210 @@ func getConsolidatedNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRa
 	return networkRanges, nil
 }
 
-// Discover live IPs using TCP connect probes
-func discoverLiveIPs(scanID string, networkRanges []ConsolidatedNetworkRange, plan ipPortScanPlan) ([]string, error) {
+// mergeHostDiscoveryPorts appends common alternate web ports that are in webPorts so a host
+// listening only on e.g. 8080/8443/3000 is not silently dropped as dead during Phase 1 discovery.
+func mergeHostDiscoveryPorts(discoveryPorts, candidateWebPorts []int) []int {
+	commonAltWeb := map[int]bool{
+		8080: true, 8443: true, 8000: true, 8008: true, 8888: true,
+		9000: true, 9080: true, 9443: true, 3000: true, 5000: true,
+	}
+	seen := make(map[int]bool, len(discoveryPorts)+len(commonAltWeb))
+	out := make([]int, 0, len(discoveryPorts)+len(commonAltWeb))
+	for _, p := range discoveryPorts {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, p := range candidateWebPorts {
+		if commonAltWeb[p] && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Discover live IPs using a bounded worker pool and concurrent per-host TCP connect probes.
+func discoverLiveIPs(ctx context.Context, scanID string, networkRanges []ConsolidatedNetworkRange, plan ipPortScanPlan) ([]string, error) {
 	log.Printf("[IP-PORT-SCAN] [INFO] Starting IP discovery for %d network ranges", len(networkRanges))
 
 	config := plan.Config
-	var allLiveIPs []string
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	totalIPsToScan := 0
+	probePorts := mergeHostDiscoveryPorts(plan.HostDiscoveryPorts, plan.WebPorts)
 
-	// Semaphore to limit concurrent operations
-	semaphore := make(chan struct{}, config.MaxConcurrentIPs)
+	type ipJob struct {
+		ip   string
+		cidr string
+	}
+	var jobs []ipJob
 
 	for rangeIdx, networkRange := range networkRanges {
 		log.Printf("[IP-PORT-SCAN] [DEBUG] Processing network range %d/%d: %s", rangeIdx+1, len(networkRanges), networkRange.CIDRBlock)
 
-		// Parse CIDR
 		_, ipNet, err := net.ParseCIDR(networkRange.CIDRBlock)
 		if err != nil {
 			log.Printf("[IP-PORT-SCAN] [ERROR] Invalid CIDR %s: %v", networkRange.CIDRBlock, err)
 			continue
 		}
 
-		// Generate all IPs in the range
 		ips := generateIPsFromCIDR(ipNet)
 		log.Printf("[IP-PORT-SCAN] [DEBUG] Generated %d IPs from CIDR %s", len(ips), networkRange.CIDRBlock)
 
-		// Limit the number of IPs to scan per range
-		if len(ips) > config.MaxIPsPerRange {
+		if config.MaxIPsPerRange > 0 && len(ips) > config.MaxIPsPerRange {
 			log.Printf("[IP-PORT-SCAN] [INFO] Limiting scan to first %d IPs in range %s", config.MaxIPsPerRange, networkRange.CIDRBlock)
 			ips = ips[:config.MaxIPsPerRange]
 		}
 
-		// Probe each IP
-		totalIPsToScan += len(ips)
-		log.Printf("[IP-PORT-SCAN] [DEBUG] Starting to probe %d IPs in range %s", len(ips), networkRange.CIDRBlock)
-		for ipIdx, ip := range ips {
-			wg.Add(1)
-			go func(ipAddr string, cidr string, idx int) {
-				defer wg.Done()
-				semaphore <- struct{}{}        // Acquire
-				defer func() { <-semaphore }() // Release
-
-				if idx%50 == 0 {
-					log.Printf("[IP-PORT-SCAN] [DEBUG] Probing IP %d/%d in range %s: %s", idx+1, len(ips), cidr, ipAddr)
-				}
-
-				if isHostAlive(ipAddr, plan.HostDiscoveryPorts, config.HostProbeTimeout) {
-					mu.Lock()
-					allLiveIPs = append(allLiveIPs, ipAddr)
-					mu.Unlock()
-
-					// Store in database
-					insertDiscoveredIP(scanID, ipAddr, cidr)
-					log.Printf("[IP-PORT-SCAN] [DEBUG] Live IP discovered: %s", ipAddr)
-				}
-			}(ip, networkRange.CIDRBlock, ipIdx)
+		for _, ip := range ips {
+			jobs = append(jobs, ipJob{ip: ip, cidr: networkRange.CIDRBlock})
 		}
 	}
 
-	log.Printf("[IP-PORT-SCAN] [INFO] Total IPs to scan across all ranges: %d", totalIPsToScan)
-	log.Printf("[IP-PORT-SCAN] [DEBUG] Waiting for all IP discovery goroutines to complete...")
+	if len(jobs) == 0 {
+		return nil, nil
+	}
+
+	workers := config.MaxConcurrentIPs
+	if workers <= 0 {
+		workers = 50
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+
+	jobCh := make(chan ipJob, workers*2)
+	var allLiveIPs []string
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobCh {
+				if ctx.Err() != nil {
+					return
+				}
+				if isHostAlive(ctx, job.ip, probePorts, config.HostProbeTimeout) {
+					mu.Lock()
+					allLiveIPs = append(allLiveIPs, job.ip)
+					mu.Unlock()
+					insertDiscoveredIP(scanID, job.ip, job.cidr)
+					log.Printf("[IP-PORT-SCAN] [DEBUG] Live IP discovered: %s", job.ip)
+				}
+			}
+		}()
+	}
+
+feedLoop:
+	for _, j := range jobs {
+		select {
+		case <-ctx.Done():
+			break feedLoop
+		case jobCh <- j:
+		}
+	}
+	close(jobCh)
 	wg.Wait()
-	log.Printf("[IP-PORT-SCAN] [DEBUG] All IP discovery goroutines completed. Found %d live IPs before deduplication", len(allLiveIPs))
 
-	// Remove duplicates
 	uniqueIPs := removeDuplicateIPs(allLiveIPs)
-	log.Printf("[IP-PORT-SCAN] [INFO] Total unique live IPs discovered: %d", len(uniqueIPs))
+	if ctx.Err() != nil {
+		return uniqueIPs, ctx.Err()
+	}
 
+	log.Printf("[IP-PORT-SCAN] [INFO] Total unique live IPs discovered: %d (from %d probed)", len(uniqueIPs), len(jobs))
 	return uniqueIPs, nil
 }
 
-// Check if a host is alive by trying to connect to common ports.
-//
-// THE PORT LIST IS A PARAMETER NOW, not the package literal, because it is configurable and because
-// this function is the gate: it returns true on the FIRST port that accepts a connection and false
-// otherwise, and false means the address is never port scanned, never probed for a web service and
-// never written to discovered_live_ips. A caller passing a narrower list is deciding which live
-// hosts get recorded as dead, which is why applyIPPortScanSettings names every port removed from the
-// default list on the scan row rather than letting the difference show up only as a smaller number.
-func isHostAlive(ip string, discoveryPorts []int, timeout time.Duration) bool {
-	// Use the timeout directly per port - no division needed
-	// Each port gets the full timeout (1 second)
+// isHostAlive concurrently probes discoveryPorts on ip and cancels remaining dials on the first
+// successful TCP connect, bounding worst-case dead-host latency to ~1x timeout instead of len(ports)*timeout.
+func isHostAlive(ctx context.Context, ip string, discoveryPorts []int, timeout time.Duration) bool {
+	if len(discoveryPorts) == 0 || ctx.Err() != nil {
+		return false
+	}
+	if timeout <= 0 {
+		timeout = time.Second
+	}
+	probeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	dialer := &net.Dialer{Timeout: timeout}
+	found := make(chan struct{}, 1)
+	var wg sync.WaitGroup
 
 	for _, port := range discoveryPorts {
-		address := net.JoinHostPort(ip, strconv.Itoa(port))
-		conn, err := net.DialTimeout("tcp", address, timeout)
-		if err == nil {
-			conn.Close()
-			return true // Host is alive
+		wg.Add(1)
+		go func(p int) {
+			defer wg.Done()
+			address := net.JoinHostPort(ip, strconv.Itoa(p))
+			conn, err := dialer.DialContext(probeCtx, "tcp", address)
+			if err == nil {
+				_ = conn.Close()
+				select {
+				case found <- struct{}{}:
+					cancel()
+				default:
+				}
+			}
+		}(port)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-found:
+		<-done
+		return true
+	case <-done:
+		select {
+		case <-found:
+			return true
+		default:
+			return false
 		}
 	}
-	return false
 }
 
-// Generate all IP addresses from a CIDR block
+// Generate all usable IPv4 addresses from a CIDR block, handling /32 (single host) and /31
+// (RFC 3021 point-to-point pair) without skipping them.
 func generateIPsFromCIDR(ipNet *net.IPNet) []string {
 	var ips []string
 
-	// Get the network address
-	ip := ipNet.IP
-
-	// Convert to 4-byte representation
-	if ip.To4() == nil {
+	ip := ipNet.IP.To4()
+	if ip == nil {
 		// IPv6 not supported for now
 		return ips
 	}
 
-	ip = ip.To4()
-	mask := ipNet.Mask
-
-	// Calculate network size
-	ones, bits := mask.Size()
+	ones, bits := ipNet.Mask.Size()
 	if bits != 32 {
-		return ips // Invalid mask
+		return ips
 	}
 
-	// For large networks, limit to avoid memory issues
+	if ones == 32 {
+		return []string{ip.String()}
+	}
+	if ones == 31 {
+		second := make(net.IP, 4)
+		copy(second, ip)
+		second[3]++
+		return []string{ip.String(), second.String()}
+	}
+
 	networkSize := 1 << (bits - ones)
-	maxIPs := 65536 // Limit to ~65k IPs max
+	maxIPs := 65536
 	if networkSize > maxIPs {
 		networkSize = maxIPs
 	}
 
-	// Generate IPs
-	for i := 1; i < networkSize-1; i++ { // Skip network and broadcast
+	for i := 1; i < networkSize-1; i++ {
 		newIP := make(net.IP, 4)
 		copy(newIP, ip)
 
-		// Add offset
 		carry := i
 		for j := 3; j >= 0 && carry > 0; j-- {
 			sum := int(newIP[j]) + carry
@@ -392,7 +502,6 @@ func generateIPsFromCIDR(ipNet *net.IPNet) []string {
 			carry = sum >> 8
 		}
 
-		// Check if still in network
 		if ipNet.Contains(newIP) {
 			ips = append(ips, newIP.String())
 		}
@@ -401,163 +510,201 @@ func generateIPsFromCIDR(ipNet *net.IPNet) []string {
 	return ips
 }
 
-// Port scan live IPs for web services
-func discoverLiveWebServers(scanID string, liveIPs []string, plan ipPortScanPlan) ([]LiveWebServer, error) {
+// Port scan live IPs for web services using a bounded worker pool and shared HTTP client/transport.
+func discoverLiveWebServers(ctx context.Context, scanID string, liveIPs []string, plan ipPortScanPlan) ([]LiveWebServer, error) {
 	log.Printf("[IP-PORT-SCAN] [INFO] Starting port scanning for %d live IPs", len(liveIPs))
+	if len(liveIPs) == 0 {
+		return nil, nil
+	}
 
 	config := plan.Config
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true,
+		},
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 10,
+		IdleConnTimeout:     30 * time.Second,
+	}
+	defer transport.CloseIdleConnections()
+
+	httpClient := &http.Client{
+		Timeout:   config.WebServiceTimeout,
+		Transport: transport,
+	}
+
+	workers := config.MaxConcurrentPorts
+	if workers <= 0 {
+		workers = 20
+	}
+	if workers > len(liveIPs) {
+		workers = len(liveIPs)
+	}
+
+	ipCh := make(chan string, workers*2)
 	var allWebServers []LiveWebServer
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	// Semaphore to limit concurrent port scans
-	semaphore := make(chan struct{}, config.MaxConcurrentPorts)
-
-	for ipIdx, ip := range liveIPs {
+	for w := 0; w < workers; w++ {
 		wg.Add(1)
-		go func(idx int, ipAddr string) {
+		go func() {
 			defer wg.Done()
-			semaphore <- struct{}{}        // Acquire
-			defer func() { <-semaphore }() // Release
-
-			log.Printf("[IP-PORT-SCAN] [DEBUG] Port scanning IP %d/%d: %s", idx+1, len(liveIPs), ipAddr)
-
-			// Scan web ports
-			openPorts := scanTCPPorts(ipAddr, plan.WebPorts, config.PortScanTimeout)
-
-			// Check each open port for web services
-			for _, port := range openPorts {
-				webServer := checkForWebService(scanID, ipAddr, port, config.WebServiceTimeout)
-				if webServer != nil {
-					mu.Lock()
-					allWebServers = append(allWebServers, *webServer)
-					mu.Unlock()
-
-					// Store in database
-					insertLiveWebServer(scanID, *webServer)
+			for ipAddr := range ipCh {
+				if ctx.Err() != nil {
+					return
+				}
+				openPorts := scanTCPPorts(ctx, ipAddr, plan.WebPorts, config.PortScanTimeout)
+				for _, port := range openPorts {
+					if ctx.Err() != nil {
+						return
+					}
+					webServer := checkForWebServiceWithClient(ctx, httpClient, scanID, ipAddr, port)
+					if webServer != nil {
+						mu.Lock()
+						allWebServers = append(allWebServers, *webServer)
+						mu.Unlock()
+						insertLiveWebServer(scanID, *webServer)
+					}
 				}
 			}
-
-		}(ipIdx, ip)
+		}()
 	}
 
+feedIPs:
+	for _, ip := range liveIPs {
+		select {
+		case <-ctx.Done():
+			break feedIPs
+		case ipCh <- ip:
+		}
+	}
+	close(ipCh)
 	wg.Wait()
+
+	if ctx.Err() != nil {
+		return allWebServers, ctx.Err()
+	}
 
 	log.Printf("[IP-PORT-SCAN] [INFO] Total live web servers found: %d", len(allWebServers))
 	return allWebServers, nil
 }
 
-// TCP port scanner using connect() method
-func scanTCPPorts(ip string, ports []int, timeout time.Duration) []int {
+// TCP port scanner using a bounded worker pool per IP.
+func scanTCPPorts(ctx context.Context, ip string, ports []int, timeout time.Duration) []int {
+	if len(ports) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	if timeout <= 0 {
+		timeout = time.Second
+	}
+	workers := 10
+	if workers > len(ports) {
+		workers = len(ports)
+	}
+	portCh := make(chan int, len(ports))
+	for _, p := range ports {
+		portCh <- p
+	}
+	close(portCh)
+
+	dialer := &net.Dialer{Timeout: timeout}
 	var openPorts []int
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	// Semaphore for port scanning concurrency
-	semaphore := make(chan struct{}, 10) // Max 10 concurrent connections per IP
-
-	for _, port := range ports {
+	for w := 0; w < workers; w++ {
 		wg.Add(1)
-		go func(p int) {
+		go func() {
 			defer wg.Done()
-			semaphore <- struct{}{}        // Acquire
-			defer func() { <-semaphore }() // Release
-
-			address := net.JoinHostPort(ip, strconv.Itoa(p))
-			conn, err := net.DialTimeout("tcp", address, timeout)
-			if err == nil {
-				conn.Close()
-				mu.Lock()
-				openPorts = append(openPorts, p)
-				mu.Unlock()
+			for p := range portCh {
+				if ctx.Err() != nil {
+					return
+				}
+				address := net.JoinHostPort(ip, strconv.Itoa(p))
+				conn, err := dialer.DialContext(ctx, "tcp", address)
+				if err == nil {
+					_ = conn.Close()
+					mu.Lock()
+					openPorts = append(openPorts, p)
+					mu.Unlock()
+				}
 			}
-		}(port)
+		}()
 	}
 
 	wg.Wait()
 	return openPorts
 }
 
-// Check if an open port is running a web service
+// protocolsForPort returns protocol probe order, trying HTTPS first on standard TLS ports so TLS
+// ports do not record misleading HTTP 400 "plain HTTP sent to HTTPS port" errors as HTTP servers.
+func protocolsForPort(port int) []string {
+	switch port {
+	case 443, 8443, 9443, 4443, 10443:
+		return []string{"https", "http"}
+	default:
+		return []string{"http", "https"}
+	}
+}
+
+// Check if an open port is running a web service (standalone wrapper for tests/direct callers).
 func checkForWebService(scanID, ipAddr string, port int, timeout time.Duration) *LiveWebServer {
-	protocols := []string{"http", "https"}
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+	}
+	return checkForWebServiceWithClient(context.Background(), client, scanID, ipAddr, port)
+}
 
-	for _, protocol := range protocols {
-		url := fmt.Sprintf("%s://%s:%d", protocol, ipAddr, port)
-
-		// Custom HTTP client with short timeout
-		client := &http.Client{
-			Timeout: timeout,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{
-					InsecureSkipVerify: true,
-				},
-				DisableKeepAlives: true,
-			},
-		}
+// Check if an open port is running a web service using the shared HTTP client.
+func checkForWebServiceWithClient(ctx context.Context, client *http.Client, scanID, ipAddr string, port int) *LiveWebServer {
+	for _, protocol := range protocolsForPort(port) {
+		targetURL := fmt.Sprintf("%s://%s:%d", protocol, ipAddr, port)
 
 		startTime := time.Now()
-		req, err := http.NewRequest("GET", url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			continue
 		}
-
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 
-		// DoFollowing, not client.Do. This client follows redirects, and net/http returns an
-		// error and no response at all when a hop carries a Location it cannot parse. The error
-		// path here is "try the next protocol", and after https it is "return nil", so a port
-		// that answered a full 302 NEVER BECOMES A LiveWebServer. It then vanishes from the
-		// attack surface before any scanner is offered it, and an asset that is not in the list
-		// is not scanned and not reported: the quietest false clean there is.
-		//
-		// On the recovery path this is two requests, so responseTime covers both. That is a
-		// worse latency number on a response that would otherwise not exist at all.
 		resp, err := DoFollowing(client, req)
-		responseTime := float64(time.Since(startTime).Nanoseconds()) / 1e6 // Convert to milliseconds
-
+		responseTime := float64(time.Since(startTime).Nanoseconds()) / 1e6
 		if err != nil {
-			// Try next protocol
 			continue
 		}
-		defer resp.Body.Close()
 
-		// We found a web service!
 		webServer := &LiveWebServer{
 			ScanID:       scanID,
 			IPAddress:    ipAddr,
 			Port:         port,
 			Protocol:     protocol,
-			URL:          url,
+			URL:          targetURL,
 			StatusCode:   &resp.StatusCode,
 			ResponseTime: &responseTime,
 			LastChecked:  time.Now(),
 		}
-
-		// Extract server header
 		if server := resp.Header.Get("Server"); server != "" {
 			webServer.ServerHeader = server
 		}
-
-		// Get content length
 		if resp.ContentLength > 0 {
-			webServer.ContentLength = &resp.ContentLength
+			cl := resp.ContentLength
+			webServer.ContentLength = &cl
 		}
-
-		// Try to extract page title
 		if title := extractPageTitle(resp); title != "" {
 			webServer.Title = title
 		}
-
-		// Detect technologies from headers
-		technologies := detectTechnologies(resp)
-		if len(technologies) > 0 {
+		if technologies := detectTechnologies(resp); len(technologies) > 0 {
 			webServer.Technologies = technologies
 		}
-
+		_ = resp.Body.Close()
 		return webServer
 	}
-
 	return nil
 }
 
@@ -621,63 +768,7 @@ func detectTechnologies(resp *http.Response) []string {
 
 // Database helper functions
 func createIPPortScanTables() {
-	tables := []string{
-		`CREATE TABLE IF NOT EXISTS ip_port_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			status VARCHAR(50) NOT NULL,
-			total_network_ranges INT DEFAULT 0,
-			processed_network_ranges INT DEFAULT 0,
-			total_ips_discovered INT DEFAULT 0,
-			total_ports_scanned INT DEFAULT 0,
-			live_web_servers_found INT DEFAULT 0,
-			error_message TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`,
-		`CREATE TABLE IF NOT EXISTS discovered_live_ips (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID REFERENCES ip_port_scans(scan_id) ON DELETE CASCADE,
-			ip_address INET NOT NULL,
-			hostname TEXT,
-			network_range TEXT NOT NULL,
-			ping_time_ms FLOAT,
-			discovered_at TIMESTAMP DEFAULT NOW()
-		);`,
-		`CREATE TABLE IF NOT EXISTS live_web_servers (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID REFERENCES ip_port_scans(scan_id) ON DELETE CASCADE,
-			ip_address INET NOT NULL,
-			hostname TEXT,
-			port INT NOT NULL,
-			protocol VARCHAR(10) NOT NULL,
-			url TEXT NOT NULL,
-			status_code INT,
-			title TEXT,
-			server_header TEXT,
-			content_length BIGINT,
-			technologies JSONB,
-			response_time_ms FLOAT,
-			screenshot_path TEXT,
-			last_checked TIMESTAMP DEFAULT NOW(),
-			UNIQUE(scan_id, ip_address, port, protocol)
-		);`,
-		`CREATE INDEX IF NOT EXISTS idx_discovered_live_ips_scan_id ON discovered_live_ips(scan_id);`,
-		`CREATE INDEX IF NOT EXISTS idx_live_web_servers_scan_id ON live_web_servers(scan_id);`,
-		`CREATE INDEX IF NOT EXISTS idx_live_web_servers_ip_port ON live_web_servers(ip_address, port);`,
-		`ALTER TABLE discovered_live_ips ADD COLUMN IF NOT EXISTS hostname TEXT;`,
-		`ALTER TABLE live_web_servers ADD COLUMN IF NOT EXISTS hostname TEXT;`,
-	}
-
-	for _, tableQuery := range tables {
-		_, err := dbPool.Exec(context.Background(), tableQuery)
-		if err != nil {
-			log.Printf("[IP-PORT-SCAN] [ERROR] Failed to create table/index: %v", err)
-		}
-	}
+	// Schema and indexes are created upfront by server/migrations/0001_v2_0_baseline.sql.
 }
 
 func insertDiscoveredIP(scanID, ipAddress, networkRange string) {
@@ -741,7 +832,7 @@ func updateIPPortScanCommand(scanID, summary string, notes []string) {
 }
 
 func updateIPPortScanStatus(scanID, status, errorMessage string) {
-	query := `UPDATE ip_port_scans SET status = $1, error_message = $2 WHERE scan_id = $3`
+	query := `UPDATE ip_port_scans SET status = $1, error_message = $2 WHERE scan_id = $3` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, errorMessage, scanID)
 	if err != nil {
 		log.Printf("[IP-PORT-SCAN] [ERROR] Failed to update scan status: %v", err)
@@ -756,7 +847,7 @@ func updateIPPortScanProgress(scanID string, status string, totalRanges, process
 			  total_ips_discovered = $4, 
 			  total_ports_scanned = $5, 
 			  live_web_servers_found = $6 
-			  WHERE scan_id = $7`
+			  WHERE scan_id = $7` + scanStatusGuardParam
 
 	_, err := dbPool.Exec(context.Background(), query, status, totalRanges, processedRanges, totalIPs, totalPorts, liveServers, scanID)
 	if err != nil {
@@ -825,7 +916,7 @@ func GetIPPortScanStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT scan_id, scope_target_id, status, total_network_ranges, processed_network_ranges, 
+	query := `SELECT scan_id, COALESCE(scope_target_id::text, ''), status, total_network_ranges, processed_network_ranges, 
 			  total_ips_discovered, total_ports_scanned, live_web_servers_found, error_message, 
 			  execution_time, created_at, auto_scan_session_id FROM ip_port_scans WHERE scan_id = $1`
 

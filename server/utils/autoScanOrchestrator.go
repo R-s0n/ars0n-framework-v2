@@ -33,20 +33,31 @@ import (
 // Polling the row is what the browser did and it is uniform.
 
 // autoScanStep is one entry in the sequence. ConfigKey is the auto_scan_config field that switches
-// it off; an absent key means the step always runs.
+// it off; an absent key means the step always runs. ToolKey is the client toolKey checked against
+// tool_preferences; empty means the step cannot be turned off on a card.
 type autoScanStep struct {
 	Name      string
 	ConfigKey string
+	ToolKey   string
+	Section   string
 	Run       func(*autoScanRun) error
 }
 
+// AutoScanSkippedStep records one Auto scan step skipped for a reason such as "turned_off".
+type AutoScanSkippedStep struct {
+	Step    string `json:"step"`
+	ToolKey string `json:"tool_key,omitempty"`
+	Reason  string `json:"reason"`
+}
+
 type autoScanRun struct {
-	ctx       context.Context
-	sessionID string
-	targetID  string
-	domain    string // bare domain: scope_target with the leading "*." removed
-	config    autoScanConfigValues
-	stepsRun  []string
+	ctx          context.Context
+	sessionID    string
+	targetID     string
+	domain       string // bare domain: scope_target with the leading "*." removed
+	config       autoScanConfigValues
+	stepsRun     []string
+	skippedSteps []AutoScanSkippedStep
 }
 
 // autoScanConfigValues mirrors the JSON getAutoScanConfig returns.
@@ -115,6 +126,10 @@ func (c autoScanConfigValues) enabled(key string) bool {
 // errAutoScanStopped ends the run without recording a failure: the operator asked for it.
 var errAutoScanStopped = fmt.Errorf("auto scan stopped")
 
+// errAutoScanPaused holds the run in paused state (e.g. a subdomain or live-server cap tripped)
+// without marking the session completed or clearing is_paused.
+var errAutoScanPaused = fmt.Errorf("auto scan paused")
+
 // autoScanRunning tracks live orchestrators so a cancel can reach the goroutine rather than only
 // setting a flag the loop reads between steps.
 var (
@@ -127,31 +142,31 @@ var (
 // autoScanSteps is the nineteen steps, in the order autoScanSteps.js runs them.
 func autoScanSequence() []autoScanStep {
 	return []autoScanStep{
-		{"amass", "amass", func(r *autoScanRun) error { return r.runTool("amass", "amass_scans") }},
-		{"sublist3r", "sublist3r", func(r *autoScanRun) error { return r.runTool("sublist3r", "sublist3r_scans") }},
-		{"assetfinder", "assetfinder", func(r *autoScanRun) error { return r.runTool("assetfinder", "assetfinder_scans") }},
-		{"gau", "gau", func(r *autoScanRun) error { return r.runTool("gau", "gau_scans") }},
-		{"ctl", "ctl", func(r *autoScanRun) error { return r.runTool("ctl", "ctl_scans") }},
-		{"subfinder", "subfinder", func(r *autoScanRun) error { return r.runTool("subfinder", "subfinder_scans") }},
+		{"amass", "amass", "amass", "active-enumeration", func(r *autoScanRun) error { return r.runTool("amass", "amass_scans") }},
+		{"sublist3r", "sublist3r", "sublist3r", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("sublist3r", "sublist3r_scans") }},
+		{"assetfinder", "assetfinder", "assetfinder", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("assetfinder", "assetfinder_scans") }},
+		{"gau", "gau", "gau", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("gau", "gau_scans") }},
+		{"ctl", "ctl", "ctl", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("ctl", "ctl_scans") }},
+		{"subfinder", "subfinder", "subfinder", "subdomain-scraping", func(r *autoScanRun) error { return r.runTool("subfinder", "subfinder_scans") }},
 
-		{"consolidate", "consolidate_httpx_round1", func(r *autoScanRun) error { return r.consolidate("consolidate") }},
-		{"httpx", "consolidate_httpx_round1", func(r *autoScanRun) error { return r.httpx("httpx") }},
+		{"consolidate", "consolidate_httpx_round1", "", "consolidate-round-1", func(r *autoScanRun) error { return r.consolidate("consolidate") }},
+		{"httpx", "consolidate_httpx_round1", "", "consolidate-round-1", func(r *autoScanRun) error { return r.httpx("httpx") }},
 
-		{"shuffledns", "shuffledns", func(r *autoScanRun) error { return r.runTool("shuffledns", "shuffledns_scans") }},
-		{"shuffledns_cewl", "cewl", func(r *autoScanRun) error { return r.cewl() }},
+		{"shuffledns", "shuffledns", "shuffledns", "brute-force", func(r *autoScanRun) error { return r.runTool("shuffledns", "shuffledns_scans") }},
+		{"shuffledns_cewl", "cewl", "cewl", "brute-force", func(r *autoScanRun) error { return r.cewl() }},
 
-		{"consolidate_round2", "consolidate_httpx_round2", func(r *autoScanRun) error { return r.consolidate("consolidate_round2") }},
-		{"httpx_round2", "consolidate_httpx_round2", func(r *autoScanRun) error { return r.httpx("httpx_round2") }},
+		{"consolidate_round2", "consolidate_httpx_round2", "", "consolidate-round-2", func(r *autoScanRun) error { return r.consolidate("consolidate_round2") }},
+		{"httpx_round2", "consolidate_httpx_round2", "", "consolidate-round-2", func(r *autoScanRun) error { return r.httpx("httpx_round2") }},
 
-		{"gospider", "gospider", func(r *autoScanRun) error { return r.runTool("gospider", "gospider_scans") }},
-		{"subdomainizer", "subdomainizer", func(r *autoScanRun) error { return r.runTool("subdomainizer", "subdomainizer_scans") }},
+		{"gospider", "gospider", "gospider", "javascript-discovery", func(r *autoScanRun) error { return r.runTool("gospider", "gospider_scans") }},
+		{"subdomainizer", "subdomainizer", "subdomainizer", "javascript-discovery", func(r *autoScanRun) error { return r.runTool("subdomainizer", "subdomainizer_scans") }},
 
-		{"consolidate_round3", "consolidate_httpx_round3", func(r *autoScanRun) error { return r.consolidate("consolidate_round3") }},
-		{"httpx_round3", "consolidate_httpx_round3", func(r *autoScanRun) error { return r.httpx("httpx_round3") }},
+		{"consolidate_round3", "consolidate_httpx_round3", "", "consolidate-round-3", func(r *autoScanRun) error { return r.consolidate("consolidate_round3") }},
+		{"httpx_round3", "consolidate_httpx_round3", "", "consolidate-round-3", func(r *autoScanRun) error { return r.httpx("httpx_round3") }},
 
-		{"nuclei-screenshot", "nuclei_screenshot", func(r *autoScanRun) error { return r.nucleiScreenshot() }},
-		{"metadata", "metadata", func(r *autoScanRun) error { return r.runTool("metadata", "metadata_scans") }},
-		{"nuclei", "nuclei", func(r *autoScanRun) error { return r.nuclei() }},
+		{"nuclei-screenshot", "nuclei_screenshot", "", "decision-point", func(r *autoScanRun) error { return r.nucleiScreenshot() }},
+		{"metadata", "metadata", "metadata", "decision-point", func(r *autoScanRun) error { return r.runTool("metadata", "metadata_scans") }},
+		{"nuclei", "nuclei", "nuclei", "nuclei", func(r *autoScanRun) error { return r.nuclei() }},
 	}
 }
 
@@ -193,6 +208,14 @@ func startAutoScanOrchestrator(sessionID, targetID string, completed []string) {
 	}()
 }
 
+// IsAutoScanOrchestratorAlive reports whether an orchestrator goroutine is currently running for sessionID.
+func IsAutoScanOrchestratorAlive(sessionID string) bool {
+	autoScanRunningMu.Lock()
+	_, ok := autoScanRunning[sessionID]
+	autoScanRunningMu.Unlock()
+	return ok
+}
+
 // CancelAutoScanOrchestrator stops a live run. The flag is still what the loop reads between steps;
 // cancelling the context additionally unblocks a wait that is mid-poll so the run stops promptly
 // instead of after the current tool's next poll interval.
@@ -204,6 +227,11 @@ func CancelAutoScanOrchestrator(sessionID string) bool {
 		cancel()
 	}
 	return ok
+}
+
+// RunAutoScanSync executes the auto-scan loop synchronously in the caller's goroutine (used by tests).
+func RunAutoScanSync(ctx context.Context, sessionID, targetID string, completed []string) {
+	runAutoScan(ctx, sessionID, targetID, completed)
 }
 
 func runAutoScan(ctx context.Context, sessionID, targetID string, completed []string) {
@@ -268,6 +296,34 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		if done[step.Name] {
 			continue
 		}
+		wfFilter, wfErr := LoadTargetWorkflowFilter(ctx, targetID)
+		if wfErr != nil {
+			log.Printf("[AUTO-SCAN] %s could not load custom workflow for target %s: %v", sessionID, targetID, wfErr)
+		}
+		if wfFilter != nil && wfFilter.ShouldSkip(step.Section, step.ToolKey) {
+			log.Printf("[AUTO-SCAN] %s skipping %s (section=%s tool=%s): not_in_workflow", sessionID, step.Name, step.Section, step.ToolKey)
+			run.skippedSteps = append(run.skippedSteps, AutoScanSkippedStep{
+				Step:    step.Name,
+				ToolKey: step.ToolKey,
+				Reason:  "not_in_workflow",
+			})
+			recordAutoScanSkippedSteps(sessionID, run.skippedSteps)
+			continue
+		}
+		if step.ToolKey != "" {
+			if turnedOff, terr := IsToolTurnedOff(ctx, targetID, step.ToolKey); terr != nil {
+				log.Printf("[AUTO-SCAN] %s could not check tool preference for %s: %v", sessionID, step.ToolKey, terr)
+			} else if turnedOff {
+				log.Printf("[AUTO-SCAN] %s skipping %s (%s): turned_off", sessionID, step.Name, step.ToolKey)
+				run.skippedSteps = append(run.skippedSteps, AutoScanSkippedStep{
+					Step:    step.Name,
+					ToolKey: step.ToolKey,
+					Reason:  "turned_off",
+				})
+				recordAutoScanSkippedSteps(sessionID, run.skippedSteps)
+				continue
+			}
+		}
 
 		// All three columns are written together, exactly as the browser helper did with its
 		// false,false defaults. That blanket write is the ONLY thing in the repository that clears
@@ -277,6 +333,18 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		log.Printf("[AUTO-SCAN] %s step %s", sessionID, step.Name)
 
 		if err := step.Run(run); err != nil {
+			if err == errAutoScanPaused {
+				// Record the step that just finished (so a restart resumes at the next step)
+				// and wait while is_paused remains set, instead of clobbering state to completed.
+				run.stepsRun = append(run.stepsRun, step.Name)
+				recordAutoScanStep(sessionID, run.stepsRun)
+				if !run.waitWhilePaused(step.Name) {
+					setAutoScanState(targetID, "completed", false, false)
+					finishAutoScanSession(sessionID, targetID, "completed", "")
+					return
+				}
+				continue
+			}
 			if err == errAutoScanStopped || ctx.Err() != nil {
 				setAutoScanState(targetID, "completed", false, false)
 				finishAutoScanSession(sessionID, targetID, "completed", "")

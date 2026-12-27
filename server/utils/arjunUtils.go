@@ -235,7 +235,11 @@ const defaultArjunXMLTemplate = "<root>$arjun$</root>"
 
 func ExecuteArjunScan(scanID, scopeTargetID string) {
 	startTime := time.Now()
-	ctx := context.Background()
+	ctx, finishRun := BeginScanRun("arjun", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "arjun", scanID) {
+		return
+	}
 
 	UpdateArjunScanStatus(scanID, "running", "", "")
 
@@ -279,7 +283,12 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 		found     int
 	)
 
+	cancelled := false
 	for _, g := range groups {
+		if ScanStopped(ctx, "arjun", scanID) {
+			cancelled = true
+			break
+		}
 		gr, out, cmdStr, n := runArjunGroup(ctx, scanID, scopeTargetID, config, g)
 		found += n
 		processed += len(g.Targets)
@@ -288,10 +297,15 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 		allOutput.WriteString(fmt.Sprintf("\n===== %s (%d endpoints) =====\n", g.Label, len(g.Targets)))
 		allOutput.WriteString(out)
 
-		dbPool.Exec(ctx,
+		dbPool.Exec(context.WithoutCancel(ctx),
 			`UPDATE arjun_scans SET processed_endpoints = $1, parameters_found = $2 WHERE scan_id = $3`,
 			processed, found, scanID)
+		if ScanStopped(ctx, "arjun", scanID) {
+			cancelled = true
+			break
+		}
 	}
+	cancelled = cancelled || ScanStopped(ctx, "arjun", scanID)
 
 	// A group that failed is reported as partial rather than error: the groups that did run
 	// produced real findings, and discarding them because a later pass failed loses evidence.
@@ -302,7 +316,9 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 			failed = append(failed, r.Label)
 		}
 	}
-	if len(failed) > 0 {
+	if cancelled {
+		status = "cancelled"
+	} else if len(failed) > 0 {
 		status = "partial"
 		if len(failed) == len(results) {
 			status = "error"
@@ -326,11 +342,11 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 		errMsg = "Every arjun pass failed: " + strings.Join(failed, ", ")
 	}
 
-	dbPool.Exec(ctx, `
+	dbPool.Exec(context.WithoutCancel(ctx), `
 		UPDATE arjun_scans
 		SET status = $1, processed_endpoints = $2, parameters_found = $3,
 		    execution_time = $4, command = $5, stdout = $6, result = $7, error = $8
-		WHERE scan_id = $9`,
+		WHERE scan_id = $9`+scanStatusGuardParam,
 		status, processed, found, time.Since(startTime).String(),
 		strings.Join(cmdStrs, "\n"), allOutput.String(), string(summary), errMsg, scanID)
 }
@@ -349,14 +365,17 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 	safeLabel := strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/arjun_urls_%s_%s.txt", scanID, safeLabel)
 	outputFile := fmt.Sprintf("/tmp/arjun_output_%s_%s.json", scanID, safeLabel)
-	defer os.Remove(urlsFile)
-	defer os.Remove(outputFile)
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-arjun-1", "rm", "-f", urlsFile, outputFile).Run()
+		rmCancel()
+	}()
 
 	urls := make([]string, 0, len(g.Targets))
 	for _, t := range g.Targets {
 		urls = append(urls, t.URL)
 	}
-	if err := os.WriteFile(urlsFile, []byte(strings.Join(urls, "\n")+"\n"), 0644); err != nil {
+	if err := writeContainerFile(ctx, "ars0n-framework-v2-arjun-1", urlsFile, strings.Join(urls, "\n")+"\n"); err != nil {
 		res.Failed, res.Detail = true, fmt.Sprintf("could not write URL list: %v", err)
 		return res, "", "", 0
 	}
@@ -366,11 +385,20 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 
 	runCtx, cancel := context.WithTimeout(ctx, arjunGroupTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx,
-		"docker", append([]string{"exec", "ars0n-framework-v2-arjun-1", "arjun"}, args...)...)
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID,
+		append([]string{"docker", "exec", "ars0n-framework-v2-arjun-1", "arjun"}, args...))
 	output, err := cmd.CombinedOutput()
+	stopWatch()
 
 	if err != nil {
+		if ScanStopped(ctx, "arjun", scanID) {
+			catCtx, catCancel := scanHousekeepingCtx(ctx)
+			reportBytes, _ := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-arjun-1", "cat", outputFile).Output()
+			catCancel()
+			found := parseArjunOutputBytes(context.WithoutCancel(ctx), reportBytes, scanID, scopeTargetID, g)
+			res.Found = found
+			return res, string(output), cmdStr, found
+		}
 		res.Failed = true
 		res.Detail = fmt.Sprintf("arjun exited with %v", err)
 		if runCtx.Err() != nil {
@@ -379,7 +407,10 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 		return res, string(output), cmdStr, 0
 	}
 
-	found := parseArjunOutput(ctx, outputFile, scanID, scopeTargetID, g)
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
+	reportBytes, _ := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-arjun-1", "cat", outputFile).Output()
+	catCancel()
+	found := parseArjunOutputBytes(context.WithoutCancel(ctx), reportBytes, scanID, scopeTargetID, g)
 	res.Found = found
 	return res, string(output), cmdStr, found
 }
@@ -458,6 +489,15 @@ func parseArjunOutput(ctx context.Context, outputFile, scanID, scopeTargetID str
 	if err != nil || len(data) == 0 {
 		return 0
 	}
+	return parseArjunOutputBytes(ctx, data, scanID, scopeTargetID, g)
+}
+
+func parseArjunOutputBytes(ctx context.Context, data []byte, scanID, scopeTargetID string,
+	g VerbGroup) int {
+
+	if len(data) == 0 {
+		return 0
+	}
 
 	var results map[string]struct {
 		Params  []string          `json:"params"`
@@ -496,7 +536,7 @@ func parseArjunOutput(ctx context.Context, outputFile, scanID, scopeTargetID str
 }
 
 func UpdateArjunScanStatus(scanID, status, stdout, errorMsg string) {
-	query := `UPDATE arjun_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4`
+	query := `UPDATE arjun_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4` + scanStatusGuardParam
 	dbPool.Exec(context.Background(), query, status, stdout, errorMsg, scanID)
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   asList,
   attributeServerMessage,
@@ -50,6 +50,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
   // under the operator's cursor. Converted on save, which is also where an empty field means "not
   // set" rather than zero.
   const [values, setValues] = useState({});
+  const [baselineValues, setBaselineValues] = useState({});
   // Which fields the operator has finished with. An error is only SHOWN for a field that was already
   // stored, that has been left, or that is standing between them and a save they just attempted.
   // Anything else would put a red message under a field somebody is still halfway through typing.
@@ -62,12 +63,36 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
   // shown instead, because silently dropping a stored value is the deception this screen exists to
   // avoid.
   const [orphaned, setOrphaned] = useState([]);
+  const noticeTimerRef = useRef(null);
 
-  const load = useCallback(async () => {
+  const clearNoticeTimer = useCallback(() => {
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearNoticeTimer(), [clearNoticeTimer]);
+
+  const flashNotice = useCallback((text, variant = 'success', durationMs = 4000) => {
+    clearNoticeTimer();
+    setNoticeVariant(variant);
+    setNotice(text);
+    if (text && variant === 'success' && durationMs > 0) {
+      noticeTimerRef.current = setTimeout(() => {
+        setNotice('');
+      }, durationMs);
+    }
+  }, [clearNoticeTimer]);
+
+  const load = useCallback(async ({ silent = false, preserveNotice = false } = {}) => {
     if (!activeTarget?.id || !toolKey) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError('');
-    setNotice('');
+    if (!preserveNotice) {
+      clearNoticeTimer();
+      setNotice('');
+    }
     setServerFieldErrors({});
     try {
       const res = await fetch(`/api/${base}/${activeTarget.id}/${toolKey}/settings`);
@@ -75,9 +100,11 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
       // plain text 404, and "Unexpected token < in JSON" would tell the operator nothing about that.
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(body.message
-          || `Could not load these settings (HTTP ${res.status}). If this is a 404, the API does not have this tool registry yet.`);
-        setData(null);
+        if (!silent) {
+          setError(body.message
+            || `Could not load these settings (HTTP ${res.status}). If this is a 404, the API does not have this tool registry yet.`);
+          setData(null);
+        }
         return;
       }
       setData(body);
@@ -97,16 +124,25 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
         editing[k] = String(v);
       });
       setValues(editing);
+      setBaselineValues(editing);
       setTouched(seen);
       setOrphaned(unknown.sort());
     } catch (err) {
-      setError('Could not load these settings: ' + err.message);
+      if (!silent) setError('Could not load these settings: ' + err.message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [base, activeTarget, toolKey]);
+  }, [base, activeTarget, toolKey, clearNoticeTimer]);
 
-  useEffect(() => { if (show) load(); }, [show, load]);
+  useEffect(() => {
+    if (show) {
+      load();
+    } else {
+      clearNoticeTimer();
+      setNotice('');
+      setError('');
+    }
+  }, [show, load, clearNoticeTimer]);
 
   useEffect(() => {
     if (!show) return;
@@ -119,7 +155,9 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
   const setValue = useCallback((key, v) => {
     setValues((prev) => ({ ...prev, [key]: v }));
     setServerFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev));
-  }, []);
+    clearNoticeTimer();
+    setNotice('');
+  }, [clearNoticeTimer]);
 
   const markTouched = useCallback((key) => {
     setTouched((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
@@ -221,9 +259,12 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
       if (body.pending_wiring) parts.push(body.pending_wiring);
       // A save that came back with warnings SUCCEEDED, but it is not the same event as a clean one,
       // and colouring both green is how a compose warning goes unread.
-      setNoticeVariant(parts.length ? 'warning' : 'success');
-      setNotice(parts.length ? parts.join(' ') : 'Saved.');
-      await load();
+      const variant = parts.length ? 'warning' : 'success';
+      const msg = parts.length ? parts.join(' ') : 'Saved. The next scan uses these settings.';
+      setBaselineValues({ ...values });
+      flashNotice(msg, variant);
+      // Refresh server-computed preview args quietly without flashing a spinner or erasing the notice.
+      await load({ silent: true, preserveNotice: true });
       return true;
     } catch (err) {
       setError('Could not save these settings: ' + err.message);
@@ -231,7 +272,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
     } finally {
       setSaving(false);
     }
-  }, [base, activeTarget, toolKey, options, values, clientErrors, load]);
+  }, [base, activeTarget, toolKey, options, values, clientErrors, load, flashNotice]);
 
   // Groups in the order the SERVER declares them. Anything whose group is not in that list is still
   // rendered, in a section at the end, because an option the operator cannot see is worse than an
@@ -253,6 +294,27 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
     [options, values],
   );
 
+  const dirty = useMemo(() => {
+    const cur = buildSettingsPayload(options, values);
+    const base = buildSettingsPayload(options, baselineValues);
+    const keys = new Set([...Object.keys(cur), ...Object.keys(base)]);
+    for (const k of keys) {
+      if (JSON.stringify(cur[k]) !== JSON.stringify(base[k])) return true;
+    }
+    return false;
+  }, [options, values, baselineValues]);
+
+  const resetToDefaults = useCallback(() => {
+    setValues({});
+    setServerFieldErrors({});
+  }, []);
+
+  const discard = useCallback(() => {
+    setValues({ ...baselineValues });
+    setServerFieldErrors({});
+    setError('');
+  }, [baselineValues]);
+
   return {
     base,
     idPrefix,
@@ -263,6 +325,7 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
     noticeVariant,
     setError,
     setNotice,
+    flashNotice,
     data,
     meanings,
     values,
@@ -281,7 +344,10 @@ export function useToolSettings({ base, idPrefix, activeTarget, toolKey, show })
     inertReason,
     save,
     reload: load,
-    clearAll: () => { setValues({}); setServerFieldErrors({}); },
+    dirty,
+    resetToDefaults,
+    discard,
+    clearAll: resetToDefaults,
     configuredCount,
     optionCount: Object.keys(options).length,
     hasVocabulary: Object.keys(options).length > 0,

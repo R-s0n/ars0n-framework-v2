@@ -21,7 +21,20 @@ export default defineConfig({
   // The dependency pre-bundler scans src/ too, so it must also read .js as JSX.
   optimizeDeps: { rolldownOptions: { moduleTypes: { '.js': 'jsx' } } },
   // build/ is where CRA wrote, and where the Dockerfile copies from. No source maps are published.
-  build: { outDir: 'build', sourcemap: false },
+  build: {
+    outDir: 'build',
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        minify: {
+          compress: {
+            dropConsole: true,
+            dropDebugger: true,
+          },
+        },
+      },
+    },
+  },
   server: { port: 3000 },
   test: {
     environment: 'jsdom',

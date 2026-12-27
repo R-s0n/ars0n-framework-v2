@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -114,6 +113,8 @@ func RunKatanaCompanyScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID string) {
 	log.Printf("[KATANA-COMPANY] [INFO] Starting Katana Company scan execution (scan ID: %s) for %d domains", scanID, len(domains))
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("katana_company", scanID)
+	defer finishRun()
 
 	// Ensure scan status is always updated, even if function panics or errors
 	var scanCompleted bool
@@ -128,6 +129,11 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			UpdateKatanaCompanyScanStatus(scanID, "failed", "", "Scan did not complete normally", "", execTime)
 		}
 	}()
+
+	if ScanStopped(ctx, "katana_company", scanID) {
+		scanCompleted = true
+		return
+	}
 
 	UpdateKatanaCompanyScanStatus(scanID, "running", "", "", "", "")
 
@@ -160,6 +166,10 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 	failedDomains := 0
 
 	for i, domain := range domains {
+		if ScanStopped(ctx, "katana_company", scanID) {
+			break
+		}
+		ReportScanProgress(ctx, "katana_company", scanID, i, len(domains), "Domain", domain)
 		log.Printf("[KATANA-COMPANY] [INFO] Processing domain %d/%d: %s", i+1, len(domains), domain)
 
 		// Ensure domain has protocol
@@ -174,7 +184,8 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			companyLogNotes("KATANA-COMPANY", notes)
 			settingsRecorded = true
 		}
-		cmd := exec.Command(argv[0], argv[1:]...)
+		runCtx, runCancel := context.WithTimeout(ctx, 10*time.Minute)
+		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 
 		commandsExecuted = append(commandsExecuted, cmd.String())
 		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", cmd.String())
@@ -184,6 +195,11 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 		cmd.Stderr = &stderr
 
 		err := cmd.Run()
+		stopWatch()
+		runCancel()
+		if ScanStopped(ctx, "katana_company", scanID) {
+			break
+		}
 		if err != nil {
 			// Fails open at the domain level: the domain is skipped and the scan is still finalised as a
 			// success, so a run in which every domain failed is stored identically to a run that found
@@ -202,6 +218,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			cloudAssets := ParseKatanaResults(scopeTargetID, domain, result)
 			allCloudAssets = append(allCloudAssets, cloudAssets...)
 		}
+		ReportScanProgress(ctx, "katana_company", scanID, i+1, len(domains), "Domain", domain)
 	}
 
 	log.Printf("[KATANA-COMPANY] [INFO] Found %d cloud assets", len(allCloudAssets))
@@ -252,7 +269,11 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 		commandsStr += "\n" + preamble
 	}
 
-	UpdateKatanaCompanyScanStatus(scanID, "success", string(resultJSON), "", commandsStr, execTime)
+	finalStatus := "success"
+	if ScanStopped(ctx, "katana_company", scanID) {
+		finalStatus = "cancelled"
+	}
+	UpdateKatanaCompanyScanStatus(scanID, finalStatus, string(resultJSON), "", commandsStr, execTime)
 	scanCompleted = true // Mark scan as completed
 
 	log.Printf("[KATANA-COMPANY] [INFO] Katana Company scan completed (scan ID: %s) in %s", scanID, execTime)
@@ -735,7 +756,7 @@ func UpdateKatanaCompanyScanStatus(scanID, status, result, stderr, command, exec
 		execTimePtr = &execTime
 	}
 
-	query := `UPDATE katana_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+	query := `UPDATE katana_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, resultPtr, stderrPtr, commandPtr, execTimePtr, scanID)
 	if err != nil {
 		log.Printf("[KATANA-COMPANY] [ERROR] Failed to update scan status for %s: %v", scanID, err)

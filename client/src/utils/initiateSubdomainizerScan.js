@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateSubdomainizerScan = async (
   activeTarget,
   monitorSubdomainizerScanStatus,
@@ -22,7 +24,7 @@ const initiateSubdomainizerScan = async (
     setIsSubdomainizerScanning(true);
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/subdomainizer/run`,
       {
         method: 'POST',
@@ -52,10 +54,12 @@ const initiateSubdomainizerScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Subdomainizer scan', error);
     console.error('Error initiating Subdomainizer scan:', error);
     setIsSubdomainizerScanning(false);
     setMostRecentSubdomainizerScan(null);
     setMostRecentSubdomainizerScanStatus(null);
+    return false;
   }
 };
 

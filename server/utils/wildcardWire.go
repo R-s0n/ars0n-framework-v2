@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Making the Wildcard workflow's stored settings REAL for the subdomain-discovery runners.
@@ -277,6 +278,25 @@ func amassWildcardCommandArgs(domain string, rateLimit int, stored map[string]an
 	// 2023-09-10 (Docker Hub v2 API, checked 2026-09-08). It is fixed here so it is already right
 	// whenever upstream does push again.
 	return append([]string{"run", "--rm", amassImage}, enum...), notes
+}
+
+// amassStopGrace is how long amass gets to finish by itself after its own -timeout.
+const amassStopGrace = 5 * time.Minute
+
+// amassRunLimit is the run limit for an amass command: its own -timeout plus amassStopGrace, so amass
+// normally ends the run and a longer timeoutMinutes is not cut off at the default hour.
+// ARS0N_SCAN_TIMEOUT_MINUTES still wins.
+func amassRunLimit(args []string) time.Duration {
+	limit := DefaultScanWallClockTimeout
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] != "-timeout" {
+			continue
+		}
+		if mins, err := strconv.Atoi(args[i+1]); err == nil && mins > 0 {
+			limit = time.Duration(mins) * time.Minute
+		}
+	}
+	return ScanWallClockTimeout(limit + amassStopGrace)
 }
 
 // ---------------------------------------------------------------------------------------------

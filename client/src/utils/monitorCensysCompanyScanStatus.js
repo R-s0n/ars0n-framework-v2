@@ -1,4 +1,4 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
 const monitorCensysCompanyScanStatus = async (
   activeTarget,
   setCensysCompanyScans,
@@ -11,7 +11,7 @@ const monitorCensysCompanyScanStatus = async (
   try {
     console.log('[CENSYS-COMPANY] Monitoring scan status for target:', activeTarget.id);
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/censys-company`
     );
 

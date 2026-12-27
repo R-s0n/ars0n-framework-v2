@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const { query } = require('../db');
+const { getCurrentPrincipal, accessibleTargetSql } = require('../security');
 const { limitResults, limitFetched, truncateText, clampLimit } = require('../utils/truncate');
 const { parseAmassRecord } = require('../utils/dns');
 
@@ -515,33 +516,60 @@ async function getScopeStats(params) {
   ];
 
   stats.tools = {};
-  for (const table of scanTables) {
-    try {
-      // NOTE: execution_time is stored as a Go duration STRING (e.g. "26m40.5s"), not a number,
-      // so SQL AVG(execution_time) throws "function avg(text) does not exist" - which was silently
-      // swallowed and left stats.tools empty. We report counts + last_run instead.
-      const res = await query(`
+  const unionSql = scanTables
+    .map(
+      (table) => `
         SELECT
-          COUNT(*) as total,
-          COUNT(CASE WHEN status = 'success' THEN 1 END) as success,
-          COUNT(CASE WHEN status = 'running' THEN 1 END) as running,
-          COUNT(CASE WHEN status = 'failed' THEN 1 END) as failed,
-          MAX(created_at) as last_run
-        FROM ${table} WHERE scope_target_id = $1`,
-        [params.target_id]
-      );
-      const row = res.rows[0];
-      if (parseInt(row.total) > 0) {
-        const toolName = table.replace('_scans', '');
+          '${table}'::text AS tbl,
+          COUNT(*)::bigint AS total,
+          COUNT(CASE WHEN status = 'success' THEN 1 END)::bigint AS success,
+          COUNT(CASE WHEN status = 'running' THEN 1 END)::bigint AS running,
+          COUNT(CASE WHEN status = 'failed' THEN 1 END)::bigint AS failed,
+          MAX(created_at) AS last_run
+        FROM ${table} WHERE scope_target_id = $1`
+    )
+    .join('\nUNION ALL\n');
+
+  try {
+    const res = await query(unionSql, [params.target_id]);
+    for (const row of res.rows) {
+      if (parseInt(row.total, 10) > 0) {
+        const toolName = row.tbl.replace('_scans', '');
         stats.tools[toolName] = {
-          total_scans: parseInt(row.total),
-          successful: parseInt(row.success),
-          running: parseInt(row.running),
-          failed: parseInt(row.failed),
+          total_scans: parseInt(row.total, 10),
+          successful: parseInt(row.success, 10),
+          running: parseInt(row.running, 10),
+          failed: parseInt(row.failed, 10),
           last_run: row.last_run,
         };
       }
-    } catch {}
+    }
+  } catch {
+    for (const table of scanTables) {
+      try {
+        const res = await query(`
+          SELECT
+            COUNT(*) as total,
+            COUNT(CASE WHEN status = 'success' THEN 1 END) as success,
+            COUNT(CASE WHEN status = 'running' THEN 1 END) as running,
+            COUNT(CASE WHEN status = 'failed' THEN 1 END) as failed,
+            MAX(created_at) as last_run
+          FROM ${table} WHERE scope_target_id = $1`,
+          [params.target_id]
+        );
+        const row = res.rows[0];
+        if (parseInt(row.total) > 0) {
+          const toolName = table.replace('_scans', '');
+          stats.tools[toolName] = {
+            total_scans: parseInt(row.total),
+            successful: parseInt(row.success),
+            running: parseInt(row.running),
+            failed: parseInt(row.failed),
+            last_run: row.last_run,
+          };
+        }
+      } catch {}
+    }
   }
 
   // Unique technology count
@@ -690,6 +718,11 @@ const searchGlobalSchema = z.object({
 async function searchGlobal(params) {
   const limit = params.max_results || 20;
   const results = {};
+  const principal = getCurrentPrincipal();
+  const vis3 = accessibleTargetSql(principal, 'st', 3);
+  const vis3And = vis3.clause ? ` AND ${vis3.clause}` : '';
+  const vis2 = accessibleTargetSql(principal, 'st', 2);
+  const vis2And = vis2.clause ? ` AND ${vis2.clause}` : '';
 
   // Search subdomains
   try {
@@ -697,8 +730,8 @@ async function searchGlobal(params) {
       `SELECT cs.subdomain, st.scope_target, st.type
        FROM consolidated_subdomains cs
        JOIN scope_targets st ON st.id = cs.scope_target_id
-       WHERE cs.subdomain ILIKE $1 LIMIT $2`,
-      [`%${params.search_term}%`, limit]
+       WHERE cs.subdomain ILIKE $1${vis3And} LIMIT $2`,
+      [`%${params.search_term}%`, limit, ...vis3.params]
     );
     if (res.rows.length > 0) results.subdomains = res.rows;
   } catch {}
@@ -709,8 +742,8 @@ async function searchGlobal(params) {
       `SELECT tu.url, tu.status_code, tu.title, st.scope_target, st.type
        FROM target_urls tu
        JOIN scope_targets st ON st.id = tu.scope_target_id
-       WHERE tu.url ILIKE $1 OR tu.title ILIKE $1 LIMIT $2`,
-      [`%${params.search_term}%`, limit]
+       WHERE (tu.url ILIKE $1 OR tu.title ILIKE $1)${vis3And} LIMIT $2`,
+      [`%${params.search_term}%`, limit, ...vis3.params]
     );
     if (res.rows.length > 0) results.target_urls = res.rows;
   } catch {}
@@ -721,8 +754,8 @@ async function searchGlobal(params) {
       `SELECT cd.domain, cd.source, st.scope_target
        FROM consolidated_company_domains cd
        JOIN scope_targets st ON st.id = cd.scope_target_id
-       WHERE cd.domain ILIKE $1 LIMIT $2`,
-      [`%${params.search_term}%`, limit]
+       WHERE cd.domain ILIKE $1${vis3And} LIMIT $2`,
+      [`%${params.search_term}%`, limit, ...vis3.params]
     );
     if (res.rows.length > 0) results.company_domains = res.rows;
   } catch {}
@@ -733,8 +766,8 @@ async function searchGlobal(params) {
       `SELECT nr.cidr_block, nr.asn, nr.organization, st.scope_target
        FROM consolidated_network_ranges nr
        JOIN scope_targets st ON st.id = nr.scope_target_id
-       WHERE nr.cidr_block ILIKE $1 OR nr.organization ILIKE $1 OR nr.asn ILIKE $1 LIMIT $2`,
-      [`%${params.search_term}%`, limit]
+       WHERE (nr.cidr_block ILIKE $1 OR nr.organization ILIKE $1 OR nr.asn ILIKE $1)${vis3And} LIMIT $2`,
+      [`%${params.search_term}%`, limit, ...vis3.params]
     );
     if (res.rows.length > 0) results.network_ranges = res.rows;
   } catch {}
@@ -745,8 +778,8 @@ async function searchGlobal(params) {
       `SELECT ns.result, st.scope_target
        FROM nuclei_scans ns
        JOIN scope_targets st ON st.id = ns.scope_target_id
-       WHERE ns.status = 'success' AND ns.result ILIKE $1 LIMIT 5`,
-      [`%${params.search_term}%`]
+       WHERE ns.status = 'success' AND ns.result ILIKE $1${vis2And} LIMIT 5`,
+      [`%${params.search_term}%`, ...vis2.params]
     );
     if (res.rows.length > 0) {
       const findings = [];

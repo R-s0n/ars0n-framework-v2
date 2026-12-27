@@ -1,4 +1,5 @@
-import { pollTimeout } from './scanPolling';
+import { pollTimeout, targetFetch } from './scanPolling';
+import { isLiveStatus } from './formatters';
 const monitorCeWLScanStatus = async (
   activeTarget,
   setCeWLScans,
@@ -14,7 +15,7 @@ const monitorCeWLScanStatus = async (
   }
 
   try {
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/cewl`
     );
 
@@ -37,7 +38,7 @@ const monitorCeWLScanStatus = async (
       setMostRecentCeWLScan(mostRecentScan);
       setMostRecentCeWLScanStatus(mostRecentScan.status);
 
-      if (mostRecentScan.status === 'pending') {
+      if (isLiveStatus(mostRecentScan.status, { pendingMeans: 'running' })) {
         setIsCeWLScanning(true);
         pollTimeout(() => {
           monitorCeWLScanStatus(

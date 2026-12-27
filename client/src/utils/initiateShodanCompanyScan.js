@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateShodanCompanyScan = async (
   activeTarget,
   monitorShodanCompanyScanStatus,
@@ -17,7 +19,7 @@ const initiateShodanCompanyScan = async (
     const body = { company_name: companyName };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
     
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/shodan-company/run`,
       {
         method: 'POST',
@@ -48,8 +50,10 @@ const initiateShodanCompanyScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Shodan Company scan', error);
     console.error('[SHODAN-COMPANY] Error initiating Shodan Company scan:', error);
     setIsShodanCompanyScanning(false);
+    return false;
   }
 };
 

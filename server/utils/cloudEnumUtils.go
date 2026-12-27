@@ -1,9 +1,11 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -83,30 +85,6 @@ func RunCloudEnumScan(w http.ResponseWriter, r *http.Request) {
 	scanID := uuid.New().String()
 	log.Printf("[CLOUD-ENUM] [INFO] Generated new scan ID: %s", scanID)
 
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS cloud_enum_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err = dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to create cloud_enum_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[CLOUD-ENUM] [INFO] Ensured cloud_enum_scans table exists")
-
 	var insertQuery string
 	var args []interface{}
 	if payload.AutoScanSessionID != nil && *payload.AutoScanSessionID != "" {
@@ -134,6 +112,11 @@ func RunCloudEnumScan(w http.ResponseWriter, r *http.Request) {
 func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	log.Printf("[CLOUD-ENUM] [INFO] Starting Cloud Enum scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
+	ctx, finishRun := BeginScanRun("cloud_enum", scanID)
+	defer finishRun()
+	if ScanStopped(ctx, "cloud_enum", scanID) {
+		return
+	}
 
 	// Get scope target ID for config lookup
 	query := `SELECT id FROM scope_targets WHERE type = 'Company' AND scope_target = $1`
@@ -283,31 +266,62 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 		storedCommand += "\n" + preamble
 	}
 
-	log.Printf("[CLOUD-ENUM] [DEBUG] Executing command: %v", storedCommand)
-	cmd := exec.Command(command[0], command[1:]...)
-
-	stdout, err := cmd.CombinedOutput()
-	if err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to execute cloud_enum: %v", err)
-		UpdateCloudEnumScanStatus(scanID, "error", "", fmt.Sprintf("Failed to execute cloud_enum: %v", err), storedCommand, time.Since(startTime).String())
+	if ScanStopped(ctx, "cloud_enum", scanID) {
 		return
 	}
 
-	log.Printf("[CLOUD-ENUM] [DEBUG] Command stdout: %s", string(stdout))
+	log.Printf("[CLOUD-ENUM] [DEBUG] Executing command: %v", storedCommand)
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(45*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, command)
 
-	catCommand := []string{"docker", "exec", containerName, "cat", logFile}
-	catCmd := exec.Command(catCommand[0], catCommand[1:]...)
-	resultOutput, err := catCmd.Output()
-	if err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to read results file: %v", err)
-		UpdateCloudEnumScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read results file: %v", err), storedCommand, time.Since(startTime).String())
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+
+	err = cmd.Run()
+	stopWatch()
+	stdoutStr := stdoutBuf.String()
+	stderrStr := stderrBuf.String()
+
+	limitCause, isLimitStop := ScanStopCauseOf(runCtx)
+	isLimitStop = isLimitStop && limitCause.By == "limit"
+	if isLimitStop {
+		RecordScanStop(context.Background(), "cloud_enum", scanID, limitCause)
+	}
+	isCancelled := isLimitStop || ScanStopped(ctx, "cloud_enum", scanID)
+
+	if err != nil && !isCancelled {
+		log.Printf("[CLOUD-ENUM] [ERROR] Failed to execute cloud_enum: %v", err)
+		errMsg := fmt.Sprintf("Failed to execute cloud_enum: %v", err)
+		updateCloudEnumScanStatusFull(scanID, "error", "", errMsg, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		return
+	}
+
+	log.Printf("[CLOUD-ENUM] [DEBUG] Command stdout length: %d bytes, stderr length: %d bytes", len(stdoutStr), len(stderrStr))
+
+	combinedLog := stdoutStr + "\n" + stderrStr
+	rateLimited := strings.Contains(combinedLog, "AWS RATE LIMITING DETECTED") ||
+		strings.Contains(combinedLog, "Skipping S3 HTTP enumeration")
+
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
+	catCmd := exec.CommandContext(catCtx, "docker", "exec", containerName, "cat", logFile)
+	resultOutput, catErr := catCmd.Output()
+	catCancel()
+	if catErr != nil {
+		if isCancelled {
+			updateCloudEnumScanStatusFull(scanID, "cancelled", "[]", "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+			return
+		}
+		log.Printf("[CLOUD-ENUM] [ERROR] Failed to read results file: %v", catErr)
+		updateCloudEnumScanStatusFull(scanID, "error", "", fmt.Sprintf("Failed to read results file: %v", catErr), stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
 
 	resultStr := string(resultOutput)
 	log.Printf("[CLOUD-ENUM] [DEBUG] Raw results length: %d bytes", len(resultStr))
 
-	var cloudEnumResults []CloudEnumResult
+	cloudEnumResults := []CloudEnumResult{}
 	lines := strings.Split(resultStr, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -326,24 +340,49 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	resultJSON, err := json.Marshal(cloudEnumResults)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to marshal results: %v", err)
-		UpdateCloudEnumScanStatus(scanID, "error", "", fmt.Sprintf("Failed to marshal results: %v", err), storedCommand, time.Since(startTime).String())
+		updateCloudEnumScanStatusFull(scanID, "error", "", fmt.Sprintf("Failed to marshal results: %v", err), stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
 
-	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources", len(cloudEnumResults))
-	UpdateCloudEnumScanStatus(scanID, "success", string(resultJSON), "", storedCommand, time.Since(startTime).String())
+	if isCancelled {
+		updateCloudEnumScanStatusFull(scanID, "cancelled", string(resultJSON), "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		log.Printf("[CLOUD-ENUM] [INFO] Cloud Enum scan cancelled for company %s (%d partial results salvaged)", companyName, len(cloudEnumResults))
+		return
+	}
+
+	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources (rateLimited=%v)", len(cloudEnumResults), rateLimited)
+	if rateLimited {
+		rateNote := "AWS S3 HTTP rate limiting detected during cloud_enum; S3 enumeration was skipped or partial."
+		if stderrStr != "" {
+			stderrStr = rateNote + "\n" + stderrStr
+		} else {
+			stderrStr = rateNote
+		}
+		if len(cloudEnumResults) == 0 {
+			updateCloudEnumScanStatusFull(scanID, "error", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+			return
+		}
+		updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		return
+	}
+
+	updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 	log.Printf("[CLOUD-ENUM] [INFO] Cloud Enum scan completed and results stored successfully for company %s", companyName)
 }
 
-func UpdateCloudEnumScanStatus(scanID, status, result, stderr, command, execTime string) {
-	log.Printf("[CLOUD-ENUM] [INFO] Updating Cloud Enum scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE cloud_enum_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6`
+func UpdateCloudEnumScanStatus(scanID, status, result, errText, command, execTime string) {
+	updateCloudEnumScanStatusFull(scanID, status, result, errText, "", "", command, execTime)
+}
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+func updateCloudEnumScanStatusFull(scanID, status, result, errText, stdout, stderr, command, execTime string) {
+	log.Printf("[CLOUD-ENUM] [INFO] Updating Cloud Enum scan status for scan ID %s to %s", scanID, status)
+	query := `UPDATE cloud_enum_scans SET status = $1, result = $2, error = $3, stdout = $4, stderr = $5, command = $6, execution_time = $7 WHERE scan_id = $8` + scanStatusGuardParam
+
+	_, err := dbPool.Exec(context.Background(), query, status, result, errText, stdout, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to update Cloud Enum scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[CLOUD-ENUM] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",
-			status, len(result), len(stderr), len(command), execTime)
+			status, len(result), len(errText), len(command), execTime)
 	} else {
 		log.Printf("[CLOUD-ENUM] [INFO] Successfully updated Cloud Enum scan status to %s for scan ID %s", status, scanID)
 	}
@@ -419,29 +458,6 @@ func GetCloudEnumScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	if scopeTargetID == "" {
 		log.Printf("[CLOUD-ENUM] [ERROR] No scope target ID provided")
 		http.Error(w, "No scope target ID provided", http.StatusBadRequest)
-		return
-	}
-
-	createTableQuery := `
-		CREATE TABLE IF NOT EXISTS cloud_enum_scans (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			scan_id UUID NOT NULL UNIQUE,
-			company_name TEXT NOT NULL,
-			status VARCHAR(50) NOT NULL,
-			result TEXT,
-			error TEXT,
-			stdout TEXT,
-			stderr TEXT,
-			command TEXT,
-			execution_time TEXT,
-			created_at TIMESTAMP DEFAULT NOW(),
-			scope_target_id UUID REFERENCES scope_targets(id) ON DELETE CASCADE,
-			auto_scan_session_id UUID REFERENCES auto_scan_sessions(id) ON DELETE SET NULL
-		);`
-	_, err := dbPool.Exec(context.Background(), createTableQuery)
-	if err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to create cloud_enum_scans table: %v", err)
-		http.Error(w, "Failed to create scan table.", http.StatusInternalServerError)
 		return
 	}
 
@@ -558,12 +574,12 @@ func loadCloudEnumConfig(scopeTargetID string) CloudEnumConfig {
 		&regionsJSON,
 	)
 
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		log.Printf("[CLOUD-ENUM-CONFIG] [ERROR] Error loading config: %v", err)
 		return config // Return defaults
 	}
 
-	if err != sql.ErrNoRows {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		// Parse JSON fields
 		json.Unmarshal(platformsJSON, &config.EnabledPlatforms)
 		json.Unmarshal(servicesJSON, &config.SelectedServices)
@@ -575,6 +591,10 @@ func loadCloudEnumConfig(scopeTargetID string) CloudEnumConfig {
 
 // copyResolverFile copies a custom resolver file to the container
 func copyResolverFile(containerName, sourcePath, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyResolverFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/custom_resolvers_%s.txt", scanID)
 
 	// Copy file to container
@@ -588,21 +608,22 @@ func copyResolverFile(containerName, sourcePath, scanID string) {
 
 // createHybridResolverFile creates a hybrid resolver file combining defaults with additional resolvers
 func createHybridResolverFile(containerName, additionalResolvers, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in createHybridResolverFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID)
 
-	// Create command to combine default resolvers with additional ones
-	createScript := fmt.Sprintf(`
-		# Copy default resolvers
-		cp /app/resolvers.txt %s
-		
-		# Add additional resolvers
-		cat << 'EOF' >> %s
-%s
-EOF
-	`, destPath, destPath, additionalResolvers)
+	// Read default resolvers without shell interpolation, combine in Go, and stream over stdin.
+	baseBytes, err := exec.Command("docker", "exec", containerName, "cat", "/app/resolvers.txt").Output()
+	if err != nil {
+		log.Printf("[CLOUD-ENUM] [ERROR] Failed to read default resolvers from container: %v", err)
+		return
+	}
+	combined := BuildHybridResolverContent(string(baseBytes), additionalResolvers)
 
-	// Execute script in container
-	cmd := exec.Command("docker", "exec", containerName, "sh", "-c", createScript)
+	cmd := exec.Command("docker", "exec", "-i", containerName, "sh", "-c", `cat > "$1"`, "_", destPath)
+	cmd.Stdin = strings.NewReader(combined)
 	if err := cmd.Run(); err != nil {
 		log.Printf("[CLOUD-ENUM] [ERROR] Failed to create hybrid resolver file: %v", err)
 	} else {
@@ -612,6 +633,10 @@ EOF
 
 // copyMutationFile copies a custom mutation file to the container
 func copyMutationFile(containerName, sourcePath, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyMutationFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/custom_mutations_%s.txt", scanID)
 
 	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
@@ -624,6 +649,10 @@ func copyMutationFile(containerName, sourcePath, scanID string) {
 
 // copyBruteFile copies a custom brute force file to the container
 func copyBruteFile(containerName, sourcePath, scanID string) {
+	if !IsSafeIdentifier(scanID) {
+		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyBruteFile: %q", scanID)
+		return
+	}
 	destPath := fmt.Sprintf("/tmp/custom_brute_%s.txt", scanID)
 
 	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))

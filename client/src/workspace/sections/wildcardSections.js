@@ -1,0 +1,362 @@
+import React from 'react';
+import {
+  WildcardActiveEnumerationBody,
+  WildcardSubdomainScrapingBody,
+  WildcardConsolidateRound1Body,
+  WildcardBruteForceBody,
+  WildcardConsolidateRound2Body,
+  WildcardJavascriptDiscoveryBody,
+  WildcardConsolidateRound3Body,
+  WildcardDecisionPointBody,
+  WildcardNucleiBody,
+} from '../wildcard/WildcardSectionBodies';
+import NestedWorkflowStepBody from '../shared/NestedWorkflowStepBody';
+import { countLines } from '../../scan/adapters';
+import { getHttpxResultsCount } from '../../utils/scanMetrics';
+import { parseServerTime } from '../../utils/formatters';
+import { gauSubdomainCount, sumOrNull } from './metricHelpers';
+
+export function resolveWildcardRoundSection(ws = {}) {
+  const step = ws.autoScan?.currentStep || ws.autoScanCurrentStep;
+  if (step === 'consolidate_round2' || step === 'httpx_round2') return 'consolidate-round-2';
+  if (step === 'consolidate_round3' || step === 'httpx_round3') return 'consolidate-round-3';
+  return 'consolidate-round-1';
+}
+
+function scanCountOrNull(scan) {
+  if (!scan) return null;
+  const count = countLines(scan.result);
+  return count !== null ? count : (scan.status === 'success' || scan.status === 'completed' ? 0 : null);
+}
+
+function scanTimestamp(scan) {
+  if (!scan || typeof scan !== 'object') return null;
+  const raw = scan.completed_at || scan.updated_at || scan.created_at;
+  const parsed = parseServerTime(raw);
+  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : null;
+}
+
+function latestTimestamp(scans = []) {
+  let max = null;
+  for (const s of scans) {
+    const ts = scanTimestamp(s);
+    if (ts !== null && (max === null || ts > max)) max = ts;
+  }
+  return max;
+}
+
+function isRoundHttpxFresh(httpxScan, sourceScans) {
+  if (!httpxScan) return false;
+  const sourceTs = latestTimestamp(sourceScans);
+  if (sourceTs === null) return false;
+  const httpxTs = scanTimestamp(httpxScan);
+  if (httpxTs === null) return false;
+  return httpxTs >= sourceTs;
+}
+
+export const WILDCARD_SECTIONS = [
+  {
+    id: 'active-enumeration',
+    workflow: 'wildcard',
+    title: 'Active enumeration',
+    parent: null,
+    needs: null,
+    gives: null,
+    kind: 'tools',
+    summary: "Map the wildcard's subdomains, DNS records and cloud domains with active enumeration.",
+    headlineMetric: { kind: 'subdomains', rule: 'single', unit: 'subdomains' },
+    inputs: [],
+    kbArticle: null,
+    helpKey: 'amass',
+    jobs: [{ key: 'amass' }],
+    headlineValue: (ws) =>
+      ws.mostRecentAmassScanStatus || (ws.subdomains?.length > 0) ? (ws.subdomains?.length ?? 0) : null,
+    Body: WildcardActiveEnumerationBody,
+  },
+  {
+    id: 'subdomain-scraping',
+    workflow: 'wildcard',
+    title: 'Subdomain scraping',
+    parent: null,
+    needs: null,
+    gives: null,
+    kind: 'tools',
+    summary:
+      'Collect subdomains from public datasets, archives and certificate logs, without sending traffic to the target. Everything found here feeds {{section:consolidate-round-1}}.',
+    headlineMetric: { kind: 'subdomains', rule: 'sum', unit: 'subdomains found' },
+    inputs: [],
+    kbArticle: null,
+    helpKey: 'subdomainScraping',
+    jobs: [
+      { key: 'sublist3r' },
+      { key: 'assetfinder' },
+      { key: 'gau' },
+      { key: 'ctl' },
+      { key: 'subfinder' },
+    ],
+    headlineValue: (ws) => sumOrNull([
+      scanCountOrNull(ws.mostRecentSublist3rScan),
+      scanCountOrNull(ws.mostRecentAssetfinderScan),
+      gauSubdomainCount(ws.mostRecentGauScan) ?? scanCountOrNull(ws.mostRecentGauScan),
+      scanCountOrNull(ws.mostRecentCTLScan),
+      scanCountOrNull(ws.mostRecentSubfinderScan),
+    ]),
+    Body: WildcardSubdomainScrapingBody,
+  },
+  {
+    id: 'consolidate-round-1',
+    workflow: 'wildcard',
+    title: 'Consolidate and probe, round 1',
+    parent: null,
+    needs: null,
+    gives: 'live_web_servers',
+    kind: 'pipeline',
+    summary: 'Merge every subdomain found so far and probe them for live web servers.',
+    headlineMetric: { kind: 'live-web-servers', rule: 'single', unit: 'live web servers' },
+    inputs: ['active-enumeration', 'subdomain-scraping'],
+    kbArticle: null,
+    helpKey: 'consolidationRound1',
+    jobs: [
+      { key: 'consolidate', busy: (ws) => Boolean(ws.isConsolidating), sectionFor: resolveWildcardRoundSection },
+      { key: 'httpx', sectionFor: resolveWildcardRoundSection },
+    ],
+    headlineValue: (ws) => (ws.mostRecentHttpxScan ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null),
+    Body: WildcardConsolidateRound1Body,
+  },
+  {
+    id: 'brute-force',
+    workflow: 'wildcard',
+    title: 'Brute force',
+    parent: 'consolidate-round-1',
+    needs: null,
+    gives: 'brute_force_results',
+    kind: 'tools',
+    summary: 'Guess more subdomains by brute force, with a general wordlist and one built from the live sites.',
+    headlineMetric: { kind: 'subdomains', rule: 'sum', unit: 'subdomains found' },
+    inputs: ['consolidate-round-1'],
+    kbArticle: null,
+    helpKey: 'bruteForce',
+    jobs: [
+      { key: 'shuffledns' },
+      { key: 'cewl' },
+      { key: 'shufflednscustom' },
+    ],
+    headlineValue: (ws) => sumOrNull([
+      scanCountOrNull(ws.mostRecentShuffleDNSScan),
+      scanCountOrNull(ws.mostRecentShuffleDNSCustomScan),
+    ]),
+    Body: WildcardBruteForceBody,
+  },
+  {
+    id: 'consolidate-round-2',
+    workflow: 'wildcard',
+    title: 'Consolidate and probe, round 2',
+    parent: 'brute-force',
+    needs: 'brute_force_results',
+    gives: 'live_web_servers',
+    kind: 'pipeline',
+    summary: 'Merge again with the results of {{section:brute-force}} and probe the new subdomains.',
+    headlineMetric: { kind: 'live-web-servers', rule: 'single', unit: 'live web servers' },
+    inputs: ['consolidate-round-1', 'brute-force'],
+    kbArticle: null,
+    helpKey: 'consolidationRound2',
+    jobs: [],
+    headlineValue: (ws) => {
+      const fresh = isRoundHttpxFresh(ws.mostRecentHttpxScan, [
+        ws.mostRecentShuffleDNSScan,
+        ws.mostRecentShuffleDNSCustomScan,
+        ws.mostRecentCeWLScan,
+      ]);
+      return fresh ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null;
+    },
+    Body: WildcardConsolidateRound2Body,
+  },
+  {
+    id: 'javascript-discovery',
+    workflow: 'wildcard',
+    title: 'JavaScript and link discovery',
+    parent: 'consolidate-round-1',
+    needs: 'live_web_servers',
+    gives: 'crawl_results',
+    kind: 'tools',
+    summary: 'Crawl the live web servers for subdomains in links and JavaScript.',
+    headlineMetric: { kind: 'subdomains', rule: 'sum', unit: 'subdomains found' },
+    inputs: ['consolidate-round-1'],
+    kbArticle: null,
+    helpKey: 'javascriptDiscovery',
+    jobs: [
+      { key: 'gospider' },
+      { key: 'subdomainizer' },
+    ],
+    headlineValue: (ws) => sumOrNull([
+      scanCountOrNull(ws.mostRecentGoSpiderScan),
+      scanCountOrNull(ws.mostRecentSubdomainizerScan),
+    ]),
+    Body: WildcardJavascriptDiscoveryBody,
+  },
+  {
+    id: 'consolidate-round-3',
+    workflow: 'wildcard',
+    title: 'Consolidate and probe, round 3',
+    parent: 'javascript-discovery',
+    needs: 'crawl_results',
+    gives: 'live_web_servers',
+    kind: 'pipeline',
+    summary: 'The final merge and probe before you choose targets.',
+    headlineMetric: { kind: 'live-web-servers', rule: 'single', unit: 'live web servers' },
+    inputs: ['consolidate-round-2', 'javascript-discovery'],
+    kbArticle: null,
+    helpKey: 'consolidationRound3',
+    jobs: [],
+    headlineValue: (ws) => {
+      const fresh = isRoundHttpxFresh(ws.mostRecentHttpxScan, [
+        ws.mostRecentGoSpiderScan,
+        ws.mostRecentSubdomainizerScan,
+      ]);
+      return fresh ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null;
+    },
+    Body: WildcardConsolidateRound3Body,
+  },
+  {
+    id: 'decision-point',
+    workflow: 'wildcard',
+    title: 'Decision point',
+    parent: null,
+    needs: 'live_web_servers',
+    gives: null,
+    kind: 'decision',
+    summary: 'Capture metadata on every live web server and pick the targets worth your time.',
+    headlineMetric: { kind: 'servers-profiled', rule: 'single', unit: 'servers profiled' },
+    inputs: ['consolidate-round-3'],
+    kbArticle: null,
+    helpKey: 'decisionPoint',
+    jobs: [
+      { key: 'metadata' },
+      { key: 'nuclei-screenshot' },
+    ],
+    headlineValue: (ws) => {
+      const scan = ws.mostRecentMetaDataScan;
+      if (!scan) return null;
+      if (scan.status === 'success' || scan.status === 'completed' || scan.status === 'cancelled') {
+        return typeof scan.total_urls === 'number' ? scan.total_urls : null;
+      }
+      return null;
+    },
+    Body: WildcardDecisionPointBody,
+  },
+  {
+    id: 'url-workflow',
+    workflow: 'wildcard',
+    title: 'URL workflow',
+    parent: 'decision-point',
+    needs: 'live_web_servers',
+    gives: null,
+    kind: 'workflow',
+    opens: 'url',
+    summary: 'Work each live web server in its own URL workflow. Every one is a URL target linked to {{target}}.',
+    headlineMetric: { kind: 'url-targets', rule: 'single', unit: 'URL targets' },
+    inputs: ['decision-point'],
+    kbArticle: null,
+    helpKey: null,
+    jobs: [],
+    headlineValue: (ws) => {
+      const count = ws.childTargetCounts?.['wildcard/url-workflow'];
+      return typeof count === 'number' && count > 0 ? count : null;
+    },
+    Body: ({ ws, section }) => (
+      <NestedWorkflowStepBody
+        ws={ws}
+        childType="URL"
+        sectionId={section?.id || 'url-workflow'}
+        workflowId={section?.workflowId || null}
+      />
+    ),
+  },
+  {
+    id: 'nuclei',
+    workflow: 'wildcard',
+    title: 'Nuclei scanning',
+    parent: null,
+    needs: 'live_web_servers',
+    gives: null,
+    kind: 'tools',
+    summary: 'Scan the live web servers for known vulnerabilities with templates.',
+    headlineMetric: { kind: 'findings', rule: 'single', unit: 'findings' },
+    inputs: ['consolidate-round-3'],
+    kbArticle: null,
+    helpKey: 'wildcardNucleiScanning',
+    jobs: [{ key: 'nuclei' }],
+    headlineValue: (ws) =>
+      typeof ws.getWildcardNucleiTotalFindings === 'function' && ws.mostRecentWildcardNucleiScan
+        ? ws.getWildcardNucleiTotalFindings()
+        : null,
+    impactfulValue: (ws) =>
+      typeof ws.getWildcardNucleiImpactfulFindings === 'function'
+        ? ws.getWildcardNucleiImpactfulFindings()
+        : 0,
+    Body: WildcardNucleiBody,
+  },
+];
+
+function hasScreenshotRunEnded(ws = {}) {
+  const ended = (scan) => {
+    const s = String(scan?.status || '').toLowerCase();
+    return s === 'success' || s === 'completed' || s === 'cancelled';
+  };
+  return ended(ws.mostRecentMetaDataScan) || ended(ws.mostRecentNucleiScreenshotScan);
+}
+
+const WILDCARD_BY_ID = new Map(WILDCARD_SECTIONS.map((s) => [s.id, s]));
+const wildcardHeadline = (id, ws) => WILDCARD_BY_ID.get(id)?.headlineValue?.(ws) ?? null;
+
+export const WILDCARD_WORKFLOW = {
+  workflow: 'wildcard',
+  type: 'Wildcard',
+  groups: [],
+  sections: WILDCARD_SECTIONS,
+  kpis: [
+    {
+      kind: 'subdomains-found',
+      label: 'Subdomains found',
+      value: (ws) => sumOrNull([
+        wildcardHeadline('active-enumeration', ws),
+        wildcardHeadline('subdomain-scraping', ws),
+        wildcardHeadline('brute-force', ws),
+        wildcardHeadline('javascript-discovery', ws),
+      ]),
+      from: ['active-enumeration', 'subdomain-scraping', 'brute-force', 'javascript-discovery'],
+    },
+    {
+      kind: 'unique-subdomains',
+      label: 'Unique subdomains',
+      value: (ws) =>
+        Array.isArray(ws.consolidatedSubdomains) && ws.consolidatedSubdomains.length > 0
+          ? ws.consolidatedSubdomains.length
+          : (typeof ws.consolidatedCount === 'number' && ws.consolidatedCount > 0 ? ws.consolidatedCount : null),
+      from: (ws) => [resolveWildcardRoundSection(ws)],
+    },
+    {
+      kind: 'live-web-servers',
+      label: 'Live web servers',
+      value: (ws) => (ws.mostRecentHttpxScan ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null),
+      from: (ws) => [resolveWildcardRoundSection(ws)],
+    },
+    {
+      kind: 'screenshots',
+      label: 'Screenshots',
+      value: (ws) => (hasScreenshotRunEnded(ws) && typeof ws.screenshotCount === 'number' ? ws.screenshotCount : null),
+      from: ['decision-point'],
+    },
+    {
+      kind: 'findings',
+      label: 'Findings',
+      value: (ws) => wildcardHeadline('nuclei', ws),
+      from: ['nuclei'],
+      impactful: (ws) => WILDCARD_BY_ID.get('nuclei')?.impactfulValue?.(ws) ?? 0,
+    },
+  ],
+  moreResults: [],
+  overviewJobs: [{ key: 'auto-scan', confirmCancel: true }],
+};
+
+export default WILDCARD_WORKFLOW;

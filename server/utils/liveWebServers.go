@@ -10,9 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -195,9 +193,14 @@ var defaultHttpxPorts = []int{443}
 
 // ExecuteAndParseHttpxScan runs the httpx scan and processes its results
 func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig) {
-	defer trackDiscoveryRunner(scanID)()
+	ctx, end := BeginScanRun("httpx", scanID)
+	defer end()
 	log.Printf("[INFO] Starting httpx scan for domain %s (scan ID: %s)", domain, scanID)
 	startTime := time.Now()
+
+	if ScanStopped(ctx, "httpx", scanID) {
+		return
+	}
 
 	rateLimit := GetHttpxRateLimit()
 	log.Printf("[INFO] Using rate limit of %d for HTTPX scan", rateLimit)
@@ -244,26 +247,31 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		domainsToScan = []string{domain}
 	}
 
-	tempDir := filepath.Join("/tmp", fmt.Sprintf("httpx-%s", scanID))
-	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		log.Printf("[ERROR] Failed to create temp directory: %v", err)
-		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create temp directory: %v", err), "", time.Since(startTime).String())
+	containerDir := fmt.Sprintf("/tmp/httpx-%s", scanID)
+	containerDomainsFile := containerDir + "/domains.txt"
+	containerOutputFile := containerDir + "/httpx-output.json"
+
+	mkCtx, mkCancel := scanHousekeepingCtx(ctx)
+	out, mkErr := exec.CommandContext(mkCtx, "docker", "exec", "ars0n-framework-v2-httpx-1", "mkdir", "-p", containerDir).CombinedOutput()
+	mkCancel()
+	if mkErr != nil {
+		log.Printf("[ERROR] Failed to create temp directory in httpx container: %v (%s)", mkErr, string(out))
+		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to create temp directory: %v", mkErr), "", time.Since(startTime).String())
 		return
 	}
-	log.Printf("[DEBUG] Created temporary directory: %s", tempDir)
 	defer func() {
-		log.Printf("[DEBUG] Cleaning up temporary directory: %s", tempDir)
-		os.RemoveAll(tempDir)
+		log.Printf("[DEBUG] Cleaning up httpx container directory: %s", containerDir)
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", "ars0n-framework-v2-httpx-1", "rm", "-rf", containerDir).Run()
 	}()
 
-	domainsFile := filepath.Join(tempDir, "domains.txt")
-	outputFile := filepath.Join(tempDir, "httpx-output.json")
-	if err := os.WriteFile(domainsFile, []byte(strings.Join(domainsToScan, "\n")), 0644); err != nil {
-		log.Printf("[ERROR] Failed to write domains file: %v", err)
+	if err := writeContainerFile(context.Background(), "ars0n-framework-v2-httpx-1", containerDomainsFile, strings.Join(domainsToScan, "\n")+"\n"); err != nil {
+		log.Printf("[ERROR] Failed to write domains file into httpx container: %v", err)
 		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to write domains file: %v", err), "", time.Since(startTime).String())
 		return
 	}
-	log.Printf("[DEBUG] Wrote %d domains to file: %s", len(domainsToScan), domainsFile)
+	log.Printf("[DEBUG] Wrote %d domains to httpx container file: %s", len(domainsToScan), containerDomainsFile)
 
 	ports := append([]int(nil), defaultHttpxPorts...)
 	timeout := 10
@@ -303,7 +311,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		"ars0n-framework-v2-httpx-1",
 		"httpx",
 		"-duc", // runner-owned: no update check (phone-home) on any scan
-		"-l", filepath.Join("/tmp", fmt.Sprintf("httpx-%s", scanID), "domains.txt"),
+		"-l", containerDomainsFile,
 		"-json",
 		"-no-color",
 		"-timeout", fmt.Sprintf("%d", timeout),
@@ -543,49 +551,61 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		dockerCmd = append(dockerCmd, "-H", customHeader)
 	}
 
-	dockerCmd = append(dockerCmd, "-o", filepath.Join("/tmp", fmt.Sprintf("httpx-%s", scanID), "httpx-output.json"))
-	dockerCmd = tagDiscoveryDockerArgs(dockerCmd, scanID)
+	dockerCmd = append(dockerCmd, "-o", containerOutputFile)
 
-	if discoveryScanCancelled("httpx", scanID) {
+	if ScanStopped(ctx, "httpx", scanID) {
 		return
 	}
-	cmd := exec.Command(dockerCmd[0], dockerCmd[1:]...)
+	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(60*time.Minute))
+	defer runCancel()
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, dockerCmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	log.Printf("[DEBUG] Running command: %s", strings.Join(dockerCmd, " "))
+	log.Printf("[DEBUG] Running command: %s", cmd.String())
 	err = cmd.Run()
+	stopWatch()
 	execTime := time.Since(startTime).String()
 
 	if err != nil {
+		if ScanRunCancelled(ctx) {
+			return
+		}
+		if sc, ok := ScanStopCauseOf(runCtx); ok && sc.By == "limit" {
+			RecordScanStop(ctx, "httpx", scanID, sc)
+			UpdateHttpxScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), execTime)
+			return
+		}
 		errMsg := stderr.String()
 		log.Printf("[ERROR] httpx scan failed for %s: %v\nStderr: %s", domain, err, errMsg)
 		log.Printf("[DEBUG] Command stdout: %s", stdout.String())
-		UpdateHttpxScanStatus(scanID, "error", "", errMsg, strings.Join(dockerCmd, " "), execTime)
+		UpdateHttpxScanStatus(scanID, "error", "", errMsg, cmd.String(), execTime)
 		return
 	}
 	log.Printf("[DEBUG] httpx scan completed successfully in %s", execTime)
 
 	// Cancelled after httpx exited cleanly: do not write target_urls or mark other hosts no longer
 	// live on behalf of a scan the operator stopped.
-	if discoveryScanCancelled("httpx", scanID) {
+	if ScanStopped(ctx, "httpx", scanID) {
 		return
 	}
 
-	// Read the output file
-	log.Printf("[DEBUG] Reading output file: %s", outputFile)
-	result, err := os.ReadFile(outputFile)
+	// Read the output file directly from the isolated httpx container
+	log.Printf("[DEBUG] Reading httpx container output file: %s", containerOutputFile)
+	catCtx, catCancel := scanHousekeepingCtx(ctx)
+	result, err := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-httpx-1", "cat", containerOutputFile).Output()
+	catCancel()
 	if err != nil {
 		log.Printf("[ERROR] Failed to read output file: %v", err)
-		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), strings.Join(dockerCmd, " "), execTime)
+		UpdateHttpxScanStatus(scanID, "error", "", fmt.Sprintf("Failed to read output file: %v", err), cmd.String(), execTime)
 		return
 	}
 
 	resultStr := string(result)
 	if resultStr == "" {
 		log.Printf("[INFO] No results found in output file")
-		UpdateHttpxScanStatus(scanID, "completed", "", "No results found", strings.Join(dockerCmd, " "), execTime)
+		UpdateHttpxScanStatus(scanID, "completed", "", "No results found", cmd.String(), execTime)
 		return
 	}
 	// Process results and update target URLs
@@ -616,14 +636,14 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		log.Printf("[WARN] Failed to mark old target URLs as no longer live: %v", err)
 	}
 
-	UpdateHttpxScanStatus(scanID, "success", resultStr, stderr.String(), strings.Join(dockerCmd, " "), execTime)
+	UpdateHttpxScanStatus(scanID, "success", resultStr, stderr.String(), cmd.String(), execTime)
 	log.Printf("[INFO] HTTPX scan completed in %s", execTime)
 }
 
 // UpdateHttpxScanStatus updates the status of a httpx scan in the database
 func UpdateHttpxScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating httpx scan status for %s to %s", scanID, status)
-	query := `UPDATE httpx_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6 AND status IS DISTINCT FROM 'cancelled'`
+	query := `UPDATE httpx_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update httpx scan status for %s: %v", scanID, err)
@@ -1148,21 +1168,29 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 		findingsJSONBytes = []byte("[]")
 	}
 
-	// Check if target URL exists and update accordingly
+	// Check if target URL exists for this scope target and update accordingly
 	var existingID string
 	var isNoLongerLive bool
 	err = dbPool.QueryRow(context.Background(),
-		`SELECT id, no_longer_live FROM target_urls WHERE url = $1`,
-		url).Scan(&existingID, &isNoLongerLive)
+		`SELECT id, no_longer_live FROM target_urls WHERE url = $1 AND scope_target_id = $2`,
+		url, scopeTargetID).Scan(&existingID, &isNoLongerLive)
 
 	if err == pgx.ErrNoRows {
+		// Compute an initial server-side ROI score immediately on insert (instead of hardcoded 50).
+		initialScore := CalculateROIScore(ROITargetInput{
+			URL:          url,
+			StatusCode:   statusCode,
+			Title:        title,
+			WebServer:    webServer,
+			Technologies: technologies,
+		})
 		// Insert new target URL
 		_, err = dbPool.Exec(context.Background(),
 			`INSERT INTO target_urls (
 				url, status_code, title, web_server, technologies, 
 				content_length, scope_target_id, newly_discovered, no_longer_live,
 				findings_json, roi_score
-			) VALUES ($1, $2, $3, $4, $5::text[], $6, $7, true, false, $8::jsonb, 50)`,
+			) VALUES ($1, $2, $3, $4, $5::text[], $6, $7, true, false, $8::jsonb, $9)`,
 			url,
 			statusCode,
 			title,
@@ -1170,10 +1198,11 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 			technologies,
 			contentLength,
 			scopeTargetID,
-			findingsJSONBytes)
+			findingsJSONBytes,
+			initialScore)
 
 		if err == nil {
-			log.Printf("[STATUS_CODE] URL: %s | Status: %d | Inserted from HTTPX", url, statusCode)
+			log.Printf("[STATUS_CODE] URL: %s | Status: %d | ROI: %d | Inserted from HTTPX", url, statusCode, initialScore)
 		}
 	} else if err == nil {
 		// Update existing target URL
@@ -1201,7 +1230,11 @@ func UpdateTargetURLFromHttpx(scopeTargetID string, httpxData map[string]interfa
 			existingID)
 
 		if err == nil {
-			log.Printf("[STATUS_CODE] URL: %s | Status: %d | Updated from HTTPX", url, statusCode)
+			if newScore, rerr := CalculateAndPersistROIScore(context.Background(), existingID); rerr == nil {
+				log.Printf("[STATUS_CODE] URL: %s | Status: %d | ROI: %d | Updated from HTTPX", url, statusCode, newScore)
+			} else {
+				log.Printf("[STATUS_CODE] URL: %s | Status: %d | Updated from HTTPX", url, statusCode)
+			}
 		}
 	} else {
 		return err
@@ -1258,7 +1291,7 @@ func parseTargetURLPagination(r *http.Request) (string, []interface{}) {
 // thumbnail link and fetch the actual screenshot / full detail per-row on demand (G1.2).
 // This is the list payload for the perf-sensitive screens (audit §1.2). args[0] is the
 // scope_target_id; any further args are the LIMIT/OFFSET values from parseTargetURLPagination.
-func getLeanTargetURLsForScopeTarget(w http.ResponseWriter, pagination string, args []interface{}) {
+func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter, pagination string, args []interface{}) {
 	query := `
 		SELECT
 			id,
@@ -1277,12 +1310,12 @@ func getLeanTargetURLsForScopeTarget(w http.ResponseWriter, pagination string, a
 			has_untrusted_root_ssl,
 			roi_score,
 			created_at,
-			(screenshot IS NOT NULL AND screenshot != '') AS has_screenshot
+			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
 		ORDER BY roi_score DESC, created_at DESC` + pagination
 
-	rows, err := dbPool.Query(context.Background(), query, args...)
+	rows, err := dbPool.Query(ctx, query, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get lean target URLs: %v", err)
 		http.Error(w, "Failed to get target URLs", http.StatusInternalServerError)
@@ -1372,7 +1405,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	pagination, extraArgs := parseTargetURLPagination(r)
 	args := append([]interface{}{scopeTargetID}, extraArgs...)
 	if r.URL.Query().Get("lean") == "true" {
-		getLeanTargetURLsForScopeTarget(w, pagination, args)
+		getLeanTargetURLsForScopeTarget(r.Context(), w, pagination, args)
 		return
 	}
 
@@ -1382,7 +1415,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	// GET /target-urls/{id}/screenshot instead); `?response=false` drops the raw HTTP body
 	// (unused by the MetaData screen). Both default to the original full payload. A
 	// has_screenshot boolean is always added so the UI knows whether to request the image.
-	screenshotExpr := "screenshot"
+	screenshotExpr := "COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '')"
 	if r.URL.Query().Get("screenshot") == "false" {
 		screenshotExpr = "''"
 	}
@@ -1423,12 +1456,12 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			roi_score,
 			created_at,
 			` + screenshotExpr + ` AS screenshot,
-			(screenshot IS NOT NULL AND screenshot != '') AS has_screenshot
+			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
 		ORDER BY roi_score DESC, created_at DESC` + pagination
 
-	rows, err := dbPool.Query(context.Background(), query, args...)
+	rows, err := dbPool.Query(r.Context(), query, args...)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get target URLs: %v", err)
 		http.Error(w, "Failed to get target URLs", http.StatusInternalServerError)
@@ -1572,7 +1605,8 @@ func GetTargetURLByID(w http.ResponseWriter, r *http.Request) {
 			http_response_headers, has_deprecated_tls, has_expired_ssl, has_mismatched_ssl,
 			has_revoked_ssl, has_self_signed_ssl, has_untrusted_root_ssl, dns_a_records,
 			dns_aaaa_records, dns_cname_records, dns_mx_records, dns_txt_records,
-			dns_ns_records, dns_ptr_records, dns_srv_records, roi_score, created_at, screenshot
+			dns_ns_records, dns_ptr_records, dns_srv_records, roi_score, created_at,
+			COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '') AS screenshot
 		FROM target_urls
 		WHERE id = $1`
 
@@ -1609,7 +1643,7 @@ func GetTargetURLByID(w http.ResponseWriter, r *http.Request) {
 		screenshot          sql.NullString
 	)
 
-	err := dbPool.QueryRow(context.Background(), query, id).Scan(
+	err := dbPool.QueryRow(r.Context(), query, id).Scan(
 		&urlID, &url, &scopeTargetID, &statusCode, &title, &webServer, &technologies,
 		&contentLength, &findingsJSON, &katanaResults, &ffufResults, &httpResponse,
 		&httpResponseHeaders, &hasDeprecatedTLS, &hasExpiredSSL, &hasMismatchedSSL,
@@ -1664,9 +1698,8 @@ func GetTargetURLByID(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(targetURL)
 }
 
-// GetTargetURLScreenshot serves a single target URL's screenshot as a binary PNG, decoded
-// from the base64 stored in the DB, so the UI can lazy-load it via <img src=…> instead of
-// shipping every screenshot inline (G1.2 / audit §1.4).
+// GetTargetURLScreenshot serves a single target URL's screenshot as raw binary bytes
+// directly from target_url_screenshots (BYTEA), with fallback to legacy target_urls.screenshot base64.
 func GetTargetURLScreenshot(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	id := vars["id"]
@@ -1675,8 +1708,28 @@ func GetTargetURLScreenshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var contentType string
+	var imgData []byte
+	err := dbPool.QueryRow(r.Context(),
+		`SELECT content_type, data FROM target_url_screenshots WHERE target_url_id = $1`, id).Scan(&contentType, &imgData)
+	if err == nil && len(imgData) > 0 {
+		if strings.TrimSpace(contentType) == "" {
+			contentType = "image/png"
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Write(imgData)
+		return
+	}
+	if err != nil && err != pgx.ErrNoRows {
+		log.Printf("[ERROR] Failed to query target_url_screenshots for %s: %v", id, err)
+		http.Error(w, "Failed to get screenshot", http.StatusInternalServerError)
+		return
+	}
+
+	// Fallback for any legacy row not yet migrated out of target_urls.screenshot.
 	var screenshot sql.NullString
-	err := dbPool.QueryRow(context.Background(),
+	err = dbPool.QueryRow(r.Context(),
 		`SELECT screenshot FROM target_urls WHERE id = $1`, id).Scan(&screenshot)
 	if err == pgx.ErrNoRows {
 		http.Error(w, "Target URL not found", http.StatusNotFound)
@@ -1697,7 +1750,7 @@ func GetTargetURLScreenshot(w http.ResponseWriter, r *http.Request) {
 	if idx := strings.Index(b64, "base64,"); idx != -1 {
 		b64 = b64[idx+len("base64,"):]
 	}
-	imgData, err := base64.StdEncoding.DecodeString(b64)
+	imgData, err = base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		log.Printf("[ERROR] Failed to decode screenshot for target URL %s: %v", id, err)
 		http.Error(w, "Invalid screenshot data", http.StatusInternalServerError)
@@ -1737,58 +1790,58 @@ func UpdateTargetURLROIScore(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// ConsolidateCompanyDomains consolidates company domains from various sources
-func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
-	log.Printf("[INFO] Starting company domain consolidation for scope target: %s", scopeTargetID)
+type domainSourceQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
 
-	// Start a transaction
-	tx, err := dbPool.Begin(context.Background())
-	if err != nil {
-		return nil, fmt.Errorf("failed to start transaction: %v", err)
-	}
-	defer tx.Rollback(context.Background())
-
+// CollectCompanyRootDomains reads every root-domain source used by ConsolidateCompanyDomains.
+// Both Consolidate and GET /scopetarget/{id}/data call this function so the step lock and the
+// Consolidate button can never disagree.
+func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scopeTargetID string) (map[string]string, error) {
 	domainMap := make(map[string]string) // domain -> source
 
 	// 1. Get domains from Google Dorking
-	log.Printf("[INFO] Fetching Google Dorking domains...")
-	googleRows, err := tx.Query(context.Background(),
+	googleRows, err := q.Query(ctx,
 		`SELECT domain FROM google_dorking_domains WHERE scope_target_id = $1`,
 		scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Google Dorking domains: %v", err)
 	} else {
-		defer googleRows.Close()
 		for googleRows.Next() {
 			var domain string
 			if err := googleRows.Scan(&domain); err == nil {
-				domainMap[domain] = "google_dorking"
+				domain = strings.TrimSpace(domain)
+				if domain != "" {
+					domainMap[domain] = "google_dorking"
+				}
 			}
 		}
+		googleRows.Close()
 	}
 
 	// 2. Get domains from Reverse Whois
-	log.Printf("[INFO] Fetching Reverse Whois domains...")
-	whoisRows, err := tx.Query(context.Background(),
+	whoisRows, err := q.Query(ctx,
 		`SELECT domain FROM reverse_whois_domains WHERE scope_target_id = $1`,
 		scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Reverse Whois domains: %v", err)
 	} else {
-		defer whoisRows.Close()
 		for whoisRows.Next() {
 			var domain string
 			if err := whoisRows.Scan(&domain); err == nil {
-				if _, exists := domainMap[domain]; !exists {
-					domainMap[domain] = "reverse_whois"
+				domain = strings.TrimSpace(domain)
+				if domain != "" {
+					if _, exists := domainMap[domain]; !exists {
+						domainMap[domain] = "reverse_whois"
+					}
 				}
 			}
 		}
+		whoisRows.Close()
 	}
 
 	// 3. Get domains from CTL Company scans (most recent only)
-	log.Printf("[INFO] Fetching CTL Company domains...")
-	ctlRows, err := tx.Query(context.Background(),
+	ctlRows, err := q.Query(ctx,
 		`SELECT result FROM ctl_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1796,7 +1849,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get CTL Company domains: %v", err)
 	} else {
-		defer ctlRows.Close()
 		for ctlRows.Next() {
 			var result string
 			if err := ctlRows.Scan(&result); err == nil && result != "" {
@@ -1811,11 +1863,25 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		ctlRows.Close()
+	}
+
+	extractDomainFromEntry := func(entry interface{}) string {
+		switch v := entry.(type) {
+		case string:
+			return strings.TrimSpace(v)
+		case map[string]interface{}:
+			for _, key := range []string{"domain", "hostname", "name"} {
+				if s, ok := v[key].(string); ok && strings.TrimSpace(s) != "" {
+					return strings.TrimSpace(s)
+				}
+			}
+		}
+		return ""
 	}
 
 	// 4. Get domains from SecurityTrails Company scans (most recent only)
-	log.Printf("[INFO] Fetching SecurityTrails Company domains...")
-	stRows, err := tx.Query(context.Background(),
+	stRows, err := q.Query(ctx,
 		`SELECT result FROM securitytrails_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1823,7 +1889,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get SecurityTrails Company domains: %v", err)
 	} else {
-		defer stRows.Close()
 		for stRows.Next() {
 			var result string
 			if err := stRows.Scan(&result); err == nil && result != "" {
@@ -1831,12 +1896,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
 					if domains, ok := resultData["domains"].([]interface{}); ok {
 						for _, d := range domains {
-							if domain, ok := d.(string); ok {
-								domain = strings.TrimSpace(domain)
-								if domain != "" {
-									if _, exists := domainMap[domain]; !exists {
-										domainMap[domain] = "securitytrails_company"
-									}
+							if domain := extractDomainFromEntry(d); domain != "" {
+								if _, exists := domainMap[domain]; !exists {
+									domainMap[domain] = "securitytrails_company"
 								}
 							}
 						}
@@ -1844,11 +1906,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		stRows.Close()
 	}
 
 	// 5. Get domains from Censys Company scans (most recent only)
-	log.Printf("[INFO] Fetching Censys Company domains...")
-	censysRows, err := tx.Query(context.Background(),
+	censysRows, err := q.Query(ctx,
 		`SELECT result FROM censys_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1856,7 +1918,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Censys Company domains: %v", err)
 	} else {
-		defer censysRows.Close()
 		for censysRows.Next() {
 			var result string
 			if err := censysRows.Scan(&result); err == nil && result != "" {
@@ -1864,12 +1925,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
 					if domains, ok := resultData["domains"].([]interface{}); ok {
 						for _, d := range domains {
-							if domain, ok := d.(string); ok {
-								domain = strings.TrimSpace(domain)
-								if domain != "" {
-									if _, exists := domainMap[domain]; !exists {
-										domainMap[domain] = "censys_company"
-									}
+							if domain := extractDomainFromEntry(d); domain != "" {
+								if _, exists := domainMap[domain]; !exists {
+									domainMap[domain] = "censys_company"
 								}
 							}
 						}
@@ -1877,11 +1935,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		censysRows.Close()
 	}
 
 	// 6. Get domains from GitHub Recon scans (most recent only)
-	log.Printf("[INFO] Fetching GitHub Recon domains...")
-	githubRows, err := tx.Query(context.Background(),
+	githubRows, err := q.Query(ctx,
 		`SELECT result FROM github_recon_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1889,7 +1947,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get GitHub Recon domains: %v", err)
 	} else {
-		defer githubRows.Close()
 		for githubRows.Next() {
 			var result string
 			if err := githubRows.Scan(&result); err == nil && result != "" {
@@ -1897,12 +1954,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				if err := json.Unmarshal([]byte(result), &resultData); err == nil {
 					if domains, ok := resultData["domains"].([]interface{}); ok {
 						for _, d := range domains {
-							if domain, ok := d.(string); ok {
-								domain = strings.TrimSpace(domain)
-								if domain != "" {
-									if _, exists := domainMap[domain]; !exists {
-										domainMap[domain] = "github_recon"
-									}
+							if domain := extractDomainFromEntry(d); domain != "" {
+								if _, exists := domainMap[domain]; !exists {
+									domainMap[domain] = "github_recon"
 								}
 							}
 						}
@@ -1910,11 +1964,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		githubRows.Close()
 	}
 
 	// 7. Get domains from Shodan Company scans (most recent only)
-	log.Printf("[INFO] Fetching Shodan Company domains...")
-	shodanRows, err := tx.Query(context.Background(),
+	shodanRows, err := q.Query(ctx,
 		`SELECT result FROM shodan_company_scans 
 		 WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL 
 		 ORDER BY created_at DESC LIMIT 1`,
@@ -1922,7 +1976,6 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Shodan Company domains: %v", err)
 	} else {
-		defer shodanRows.Close()
 		for shodanRows.Next() {
 			var result string
 			if err := shodanRows.Scan(&result); err == nil && result != "" {
@@ -1943,11 +1996,11 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		shodanRows.Close()
 	}
 
 	// 8. Get domains from Live Web Servers (from ASN network ranges)
-	log.Printf("[INFO] Fetching Live Web Server domains from ASN scans...")
-	liveRows, err := tx.Query(context.Background(),
+	liveRows, err := q.Query(ctx,
 		`SELECT DISTINCT lws.url 
 		 FROM live_web_servers lws
 		 JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
@@ -1957,11 +2010,9 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err != nil {
 		log.Printf("[ERROR] Failed to get Live Web Server domains: %v", err)
 	} else {
-		defer liveRows.Close()
 		for liveRows.Next() {
 			var url string
 			if err := liveRows.Scan(&url); err == nil {
-				// Extract domain from URL
 				if url != "" {
 					if domain := extractDomainFromURLInConsolidation(url); domain != "" && !isIPv4AddressInConsolidation(domain) {
 						if _, exists := domainMap[domain]; !exists {
@@ -1971,6 +2022,26 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 				}
 			}
 		}
+		liveRows.Close()
+	}
+
+	return domainMap, nil
+}
+
+// ConsolidateCompanyDomains consolidates company domains from various sources
+func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
+	log.Printf("[INFO] Starting company domain consolidation for scope target: %s", scopeTargetID)
+
+	// Start a transaction
+	tx, err := dbPool.Begin(context.Background())
+	if err != nil {
+		return nil, fmt.Errorf("failed to start transaction: %v", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	domainMap, err := CollectCompanyRootDomains(context.Background(), tx, scopeTargetID)
+	if err != nil {
+		return nil, err
 	}
 
 	// Convert to sorted slice

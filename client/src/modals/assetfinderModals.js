@@ -1,46 +1,66 @@
-import { useMemo } from 'react';
-import { Modal, Table } from 'react-bootstrap';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 export const AssetfinderResultsModal = ({
   showAssetfinderResultsModal,
   handleCloseAssetfinderResultsModal,
-  assetfinderResults
+  assetfinderResults,
 }) => {
-  const parseAssetfinderResults = (results) => {
-    if (!results || !results.result) return [];
+  const [footerMeta, setFooterMeta] = useState('');
+
+  const rows = useMemo(() => {
+    if (!assetfinderResults?.result) return [];
     try {
-      return results.result.split('\n')
-        .filter(line => line.trim())
-        .map(line => line.trim());
+      return assetfinderResults.result
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain }));
     } catch (error) {
       console.error('Error parsing Assetfinder results:', error);
       return [];
     }
-  };
+  }, [assetfinderResults]);
 
-  const parsedResults = useMemo(() => assetfinderResults ? parseAssetfinderResults(assetfinderResults) : [], [assetfinderResults]);
+  const columns = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
+  );
+
+  const lead = assetfinderResults?.created_at
+    ? `completed ${formatTimestamp(assetfinderResults.created_at)}`
+    : null;
 
   return (
-    <Modal data-bs-theme="dark" show={showAssetfinderResultsModal} onHide={handleCloseAssetfinderResultsModal} size="xl">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Assetfinder Results</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Table striped bordered hover>
-          <thead>
-            <tr>
-              <th>Subdomain</th>
-            </tr>
-          </thead>
-          <tbody>
-            {parsedResults.map((subdomain, index) => (
-              <tr key={index}>
-                <td>{subdomain}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </Modal.Body>
-    </Modal>
+    <AppModal
+      show={showAssetfinderResultsModal}
+      onHide={handleCloseAssetfinderResultsModal}
+      title="Assetfinder results"
+      lead={lead}
+      badge={assetfinderResults ? <StatusPill status={assetfinderResults.status} /> : null}
+      size="lg"
+      surface="sheet"
+      showDefaultClose
+      footerMeta={footerMeta}
+    >
+      <DataTable
+        tableId="assetfinder-results"
+        noun={{ one: 'subdomain', many: 'subdomains' }}
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter subdomains... (-term to exclude)' }}
+        rowActions={standardRowActions({ copy: (r) => r.subdomain })}
+        copyAccessor={(r) => r.subdomain}
+        exportFilename="assetfinder-subdomains"
+        initialSort={{ key: 'subdomain', dir: 'asc' }}
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No subdomains yet',
+          description: 'Run an Assetfinder scan to populate discovered subdomains.',
+        }}
+      />
+    </AppModal>
   );
-}; 
+};

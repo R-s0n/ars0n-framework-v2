@@ -133,13 +133,9 @@ function extractUrl(raw) {
 
 function loadGeminiKey() {
   if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
-  const candidates = [
-    path.join(ROOT, '..', 'rs0n-io', 'dev', 'local', 'app.env'),
-    path.join(ROOT, '.env'),
-  ];
-  for (const f of candidates) {
-    if (!fs.existsSync(f)) continue;
-    const raw = fs.readFileSync(f, 'utf8');
+  const envPath = path.join(ROOT, '.env');
+  if (fs.existsSync(envPath)) {
+    const raw = fs.readFileSync(envPath, 'utf8');
     const m = raw.match(/^\s*GEMINI_API_KEY\s*=\s*(.+?)\s*$/m);
     if (m && m[1]) return m[1].replace(/^['"]|['"]$/g, '').trim();
   }
@@ -162,7 +158,8 @@ function computeKbSha256(relFiles) {
   for (const rel of relFiles) {
     h.update(rel);
     h.update('\0');
-    h.update(fs.readFileSync(path.join(KB_DIR, rel)));
+    // Line endings differ between Windows and Linux checkouts of the same commit.
+    h.update(fs.readFileSync(path.join(KB_DIR, rel), 'utf8').replace(/\r\n/g, '\n'));
     h.update('\0');
   }
   return h.digest('hex').slice(0, 24);

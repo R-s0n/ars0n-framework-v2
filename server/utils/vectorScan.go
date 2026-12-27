@@ -937,6 +937,16 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		input.SSRFFetchConfirmed = loadSSRFFetchConfirmed(ctx, scopeTargetID, vector.ID, findingCategoryFor(tool))
 	}
 	reportPath := fmt.Sprintf("/tmp/vector-%s-%s.out", scanID[:8], vector.ID[:8])
+	defer func() {
+		// Clean up container-local tmpfs artifacts (reports, dumped git repos, curl bodies, etc.)
+		// so long campaigns never exhaust tmpfs memory inside isolated scanner containers.
+		if tool.Container != "" && IsSafeContainerPath(reportPath) {
+			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cleanCancel()
+			exec.CommandContext(cleanCtx, "docker", "exec", tool.Container,
+				"sh", "-c", `rm -rf -- "$1" "$1".*`, "_", reportPath).Run()
+		}
+	}()
 	var warnings []string
 
 	// WCVS discovers unkeyed inputs from a wordlist, and a generic wordlist does not contain this
@@ -957,13 +967,17 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 		// Concatenated inside the container and de-duplicated, keeping first occurrence so WCVS's own
 		// ordering survives. Done here rather than in the Dockerfile because the discovered names
 		// change with the target.
+		const joinScript = `cat -- "$1" "$2" 2>/dev/null | awk 'NF && !seen[$0]++' > "$3"`
 		for _, pair := range [][3]string{
 			{wcvsShippedHeaderPath, wcvsHeaderWordlistPath, wcvsCombinedHeaderPath},
 			{wcvsShippedParamPath, wcvsParamWordlistPath, wcvsCombinedParamPath},
 		} {
-			join := "cat " + pair[0] + " " + pair[1] + " 2>/dev/null | awk 'NF && !seen[$0]++' > " + pair[2]
+			if !IsSafeContainerPath(pair[0]) || !IsSafeContainerPath(pair[1]) || !IsSafeContainerPath(pair[2]) {
+				warnings = append(warnings, "Skipped combining wordlists due to unsafe container path")
+				continue
+			}
 			if err := exec.CommandContext(ctx, "docker", "exec", tool.Container,
-				"sh", "-c", join).Run(); err != nil {
+				"sh", "-c", joinScript, "_", pair[0], pair[1], pair[2]).Run(); err != nil {
 				warnings = append(warnings, "Could not combine the wordlists, so this scan used "+
 					"whatever was already at "+pair[2]+": "+err.Error())
 			}
@@ -1068,11 +1082,12 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 
 		runCtx, cancel := context.WithTimeout(ctx, limit)
 		execArgs := append([]string{"exec", tool.Container, tool.Binary}, args...)
-		cmd := exec.CommandContext(runCtx, "docker", execArgs...)
+		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, execArgs...))
 		startedAt := time.Now()
 		output, err := cmd.CombinedOutput()
 		elapsed := time.Since(startedAt)
 		timedOut := runCtx.Err() == context.DeadlineExceeded
+		stopWatch()
 		cancel()
 
 		// Written BEFORE any of the branches below, all of which can return. A run that refused its
@@ -1289,8 +1304,12 @@ func readContainerFile(ctx context.Context, container, path string) (string, err
 	// The glob is *.json*, not *.json: TInjA's extension is jsonl, and a glob that misses it reads
 	// nothing, which the runner cannot tell apart from a scan that found nothing. That cost a live
 	// run reporting zero findings on a target where the tool had just found five by hand.
+	if !IsSafeContainerPath(path) {
+		return "", fmt.Errorf("unsafe container report path: %q", path)
+	}
+	const readScript = `cat -- "$1" 2>/dev/null || cat -- "$1"/*.json* 2>/dev/null`
 	out, err := exec.CommandContext(ctx, "docker", "exec", container,
-		"sh", "-c", "cat "+path+" 2>/dev/null || cat "+path+"/*.json* 2>/dev/null").Output()
+		"sh", "-c", readScript, "_", path).Output()
 	if err != nil {
 		return "", err
 	}
@@ -1301,11 +1320,15 @@ func readContainerFile(ctx context.Context, container, path string) (string, err
 }
 
 // writeContainerFile puts a file inside a tool container, for the tools that read their input from
-// one. Written through `sh -c cat > path` rather than `docker cp` so no temporary file is needed on
-// the API container's own disk.
+// one. Written through a constant positional-arg shell redirection rather than `docker cp` so no
+// temporary file is needed on the API container's own disk and path can never inject into sh.
 func writeContainerFile(ctx context.Context, container, path, content string) error {
+	if !IsSafeContainerPath(path) {
+		return fmt.Errorf("unsafe container path: %q", path)
+	}
+	const writeScript = `cat > "$1"`
 	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", container,
-		"sh", "-c", "cat > "+path)
+		"sh", "-c", writeScript, "_", path)
 	cmd.Stdin = strings.NewReader(content)
 	return cmd.Run()
 }

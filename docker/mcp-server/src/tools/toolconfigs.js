@@ -768,7 +768,15 @@ async function uploadWordlist(name, content) {
   form.append('wordlist', new Blob([content], { type: 'text/plain' }), name);
   form.append('name', name);
 
-  const res = await fetch(`${API_BASE}/ffuf-wordlists/upload`, { method: 'POST', body: form });
+  const api = require('../api');
+  const headers = typeof api.getAuthHeaders === 'function' ? api.getAuthHeaders() : {};
+  const signal = typeof api.timeoutSignal === 'function' ? api.timeoutSignal(60000) : undefined;
+  const res = await fetch(`${API_BASE}/ffuf-wordlists/upload`, {
+    method: 'POST',
+    headers,
+    body: form,
+    signal,
+  });
   const text = await res.text();
   if (!res.ok) throw new Error(`API POST /ffuf-wordlists/upload failed (${res.status}): ${text}`);
   if (!text) return {};

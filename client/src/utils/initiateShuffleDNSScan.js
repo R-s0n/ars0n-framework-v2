@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateShuffleDNSScan = async (
   activeTarget,
   monitorShuffleDNSScanStatus,
@@ -21,7 +23,7 @@ const initiateShuffleDNSScan = async (
   try {
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/shuffledns/run`,
       {
         method: 'POST',
@@ -52,10 +54,12 @@ const initiateShuffleDNSScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Shuffle DNS scan', error);
     console.error('Error initiating ShuffleDNS scan:', error);
     setIsShuffleDNSScanning(false);
     setMostRecentShuffleDNSScan(null);
     setMostRecentShuffleDNSScanStatus(null);
+    return false;
   }
 };
 

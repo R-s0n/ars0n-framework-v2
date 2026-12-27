@@ -5,21 +5,12 @@
 #
 # Pinned throughout: base by digest, jwt_tool v2.3.0 by commit, dependencies by hash in
 # requirements.txt (termcolor, pycryptodomex, requests, ratelimit; cprint was never imported).
-FROM python:3.11.17-slim-trixie@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce
+ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
+FROM ${ARS0N_BASE_PYTHON311}
 
 # The base digest predates DSA-6572-1 (ca-certificates 20250419+deb13u1, which drops the compromised
 # emSign ECC Root CA - G3 and Comodo AAA roots) and DSA-6549-1 (liblzma5). The upgrade brings both in
 # from the signed trixie-security repository, and the checks fail the build if a stale mirror did not.
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
-    && apt-get install -y --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge 20250419+deb13u1 \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liblzma5)" ge 5.8.1-1+deb13u2 \
-    && test ! -e /usr/share/ca-certificates/mozilla/emSign_ECC_Root_CA_-_G3.crt \
-    && test ! -e /usr/share/ca-certificates/mozilla/Comodo_AAA_Services_root.crt \
-    && ! ls /etc/ssl/certs | grep -q 'emSign_ECC_Root_CA_-_G3' \
-    && test -s /etc/ssl/certs/ca-certificates.crt \
-    && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
 
 # ratelimit only ships an sdist, so it is built with the base image's setuptools rather than letting
 # pip fetch an unpinned build backend. setuptools, wheel and packaging are then removed.
@@ -51,7 +42,9 @@ RUN python /opt/jwt_tool/jwt_tool.py \
 # patch did not apply.
 RUN sed -i 's|^proxy = .*|proxy = False|' /root/.jwt_tool/jwtconf.ini \
     && grep -qx 'proxy = False' /root/.jwt_tool/jwtconf.ini \
-    && ! grep -q '127.0.0.1:8080' /root/.jwt_tool/jwtconf.ini
+    && ! grep -q '127.0.0.1:8080' /root/.jwt_tool/jwtconf.ini \
+    && cp -a /root/.jwt_tool /home/ars0n/.jwt_tool \
+    && chown -R 1000:1000 /home/ars0n/.jwt_tool
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
 # trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping
@@ -71,5 +64,7 @@ sys.exit('supply-chain gate failed: %s' % bad if bad else None)"
 # with it.
 RUN python -m pip uninstall -y pip
 
+ENV HOME=/home/ars0n
 WORKDIR /opt/jwt_tool
+USER ars0n
 ENTRYPOINT ["python", "/opt/jwt_tool/jwt_tool.py"]

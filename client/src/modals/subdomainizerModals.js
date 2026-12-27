@@ -1,54 +1,67 @@
-import { useMemo } from 'react';
-import { Modal, Table } from 'react-bootstrap';
+import React, { useMemo, useState } from 'react';
+import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { formatTimestamp } from '../utils/formatters';
 
 export const SubdomainizerResultsModal = ({
   showSubdomainizerResultsModal,
   handleCloseSubdomainizerResultsModal,
-  subdomainizerResults
+  subdomainizerResults,
 }) => {
-  const parseSubdomainizerResults = (results) => {
-    if (!results || (!results.result && !results.stdout)) return [];
+  const [footerMeta, setFooterMeta] = useState('');
+
+  const rows = useMemo(() => {
+    if (!subdomainizerResults || (!subdomainizerResults.result && !subdomainizerResults.stdout)) return [];
     try {
-      // First try to use the processed results
-      if (results.result) {
-        return results.result.split('\n').filter(line => line.trim());
-      }
-      
-      // If no processed results, parse from stdout
-      if (results.stdout) {
-        return results.stdout.split('\n').filter(line => line.trim());
-      }
-      
-      return [];
+      const source = subdomainizerResults.result || subdomainizerResults.stdout || '';
+      return source
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((subdomain, idx) => ({ id: `${subdomain}-${idx}`, subdomain }));
     } catch (error) {
       console.error('Error parsing Subdomainizer results:', error);
       return [];
     }
-  };
+  }, [subdomainizerResults]);
 
-  const parsedResults = useMemo(() => subdomainizerResults ? parseSubdomainizerResults(subdomainizerResults) : [], [subdomainizerResults]);
+  const columns = useMemo(
+    () => [{ key: 'subdomain', label: 'Subdomain', type: 'host' }],
+    []
+  );
+
+  const lead = subdomainizerResults?.created_at
+    ? `completed ${formatTimestamp(subdomainizerResults.created_at)}`
+    : null;
 
   return (
-    <Modal data-bs-theme="dark" show={showSubdomainizerResultsModal} onHide={handleCloseSubdomainizerResultsModal} size="xl">
-      <Modal.Header closeButton>
-        <Modal.Title className="text-danger">Subdomainizer Results</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <Table striped bordered hover>
-          <thead>
-            <tr>
-              <th>Subdomain</th>
-            </tr>
-          </thead>
-          <tbody>
-            {parsedResults.map((subdomain, index) => (
-              <tr key={index}>
-                <td>{subdomain}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </Modal.Body>
-    </Modal>
+    <AppModal
+      show={showSubdomainizerResultsModal}
+      onHide={handleCloseSubdomainizerResultsModal}
+      title="Subdomainizer results"
+      lead={lead}
+      badge={subdomainizerResults ? <StatusPill status={subdomainizerResults.status} /> : null}
+      size="lg"
+      surface="sheet"
+      showDefaultClose
+      footerMeta={footerMeta}
+    >
+      <DataTable
+        tableId="subdomainizer-results"
+        noun={{ one: 'subdomain', many: 'subdomains' }}
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => r.id}
+        filter={{ preset: 'simple', placeholder: 'Filter subdomains... (-term to exclude)' }}
+        rowActions={standardRowActions({ copy: (r) => r.subdomain })}
+        copyAccessor={(r) => r.subdomain}
+        exportFilename="subdomainizer-subdomains"
+        initialSort={{ key: 'subdomain', dir: 'asc' }}
+        onFooterMetaChange={setFooterMeta}
+        empty={{
+          title: 'No subdomains yet',
+          description: 'Run Subdomainizer to extract subdomains from JavaScript files.',
+        }}
+      />
+    </AppModal>
   );
-}; 
+};

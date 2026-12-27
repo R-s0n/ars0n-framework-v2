@@ -1,87 +1,143 @@
+import React, { forwardRef } from 'react';
 import VirtualizedList from './VirtualizedList';
 
 /**
- * VirtualizedTable - tabular virtualization on top of {@link VirtualizedList} (G1.5).
+ * VirtualizedTable - tabular virtualization on top of VirtualizedList (G1.5, BUILD-SPEC 3.1.9).
  *
- * Because react-window rows are absolutely positioned, a real <table> can't be virtualized
- * directly. This renders a non-scrolling flex header above a virtualized body of flex rows; the
- * header and each row use the same per-column flex/width, so columns line up. Rows are
- * dynamic-height (multi-line cells grow instead of clipping).
- *
- * Sorting/selection state lives in the parent (passed via onSort / renderCell), so it survives
- * rows recycling as the user scrolls.
- *
- * Props:
- *   columns            [{ key, label, sortable?, flex?, width?, minWidth? }]
- *   rows               array of row data
- *   renderCell         (row, columnKey) => ReactNode
- *   onSort             (columnKey) => void   (only called for sortable columns)
- *   renderSortIcon     (columnKey) => ReactNode
- *   getRowKey          (row, index) => stable key
- *   height             CSS height of the scroll viewport (default '60vh')
- *   estimatedRowHeight px estimate before a row is measured (default 44)
- *   headerClassName, className, style
+ * Because react-window rows are absolutely positioned, an HTML table cannot be virtualized
+ * directly. This renders a sticky ARIA rowgroup header above a virtualized body of ARIA rows
+ * using the exact design-token classes of DataTable. Used only by DataTable.
  */
 
-const colStyle = (col) => ({
-  flex: col.flex != null ? col.flex : 1,
-  width: col.width,
-  minWidth: col.minWidth != null ? col.minWidth : 80,
-  wordBreak: 'break-word',
-});
+function colStyle(col) {
+  if (col.fixedWidth) {
+    return {
+      flex: `0 0 ${col.fixedWidth}`,
+      width: col.fixedWidth,
+      minWidth: col.fixedWidth,
+    };
+  }
+  return {
+    flex: col.flex != null ? col.flex : (col.width ? `0 0 ${col.width}` : '1 1 0'),
+    width: col.width,
+    minWidth: col.minWidth != null ? col.minWidth : 96,
+  };
+}
 
-const VirtualizedTable = ({
-  columns = [],
-  rows = [],
-  renderCell,
-  onSort,
-  renderSortIcon,
-  getRowKey,
-  height = '60vh',
-  estimatedRowHeight = 44,
-  headerClassName = '',
-  className,
-  style,
-}) => {
+const VirtualizedTable = forwardRef(function VirtualizedTable(
+  {
+    columns = [],
+    rows = [],
+    renderCell,
+    renderHeaderCell = null,
+    onSort,
+    renderSortIcon,
+    getRowKey,
+    getRowProps = null,
+    renderRowExtra = null,
+    height = '62vh',
+    estimatedRowHeight = 40,
+    compact = false,
+    ariaLabel = undefined,
+    headerClassName = '',
+    className = '',
+    style,
+  },
+  ref
+) {
   return (
-    <div className={className} style={style}>
-      <div className={`d-flex bg-dark border-bottom border-secondary ${headerClassName}`}>
-        {columns.map((col) => (
-          <div
-            key={col.key}
-            className="px-2 py-2 fw-bold text-white"
-            style={{
-              ...colStyle(col),
-              cursor: col.sortable && onSort ? 'pointer' : 'default',
-              userSelect: 'none',
-            }}
-            onClick={col.sortable && onSort ? () => onSort(col.key) : undefined}
-          >
-            {col.label}
-            {col.sortable && renderSortIcon ? <> {renderSortIcon(col.key)}</> : null}
-          </div>
-        ))}
-      </div>
-      <VirtualizedList
-        items={rows}
-        height={height}
-        estimatedItemSize={estimatedRowHeight}
-        itemKey={getRowKey}
-        renderItem={(row, index) => (
-          <div
-            className="d-flex border-bottom border-secondary"
-            style={{ background: index % 2 ? 'rgba(255,255,255,0.03)' : 'transparent' }}
-          >
-            {columns.map((col) => (
-              <div key={col.key} className="px-2 py-1 text-white" style={colStyle(col)}>
-                {renderCell(row, col.key)}
+    <div
+      role="table"
+      aria-label={ariaLabel}
+      aria-rowcount={rows.length + 1}
+      className={`af-vtable${compact ? ' is-compact' : ''} ${className}`.trim()}
+      style={style}
+    >
+      <div role="rowgroup" className={`af-vtable-head ${headerClassName}`.trim()}>
+        <div role="row" aria-rowindex={1} className="af-vtable-head-row">
+          {columns.map((col) => {
+            const alignEnd = col.align === 'end' || col.align === 'right';
+            return (
+              <div
+                key={col.key}
+                role="columnheader"
+                aria-sort={col.ariaSort}
+                className={`af-vtable-th${alignEnd ? ' is-end' : ''}${col.headerClassName ? ` ${col.headerClassName}` : ''}`}
+                style={colStyle(col)}
+              >
+                {renderHeaderCell ? (
+                  renderHeaderCell(col)
+                ) : col.sortable && onSort ? (
+                  <button
+                    type="button"
+                    className="af-sort"
+                    onClick={(e) => onSort(col.key, e)}
+                  >
+                    <span>{col.label}</span>
+                    {renderSortIcon ? renderSortIcon(col.key) : null}
+                  </button>
+                ) : (
+                  col.label
+                )}
               </div>
-            ))}
-          </div>
-        )}
-      />
+            );
+          })}
+        </div>
+      </div>
+
+      <div role="rowgroup" className="af-vtable-body">
+        <VirtualizedList
+          ref={ref}
+          items={rows}
+          height={height}
+          estimatedItemSize={estimatedRowHeight}
+          itemKey={getRowKey}
+          renderItem={(row, index) => {
+            if (row && row.__afGroupHeader) {
+              return (
+                <div
+                  role="row"
+                  aria-rowindex={index + 2}
+                  className="af-vtable-group-row"
+                >
+                  <div role="cell" className="af-vtable-group-cell">
+                    {row.render()}
+                  </div>
+                </div>
+              );
+            }
+            const rowProps = getRowProps ? getRowProps(row, index) : {};
+            const extra = renderRowExtra ? renderRowExtra(row, index) : null;
+            return (
+              <div className="af-vtable-item">
+                <div
+                  role="row"
+                  aria-rowindex={index + 2}
+                  {...rowProps}
+                  className={`af-vtable-row${rowProps.className ? ` ${rowProps.className}` : ''}`}
+                >
+                  {columns.map((col) => {
+                    const alignEnd = col.align === 'end' || col.align === 'right';
+                    return (
+                      <div
+                        key={col.key}
+                        role="cell"
+                        className={`af-vtable-cell${alignEnd ? ' is-end' : ''}${col.cellClassName ? ` ${col.cellClassName}` : ''}`}
+                        style={colStyle(col)}
+                      >
+                        {renderCell(row, col.key, index)}
+                      </div>
+                    );
+                  })}
+                </div>
+                {extra}
+              </div>
+            );
+          }}
+        />
+      </div>
     </div>
   );
-};
+});
 
 export default VirtualizedTable;

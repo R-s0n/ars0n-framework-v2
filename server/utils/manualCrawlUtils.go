@@ -1335,9 +1335,23 @@ func GetManualCrawlSessions(w http.ResponseWriter, r *http.Request) {
 
 func GetAllManualCrawlSessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	ctx := r.Context()
+	u := AuthUserFromContext(ctx)
 
-	rows, err := dbPool.Query(context.Background(),
-		manualCrawlSessionSelect+` ORDER BY started_at DESC LIMIT 100`)
+	queryStr := manualCrawlSessionSelect + ` ORDER BY started_at DESC LIMIT 100`
+	var queryArgs []interface{}
+	if u != nil && !u.IsAdmin() {
+		queryStr = manualCrawlSessionSelect + `
+			 WHERE scope_target_id IN (
+				SELECT st.id FROM scope_targets st
+				 WHERE COALESCE(st.visibility, 'workspace') = 'workspace'
+				    OR st.created_by = $1::uuid
+				    OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $1::uuid)
+			 )
+			 ORDER BY started_at DESC LIMIT 100`
+		queryArgs = []interface{}{u.ID}
+	}
+	rows, err := dbPool.Query(ctx, queryStr, queryArgs...)
 	if err != nil {
 		log.Printf("[MANUAL-CRAWL] Error querying all sessions: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", "Failed to query all sessions")

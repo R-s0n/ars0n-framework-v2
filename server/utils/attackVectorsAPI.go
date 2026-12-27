@@ -206,27 +206,37 @@ func attackVectorListFilters(scopeTargetID string, q url.Values) (string, []inte
 func GetAttackVectors(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
-	ctx := context.Background()
+	ctx := r.Context()
 	q := r.URL.Query()
 
 	where, args := attackVectorListFilters(scopeTargetID, q)
 
 	rows, err := dbPool.Query(ctx, `
-		SELECT id::text, method, method_confidence, scheme, domain, port, path, insertion_point,
-		       insertion_confidence, parameters, parameters_origin, sources,
-		       COALESCE(evidence_url,''), COALESCE(raw_request,''), COALESCE(notes,''),
-		       manual_added, edited_at, first_seen, last_seen, times_seen,
-		       COALESCE(fragment,''),
-		       COALESCE(reflection_status,''),
-		       COALESCE((SELECT p.content_type FROM vector_reflection_probes p
-		                 WHERE p.vector_id = attack_vectors.id AND p.status = attack_vectors.reflection_status
-		                 ORDER BY p.probed_at DESC LIMIT 1), ''),
-		       COALESCE((SELECT p.survived FROM vector_reflection_probes p
-		                 WHERE p.vector_id = attack_vectors.id AND p.status = attack_vectors.reflection_status
-		                 ORDER BY p.probed_at DESC LIMIT 1), ARRAY[]::text[]),
-		       COALESCE(signals, '{}')
-		FROM attack_vectors WHERE `+where+`
-		ORDER BY domain, path, method, insertion_point`, args...)
+		SELECT attack_vectors.id::text, attack_vectors.method, attack_vectors.method_confidence,
+		       attack_vectors.scheme, attack_vectors.domain, attack_vectors.port,
+		       attack_vectors.path, attack_vectors.insertion_point,
+		       attack_vectors.insertion_confidence, attack_vectors.parameters,
+		       attack_vectors.parameters_origin, attack_vectors.sources,
+		       COALESCE(attack_vectors.evidence_url,''), COALESCE(attack_vectors.raw_request,''),
+		       COALESCE(attack_vectors.notes,''),
+		       attack_vectors.manual_added, attack_vectors.edited_at,
+		       attack_vectors.first_seen, attack_vectors.last_seen, attack_vectors.times_seen,
+		       COALESCE(attack_vectors.fragment,''),
+		       COALESCE(attack_vectors.reflection_status,''),
+		       COALESCE(lp.content_type, ''),
+		       COALESCE(lp.survived, ARRAY[]::text[]),
+		       COALESCE(attack_vectors.signals, '{}')
+		FROM attack_vectors
+		LEFT JOIN LATERAL (
+			SELECT p.content_type, p.survived
+			FROM vector_reflection_probes p
+			WHERE p.vector_id = attack_vectors.id
+			  AND p.status = attack_vectors.reflection_status
+			ORDER BY p.probed_at DESC
+			LIMIT 1
+		) lp ON true
+		WHERE `+where+`
+		ORDER BY attack_vectors.domain, attack_vectors.path, attack_vectors.method, attack_vectors.insertion_point`, args...)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return

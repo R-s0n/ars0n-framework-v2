@@ -54,6 +54,31 @@ function looksLikeAuthHost(hostname) {
   });
 }
 
+// Mirror of lib/scope.js MULTI_LABEL_SUFFIXES + getBaseDomain so preview scope handles
+// multi-label public suffixes (e.g. app.example.co.uk -> example.co.uk, not co.uk).
+const MULTI_LABEL_SUFFIXES = [
+  'co.uk', 'org.uk', 'me.uk', 'ac.uk', 'gov.uk', 'net.uk', 'sch.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'net.nz', 'org.nz',
+  'co.za', 'org.za', 'net.za',
+  'com.br', 'net.br', 'org.br', 'gov.br',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+  'co.kr', 'or.kr',
+  'com.mx', 'com.ar', 'com.co', 'com.sg', 'com.hk', 'com.tw', 'com.tr',
+  'co.in', 'net.in', 'org.in',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
+];
+
+function getBaseDomain(hostname) {
+  const labels = String(hostname || '').split('.').filter(Boolean);
+  if (labels.length <= 2) return String(hostname || '');
+  const lastTwo = labels.slice(-2).join('.');
+  if (MULTI_LABEL_SUFFIXES.includes(lastTwo) && labels.length >= 3) {
+    return labels.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
 let sessionState = {
   active: false,
   scopeHosts: [],
@@ -75,6 +100,9 @@ let authState = {
   lastError: null,
 };
 let frameworkUrl = DEFAULT_FRAMEWORK_URL;
+let extensionAuthToken = '';
+let extensionAuthUser = null;
+let allowInsecureHttp = false;
 let availableTargets = [];
 let isConnected = false;
 let targetsLoaded = false;
@@ -100,6 +128,13 @@ let authSectionOpen = false;
 let authSectionAutoOpened = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
+  const versionEl = document.getElementById('extensionVersion');
+  if (versionEl && typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+    const manifest = chrome.runtime.getManifest();
+    if (manifest && manifest.version) {
+      versionEl.textContent = `v${manifest.version}`;
+    }
+  }
   await loadSettings();
   initializeEventListeners();
   // Register the retry poll BEFORE the first connection check so that even if that check is slow
@@ -136,6 +171,10 @@ function initializeEventListeners() {
   document.getElementById('helpLink').addEventListener('click', openHelp);
   document.getElementById('toggleSettingsBtn').addEventListener('click', toggleSettings);
   document.getElementById('saveSettingsBtn').addEventListener('click', saveFrameworkUrl);
+  const pairBtn = document.getElementById('pairExtensionBtn');
+  if (pairBtn) pairBtn.addEventListener('click', pairWithFramework);
+  const unpairBtn = document.getElementById('unpairExtensionBtn');
+  if (unpairBtn) unpairBtn.addEventListener('click', unpairFromFramework);
   document.getElementById('includeSubdomains').addEventListener('change', saveSettings);
   document.getElementById('captureStatic').addEventListener('change', saveSettings);
   document.getElementById('captureResponseBodies').addEventListener('change', saveSettings);
@@ -146,6 +185,10 @@ function initializeEventListeners() {
   // global list look correct while it was quietly widening scope.
   document.getElementById('targetSelect').addEventListener('change', () => {
     lastScopeSignature = null;
+    const nextId = selectedTargetId();
+    if (nextId) {
+      void chrome.storage.local.set({ selectedScopeTargetId: nextId });
+    }
     updateUI();
     // Rules belong to a target too, so they are reloaded for the same reason the host list is.
     void loadScopeRules();
@@ -211,6 +254,9 @@ async function loadSettings() {
     'extraHosts',
     'extraHostsLegacy',
     'frameworkUrl',
+    'allowInsecureHttp',
+    'extensionAuthToken',
+    'extensionAuthUser',
     'authFlowName',
     'authFlowCategory',
   ]);
@@ -241,10 +287,79 @@ async function loadSettings() {
   }
 
   frameworkUrl = result.frameworkUrl || DEFAULT_FRAMEWORK_URL;
+  allowInsecureHttp = Boolean(result.allowInsecureHttp);
+  extensionAuthToken = String(result.extensionAuthToken || '').trim();
+  extensionAuthUser = result.extensionAuthUser || null;
   document.getElementById('frameworkUrl').value = frameworkUrl;
+  const insecureEl = document.getElementById('allowInsecureHttp');
+  if (insecureEl) insecureEl.checked = allowInsecureHttp;
+  renderPairingStatus();
 
   document.getElementById('authFlowName').value = result.authFlowName || '';
   document.getElementById('authFlowCategory').value = result.authFlowCategory || 'login';
+}
+
+function renderPairingStatus() {
+  const badgeEl = document.getElementById('pairingStatusBadge');
+  const pairBlock = document.getElementById('pairInputBlock');
+  const unpairBtn = document.getElementById('unpairExtensionBtn');
+  if (!badgeEl) return;
+  if (extensionAuthToken) {
+    const label =
+      (extensionAuthUser && (extensionAuthUser.displayName || extensionAuthUser.email)) ||
+      'Paired Account';
+    badgeEl.textContent = `Paired as ${label}`;
+    badgeEl.className = 'small mb-2 text-success';
+    if (pairBlock) pairBlock.classList.add('d-none');
+    if (unpairBtn) unpairBtn.classList.remove('d-none');
+  } else {
+    badgeEl.textContent = 'Not paired - paste a pairing code from Ars0n Framework > Account Security';
+    badgeEl.className = 'small mb-2 text-warning';
+    if (pairBlock) pairBlock.classList.remove('d-none');
+    if (unpairBtn) unpairBtn.classList.add('d-none');
+  }
+}
+
+function withExtensionAuthHeaders(options) {
+  const opts = { ...(options || {}) };
+  if (extensionAuthToken) {
+    opts.headers = {
+      ...(opts.headers || {}),
+      Authorization: `Bearer ${extensionAuthToken}`,
+    };
+  }
+  return opts;
+}
+
+function isPopupLoopbackHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+}
+
+function normalizePopupFrameworkUrl(raw, allowInsecure) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { ok: false, error: 'Please enter a framework URL' };
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate)) {
+    const host = candidate.split('/')[0].split(':')[0].toLowerCase();
+    candidate = (isPopupLoopbackHost(host) ? 'http://' : 'https://') + candidate;
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, error: 'Invalid framework URL' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Framework URL must use http:// or https://' };
+  }
+  if (parsed.protocol === 'http:' && !isPopupLoopbackHost(parsed.hostname) && !allowInsecure) {
+    return {
+      ok: false,
+      error: 'Remote framework URLs require https:// (check Allow insecure HTTP only on a trusted LAN).',
+    };
+  }
+  return { ok: true, url: parsed.origin + parsed.pathname.replace(/\/+$/, '') };
 }
 
 async function saveAuthFlowFields() {
@@ -291,7 +406,24 @@ async function saveSettings() {
 // Deep capture can be turned on and off mid-session: attaching or detaching the debugger does not
 // disturb the recording, so there is no reason to make the user restart to change their mind.
 async function toggleDeepCapture() {
-  const enabled = document.getElementById('deepCapture').checked;
+  const checkbox = document.getElementById('deepCapture');
+  const enabled = checkbox.checked;
+  if (enabled && typeof chrome !== 'undefined' && chrome.permissions && typeof chrome.permissions.request === 'function') {
+    try {
+      const granted = await chrome.permissions.request({ permissions: ['debugger'] });
+      if (!granted) {
+        checkbox.checked = false;
+        localError = 'Deep capture requires optional debugger permission.';
+        await refreshSessionState();
+        return;
+      }
+    } catch (err) {
+      checkbox.checked = false;
+      localError = 'Could not request debugger permission: ' + (err && err.message ? err.message : String(err));
+      await refreshSessionState();
+      return;
+    }
+  }
   const response = await sendToWorker({ action: 'setDeepCapture', enabled });
   if (response && !response.success) {
     localError = response.error || 'Could not change deep capture';
@@ -483,21 +615,16 @@ function sendToWorker(message) {
 function fetchWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
-  return fetch(url, { ...(options || {}), signal: controller.signal }).finally(() => clearTimeout(timer));
+  const authed = withExtensionAuthHeaders(options);
+  return fetch(url, { ...authed, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
-// fetchWithTimeout clears its abort timer the instant fetch() resolves (headers), so a caller that
-// then awaited response.json() on a header-then-body stall hung FOREVER — and because loadURLTargets
-// is awaited inside the non-reentrant pollTick, that stranded pollInFlight and froze the dropdown on
-// "Loading targets…" with no recovery until the popup was reloaded. This keeps one AbortController
-// armed across the body read too, so a stall rejects (the caller's catch runs, the poll retries)
-// instead of hanging. Use it wherever a JSON body is awaited; the health check and DELETE read no
-// body and stay on fetchWithTimeout.
 async function fetchJSONWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
   try {
-    const res = await fetch(url, { ...(options || {}), signal: controller.signal });
+    const authed = withExtensionAuthHeaders(options);
+    const res = await fetch(url, { ...authed, signal: controller.signal });
     let body = null;
     try {
       body = await res.json();
@@ -1077,8 +1204,8 @@ function buildPreviewScope() {
     const host = urlObj.hostname.toLowerCase();
     hosts.push(host);
     if (document.getElementById('includeSubdomains').checked) {
-      const labels = host.split('.');
-      if (labels.length > 2) hosts.push(labels.slice(-2).join('.'));
+      const base = getBaseDomain(host);
+      if (base && base !== host) hosts.push(base);
     }
   }
   currentExtraHosts().forEach((h) => {
@@ -1177,6 +1304,20 @@ async function loadURLTargets() {
 
   try {
     const response = await fetchJSONWithTimeout(`${frameworkUrl}/api/scopetarget/read`, {}, 8000);
+    if (response.status === 401) {
+      targetsLoaded = false;
+      availableTargets = [];
+      targetSelect.textContent = '';
+      const authOpt = document.createElement('option');
+      authOpt.value = '';
+      authOpt.textContent = 'Pairing required - open Connection Settings to pair';
+      targetSelect.appendChild(authOpt);
+      localError = 'Authentication required: open Connection Settings and paste a pairing code from Account Security.';
+      const panel = document.getElementById('settingsPanel');
+      if (panel) panel.classList.remove('d-none');
+      updateUI();
+      return;
+    }
     if (!response.ok) throw new Error(`Failed to fetch targets: ${response.status}`);
 
     const allTargets = response.body;
@@ -1184,21 +1325,30 @@ async function loadURLTargets() {
 
     if (availableTargets.length === 0) {
       targetsLoaded = false;
-      targetSelect.innerHTML = '<option value="">No URL targets found - create one in the framework first</option>';
+      targetSelect.textContent = '';
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = 'No URL targets found - create one in the framework first';
+      targetSelect.appendChild(emptyOpt);
       updateUI();
       return;
     }
 
     const previousSelection = targetSelect.value;
     targetsLoaded = true;
-    targetSelect.innerHTML =
-      '<option value="">-- Select a target --</option>' +
-      availableTargets
-        .map((t) => {
-          const targetUrl = t.scope_target || t.target || t.url || 'Unknown';
-          return `<option value="${t.id}" data-url="${targetUrl}">${targetUrl}</option>`;
-        })
-        .join('');
+    targetSelect.textContent = '';
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    defaultOpt.textContent = '-- Select a target --';
+    targetSelect.appendChild(defaultOpt);
+    availableTargets.forEach((t) => {
+      const targetUrl = t.scope_target || t.target || t.url || 'Unknown';
+      const opt = document.createElement('option');
+      opt.value = t.id || '';
+      opt.setAttribute('data-url', targetUrl);
+      opt.textContent = targetUrl;
+      targetSelect.appendChild(opt);
+    });
 
     if (previousSelection) targetSelect.value = previousSelection;
 
@@ -1213,10 +1363,18 @@ async function loadURLTargets() {
       await autoSelectTargetForCurrentTab(targetSelect);
     }
 
+    if (targetSelect.value) {
+      void chrome.storage.local.set({ selectedScopeTargetId: targetSelect.value });
+    }
+
     updateUI();
   } catch (error) {
     targetsLoaded = false;
-    targetSelect.innerHTML = '<option value="">Error: ' + error.message + '</option>';
+    targetSelect.textContent = '';
+    const errOpt = document.createElement('option');
+    errOpt.value = '';
+    errOpt.textContent = `Error: ${error.message}`;
+    targetSelect.appendChild(errOpt);
     updateUI();
   }
 }
@@ -1504,24 +1662,81 @@ function toggleSettings() {
 
 async function saveFrameworkUrl() {
   const urlInput = document.getElementById('frameworkUrl');
-  let url = urlInput.value.trim();
+  const insecureEl = document.getElementById('allowInsecureHttp');
+  const allowInsecure = Boolean(insecureEl && insecureEl.checked);
+  const check = normalizePopupFrameworkUrl(urlInput.value, allowInsecure);
 
-  if (!url) {
-    localError = 'Please enter a framework URL';
+  if (!check.ok) {
+    localError = check.error;
     updateUI();
     return;
   }
   localError = null;
-  if (!/^https?:\/\//i.test(url)) url = 'http://' + url;
-  url = url.replace(/\/+$/, '');
+  frameworkUrl = check.url;
+  allowInsecureHttp = allowInsecure;
+  urlInput.value = frameworkUrl;
 
-  frameworkUrl = url;
-  urlInput.value = url;
-
-  await chrome.storage.local.set({ frameworkUrl: url });
-  await sendToWorker({ action: 'updateFrameworkUrl', frameworkUrl: url });
+  await chrome.storage.local.set({ frameworkUrl, allowInsecureHttp });
+  const resp = await sendToWorker({ action: 'updateFrameworkUrl', frameworkUrl, allowInsecureHttp });
+  if (resp && !resp.success) {
+    localError = resp.error || 'Failed saving framework URL';
+    updateUI();
+    return;
+  }
 
   document.getElementById('settingsPanel').classList.add('d-none');
+  await checkFrameworkConnection();
+}
+
+async function pairWithFramework() {
+  const codeInput = document.getElementById('pairCodeInput');
+  const urlInput = document.getElementById('frameworkUrl');
+  const insecureEl = document.getElementById('allowInsecureHttp');
+  const allowInsecure = Boolean(insecureEl && insecureEl.checked);
+  const pairCode = codeInput ? codeInput.value.trim() : '';
+
+  if (!pairCode) {
+    localError = 'Paste a 5-minute pairing code from Account Security first.';
+    updateUI();
+    return;
+  }
+  const check = normalizePopupFrameworkUrl((urlInput && urlInput.value) || frameworkUrl, allowInsecure);
+  if (!check.ok) {
+    localError = check.error;
+    updateUI();
+    return;
+  }
+
+  localError = null;
+  const resp = await sendToWorker({
+    action: 'pairExtension',
+    frameworkUrl: check.url,
+    allowInsecureHttp: allowInsecure,
+    pairCode,
+    name: 'Chrome Extension',
+  });
+  if (!resp || !resp.success) {
+    localError = (resp && resp.error) || 'Extension pairing failed';
+    updateUI();
+    return;
+  }
+  frameworkUrl = resp.frameworkUrl || check.url;
+  allowInsecureHttp = allowInsecure;
+  if (codeInput) codeInput.value = '';
+  const stored = await chrome.storage.local.get(['extensionAuthToken', 'extensionAuthUser']);
+  extensionAuthToken = String(stored.extensionAuthToken || '').trim();
+  extensionAuthUser = stored.extensionAuthUser || resp.user || null;
+  renderPairingStatus();
+  await checkFrameworkConnection();
+}
+
+async function unpairFromFramework() {
+  await sendToWorker({ action: 'unpairExtension' });
+  extensionAuthToken = '';
+  extensionAuthUser = null;
+  availableTargets = [];
+  targetsLoaded = false;
+  renderPairingStatus();
   await checkFrameworkConnection();
 }
 

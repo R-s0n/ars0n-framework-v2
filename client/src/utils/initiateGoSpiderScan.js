@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateGoSpiderScan = async (
   activeTarget,
   monitorGoSpiderScanStatus,
@@ -22,7 +24,7 @@ const initiateGoSpiderScan = async (
     setIsGoSpiderScanning(true);
     const body = { fqdn: domain };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/gospider/run`,
       {
         method: 'POST',
@@ -52,10 +54,12 @@ const initiateGoSpiderScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Go Spider scan', error);
     console.error('Error initiating GoSpider scan:', error);
     setIsGoSpiderScanning(false);
     setMostRecentGoSpiderScan(null);
     setMostRecentGoSpiderScanStatus(null);
+    return false;
   }
 };
 

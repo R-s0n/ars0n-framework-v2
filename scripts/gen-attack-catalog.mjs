@@ -105,11 +105,12 @@ const goText = goLines.join('\n');
 const mcpText = `${JSON.stringify({ generatedBy: 'scripts/gen-attack-catalog.mjs', attacks: catalog, playbooks }, null, 2)}\n`;
 
 const check = process.argv.includes('--check');
+const normalizeLineEndings = (s) => (s === null ? null : s.replace(/\r\n/g, '\n'));
 let stale = false;
 for (const [path, text] of [[GO_OUT, goText], [MCP_OUT, mcpText]]) {
   let current = null;
   try { current = readFileSync(path, 'utf8'); } catch { /* not generated yet */ }
-  if (current === text) continue;
+  if (normalizeLineEndings(current) === text) continue;
   stale = true;
   if (check) {
     console.error(`STALE: ${path}`);

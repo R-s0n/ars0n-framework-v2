@@ -72,7 +72,7 @@ test('an angle bracket is coloured and captioned, a lone quote is not', async ()
   const [markup, weak] = cells;
   expect(markup.textContent).toContain('< >');
   expect(markup.textContent).toMatch(/opens a tag/i);
-  expect(markup.getAttribute('style')).toContain('rgb(220, 53, 69)');
+  expect(markup.getAttribute('style')).toContain('var(--severity-critical)');
   expect(weak.textContent).toMatch(/quotes only/i);
-  expect(weak.getAttribute('style')).not.toContain('rgb(220, 53, 69)');
+  expect(weak.getAttribute('style')).not.toContain('var(--severity-critical)');
 });

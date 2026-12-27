@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Install Help, Questions & Feature Ideas (GitHub Discussions)
+    url: https://github.com/R-s0n/ars0n-framework-v2/discussions
+    about: Ask Docker/VPS setup questions, share workflows, or propose features in GitHub Discussions.
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/R-s0n/ars0n-framework-v2/security/advisories/new
+    about: Never open public issues for security vulnerabilities. Use Private Vulnerability Reporting or email security@ars0nsecurity.com.
+  - name: Methodology & Bug Bounty Community (rs0n.win)
+    url: https://rs0n.win
+    about: Discuss hunting methodology, target strategies, and MCP workflows on rs0n.win.

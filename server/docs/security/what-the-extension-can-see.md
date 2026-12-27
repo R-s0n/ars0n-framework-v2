@@ -1,0 +1,34 @@
+---
+title: What the extension can see
+type: reference
+summary: Every browser permission and why it is there.
+---
+
+## The list
+
+The Ars0n Framework Manual Crawling Extension (`extension/`, Manifest V3) requests only the permissions needed to capture in-scope traffic and login sequences while you explicitly run a crawl or auth recording.
+
+| Permission | Required or optional | What it can see and why it is needed |
+| --- | --- | --- |
+| `tabs` | Required | Reads active tab URLs so the extension can check them against your active target's scope rules and show or hide the recording badge only on in-scope tabs. |
+| `storage` | Required | Saves your framework URL, scoped extension token (`ars0n_ext_...`), cached scope rules, and capture toggles across Manifest V3 service-worker restarts. |
+| `alarms` | Required | Triggers periodic batch flushes and heartbeat checks during an active crawl without keeping a background process running while idle. |
+| `webRequest` | Required | Observes HTTP request and response metadata (URLs, methods, status codes, headers) for in-scope target domains while a Manual Crawl or Auth Recording is active. |
+| `debugger` | **Optional (`optional_permissions`)** | Never requested or attached unless you explicitly toggle **Deep Capture** on in the popup. Uses Chrome DevTools Protocol (`Network.getResponseBody`) to capture full HTML, JSON, and script response bodies. |
+| `<all_urls>` (`host_permissions`) | Required | Bug bounty and pentest targets can live on any domain you authorize in Ars0n Framework. Traffic is filtered client-side by your active target's scope rules before anything is sent. |
+
+## Notes
+
+- **Where data goes:** Captured requests and auth sequences are sent **only** to the Ars0n Framework v2 URL you explicitly paired (`http://localhost` or your own `https://` server). Zero telemetry, analytics, or captured data is ever sent to Ars0n Security or any third party.
+- **Scoped authentication:** Pairing issues a dedicated, revocable Bearer token (`ars0n_ext_...`) limited to `targets:read`, `scope_rules:read`, `crawl:write`, and `auth_recording:write`. The extension never sees your Ars0n password or browser login cookie.
+- **HTTPS enforcement:** Plain `http://` is permitted only for `localhost` and `127.0.0.1`. Any remote host requires `https://`.
+- **Zero idle keepalive ports:** When you are not actively running a Manual Crawl or Auth Recording, content scripts hold zero open background ports.
+- **Shadow DOM badge:** The on-page recording indicator renders inside an isolated Shadow DOM container so it cannot clash with target CSS or leak into target DOM queries.
+- **Message isolation:** Page-to-extension IPC uses a private `MessageChannel` and verifies `!sender.tab` on privileged internal commands.
+
+## Related pages
+
+- [Install and pair the browser extension](../guides/install-and-pair-the-browser-extension.md)
+- [Record a manual crawl](../guides/record-a-manual-crawl.md)
+- [Record a login](../guides/record-a-login.md)
+- [What leaves your computer](./what-leaves-your-computer.md)

@@ -1,0 +1,45 @@
+---
+title: Keep a session alive
+type: how-to
+summary: Renew short-lived tokens while a scan runs.
+---
+
+## Before you start
+
+- Record a working login flow for your URL target (see [Record a login](./record-a-login.md)) and confirm your target's [Scope rules](./set-scope-rules.md) include the app host.
+- Make sure the `session-keeper` container is running (`docker ps --filter name=session-keeper`). It runs by default in the core stack.
+
+## Steps
+
+1. Open your URL target in Ars0n Framework and go to the **Authentication** step.
+2. Select the recorded auth flow or identity whose session expires quickly (for example, 5-minute to 15-minute OAuth or JWT access tokens).
+3. Open **Session Keeper** settings for that flow and choose:
+   - **Refresh cadence:** How often `session-keeper` reloads the target page inside its persistent headless Chromium profile to trigger normal SPA token refresh.
+   - **Auto-login (optional):** Keep this off if a refresh cookie is enough. Turn it on only if you want `session-keeper` to re-submit stored test credentials when the refresh token itself expires.
+4. Click **Start Session Keeper**.
+
+### How `session-keeper` stays isolated and safe
+
+- **Isolated network and IPC:** `session-keeper` runs on `keeper-egress-net` with zero network path to PostgreSQL or `docker-broker`. The API writes desired state to the shared `session_keeper_ipc` volume (`/run/session-keeper/desired/`), and `session-keeper` writes freshly harvested tokens back to `/run/session-keeper/harvest/`.
+- **Persistent browser profile:** Up to 6 concurrent keepers can run at once, each with its own persistent `userDataDir` so rotated refresh cookies survive container restarts.
+- **Network-layer harvesting:** `session-keeper` reloads the unmodified target app and captures refreshed `Authorization` headers and token-endpoint JSON responses directly from the network layer.
+- **Fail-closed scope and SSRF proxy:** Every outbound browser request passes through `egressProxy.mjs`, which allows only `in-scope hosts` plus `classified auth hosts`, attaches custom bug bounty headers only to in-scope app hosts (never to third-party identity providers), and blocks loopback, RFC1918 private IPs, and cloud metadata (`169.254.169.254`) unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is explicitly set.
+- **Challenge parking:** Opt-in auto-login is capped at 2 attempts per reload cycle and immediately parks in `needs_recapture` if it sees a CAPTCHA, MFA, or OTP challenge so it never locks out your test account.
+
+## Check that it worked
+
+- The keeper status changes to **Running** (or **Active**) and displays the timestamp of the most recent harvested token.
+- Subsequent crawls, request replays, and active scans automatically pick up the refreshed token without failing with `401 Unauthorized`.
+
+## If something goes wrong
+
+- **Status changes to `needs_recapture`:** The identity provider revoked the refresh cookie or prompted for MFA or a CAPTCHA. Sign in again using the browser extension to re-seed the keeper.
+- **Testing a local or private staging lab:** Set `ARS0N_ALLOW_PRIVATE_TARGETS=true` on both `api` and `session-keeper` in a local Compose override file.
+- **Imported `.rs0n` file:** Imported session keepers and self-refreshing tokens always arrive switched off so importing a file never starts unexpected traffic. Turn them on manually when you are ready.
+
+## Related pages
+
+- [Record a login](./record-a-login.md)
+- [Sessions and the extension](../fix/sessions-and-the-extension.md)
+- [How scanners are kept apart](../security/how-scanners-are-kept-apart.md)
+- [Authentication](../workflows/url/authentication.md)

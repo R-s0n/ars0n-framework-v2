@@ -81,9 +81,13 @@ RUN apt-get update \
     && git checkout -q FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${X8_COMMIT}"
 COPY Cargo.lock /app/x8/Cargo.lock
-RUN cd /app/x8 \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/app/x8/target \
+    cd /app/x8 \
     && cargo build --release --locked \
-    && strip target/release/x8
+    && strip target/release/x8 \
+    && install -m 0755 target/release/x8 /out-x8
 
 FROM debian:bookworm-20261005-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 
@@ -114,11 +118,17 @@ RUN apt-get update && apt-get upgrade -y \
     && test -s /etc/ssl/certs/ca-certificates.crt \
     && ! grep -qF 'MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG' /etc/ssl/certs/ca-certificates.crt
 
-COPY --from=builder /app/x8/target/release/x8 /usr/local/bin/x8
+COPY --from=builder /out-x8 /usr/local/bin/x8
 
 # x8 ships NO wordlist, and with none supplied it silently falls back to 11 built-in candidate names
 # while printing "wordlist len: 0". The compose file mounts ./wordlists here, same as the ffuf
 # container; without that mount the scans "succeed" having tested almost nothing.
+RUN groupadd -g 1000 -r ars0n \
+    && useradd -u 1000 -g 1000 -r -m -d /home/ars0n -s /usr/sbin/nologin ars0n \
+    && chown -R 1000:1000 /home/ars0n
+
+ENV HOME=/home/ars0n
 WORKDIR /app
+USER ars0n
 
 ENTRYPOINT ["x8"]

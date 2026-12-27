@@ -1,3 +1,5 @@
+import { targetFetch } from './scanPolling';
+import { notifyScanError } from './apiClient';
 const initiateNucleiScreenshotScan = async (
   activeTarget,
   monitorNucleiScreenshotScanStatus,
@@ -12,7 +14,7 @@ const initiateNucleiScreenshotScan = async (
   try {
     const body = {};
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    const response = await fetch(
+    const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/nuclei-screenshot/run`,
       {
         method: 'POST',
@@ -42,8 +44,10 @@ const initiateNucleiScreenshotScan = async (
 
     return data;
   } catch (error) {
+    notifyScanError('Nuclei Screenshot scan', error);
     console.error('Error starting Nuclei screenshot scan:', error);
     setIsNucleiScreenshotScanning(false);
+    return false;
   }
 };
 

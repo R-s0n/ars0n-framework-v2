@@ -2,11 +2,17 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
+import { AuthProvider } from './contexts/AuthContext';
+import AuthGate from './components/AuthGate';
+import { ErrorBoundary, ToastProvider, ConfirmProvider } from './components/ui';
 import 'bootstrap/dist/css/bootstrap.css';
-import '@fontsource/quantico/400.css';
-import '@fontsource/quantico/400-italic.css';
-import '@fontsource/quantico/700.css';
-import '@fontsource/quantico/700-italic.css';
+import 'bootstrap-icons/font/bootstrap-icons.css';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
+import './styles/tokens.css';
+import './styles/cards.css';
+import './styles/shell.css';
+import './styles/tables.css';
 import './index.css';
 
 // Configure browser to remember scroll position on refresh
@@ -34,9 +40,19 @@ const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
   <div>
     <React.StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
+      <ErrorBoundary>
+        <ToastProvider>
+          <ConfirmProvider>
+            <QueryClientProvider client={queryClient}>
+              <AuthProvider>
+                <AuthGate>
+                  <App />
+                </AuthGate>
+              </AuthProvider>
+            </QueryClientProvider>
+          </ConfirmProvider>
+        </ToastProvider>
+      </ErrorBoundary>
     </React.StrictMode>
   </div>
 );
