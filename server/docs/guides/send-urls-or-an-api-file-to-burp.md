@@ -7,7 +7,7 @@ summary: The Tools page, step by step.
 ## Before you start
 
 - Run Burp Suite locally with its proxy listener active (default `127.0.0.1:8080`).
-- Sending requests through the local Burp Suite bridge (`/burpsuite/populate`) requires the **`admin`** role and is enabled on local installs only. In public VPS mode (`docker-compose.prod.yml`), the local Burp bridge is disabled (`ARS0N_ENABLE_LOCAL_BURP=false`) and `host.docker.internal` is removed.
+- Sending requests through your Burp Suite, with either tool, requires the **`admin`** role and is enabled on local installs only. In public VPS mode (`docker-compose.prod.yml`), the local Burp bridge is disabled (`ARS0N_ENABLE_LOCAL_BURP=false`) and `host.docker.internal` is removed.
 - Make sure every URL or API endpoint you send belongs to an authorized target.
 
 ## Steps
