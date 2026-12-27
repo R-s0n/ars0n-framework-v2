@@ -216,7 +216,7 @@ func TestInvestigateTellsMatchedPagesApart(t *testing.T) {
 		return recordedInput{method: "GET", target: target, point: "query", param: param}
 	}
 	body := `{"user":"alice"}`
-	target := newRunTarget(t, matchedPages,
+	target := newInvestigateTarget(t, matchedPages,
 		input("/users?user=alice", "user"), input("/users-safe?user=alice", "user"),
 		recordedInput{method: "POST", target: "/users/search", point: "body", param: "user", body: body},
 		recordedInput{method: "POST", target: "/users/search-safe", point: "body", param: "user", body: body},
@@ -246,7 +246,7 @@ func TestInvestigateTellsMatchedPagesApart(t *testing.T) {
 // Full depth uses up the probes for one input, and what came back before that still counts.
 func TestFullDepthFindsWhatTheDefaultDepthFinds(t *testing.T) {
 	body := `{"user":"alice"}`
-	target := newRunTarget(t, matchedPages,
+	target := newInvestigateTarget(t, matchedPages,
 		recordedInput{method: "GET", target: "/users?user=alice", point: "query", param: "user"},
 		recordedInput{method: "GET", target: "/users-safe?user=alice", point: "query", param: "user"},
 		recordedInput{method: "POST", target: "/users/search", point: "body", param: "user", body: body},
@@ -262,7 +262,7 @@ func TestFullDepthFindsWhatTheDefaultDepthFinds(t *testing.T) {
 }
 
 // mustTellApart runs Investigate and fails for every bug it misses and every one it makes up.
-func (r *runTarget) mustTellApart(settings TriageInvestigateSettings, want map[string][]triage.ClassID) {
+func (r *investigateTarget) mustTellApart(settings TriageInvestigateSettings, want map[string][]triage.ClassID) {
 	t, target := r.t, r
 	t.Helper()
 	run := target.start(settings)
@@ -307,7 +307,7 @@ func (r *runTarget) mustTellApart(settings TriageInvestigateSettings, want map[s
 // A payload from the user goes out as typed when nothing is said about a marker.
 func TestACustomPayloadIsSentExactlyAsTyped(t *testing.T) {
 	const payload = "/./etc/passwd"
-	target := newRunTarget(t, func(w http.ResponseWriter, r *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/open" && r.URL.Query().Get("file") == payload {
 			fmt.Fprint(w, "<pre>secret-line</pre>")
 			return
@@ -347,7 +347,7 @@ func TestACustomPayloadIsSentExactlyAsTyped(t *testing.T) {
 // A page that answered while crawling and now sends us to the sign-in page tells nothing about its
 // inputs. A page that always redirected is tested as before.
 func TestInvestigateDoesNotCallADeadSessionClean(t *testing.T) {
-	target := newRunTarget(t, func(w http.ResponseWriter, r *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, r *http.Request) {
 		to := "/start"
 		if r.URL.Path == "/profile" {
 			to = "/login?next=%2Fprofile"
@@ -386,7 +386,7 @@ func TestInvestigateDoesNotCallADeadSessionClean(t *testing.T) {
 // The browser sends a CSRF cookie with every request, so it must not stop the checks of a page.
 func TestACSRFCookieDoesNotStopTheChecks(t *testing.T) {
 	const cookie = "Cookie: sid=1; csrftoken=q8Zr2LkVw0xNf4Tb"
-	target := newRunTarget(t, plainBugServer(t).Config.Handler.ServeHTTP,
+	target := newInvestigateTarget(t, plainBugServer(t).Config.Handler.ServeHTTP,
 		recordedInput{method: "GET", target: "/quoted?q=hello", point: "query", param: "q", header: cookie},
 		recordedInput{method: "GET", target: "/escaped?q=hello", point: "query", param: "q", header: cookie},
 	)
@@ -399,7 +399,7 @@ func TestACSRFCookieDoesNotStopTheChecks(t *testing.T) {
 // The first look finds a redirect that the input decides, and leaves alone one that only passes the
 // value on.
 func TestTheReflectionProbeSeesTheRedirectAddress(t *testing.T) {
-	target := newRunTarget(t, matchedPages,
+	target := newInvestigateTarget(t, matchedPages,
 		recordedInput{method: "GET", target: "/jump?to=/home", point: "query", param: "to"},
 		recordedInput{method: "GET", target: "/jump-safe?to=/home", point: "query", param: "to"},
 	)
