@@ -40,6 +40,8 @@ func recorded(body string) string {
 func TestEverySenderSendsTheRecordedBytes(t *testing.T) {
 	ctx := triageTestDB(t)
 	target := triageTestTarget(t, ctx)
+	// Adding the header of the target must not touch the body.
+	setTargetHTTP(t, ctx, target, TargetHTTP{HeaderName: "X-Bug-Bounty", HeaderValue: "tester", UserAgent: "Tester/1"})
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -98,7 +100,7 @@ func TestEverySenderSendsTheRecordedBytes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			executeReplaySend(version.RawRequest, version.BaseURL, false)
+			executeReplaySend(target, version.RawRequest, version.BaseURL, false)
 			check("a saved version")
 
 			detail, err := loadRequestFlowSeedCaptures(target, []string{capture})
@@ -115,7 +117,7 @@ func TestEverySenderSendsTheRecordedBytes(t *testing.T) {
 				t.Fatal(err)
 			}
 			check("a built flow")
-			if _, _, _, _, err := sendRawRequest(step, srv.URL, jar); err != nil {
+			if _, _, _, _, _, err := sendStoredRequest(target, step, srv.URL, jar); err != nil {
 				t.Fatal(err)
 			}
 			check("a single step")

@@ -617,7 +617,7 @@ func replayFlowSteps(steps []AuthFlowStep, scopeTargetID, baseURL string, jar ht
 
 		// Resolved from the SUBSTITUTED text: a placeholder can sit in the Host header.
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, _, ms, sendErr := sendRawRequestFor(scopeTargetID, request, effBase, jar)
+		status, headers, body, _, ms, sendErr := sendStoredRequest(scopeTargetID, request, effBase, jar)
 
 		captured, outcomeList := runAuthFlowExtractions(step.Extractions, headers, body)
 		for name, value := range captured {
@@ -684,7 +684,7 @@ func replayStepByID(stepID string) error {
 	// Recomputed from the substituted text: a placeholder can sit in the Host header.
 	effBase = resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 
-	status, headers, body, _, ms, sendErr := sendRawRequestFor(flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
+	status, headers, body, _, ms, sendErr := sendStoredRequest(flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
@@ -692,14 +692,15 @@ func replayStepByID(stepID string) error {
 	return updateStepResponse(stepID, status, headers, body, ms, errStr)
 }
 
-// sendRawRequest parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
-// TLS verification skipped for test targets) and returns the captured response.
-func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, float64, error) {
-	status, headers, body, _, elapsed, err := sendRawRequestWithNote(decodeBinaryBody(rawRequest), baseURL, jar)
-	return status, headers, body, elapsed, err
+// sendStoredRequest sends a stored step for its target. A body that the recorder keeps as base64 goes out
+// as the bytes it stands for. The repeater decodes it itself, because its raw mode must not.
+func sendStoredRequest(scopeTargetID, raw, baseURL string, jar http.CookieJar) (int, map[string][]string, string, string, float64, error) {
+	return sendRawRequestFor(scopeTargetID, decodeBinaryBody(raw), baseURL, jar)
 }
 
-// sendRawRequestWithNote is sendRawRequest that also says, in its note, when the body is not whole.
+// sendRawRequestWithNote parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
+// TLS verification skipped for test targets) and returns the captured response. The note says when the
+// body of the answer is not whole.
 func sendRawRequestWithNote(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, string, float64, error) {
 	req, bodyBytes, err := readRawRequest(rawRequest)
 	if err != nil {

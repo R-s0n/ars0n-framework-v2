@@ -698,7 +698,7 @@ func replayRequestFlowStepByID(stepID string) error {
 		return updateRequestFlowStepResponse(stepID, 0, nil, "", 0, scopeRefusal)
 	}
 
-	status, headers, body, _, ms, sendErr := sendRawRequestFor(flow.ScopeTargetID, request, step.baseFor(request, flow.BaseURL), jar)
+	status, headers, body, _, ms, sendErr := sendStoredRequest(flow.ScopeTargetID, request, step.baseFor(request, flow.BaseURL), jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
