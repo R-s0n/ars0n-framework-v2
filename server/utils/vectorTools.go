@@ -145,6 +145,10 @@ type VectorTool struct {
 	// an application whose own /vulnerabilities page lists four separate XSS.
 	Incomplete func(stdout, report string) string `json:"-"`
 
+	// Inconclusive reports, from the tool's own output, that the run finished without settling this
+	// vector, and why. Like Incomplete it keeps the vector from being stored as clean.
+	Inconclusive func(stdout string, row vectorRow) string `json:"-"`
+
 	// VectorEligible refuses an INDIVIDUAL vector, with a reason, where the insertion point alone is
 	// not the whole story.
 	//

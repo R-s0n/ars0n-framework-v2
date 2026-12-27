@@ -458,14 +458,14 @@ func ReplayAuthzIdentityPattern(w http.ResponseWriter, r *http.Request) {
 // cap are decisions that have to be identical for a replayed request to mean anything next to a
 // replayed flow step.
 //
-// The returned string is a transport failure, which is not an error of this function: a target
-// that refuses the connection is a fact about the target and the row is still updated to say the
-// pattern currently produces no response. The error return is reserved for the row being missing
-// or the write failing.
+// The returned string is a transport failure, which is not an error of this function. The stored
+// response is left alone then: nothing answered, so there is nothing newer to put in its place. The
+// error return is reserved for the row being missing or the write failing.
 func replayAuthzIdentityPattern(id string) (string, error) {
-	var rawRequest string
+	var rawRequest, scopeTargetID string
 	if err := dbPool.QueryRow(context.Background(),
-		`SELECT COALESCE(raw_request,'') FROM authz_identity_patterns WHERE id = $1`, id).Scan(&rawRequest); err != nil {
+		`SELECT COALESCE(raw_request,''), scope_target_id::text FROM authz_identity_patterns
+		 WHERE id = $1`, id).Scan(&rawRequest, &scopeTargetID); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(rawRequest) == "" {
@@ -474,7 +474,7 @@ func replayAuthzIdentityPattern(id string) (string, error) {
 
 	// A pattern has no base_url of its own, unlike an auth flow, so the target comes from the
 	// pasted request's own Host header.
-	baseURL := resolveBaseURL(rawRequest, "")
+	baseURL := baseURLForTarget(context.Background(), scopeTargetID, rawRequest)
 
 	// A fresh jar per replay. A pattern is a single self-contained request and must carry only the
 	// cookies the operator pasted into it, otherwise a leftover session would answer the question
@@ -482,9 +482,8 @@ func replayAuthzIdentityPattern(id string) (string, error) {
 	jar, _ := cookiejar.New(nil)
 	status, headers, body, ms, sendErr := sendRawRequest(rawRequest, baseURL, jar)
 
-	replayErr := ""
 	if sendErr != nil {
-		replayErr = sendErr.Error()
+		return sendErr.Error(), nil
 	}
 
 	headersJSON, _ := json.Marshal(headers)
@@ -502,10 +501,7 @@ func replayAuthzIdentityPattern(id string) (string, error) {
 		`UPDATE authz_identity_patterns SET response_status = $1, response_headers = $2,
 		   response_body = $3, response_time_ms = $4, updated_at = NOW() WHERE id = $5`,
 		statusVal, headersJSON, sanitizeForPostgres(body), ms, id)
-	if err != nil {
-		return replayErr, err
-	}
-	return replayErr, nil
+	return "", err
 }
 
 // ---------------------------------------------------------------------------

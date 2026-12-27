@@ -873,6 +873,9 @@ func SendReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 	if baseURL == "" {
 		baseURL = version.BaseURL
 	}
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = baseURLForTarget(r.Context(), version.ScopeTargetID, version.RawRequest)
+	}
 
 	result := executeReplaySend(version.RawRequest, baseURL, payload.RawMode)
 	json.NewEncoder(w).Encode(replayVersionSendResponse{

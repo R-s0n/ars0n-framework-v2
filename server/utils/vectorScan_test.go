@@ -355,7 +355,7 @@ func TestAPayloadWithNowhereToGoIsLeftOutAndSaidSo(t *testing.T) {
 		ID: "22222222-2222-2222-2222-222222222222", Method: "POST", InsertionPoint: "body",
 		EvidenceURL: "http://10.0.0.18:3000/rest/user/login",
 		RawRequest: "POST /rest/user/login HTTP/1.1\nHost: 10.0.0.18:3000\n" +
-			"Content-Type: application/json\n\n{\"email\":\"a@b.c\",\"password\":\"x\"}",
+			"Content-Type: application/json\n\n{\"user\":{\"email\":\"a@b.c\"},\"password\":\"x\"}",
 	}
 	got := withFindingEvidence(VectorFinding{
 		Tool: "sqlmap", Kind: "boolean-based blind", InsertionPoint: "body", Param: "email",
@@ -370,7 +370,7 @@ func TestAPayloadWithNowhereToGoIsLeftOutAndSaidSo(t *testing.T) {
 	if strings.Contains(bytes, "?email=") {
 		t.Errorf("a body payload was guessed into the query string:\n%s", bytes)
 	}
-	if !strings.Contains(bytes, `{"email":"a@b.c"`) {
+	if !strings.Contains(bytes, `{"user":{"email":"a@b.c"}`) {
 		t.Errorf("the captured body was lost, so this is not the request that was scanned:\n%s", bytes)
 	}
 	if !strings.Contains(got.RawRequest, "NOT placed") {
@@ -486,9 +486,10 @@ func TestAResponseIsNeverComposed(t *testing.T) {
 	}
 }
 
-func TestExitDescriptionSaysWhyZeroIsSuspicious(t *testing.T) {
-	if got := exitDescription(nil); !strings.Contains(got, "0") || !strings.Contains(got, "clean") {
-		t.Errorf("a zero exit next to a refusal is the surprising part and must be spelled out, got %q", got)
+// This text is stored with every successful run and shown next to its findings.
+func TestExitDescriptionOfASuccessfulRun(t *testing.T) {
+	if got := exitDescription(nil); got != "0 (success)" {
+		t.Errorf("got %q", got)
 	}
 }
 
