@@ -12,9 +12,6 @@ const { consolidateEndpoints, runEndpointScan } = require('./endpoints');
 // so posting them all at once ran the later ones on old data, or on none, and still answered
 // "started" for every one of them.
 
-const NUCLEI_NEEDS_CONFIG = 'Nuclei has no saved settings for this target yet. Save its targets and '
-  + 'templates with manage_tool_config (action "save", tool "nuclei"), then run this phase again.';
-
 const SCANS_FINISHED = 'Check each scan_id above with check_scan_status, or read them all with '
   + 'get_scan_status. Go on when none of them is pending or running.';
 
@@ -44,10 +41,7 @@ async function startScans(targetId, tools) {
 
 async function startNuclei(targetId) {
   const res = await runScan({ target_id: targetId, tool: 'nuclei' });
-  if (res.error) {
-    const unconfigured = /No Nuclei configuration found/i.test(res.error);
-    return { status: 'error', error: unconfigured ? NUCLEI_NEEDS_CONFIG : res.error };
-  }
+  if (res.error) return { status: 'error', error: res.error };
   return { status: 'started', scans: { nuclei: { status: 'started', scan_id: res.scan_id } }, wait_for: SCANS_FINISHED };
 }
 
