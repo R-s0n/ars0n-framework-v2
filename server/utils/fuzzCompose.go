@@ -115,6 +115,31 @@ func HostFromRawRequest(raw string) string {
 	return ""
 }
 
+// fuzzRequestURL is the address a raw request goes to, port included, so a scope rule about a port or a
+// path can be applied to it. A marked position is still its keyword here.
+func fuzzRequestURL(raw, scheme string) string {
+	host := ""
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			break
+		}
+		if name, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(name), "host") {
+			host = strings.TrimSpace(value)
+			break
+		}
+	}
+	path := "/"
+	line, _, _ := strings.Cut(raw, "\n")
+	if fields := strings.Fields(line); len(fields) > 1 && strings.HasPrefix(fields[1], "/") {
+		path = fields[1]
+	}
+	if scheme == "" {
+		scheme = "https"
+	}
+	return scheme + "://" + strings.ToLower(host) + path
+}
+
 // FuzzRequestTargetErrors returns every reason the DESTINATION of a raw request cannot be
 // established unambiguously.
 //
@@ -392,11 +417,17 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	out.Warnings = append(out.Warnings, credWarnings...)
 	if out.Host == "" {
 		out.Errors = append(out.Errors, "The request has no Host header, so there is nothing to send it to.")
-	} else if scope != nil && !scope.Allows(out.Host) {
+	} else if scope != nil && !scope.AllowsURL(fuzzRequestURL(raw, step.Scheme)) {
 		out.Errors = append(out.Errors, fmt.Sprintf(
 			"%s is outside this scope target (%s). The Host line decides where the request actually "+
 				"goes, so this is checked against the rendered bytes rather than the saved form.",
 			out.Host, scope.Describe()))
+	}
+
+	if v, ok := step.Options["followRedirects"].(bool); ok && v && scope.HasAuthoredRules() {
+		step.Options = effectiveFuzzOptions(step.Options, map[string]any{"followRedirects": false})
+		out.Warnings = append(out.Warnings, "Redirects are not followed on this target, because ffuf "+
+			"cannot check where one leads against your scope rules.")
 	}
 
 	// --- wordlists ------------------------------------------------------------------------------

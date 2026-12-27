@@ -175,13 +175,12 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 		_ = UnmarshalConfigTolerant(configJSON, &config)
 	}
 
-	// Same reasoning as the arjun runner: x8 read only its own configured headers, so it was the
-	// other half of the one blind spot in the framework's credential handling. See ParamAuthHeaders.
+	// The stored credentials, asked for one host at a time as each pass starts. See ParamAuthHeaders.
 	//
 	// Note for the headers place specifically: x8 --headers replaces the header NAMES it is fuzzing,
 	// not the static headers passed with -H, so an overlaid Authorization still authenticates a
 	// header-name sweep rather than being clobbered by it.
-	config.Headers = ParamAuthHeaders(scopeTargetID, config.Headers)
+	auth := LoadScopedAuthContext(scopeTargetID)
 
 	sel, err := SelectParamEnumTargets(ctx, scopeTargetID,
 		ParamTargetOptions{Tool: "x8", IncludeScripts: config.IncludeScripts})
@@ -226,7 +225,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 			cancelled = true
 			break
 		}
-		gr, out, cmdStr, n := runX8Group(ctx, scanID, scopeTargetID, config, g)
+		gr, out, cmdStr, n := runX8Group(ctx, scanID, scopeTargetID, config, auth, sel.StayOnHost, g)
 		found += n
 		processed += len(g.Targets)
 		results = append(results, gr)
@@ -456,8 +455,11 @@ func DefaultX8Config() X8Config {
 
 const x8GroupTimeout = 2 * time.Hour
 
+// x8RedirectNote says why a configured "follow redirects" was not used.
+const x8RedirectNote = "x8 cannot check where a redirect leads against your scope rules."
+
 func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Config,
-	g VerbGroup) (paramEnumGroupResult, string, string, int) {
+	auth *ScopedAuthContext, stayOnHost bool, g VerbGroup) (paramEnumGroupResult, string, string, int) {
 
 	res := paramEnumGroupResult{Label: g.Label, Mode: g.Mode, Endpoints: len(g.Targets)}
 
@@ -465,8 +467,14 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 	// both pick up the same POST overrides, which is the intent: they are one decision about
 	// how hard to hit body routes, not two.
 	config = config.ForPlace(g.Mode)
+	// After the per-place settings, which can replace the headers.
+	config.Headers = ParamAuthHeaders(auth, g.Host, config.Headers)
+	redirectsRefused := stayOnHost && config.FollowRedirects
+	if redirectsRefused {
+		config.FollowRedirects = false
+	}
 
-	safeLabel := strings.NewReplacer(" ", "_", "(", "", ")", "").Replace(g.Label)
+	safeLabel := safeGroupLabel(g.Label)
 	urlsFile := fmt.Sprintf("/tmp/x8_urls_%s_%s.txt", scanID, safeLabel)
 	outputFile := fmt.Sprintf("/tmp/x8_output_%s_%s.json", scanID, safeLabel)
 	defer func() {
@@ -477,7 +485,7 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 
 	urls := make([]string, 0, len(g.Targets))
 	for _, t := range g.Targets {
-		urls = append(urls, t.URL)
+		urls = append(urls, t.RequestURL())
 	}
 	if err := writeContainerFile(ctx, "ars0n-framework-v2-x8-1", urlsFile, strings.Join(urls, "\n")+"\n"); err != nil {
 		res.Failed, res.Detail = true, fmt.Sprintf("could not write URL list: %v", err)
@@ -555,7 +563,10 @@ func runX8Group(ctx context.Context, scanID, scopeTargetID string, config X8Conf
 		res.Failed = true
 		res.Detail = parseErr.Error()
 	case found == 0:
-		res.Detail = "x8 completed and reported no hidden parameters for this pass"
+		res.Detail = "x8 completed and reported no hidden parameters for this pass."
+	}
+	if redirectsRefused {
+		res.Detail = strings.TrimSpace(res.Detail + " Redirects were not followed: " + x8RedirectNote)
 	}
 	return res, string(output), cmdStr, found
 }
@@ -816,8 +827,9 @@ func parseX8OutputBytes(ctx context.Context, data []byte, scanID, scopeTargetID 
 			continue
 		}
 
+		endpointURL := g.EndpointURL(r.URL)
 		for _, h := range hits {
-			if StoreParameterFinding(ctx, scanID, "x8", scopeTargetID, r.URL, method,
+			if StoreParameterFinding(ctx, scanID, "x8", scopeTargetID, endpointURL, method,
 				g.Label, h.name, x8ParamType(g.Mode, r.InjectionPlace),
 				x8Confidence(h.reason), h.value, h.reason) {
 				found++

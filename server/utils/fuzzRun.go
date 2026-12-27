@@ -257,6 +257,14 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 			continue
 		}
 
+		if silent := fuzzHostSilent(ctx, runID, scopeTargetID, step, dir, scope); silent != "" {
+			updateFuzzStepRun(ctx, stepRunID, "error", 0, silent, "")
+			failures = append(failures, stepLabel(step)+": "+silent)
+			done++
+			bumpFuzzRun(ctx, runID, done, newFindings)
+			continue
+		}
+
 		// Re-read immediately before spawning. Rendering a step costs a second or so of its own docker
 		// execs (counting each wordlist inside the container), and a cancel arriving in that window
 		// found no ffuf process to signal, so the step started anyway and ran its whole wordlist after
@@ -289,6 +297,9 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 				killFfufForRun(runID)
 			}
 			detail := fmt.Sprintf("ffuf exited with %v", runErr)
+			if line := ffufErrorLine(string(out)); line != "" {
+				detail = "ffuf could not run this step: " + line
+			}
 			if timedOut {
 				detail = fmt.Sprintf("timed out after %s; the ffuf process was signalled inside its "+
 					"container so it could not keep sending requests", fuzzStepTimeout)
@@ -383,6 +394,21 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 			"cancelled by the operator after %d of %d step(s)", done, len(steps)))
 	}
 	finishFuzzRun(ctx, runID, status, done, newFindings, started, strings.Join(failures, " | "))
+}
+
+// ffufErrorLine finds what ffuf said went wrong. It prints its reasons as a short list and then a
+// hundred lines of help, so the exit status alone sends the reader looking for a needle.
+func ffufErrorLine(out string) string {
+	_, after, found := strings.Cut(out, "Encountered error(s)")
+	if !found {
+		return ""
+	}
+	for _, line := range strings.Split(after, "\n") {
+		if reason, isReason := strings.CutPrefix(strings.TrimSpace(line), "* "); isReason {
+			return firstLineOf(reason)
+		}
+	}
+	return ""
 }
 
 // fuzzStoreOutcome is what one step's report amounted to, so the caller can report the MEASUREMENT

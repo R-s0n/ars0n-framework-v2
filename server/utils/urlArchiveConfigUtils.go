@@ -424,6 +424,9 @@ type HostRunResult struct {
 	// tell an application with nothing on it from a login wall nobody got past.
 	Authenticated bool   `json:"authenticated,omitempty"`
 	AuthNote      string `json:"auth_note,omitempty"`
+
+	// Note is something worth saying about a host that did not fail, such as a first page that refused.
+	Note string `json:"note,omitempty"`
 }
 
 // summariseHostRun turns per-host outcomes into the one line the tool card shows.
@@ -449,6 +452,11 @@ func summariseHostRun(results []HostRunResult, direct, adjacent int) string {
 	}
 	if skipped > 0 {
 		summary += fmt.Sprintf(", %d skipped", skipped)
+	}
+	for _, r := range results {
+		if r.Note != "" {
+			summary += ". " + r.Note
+		}
 	}
 	return summary
 }
