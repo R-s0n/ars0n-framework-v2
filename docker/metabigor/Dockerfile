@@ -11,7 +11,7 @@ ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=https://proxy.golang.org CGO
 # metabigor stays on v1.2.8: v2 rewrites the output that metabigorCompanyUtils.go parses. It is built
 # from the committed wrapper module in pin/, which raises the vulnerable dependencies it compiles in
 # (golang.org/x/net v0.60.0, x/crypto v0.57.0, refraction-networking/utls v1.8.2, ulikunitz/xz v0.5.15,
-# yuin/goldmark v1.7.17, x/oauth2 v0.27.0, klauspost/compress v1.18.7, and bluemonday v1.0.27 in place
+# yuin/goldmark v1.7.17, x/oauth2 v0.27.0, klauspost/compress v1.20.2, and bluemonday v1.0.27 in place
 # of the retracted v1.0.25). `go install pkg@version` would ignore those overrides.
 COPY pin/ /build/
 WORKDIR /build
