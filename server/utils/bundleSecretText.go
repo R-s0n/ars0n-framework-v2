@@ -427,7 +427,10 @@ func (r *exportRedactor) hideFields(s string) string {
 				start, end := ranges[0][0], ranges[0][1]
 				named := s[start:end]
 				if k := classifySecretName(named); len(named) <= maxSecretFieldName && k != notSecretName {
-					pairKind, pairName, pairAt = k, named, end
+					if k >= pairKind {
+						pairKind, pairName = k, named
+					}
+					pairAt = end
 					if valueEnd > 0 && start-valueEnd <= secretPairReach && !strings.ContainsAny(s[valueEnd:start], "<{}") {
 						hide(named, k, valueStart, valueEnd)
 					}
