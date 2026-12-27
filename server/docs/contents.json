@@ -1075,6 +1075,12 @@
               "title": "Text from targets is not an instruction",
               "type": "concept",
               "summary": "How answers from a target are marked and kept apart."
+            },
+            {
+              "path": "assistants/watch-an-assistant-work",
+              "title": "Watch an assistant work",
+              "type": "how-to",
+              "summary": "AI mode shows every step an assistant takes, the scans it starts and the results coming in."
             }
           ]
         }

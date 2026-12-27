@@ -28,7 +28,7 @@ It combines three strengths in one workspace without trying to replace manual hu
 - **Structured workflows:** End-to-end **Company**, **Wildcard**, and **URL** workflows with parent-child step trees, nested workflows, custom workflow editing, and ROI target ranking.
 - **50+ isolated open-source scanners:** Every tool runs inside its own unprivileged container on `scanner-net` via `docker-broker`, backed by PostgreSQL 18.6, a Manifest V3 Chrome extension, a durable headless Chromium `session-keeper`, and an internal canary `oracle`.
 - **AI assistant integration (MCP):** Built-in 163-tool Model Context Protocol (MCP) server (Streamable HTTP `/mcp`, OAuth 2.1, scoped Bearer tokens, 20 methodology-anchored agent roles, `GOAL_GATE`, and offline docs/knowledge tools).
-- **Offline in-app docs and help:** 225 documentation pages, 130 methodology lessons, a persistent right Help panel next to every step, and one-click failed-scan fixes built right into the app.
+- **Offline in-app docs and help:** more than 220 documentation pages, 130 methodology lessons, a persistent right Help panel next to every step, and one-click failed-scan fixes built right into the app.
 
 > Only test assets you own or have explicit written authorization to test. See [Test only what you may](server/docs/start/test-only-what-you-may.md).
 
@@ -84,7 +84,7 @@ Running on 8 GB RAM or less? Combine with `-f docker-compose.profiles.yml` so un
 
 ## Documentation
 
-Full documentation (225 pages plus 130 methodology lessons) ships offline inside the **Docs** tab of the app and lives under `server/docs/`:
+Full documentation (more than 220 pages plus 130 methodology lessons) ships offline inside the **Docs** tab of the app and lives under `server/docs/`:
 
 | Topic | Start here |
 | --- | --- |
