@@ -75,6 +75,9 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
     }
   };
 
+  // The place and the notes stay after a vector was added, to be used for the next one.
+  const dirty = [raw, url, parameters, fragment, ...(result ? [] : [insertionPoint, notes])]
+    .some((text) => text.trim() !== '');
   const canSubmit = Boolean(activeTarget) && (mode === 'raw' ? Boolean(raw.trim()) : Boolean(url.trim()));
 
   return (
@@ -84,7 +87,8 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
       size="md"
       title="Add an attack vector"
       lead="A vector is one request carrying user-controlled input and the place a payload goes."
-      footerActions={
+      dirty={dirty}
+      footerActions={({ requestClose }) => (
         <>
           <Button
             tier="primary"
@@ -96,11 +100,11 @@ export default function AddAttackVectorModal({ show, handleClose, onHide, active
           >
             Add vector
           </Button>
-          <Button tier="link" size="lg" disabled={busy} onClick={closeFn}>
+          <Button tier="link" size="lg" disabled={busy} onClick={requestClose}>
             Cancel
           </Button>
         </>
-      }
+      )}
     >
       <div className="af-form-stack">
         <SegmentedControl
