@@ -115,15 +115,16 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 			continue
 		}
 
-		for _, scope := range scopes {
-			wide := scope == RegistrableDomain(scope)
+		for _, stored := range scopes {
+			scope, wildcard := strings.CutPrefix(stored, "*.")
+			wide := wildcard || scope == RegistrableDomain(scope)
 			switch kind {
 			case "cookie":
 				name := cookieName
 				if name == "" {
 					continue
 				}
-				if wide = tokenScopeIsDomain(scope, cookieDomain, keeperName); wide {
+				if wide = tokenScopeIsDomain(stored, cookieDomain, keeperName); wide {
 					c.addDomainCookie(scope, name+"="+value)
 				} else {
 					c.addHostCookie(scope, name+"="+value)
@@ -137,7 +138,7 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 					// An api_key row carrying only a param_name is a query credential wearing the
 					// wrong type. Handle it as one rather than dropping it on the floor.
 					if paramName != "" {
-						c.addScopedQueryParam(scope, paramName, prefix+value)
+						c.addScopedQueryParam(wide, scope, paramName, prefix+value)
 						break
 					}
 					skipped[tokenName] = "no header_name and no param_name"
@@ -155,7 +156,7 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 					skipped[tokenName] = "no param_name"
 					continue
 				}
-				c.addScopedQueryParam(scope, paramName, prefix+value)
+				c.addScopedQueryParam(wide, scope, paramName, prefix+value)
 			default:
 				skipped[tokenName] = "unknown token_type " + kind
 				continue
@@ -225,11 +226,14 @@ func credentialSaysItIsDead(value, prefix, kind, cookieName, headerName, paramNa
 
 // tokenScopeIsDomain decides whether a cookie token covers every host under its scope or one host.
 //
-// A registrable domain in the scope list is the operator naming the whole domain, and a Set-Cookie
-// Domain attribute is the server doing the same at any depth. Anything else is one host, and widening
+// "*.app.example.com" or a registrable domain in the scope list is the operator naming the whole domain,
+// apex included as in ScanScope.Allow, and a Set-Cookie Domain attribute is the server doing the same at any depth. Anything else is one host, and widening
 // it would hand the session to every sibling. A cookie the session keeper read out of its own browser
 // with no Domain is known to belong to one host, even when that host is the bare domain.
 func tokenScopeIsDomain(scope, cookieDomain, keeperName string) bool {
+	if strings.HasPrefix(scope, "*.") {
+		return true
+	}
 	cookieDomain = strings.Trim(strings.ToLower(strings.TrimSpace(cookieDomain)), ".")
 	if cookieDomain == "" && keeperName != "" {
 		return false
@@ -272,17 +276,17 @@ func (c *ScopedAuthContext) addDomainHeader(domain, name, value string) {
 	tokenMaterial(&c.tokensByDomain, domain).Headers[name] = value
 }
 
-// addScopedQueryParam files a URL-borne credential, choosing host or domain by the same rule the
-// headers and cookies use.
-func (c *ScopedAuthContext) addScopedQueryParam(scope, name, value string) {
-	if scope == RegistrableDomain(scope) {
+// addScopedQueryParam files a URL-borne credential for a whole domain or for one host.
+func (c *ScopedAuthContext) addScopedQueryParam(wide bool, scope, name, value string) {
+	if wide {
 		tokenMaterial(&c.tokensByDomain, scope).QueryParams[name] = value
 		return
 	}
 	tokenMaterial(&c.tokensByHost, scope).QueryParams[name] = value
 }
 
-// normaliseTokenScopes decides which hosts or domains a token covers.
+// normaliseTokenScopes decides which hosts or domains a token covers. "*.example.com" keeps its star,
+// because without it the entry would name one host.
 func normaliseTokenScopes(domains []string, cookieDomain, defaultDomain string) []string {
 	out := []string{}
 	seen := map[string]bool{}

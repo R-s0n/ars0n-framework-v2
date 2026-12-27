@@ -85,11 +85,15 @@ func refusesRefreshedValue(token SessionToken, value string, expires *time.Time,
 	candidate := token
 	candidate.TokenValue = value
 	candidate.ExpiresAt = DeriveSessionTokenExpiry(value, expires)
-	status, detail, _ := runSessionTokenValidation(candidate)
-	switch status {
-	case tokenStatusActive:
+	status, detail, evidence := runSessionTokenValidation(candidate)
+	// A login often renews several cookies, and this check knows only the one it was given. When the login
+	// itself went well, being refused like a stranger can also mean that the others were missing.
+	partial := loginFailure == "" && (evidence["session_known_from"] == probeWorkedInFlow ||
+		(evidence["session_known_from"] == probeWorkedBefore && evidence["companion_cookies"] != nil))
+	switch {
+	case status == tokenStatusActive:
 		return "", true
-	case tokenStatusExpired, tokenStatusNotHonoured:
+	case (status == tokenStatusExpired || status == tokenStatusNotHonoured) && !partial:
 		return strings.TrimSpace(loginFailure + " " + detail), false
 	}
 

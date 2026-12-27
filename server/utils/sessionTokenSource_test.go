@@ -106,6 +106,8 @@ func TestTokenScopeIsDomain(t *testing.T) {
 		{"app.example.com", ".app.example.com", "", true},
 		{"example.com", ".example.com", "default", true},
 		{"example.com", "", "default", false},
+		{"*.app.example.com", "", "", true},
+		{"*.example.com", "", "default", true},
 	}
 	for _, tc := range cases {
 		if got := tokenScopeIsDomain(tc.scope, tc.cookieDomain, tc.keeper); got != tc.want {
