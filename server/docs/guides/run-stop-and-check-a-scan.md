@@ -31,6 +31,7 @@ You can monitor running scans in two places:
 | --- | --- |
 | **Pending / Running** | The API queued the job and `docker-broker` is executing the allowlisted scanner container (auto-starting the container first if it was stopped). |
 | **Completed / Success** | The tool exited cleanly and results were saved to PostgreSQL (a run can finish cleanly with `0` results if nothing matched). |
+| **Partial** | The tool was stopped at its time limit, for all or some of its web servers. The results found up to then are saved, and the run names the web servers that did not finish. |
 | **Failed / Error** | The tool exited non-zero, timed out, hit a rate limit, or lacked required inputs/keys. Click **View details** for the raw output or **How to fix it** to open the matching fix in the Help panel. |
 | **Cancelled / Interrupted** | You stopped the scan manually, or an Auto scan was exported while running and imported quietly as interrupted. |
 
