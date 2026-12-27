@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 type DNSxScanStatus struct {
@@ -100,27 +100,6 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 
 	UpdateDNSxCompanyScanStatus(scanID, "running", "", "", "", "")
 
-	// Delete existing results for only the domains being scanned (domain-centric approach)
-	for _, domain := range domains {
-		log.Printf("[DNSX-COMPANY] [INFO] Clearing existing results for domain: %s", domain)
-
-		// Delete existing DNS records for this specific domain
-		_, err := dbPool.Exec(context.Background(),
-			`DELETE FROM dnsx_company_dns_records WHERE scope_target_id = $1 AND root_domain = $2`,
-			scopeTargetID, domain)
-		if err != nil {
-			log.Printf("[DNSX-COMPANY] [ERROR] Failed to delete existing DNS records for domain %s: %v", domain, err)
-		}
-
-		// Delete existing domain result entry
-		_, err = dbPool.Exec(context.Background(),
-			`DELETE FROM dnsx_company_domain_results WHERE scope_target_id = $1 AND domain = $2`,
-			scopeTargetID, domain)
-		if err != nil {
-			log.Printf("[DNSX-COMPANY] [ERROR] Failed to delete existing domain result for domain %s: %v", domain, err)
-		}
-	}
-
 	var allDNSRecords []DNSxDNSRecord
 	var commandsExecuted []string
 
@@ -135,7 +114,7 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 			scopeTargetID, companySettingsSummary(settings))
 	}
 	settingsRecorded := false
-	failedDomains := 0
+	var failures []companyDomainFailure
 
 	for i, domain := range domains {
 		if ScanStopped(ctx, "dnsx_company", scanID) {
@@ -150,46 +129,31 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 			companyLogNotes("DNSX-COMPANY", notes)
 			settingsRecorded = true
 		}
-		runCtx, runCancel := context.WithTimeout(ctx, 15*time.Minute)
-		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
-
-		commandsExecuted = append(commandsExecuted, cmd.String())
-		log.Printf("[DNSX-COMPANY] [INFO] Executing command: %s with domain: %s", cmd.String(), domain)
-
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		cmd.Stdin = strings.NewReader(domain + "\n")
-
-		err := cmd.Run()
-		stopWatch()
-		runCancel()
+		log.Printf("[DNSX-COMPANY] [INFO] Executing command: %s with domain: %s", strings.Join(argv, " "), domain)
+		run := runCompanyDomainTool(ctx, scanID, 15*time.Minute, argv, domain+"\n")
+		commandsExecuted = append(commandsExecuted, run.Command)
 		if ScanStopped(ctx, "dnsx_company", scanID) {
 			break
 		}
-		if err != nil {
-			// Fails open at the domain level, exactly like the amass step: the domain is skipped and the
-			// scan is still finalised as a success. The count is now recorded on the scan row.
-			failedDomains++
-			log.Printf("[DNSX-COMPANY] [ERROR] DNSx scan failed for domain %s: %v", domain, err)
-			log.Printf("[DNSX-COMPANY] [ERROR] stderr output: %s", stderr.String())
+		if run.Err != nil {
+			log.Printf("[DNSX-COMPANY] [ERROR] DNSx scan failed for domain %s: %v", domain, run.Err)
+			log.Printf("[DNSX-COMPANY] [ERROR] stderr output: %s", run.Stderr)
+			failures = append(failures, companyDomainFailure{domain, companyDomainFailureReason(run)})
 			continue
 		}
 
-		result := stdout.String()
+		result := companyDomainText(run.Stdout)
 		log.Printf("[DNSX-COMPANY] [INFO] DNSx scan completed for domain %s", domain)
 		log.Printf("[DNSX-COMPANY] [DEBUG] Raw output length: %d bytes", len(result))
 
-		// Store domain result in the new domain-centric table
-		InsertDNSxDomainResult(scopeTargetID, domain, scanID, result)
-
-		// Store raw result for this domain (for legacy scan-specific history)
-		InsertDNSxRawResult(scanID, domain, result)
-
-		if result != "" {
-			dnsRecords := ParseDNSxResultsDomainCentric(scopeTargetID, domain, result, scanID)
-			allDNSRecords = append(allDNSRecords, dnsRecords...)
+		dnsRecords := ParseDNSxResultsDomainCentric(domain, result)
+		if reason, ok := storeCompanyDomain("DNSX-COMPANY", domain, func(tx pgx.Tx) error {
+			return replaceDNSxDomain(tx, scopeTargetID, domain, scanID, result, dnsRecords)
+		}); !ok {
+			failures = append(failures, companyDomainFailure{domain, reason})
+			continue
 		}
+		allDNSRecords = append(allDNSRecords, dnsRecords...)
 		ReportScanProgress(ctx, "dnsx_company", scanID, i+1, len(domains), "Domain", domain)
 	}
 
@@ -212,7 +176,7 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 
 	result := map[string]interface{}{
 		"dns_records":     deduplicatedDNSRecords,
-		"domains_scanned": len(domains),
+		"domains_scanned": len(domains) - len(failures),
 		"summary": map[string]int{
 			"total_dns_records": len(deduplicatedDNSRecords),
 			"a_records":         countRecordsByType(deduplicatedDNSRecords, "A"),
@@ -230,31 +194,35 @@ func ExecuteDNSxCompanyScan(scanID string, domains []string, scopeTargetID strin
 	execTime := time.Since(startTime).String()
 	commandsStr := strings.Join(commandsExecuted, "; ")
 
-	if note := companyDomainLoopNote("dnsx_company", failedDomains, len(domains)); note != "" {
-		notes = append(notes, note)
-		log.Printf("[DNSX-COMPANY] [WARN] %s", note)
+	finalStatus, errText := companyDomainOutcome("DNSx", failures, len(domains))
+	if errText != "" {
+		log.Printf("[DNSX-COMPANY] [WARN] %s", errText)
 	}
 	if preamble := companySettingsPreamble(tool, scopeTargetID, settings, notes); preamble != "" {
 		commandsStr += "\n" + preamble
 	}
 
-	finalStatus := "success"
 	if ScanStopped(ctx, "dnsx_company", scanID) {
 		finalStatus = "cancelled"
 	}
-	UpdateDNSxCompanyScanStatus(scanID, finalStatus, string(resultJSON), "", commandsStr, execTime)
+	UpdateDNSxCompanyScanStatus(scanID, finalStatus, string(resultJSON), errText, commandsStr, execTime)
 
 	log.Printf("[DNSX-COMPANY] [INFO] DNSx Company scan completed (scan ID: %s) in %s", scanID, execTime)
 }
 
-func ParseDNSxResultsDomainCentric(scopeTargetID, domain, result, scanID string) []DNSxDNSRecord {
+// dnsxRecordFields maps the JSON fields of a DNSx answer to the record types stored for them.
+var dnsxRecordFields = []struct{ field, recordType string }{
+	{"a", "A"}, {"aaaa", "AAAA"}, {"cname", "CNAME"}, {"mx", "MX"},
+	{"ns", "NS"}, {"txt", "TXT"}, {"ptr", "PTR"}, {"srv", "SRV"},
+}
+
+// ParseDNSxResultsDomainCentric reads one domain's DNSx JSON output. It stores nothing.
+func ParseDNSxResultsDomainCentric(domain, result string) []DNSxDNSRecord {
 	log.Printf("[DNSX-COMPANY] [INFO] Starting to parse results for domain %s", domain)
 
 	var dnsRecords = []DNSxDNSRecord{}
 
-	// Parse JSON output from DNSx
-	lines := strings.Split(strings.TrimSpace(result), "\n")
-	for _, line := range lines {
+	for _, line := range strings.Split(strings.TrimSpace(result), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -264,130 +232,16 @@ func ParseDNSxResultsDomainCentric(scopeTargetID, domain, result, scanID string)
 			log.Printf("[DNSX-COMPANY] [DEBUG] Failed to parse JSON line: %s, error: %v", line, err)
 			continue
 		}
-
-		// Extract DNS records from the JSON response
-		if host, ok := jsonResult["host"].(string); ok {
-			// Process A records
-			if aRecords, ok := jsonResult["a"].([]interface{}); ok {
-				for _, record := range aRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "A",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "A")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "A")
-					}
+		if _, ok := jsonResult["host"].(string); !ok {
+			continue
+		}
+		for _, f := range dnsxRecordFields {
+			records, _ := jsonResult[f.field].([]interface{})
+			for _, record := range records {
+				if recordStr, ok := record.(string); ok {
+					dnsRecords = append(dnsRecords, DNSxDNSRecord{Record: companyDomainText(recordStr), Type: f.recordType})
 				}
 			}
-
-			// Process AAAA records
-			if aaaaRecords, ok := jsonResult["aaaa"].([]interface{}); ok {
-				for _, record := range aaaaRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "AAAA",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "AAAA")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "AAAA")
-					}
-				}
-			}
-
-			// Process CNAME records
-			if cnameRecords, ok := jsonResult["cname"].([]interface{}); ok {
-				for _, record := range cnameRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "CNAME",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "CNAME")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "CNAME")
-					}
-				}
-			}
-
-			// Process MX records
-			if mxRecords, ok := jsonResult["mx"].([]interface{}); ok {
-				for _, record := range mxRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "MX",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "MX")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "MX")
-					}
-				}
-			}
-
-			// Process NS records
-			if nsRecords, ok := jsonResult["ns"].([]interface{}); ok {
-				for _, record := range nsRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "NS",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "NS")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "NS")
-					}
-				}
-			}
-
-			// Process TXT records
-			if txtRecords, ok := jsonResult["txt"].([]interface{}); ok {
-				for _, record := range txtRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "TXT",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "TXT")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "TXT")
-					}
-				}
-			}
-
-			// Process PTR records
-			if ptrRecords, ok := jsonResult["ptr"].([]interface{}); ok {
-				for _, record := range ptrRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "PTR",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "PTR")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "PTR")
-					}
-				}
-			}
-
-			// Process SRV records
-			if srvRecords, ok := jsonResult["srv"].([]interface{}); ok {
-				for _, record := range srvRecords {
-					if recordStr, ok := record.(string); ok {
-						dnsRecord := DNSxDNSRecord{
-							Record: recordStr,
-							Type:   "SRV",
-						}
-						dnsRecords = append(dnsRecords, dnsRecord)
-						InsertDNSxDNSRecord(scanID, domain, recordStr, "SRV")
-						InsertDNSxCompanyDNSRecord(scopeTargetID, domain, recordStr, "SRV")
-					}
-				}
-			}
-
-			log.Printf("[DNSX-COMPANY] [DEBUG] Processed host %s", host)
 		}
 	}
 
@@ -405,56 +259,47 @@ func countRecordsByType(records []DNSxDNSRecord, recordType string) int {
 	return count
 }
 
-func InsertDNSxDNSRecord(scanID, domain, record, recordType string) {
-	query := `INSERT INTO dnsx_dns_records (scan_id, domain, record, record_type, created_at) VALUES ($1, $2, $3, $4, NOW())`
-	_, err := dbPool.Exec(context.Background(), query, scanID, domain, record, recordType)
-	if err != nil {
-		log.Printf("[DNSX-COMPANY] [ERROR] Failed to insert DNS record: %v", err)
+// replaceDNSxDomain replaces everything stored for one domain. The DNS records go with the domain
+// result, which they reference.
+func replaceDNSxDomain(tx pgx.Tx, scopeTargetID, domain, scanID, rawOutput string, dnsRecords []DNSxDNSRecord) error {
+	ctx := context.Background()
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM dnsx_company_domain_results WHERE scope_target_id = $1 AND domain = $2`,
+		scopeTargetID, domain); err != nil {
+		return err
 	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO dnsx_company_domain_results (scope_target_id, domain, last_scanned_at, last_scan_id, raw_output, created_at, updated_at)
+		 VALUES ($1, $2, NOW(), $3, $4, NOW(), NOW())`,
+		scopeTargetID, domain, scanID, rawOutput); err != nil {
+		return err
+	}
+	// The two scan_id tables keep the per-scan history.
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO dnsx_raw_results (scan_id, domain, raw_output, created_at) VALUES ($1, $2, $3, NOW())`,
+		scanID, domain, rawOutput); err != nil {
+		return err
+	}
+	for _, record := range dnsRecords {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO dnsx_dns_records (scan_id, domain, record, record_type, created_at) VALUES ($1, $2, $3, $4, NOW())`,
+			scanID, domain, record.Record, record.Type); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO dnsx_company_dns_records (scope_target_id, root_domain, record, record_type, last_scanned_at, created_at)
+			 VALUES ($1, $2, $3, $4, NOW(), NOW())
+			 ON CONFLICT (scope_target_id, root_domain, record, record_type) DO NOTHING`,
+			scopeTargetID, domain, record.Record, record.Type); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func InsertDNSxRawResult(scanID, domain, rawOutput string) {
-	query := `INSERT INTO dnsx_raw_results (scan_id, domain, raw_output, created_at) VALUES ($1, $2, $3, NOW())`
-	_, err := dbPool.Exec(context.Background(), query, scanID, domain, rawOutput)
-	if err != nil {
-		log.Printf("[DNSX-COMPANY] [ERROR] Failed to insert raw result: %v", err)
-	}
-}
-
-func InsertDNSxDomainResult(scopeTargetID, domain, scanID, rawOutput string) {
-	query := `
-		INSERT INTO dnsx_company_domain_results (scope_target_id, domain, last_scanned_at, last_scan_id, raw_output, created_at, updated_at)
-		VALUES ($1, $2, NOW(), $3, $4, NOW(), NOW())
-		ON CONFLICT (scope_target_id, domain)
-		DO UPDATE SET 
-			last_scanned_at = NOW(),
-			last_scan_id = $3,
-			raw_output = $4,
-			updated_at = NOW()
-	`
-	_, err := dbPool.Exec(context.Background(), query, scopeTargetID, domain, scanID, rawOutput)
-	if err != nil {
-		log.Printf("[DNSX-COMPANY] [ERROR] Failed to insert/update domain result: %v", err)
-	}
-}
-
-func InsertDNSxCompanyDNSRecord(scopeTargetID, rootDomain, record, recordType string) {
-	query := `
-		INSERT INTO dnsx_company_dns_records (scope_target_id, root_domain, record, record_type, last_scanned_at, created_at)
-		VALUES ($1, $2, $3, $4, NOW(), NOW())
-		ON CONFLICT (scope_target_id, root_domain, record, record_type)
-		DO UPDATE SET 
-			last_scanned_at = NOW()
-	`
-	_, err := dbPool.Exec(context.Background(), query, scopeTargetID, rootDomain, record, recordType)
-	if err != nil {
-		log.Printf("[DNSX-COMPANY] [ERROR] Failed to insert/update company DNS record: %v", err)
-	}
-}
-
-func UpdateDNSxCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
-	query := `UPDATE dnsx_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+func UpdateDNSxCompanyScanStatus(scanID, status, result, errText, command, execTime string) {
+	query := `UPDATE dnsx_company_scans SET status = $1, result = $2, error = NULLIF($3, ''), command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
+	_, err := dbPool.Exec(context.Background(), query, status, result, errText, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[DNSX-COMPANY] [ERROR] Failed to update scan status: %v", err)
 	}

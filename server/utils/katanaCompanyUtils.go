@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -137,19 +136,6 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 
 	UpdateKatanaCompanyScanStatus(scanID, "running", "", "", "", "")
 
-	// Delete existing results for only the domains being scanned (domain-centric approach)
-	for _, domain := range domains {
-		log.Printf("[KATANA-COMPANY] [INFO] Clearing existing results for domain: %s", domain)
-
-		// Delete existing cloud assets for this specific domain
-		_, err := dbPool.Exec(context.Background(),
-			`DELETE FROM katana_company_cloud_assets WHERE scope_target_id = $1 AND root_domain = $2`,
-			scopeTargetID, domain)
-		if err != nil {
-			log.Printf("[KATANA-COMPANY] [ERROR] Failed to delete existing cloud assets for domain %s: %v", domain, err)
-		}
-	}
-
 	var allCloudAssets []KatanaCloudAsset
 	var commandsExecuted []string
 
@@ -163,7 +149,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			scopeTargetID, companySettingsSummary(settings))
 	}
 	settingsRecorded := false
-	failedDomains := 0
+	var failures []companyDomainFailure
 
 	for i, domain := range domains {
 		if ScanStopped(ctx, "katana_company", scanID) {
@@ -184,57 +170,45 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 			companyLogNotes("KATANA-COMPANY", notes)
 			settingsRecorded = true
 		}
-		runCtx, runCancel := context.WithTimeout(ctx, 10*time.Minute)
-		cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
-
-		commandsExecuted = append(commandsExecuted, cmd.String())
-		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", cmd.String())
-
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-
-		err := cmd.Run()
-		stopWatch()
-		runCancel()
+		log.Printf("[KATANA-COMPANY] [INFO] Executing command: %s", strings.Join(argv, " "))
+		run := runCompanyDomainTool(ctx, scanID, 10*time.Minute, argv, "")
+		commandsExecuted = append(commandsExecuted, run.Command)
 		if ScanStopped(ctx, "katana_company", scanID) {
 			break
 		}
-		if err != nil {
-			// Fails open at the domain level: the domain is skipped and the scan is still finalised as a
-			// success, so a run in which every domain failed is stored identically to a run that found
-			// nothing. The count is now recorded on the scan row.
-			failedDomains++
-			log.Printf("[KATANA-COMPANY] [ERROR] Katana scan failed for domain %s: %v", domain, err)
-			log.Printf("[KATANA-COMPANY] [ERROR] stderr output: %s", stderr.String())
+		if run.Err != nil {
+			log.Printf("[KATANA-COMPANY] [ERROR] Katana scan failed for domain %s: %v", domain, run.Err)
+			log.Printf("[KATANA-COMPANY] [ERROR] stderr output: %s", run.Stderr)
+			failures = append(failures, companyDomainFailure{domain, companyDomainFailureReason(run)})
 			continue
 		}
 
-		result := stdout.String()
 		log.Printf("[KATANA-COMPANY] [INFO] Katana scan completed for domain %s", domain)
-		log.Printf("[KATANA-COMPANY] [DEBUG] Raw output length: %d bytes", len(result))
+		log.Printf("[KATANA-COMPANY] [DEBUG] Raw output length: %d bytes", len(run.Stdout))
 
-		if result != "" {
-			cloudAssets := ParseKatanaResults(scopeTargetID, domain, result)
-			allCloudAssets = append(allCloudAssets, cloudAssets...)
+		cloudAssets, pages := ParseKatanaResults(domain, run.Stdout)
+		if pages == 0 {
+			// Katana exits 0 when the site never answered, so an empty crawl is not proof that the old
+			// assets are gone.
+			failures = append(failures, companyDomainFailure{domain, "no page could be loaded"})
+			continue
 		}
+		if reason, ok := storeCompanyDomain("KATANA-COMPANY", domain, func(tx pgx.Tx) error {
+			return replaceKatanaDomain(tx, scopeTargetID, domain, cloudAssets)
+		}); !ok {
+			failures = append(failures, companyDomainFailure{domain, reason})
+			continue
+		}
+		allCloudAssets = append(allCloudAssets, cloudAssets...)
 		ReportScanProgress(ctx, "katana_company", scanID, i+1, len(domains), "Domain", domain)
 	}
 
 	log.Printf("[KATANA-COMPANY] [INFO] Found %d cloud assets", len(allCloudAssets))
 
-	// Deduplicate cloud assets before counting (for scan summary)
-	// Use the actual cloud asset identifier as the unique key to preserve multiple assets from same URL
+	// Deduplicate cloud assets before counting (for scan summary): two domains can name the same asset
 	uniqueCloudAssets := make(map[string]KatanaCloudAsset)
 	for _, cloudAsset := range allCloudAssets {
-		// Extract the cloud asset identifier from the description (after the last ": ")
-		parts := strings.Split(cloudAsset.Description, ": ")
-		cloudAssetIdentifier := cloudAsset.Description
-		if len(parts) > 1 {
-			cloudAssetIdentifier = parts[len(parts)-1]
-		}
-		key := fmt.Sprintf("%s_%s:%s", cloudAsset.Service, cloudAsset.Type, cloudAssetIdentifier)
-		uniqueCloudAssets[key] = cloudAsset
+		uniqueCloudAssets[cloudAsset.Type+":"+cloudAsset.URL] = cloudAsset
 	}
 
 	// Convert back to slice for counting
@@ -247,7 +221,7 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 
 	result := map[string]interface{}{
 		"cloud_assets":    deduplicatedCloudAssets,
-		"domains_scanned": len(domains),
+		"domains_scanned": len(domains) - len(failures),
 		"summary": map[string]int{
 			"total_cloud_assets": len(deduplicatedCloudAssets),
 			"aws_assets":         countAssetsByService(deduplicatedCloudAssets, "aws"),
@@ -261,470 +235,361 @@ func ExecuteKatanaCompanyScan(scanID string, domains []string, scopeTargetID str
 	execTime := time.Since(startTime).String()
 	commandsStr := strings.Join(commandsExecuted, "; ")
 
-	if note := companyDomainLoopNote("katana_company", failedDomains, len(domains)); note != "" {
-		notes = append(notes, note)
-		log.Printf("[KATANA-COMPANY] [WARN] %s", note)
+	finalStatus, errText := companyDomainOutcome("Katana", failures, len(domains))
+	if errText != "" {
+		log.Printf("[KATANA-COMPANY] [WARN] %s", errText)
 	}
 	if preamble := companySettingsPreamble(tool, scopeTargetID, settings, notes); preamble != "" {
 		commandsStr += "\n" + preamble
 	}
 
-	finalStatus := "success"
 	if ScanStopped(ctx, "katana_company", scanID) {
 		finalStatus = "cancelled"
 	}
-	UpdateKatanaCompanyScanStatus(scanID, finalStatus, string(resultJSON), "", commandsStr, execTime)
+	UpdateKatanaCompanyScanStatus(scanID, finalStatus, string(resultJSON), errText, commandsStr, execTime)
 	scanCompleted = true // Mark scan as completed
 
 	log.Printf("[KATANA-COMPANY] [INFO] Katana Company scan completed (scan ID: %s) in %s", scanID, execTime)
 }
 
-func ParseKatanaResults(scopeTargetID, domain, result string) []KatanaCloudAsset {
+// ParseKatanaResults reads one domain's Katana output and returns the cloud assets in it and the number
+// of pages Katana could load. It stores nothing.
+func ParseKatanaResults(domain, result string) ([]KatanaCloudAsset, int) {
 	log.Printf("[KATANA-COMPANY] [INFO] Starting to parse Katana results for domain %s", domain)
 
-	// Use maps for deduplication
-	uniqueAssets := make(map[string]KatanaCloudAsset)
+	cloudAssets := []KatanaCloudAsset{}
+	seen := make(map[string]bool)
+	add := func(assets []KatanaCloudAsset) {
+		for _, asset := range assets {
+			key := asset.Type + ":" + asset.URL
+			if !seen[key] {
+				seen[key] = true
+				cloudAssets = append(cloudAssets, asset)
+			}
+		}
+	}
+	pages := 0
 
 	lines := strings.Split(result, "\n")
 	log.Printf("[KATANA-COMPANY] [INFO] Processing %d lines of output", len(lines))
 
-	for lineNum, line := range lines {
+	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 
-		log.Printf("[KATANA-COMPANY] [DEBUG] Processing line %d: %s", lineNum+1, line)
-
 		var katanaResult struct {
-			Timestamp string `json:"timestamp"`
-			Request   struct {
-				Method   string `json:"method"`
+			Request struct {
 				Endpoint string `json:"endpoint"`
 				Source   string `json:"source"`
 			} `json:"request"`
-			Response struct {
-				StatusCode int                    `json:"status_code"`
-				Headers    map[string]interface{} `json:"headers"`
-				Body       string                 `json:"body"`
+			Response *struct {
+				Headers map[string]interface{} `json:"headers"`
+				Body    string                 `json:"body"`
 			} `json:"response"`
 		}
 
 		if err := json.Unmarshal([]byte(line), &katanaResult); err != nil {
-			log.Printf("[KATANA-COMPANY] [DEBUG] Failed to parse JSON, treating as plain URL: %v", err)
 			if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
-				assets := analyzeURLForCloudAssets(domain, line, "")
-				addUniqueAssets(uniqueAssets, assets)
+				pages++
+				add(analyzeURLForCloudAssets(domain, line, ""))
 			}
 			continue
 		}
 
-		assets := analyzeURLForCloudAssets(domain, katanaResult.Request.Endpoint, katanaResult.Response.Body)
-		addUniqueAssets(uniqueAssets, assets)
-
-		// Also analyze response headers for cloud assets
-		if katanaResult.Response.Headers != nil {
-			headerAssets := analyzeHeadersForCloudAssets(domain, katanaResult.Request.Endpoint, katanaResult.Response.Headers)
-			addUniqueAssets(uniqueAssets, headerAssets)
+		body := ""
+		if katanaResult.Response != nil {
+			pages++
+			body = katanaResult.Response.Body
+			add(analyzeHeadersForCloudAssets(domain, katanaResult.Request.Endpoint, katanaResult.Response.Headers))
 		}
+		add(analyzeURLForCloudAssets(domain, katanaResult.Request.Endpoint, body))
 
 		if katanaResult.Request.Source != "" && katanaResult.Request.Source != katanaResult.Request.Endpoint {
-			sourceAssets := analyzeURLForCloudAssets(domain, katanaResult.Request.Source, "")
-			addUniqueAssets(uniqueAssets, sourceAssets)
+			add(analyzeURLForCloudAssets(domain, katanaResult.Request.Source, ""))
 		}
 	}
 
-	// Convert maps back to slices and store in database
-	var cloudAssets = []KatanaCloudAsset{}
+	log.Printf("[KATANA-COMPANY] [INFO] Completed parsing results for domain %s - found %d unique cloud assets on %d pages", domain, len(cloudAssets), pages)
+	return cloudAssets, pages
+}
 
-	for _, asset := range uniqueAssets {
-		// Extract source URL from description
+// replaceKatanaDomain replaces the cloud assets stored for one domain.
+func replaceKatanaDomain(tx pgx.Tx, scopeTargetID, domain string, cloudAssets []KatanaCloudAsset) error {
+	ctx := context.Background()
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM katana_company_cloud_assets WHERE scope_target_id = $1 AND root_domain = $2`,
+		scopeTargetID, domain); err != nil {
+		return err
+	}
+	for _, asset := range cloudAssets {
 		sourceURL := ""
-		if sourceMatch := regexp.MustCompile(`\(source: (.+?)\)`).FindStringSubmatch(asset.Description); len(sourceMatch) > 1 {
-			sourceURL = sourceMatch[1]
+		if m := katanaAssetSource.FindStringSubmatch(asset.Description); m != nil {
+			sourceURL = m[1]
 		}
-
-		// Insert into domain-centric cloud assets table
-		_, err := dbPool.Exec(context.Background(),
-			`INSERT INTO katana_company_cloud_assets (scope_target_id, root_domain, asset_domain, asset_url, asset_type, service, description, source_url, last_scanned_at) 
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO katana_company_cloud_assets (scope_target_id, root_domain, asset_domain, asset_url, asset_type, service, description, source_url, last_scanned_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
-			 ON CONFLICT (scope_target_id, root_domain, asset_url, asset_type) 
-			 DO UPDATE SET service = $6, description = $7, source_url = $8, last_scanned_at = NOW()`,
-			scopeTargetID, domain, asset.Domain, asset.URL, asset.Type, asset.Service, asset.Description, sourceURL)
-		if err != nil {
-			log.Printf("[KATANA-COMPANY] [ERROR] Failed to insert cloud asset: %v", err)
+			 ON CONFLICT (scope_target_id, root_domain, asset_url, asset_type) DO NOTHING`,
+			scopeTargetID, domain, asset.Domain, companyDomainText(asset.URL), asset.Type, asset.Service,
+			companyDomainText(asset.Description), companyDomainText(sourceURL)); err != nil {
+			return err
 		}
-
-		cloudAssets = append(cloudAssets, asset)
 	}
-
-	log.Printf("[KATANA-COMPANY] [INFO] Completed parsing results for domain %s - found %d unique cloud assets", domain, len(cloudAssets))
-	return cloudAssets
+	return nil
 }
 
-func addUniqueAssets(uniqueAssets map[string]KatanaCloudAsset, assets []KatanaCloudAsset) {
-	for _, asset := range assets {
-		// Create unique key based on the actual cloud asset URL
-		// This allows multiple cloud assets from the same source URL to be preserved
-		key := fmt.Sprintf("%s_%s:%s", asset.Service, asset.Type, asset.URL)
-		uniqueAssets[key] = asset
-	}
+var katanaAssetSource = regexp.MustCompile(`\(source: (.+)\)$`)
+
+type katanaCloudPattern struct {
+	provider string
+	service  string
+	re       *regexp.Regexp
 }
 
-func analyzeURLForCloudAssets(domain, url, body string) []KatanaCloudAsset {
+// katanaCloudPatterns is compiled once: every pattern is tried on every page of a crawl.
+var katanaCloudPatterns = func() []katanaCloudPattern {
+	compiled := make([]katanaCloudPattern, 0, len(katanaCloudPatternSources))
+	for _, p := range katanaCloudPatternSources {
+		compiled = append(compiled, katanaCloudPattern{p.provider, p.service, regexp.MustCompile(p.pattern)})
+	}
+	return compiled
+}()
+
+var katanaCloudPatternSources = []struct{ provider, service, pattern string }{
+	{"aws", "s3", `([a-zA-Z0-9\-\.]+\.s3[\-\.][a-zA-Z0-9\-]*\.amazonaws\.com|[a-zA-Z0-9\-\.]+\.s3\.amazonaws\.com|s3\.amazonaws\.com\/[a-zA-Z0-9\-\.]+)`},
+	{"aws", "cloudfront", `([a-zA-Z0-9\-\.]+\.cloudfront\.net)`},
+	{"aws", "lambda", `([a-zA-Z0-9\-\.]+\.lambda\.amazonaws\.com)`},
+	{"aws", "apigateway", `([a-zA-Z0-9\-\.]+\.execute-api\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "elasticbeanstalk", `([a-zA-Z0-9\-\.]+\.elasticbeanstalk\.com)`},
+	{"aws", "elb", `([a-zA-Z0-9\-\.]+\.elb\.amazonaws\.com)`},
+	{"aws", "alb_nlb", `([a-zA-Z0-9\-\.]+\.elb\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "rds", `([a-zA-Z0-9\-\.]+\.rds\.amazonaws\.com)`},
+	{"aws", "dynamodb", `([a-zA-Z0-9\-\.]+\.dynamodb\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "ec2", `(ec2-[0-9\-]+\.[a-zA-Z0-9\-]+\.compute\.amazonaws\.com)`},
+	{"aws", "ecs", `([a-zA-Z0-9\-\.]+\.ecs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "eks", `([a-zA-Z0-9\-\.]+\.eks\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "sns", `([a-zA-Z0-9\-\.]+\.sns\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "sqs", `([a-zA-Z0-9\-\.]+\.sqs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "ses", `([a-zA-Z0-9\-\.]+\.ses\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "redshift", `([a-zA-Z0-9\-\.]+\.redshift\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "elasticache", `([a-zA-Z0-9\-\.]+\.cache\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "kinesis", `([a-zA-Z0-9\-\.]+\.kinesis\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "amplify", `([a-zA-Z0-9\-\.]+\.amplifyapp\.com)`},
+	{"aws", "appsync", `([a-zA-Z0-9\-\.]+\.appsync-api\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "cloudwatch", `([a-zA-Z0-9\-\.]+\.cloudwatch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "cloudformation", `([a-zA-Z0-9\-\.]+\.cloudformation\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "stepfunctions", `([a-zA-Z0-9\-\.]+\.states\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "secretsmanager", `([a-zA-Z0-9\-\.]+\.secretsmanager\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "iot", `([a-zA-Z0-9\-\.]+\.iot\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "eventbridge", `([a-zA-Z0-9\-\.]+\.events\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "xray", `([a-zA-Z0-9\-\.]+\.xray\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "cloudsearch", `([a-zA-Z0-9\-\.]+\.cloudsearch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "elastictranscoder", `([a-zA-Z0-9\-\.]+\.elastictranscoder\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "elasticinference", `([a-zA-Z0-9\-\.]+\.elasticinference\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "neptune", `([a-zA-Z0-9\-\.]+\.neptune\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "workspaces", `([a-zA-Z0-9\-\.]+\.workspaces\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "directconnect", `([a-zA-Z0-9\-\.]+\.directconnect\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "mobilehub", `([a-zA-Z0-9\-\.]+\.mobilehub\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "macie", `([a-zA-Z0-9\-\.]+\.macie\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "sagemaker", `([a-zA-Z0-9\-\.]+\.sagemaker\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "workdocs", `([a-zA-Z0-9\-\.]+\.workdocs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "transcribe", `([a-zA-Z0-9\-\.]+\.transcribe\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "translate", `([a-zA-Z0-9\-\.]+\.translate\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "appmesh", `([a-zA-Z0-9\-\.]+\.appmesh\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "inspector", `([a-zA-Z0-9\-\.]+\.inspector\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "glue", `([a-zA-Z0-9\-\.]+\.glue\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "connect", `([a-zA-Z0-9\-\.]+\.awsapps\.com)`},
+	{"aws", "chime", `([a-zA-Z0-9\-\.]+\.chime\.aws)`},
+	{"aws", "efs", `([a-zA-Z0-9\-\.]+\.efs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "batch", `([a-zA-Z0-9\-\.]+\.batch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "kafka", `([a-zA-Z0-9\-\.]+\.kafka\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "medialive", `([a-zA-Z0-9\-\.]+\.medialive\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "snowball", `([a-zA-Z0-9\-\.]+\.snowball\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "cloudtrail", `([a-zA-Z0-9\-\.]+\.cloudtrail\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"aws", "datasync", `([a-zA-Z0-9\-\.]+\.datasync\.[a-zA-Z0-9\-]+\.amazonaws\.com)`},
+	{"gcp", "storage", `([a-zA-Z0-9\-\.]+\.storage\.googleapis\.com|storage\.googleapis\.com\/[a-zA-Z0-9\-\.]+)`},
+	{"gcp", "appengine", `([a-zA-Z0-9\-\.]+\.appspot\.com)`},
+	{"gcp", "cloudfunctions", `([a-zA-Z0-9\-\.]+\.cloudfunctions\.net)`},
+	{"gcp", "cloudrun", `([a-zA-Z0-9\-\.]+\.run\.app)`},
+	{"gcp", "firestore", `([a-zA-Z0-9\-\.]+\.firebaseio\.com)`},
+	{"gcp", "firebase", `([a-zA-Z0-9\-\.]+\.firebaseapp\.com)`},
+	{"gcp", "gke", `([a-zA-Z0-9\-\.]+\.container\.googleapis\.com)`},
+	{"gcp", "compute", `([a-zA-Z0-9\-\.]+\.compute\.googleapis\.com)`},
+	{"gcp", "sql", `([a-zA-Z0-9\-\.]+\.sql\.googleapis\.com)`},
+	{"gcp", "bigquery", `([a-zA-Z0-9\-\.]+\.bigquery\.googleapis\.com)`},
+	{"gcp", "googleusercontent", `([a-zA-Z0-9\-\.]+\.googleusercontent\.com)`},
+	{"gcp", "pubsub", `([a-zA-Z0-9\-\.]+\.pubsub\.googleapis\.com)`},
+	{"gcp", "bigtable", `([a-zA-Z0-9\-\.]+\.bigtable\.googleapis\.com)`},
+	{"gcp", "spanner", `([a-zA-Z0-9\-\.]+\.spanner\.googleapis\.com)`},
+	{"gcp", "dataflow", `([a-zA-Z0-9\-\.]+\.dataflow\.googleapis\.com)`},
+	{"gcp", "identityplatform", `([a-zA-Z0-9\-\.]+\.identityplatform\.googleapis\.com)`},
+	{"gcp", "firestore_api", `([a-zA-Z0-9\-\.]+\.firestore\.googleapis\.com)`},
+	{"gcp", "datastore", `([a-zA-Z0-9\-\.]+\.datastore\.googleapis\.com)`},
+	{"gcp", "monitoring", `([a-zA-Z0-9\-\.]+\.monitoring\.googleapis\.com)`},
+	{"gcp", "logging", `([a-zA-Z0-9\-\.]+\.logging\.googleapis\.com)`},
+	{"gcp", "speech", `([a-zA-Z0-9\-\.]+\.speech\.googleapis\.com)`},
+	{"gcp", "ai", `([a-zA-Z0-9\-\.]+\.ai\.googleapis\.com)`},
+	{"gcp", "filestore", `([a-zA-Z0-9\-\.]+\.filestore\.googleapis\.com)`},
+	{"gcp", "dataproc", `([a-zA-Z0-9\-\.]+\.dataproc\.googleapis\.com)`},
+	{"gcp", "texttospeech", `([a-zA-Z0-9\-\.]+\.texttospeech\.googleapis\.com)`},
+	{"gcp", "language", `([a-zA-Z0-9\-\.]+\.language\.googleapis\.com)`},
+	{"gcp", "vision", `([a-zA-Z0-9\-\.]+\.vision\.googleapis\.com)`},
+	{"gcp", "automl", `([a-zA-Z0-9\-\.]+\.automl\.googleapis\.com)`},
+	{"gcp", "memcached", `([a-zA-Z0-9\-\.]+\.memcached\.googleapis\.com)`},
+	{"gcp", "iap", `([a-zA-Z0-9\-\.]+\.iap\.googleapis\.com)`},
+	{"gcp", "networkintelligence", `([a-zA-Z0-9\-\.]+\.networkintelligence\.googleapis\.com)`},
+	{"gcp", "vertexai", `([a-zA-Z0-9\-\.]+\.vertexai\.googleapis\.com)`},
+	{"azure", "blob", `([a-zA-Z0-9\-\.]+\.blob\.core\.windows\.net)`},
+	{"azure", "webapp", `([a-zA-Z0-9\-\.]+\.azurewebsites\.net)`},
+	{"azure", "cosmosdb", `([a-zA-Z0-9\-\.]+\.documents\.azure\.com)`},
+	{"azure", "servicebus", `([a-zA-Z0-9\-\.]+\.servicebus\.windows\.net)`},
+	{"azure", "keyvault", `([a-zA-Z0-9\-\.]+\.vault\.azure\.net)`},
+	{"azure", "sql", `([a-zA-Z0-9\-\.]+\.database\.windows\.net)`},
+	{"azure", "redis", `([a-zA-Z0-9\-\.]+\.redis\.cache\.windows\.net)`},
+	{"azure", "cdn", `([a-zA-Z0-9\-\.]+\.azureedge\.net)`},
+	{"azure", "activedirectory", `([a-zA-Z0-9\-\.]+\.microsoftonline\.com|[a-zA-Z0-9\-\.]+\.onmicrosoft\.com)`},
+	{"azure", "vm", `([a-zA-Z0-9\-\.]+\.cloudapp\.azure\.com)`},
+	{"azure", "virtualnetwork", `([a-zA-Z0-9\-\.]+\.virtualnetwork\.azure\.com)`},
+	{"azure", "azurecontainer", `([a-zA-Z0-9\-\.]+\.azurecontainer\.io)`},
+	{"azure", "eventgrid", `([a-zA-Z0-9\-\.]+\.eventgrid\.azure\.net)`},
+	{"azure", "wvd", `([a-zA-Z0-9\-\.]+\.wvd\.microsoft\.com)`},
+	{"azure", "devops", `([a-zA-Z0-9\-\.]+\.dev\.azure\.com)`},
+	{"azure", "logic", `([a-zA-Z0-9\-\.]+\.logic\.azure\.com)`},
+	{"azure", "loadbalancer", `([a-zA-Z0-9\-\.]+\.loadbalancer\.azure\.com)`},
+	{"azure", "backup", `([a-zA-Z0-9\-\.]+\.backup\.azure\.com)`},
+	{"azure", "monitor", `([a-zA-Z0-9\-\.]+\.monitor\.azure\.com)`},
+	{"azure", "firewallmanager", `([a-zA-Z0-9\-\.]+\.firewallmanager\.azure\.net)`},
+	{"azure", "synapse", `([a-zA-Z0-9\-\.]+\.synapse\.azure\.com)`},
+	{"azure", "virtualwan", `([a-zA-Z0-9\-\.]+\.virtualwan\.azure\.com)`},
+	{"azure", "b2clogin", `([a-zA-Z0-9\-\.]+\.b2clogin\.com)`},
+	{"azure", "applicationinsights", `([a-zA-Z0-9\-\.]+\.applicationinsights\.azure\.com)`},
+	{"azure", "managedhsm", `([a-zA-Z0-9\-\.]+\.managedhsm\.azure\.net)`},
+	{"azure", "purview", `([a-zA-Z0-9\-\.]+\.purview\.azure\.com)`},
+	{"azure", "datalake", `([a-zA-Z0-9\-\.]+\.datalake\.azure\.net)`},
+	{"azure", "azconfig", `([a-zA-Z0-9\-\.]+\.azconfig\.io)`},
+	{"azure", "azureapi", `([a-zA-Z0-9\-\.]+\.azure-api\.net)`},
+	{"azure", "firewall", `([a-zA-Z0-9\-\.]+\.firewall\.azure\.net)`},
+	{"azure", "sites", `([a-zA-Z0-9\-\.]+\.sites\.azure\.com)`},
+	{"azure", "azuremicroservices", `([a-zA-Z0-9\-\.]+\.azuremicroservices\.io)`},
+	{"azure", "search", `([a-zA-Z0-9\-\.]+\.search\.windows\.net)`},
+	{"azure", "media", `([a-zA-Z0-9\-\.]+\.media\.azure\.net)`},
+	{"other", "ibm_cloud", `([a-zA-Z0-9\-\.]+\.bluemix\.net)`},
+	{"other", "ibm_cloud_s3", `([a-zA-Z0-9\-\.]+\.s3-api\.us-geo\.objectstorage\.softlayer\.net)`},
+	{"other", "alibaba_cloud", `([a-zA-Z0-9\-\.]+\.aliyuncs\.com)`},
+	{"other", "oracle_cloud", `([a-zA-Z0-9\-\.]+\.oraclecloud\.com)`},
+	{"other", "salesforce", `([a-zA-Z0-9\-\.]+\.force\.com)`},
+	{"other", "tencent_cloud", `([a-zA-Z0-9\-\.]+\.tencentcloudapi\.com)`},
+}
+
+// katanaCloudRoots are the fixed parts of the patterns above. A page is searched for these first,
+// because running every pattern over every full page body would take minutes on a large crawl.
+var katanaCloudRoots = []string{
+	"amazonaws.com", "cloudfront.net", "elasticbeanstalk.com", "amplifyapp.com", "awsapps.com", "chime.aws",
+	"googleapis.com", "appspot.com", "cloudfunctions.net", "run.app", "firebaseio.com", "firebaseapp.com",
+	"googleusercontent.com", "windows.net", "azurewebsites.net", "azure.com", "azure.net", "azureedge.net",
+	"microsoftonline.com", "onmicrosoft.com", "azurecontainer.io", "microsoft.com", "b2clogin.com", "azconfig.io",
+	"azure-api.net", "azuremicroservices.io", "bluemix.net", "softlayer.net", "aliyuncs.com", "oraclecloud.com",
+	"force.com", "tencentcloudapi.com",
+}
+
+func isHostByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.'
+}
+
+// katanaCloudCandidates returns every host name in text that contains a cloud root, with the first
+// path segment for the services that put the bucket name there.
+func katanaCloudCandidates(text string) []string {
+	var candidates []string
+	seen := make(map[string]bool)
+	for _, root := range katanaCloudRoots {
+		for from := 0; ; {
+			at := strings.Index(text[from:], root)
+			if at < 0 {
+				break
+			}
+			start, end := from+at, from+at+len(root)
+			for start > 0 && isHostByte(text[start-1]) {
+				start--
+			}
+			for end < len(text) && isHostByte(text[end]) {
+				end++
+			}
+			from = end
+			if end < len(text) && text[end] == '/' {
+				for end++; end < len(text) && isHostByte(text[end]); {
+					end++
+				}
+			}
+			candidate := text[start:end]
+			// "https%3A%2F%2Fbucket..." and "\u002Fbucket..." leave the escape's last characters in front of the name.
+			if start > 0 && text[start-1] == '%' && len(candidate) > 2 {
+				candidate = candidate[2:]
+			} else if start > 0 && text[start-1] == '\\' && len(candidate) > 5 && candidate[0] == 'u' {
+				candidate = candidate[5:]
+			}
+			if !seen[candidate] {
+				seen[candidate] = true
+				candidates = append(candidates, candidate)
+			}
+		}
+	}
+	return candidates
+}
+
+// findKatanaCloudAssets returns the cloud assets named in the given texts. describe writes the
+// description for one match.
+func findKatanaCloudAssets(domain, assetType string, texts []string, describe func(provider, service, match string) string) []KatanaCloudAsset {
 	var assets []KatanaCloudAsset
-
-	// Use a map to track unique assets within this URL
-	uniqueURLAssets := make(map[string]bool)
-
-	cloudPatterns := map[string]map[string]string{
-		"aws": {
-			"s3":                `([a-zA-Z0-9\-\.]+\.s3[\-\.][a-zA-Z0-9\-]*\.amazonaws\.com|[a-zA-Z0-9\-\.]+\.s3\.amazonaws\.com|s3\.amazonaws\.com\/[a-zA-Z0-9\-\.]+)`,
-			"cloudfront":        `([a-zA-Z0-9\-\.]+\.cloudfront\.net)`,
-			"lambda":            `([a-zA-Z0-9\-\.]+\.lambda\.amazonaws\.com)`,
-			"apigateway":        `([a-zA-Z0-9\-\.]+\.execute-api\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"apigateway_v2":     `([a-zA-Z0-9\-\.]+\.execute-api\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"elasticbeanstalk":  `([a-zA-Z0-9\-\.]+\.elasticbeanstalk\.com)`,
-			"elb":               `([a-zA-Z0-9\-\.]+\.elb\.amazonaws\.com)`,
-			"alb_nlb":           `([a-zA-Z0-9\-\.]+\.elb\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"rds":               `([a-zA-Z0-9\-\.]+\.rds\.amazonaws\.com)`,
-			"dynamodb":          `([a-zA-Z0-9\-\.]+\.dynamodb\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"ec2":               `(ec2-[0-9\-]+\.[a-zA-Z0-9\-]+\.compute\.amazonaws\.com)`,
-			"ecs":               `([a-zA-Z0-9\-\.]+\.ecs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"eks":               `([a-zA-Z0-9\-\.]+\.eks\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"sns":               `([a-zA-Z0-9\-\.]+\.sns\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"sqs":               `([a-zA-Z0-9\-\.]+\.sqs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"ses":               `([a-zA-Z0-9\-\.]+\.ses\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"redshift":          `([a-zA-Z0-9\-\.]+\.redshift\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"elasticache":       `([a-zA-Z0-9\-\.]+\.cache\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"kinesis":           `([a-zA-Z0-9\-\.]+\.kinesis\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"amplify":           `([a-zA-Z0-9\-\.]+\.amplifyapp\.com)`,
-			"appsync":           `([a-zA-Z0-9\-\.]+\.appsync-api\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudwatch":        `([a-zA-Z0-9\-\.]+\.cloudwatch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudformation":    `([a-zA-Z0-9\-\.]+\.cloudformation\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"stepfunctions":     `([a-zA-Z0-9\-\.]+\.states\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"secretsmanager":    `([a-zA-Z0-9\-\.]+\.secretsmanager\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"iot":               `([a-zA-Z0-9\-\.]+\.iot\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"eventbridge":       `([a-zA-Z0-9\-\.]+\.events\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"xray":              `([a-zA-Z0-9\-\.]+\.xray\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudsearch":       `([a-zA-Z0-9\-\.]+\.cloudsearch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"elastictranscoder": `([a-zA-Z0-9\-\.]+\.elastictranscoder\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"elasticinference":  `([a-zA-Z0-9\-\.]+\.elasticinference\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"neptune":           `([a-zA-Z0-9\-\.]+\.neptune\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"workspaces":        `([a-zA-Z0-9\-\.]+\.workspaces\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"directconnect":     `([a-zA-Z0-9\-\.]+\.directconnect\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"mobilehub":         `([a-zA-Z0-9\-\.]+\.mobilehub\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"macie":             `([a-zA-Z0-9\-\.]+\.macie\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"sagemaker":         `([a-zA-Z0-9\-\.]+\.sagemaker\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"workdocs":          `([a-zA-Z0-9\-\.]+\.workdocs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"transcribe":        `([a-zA-Z0-9\-\.]+\.transcribe\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"translate":         `([a-zA-Z0-9\-\.]+\.translate\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"appmesh":           `([a-zA-Z0-9\-\.]+\.appmesh\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"inspector":         `([a-zA-Z0-9\-\.]+\.inspector\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"glue":              `([a-zA-Z0-9\-\.]+\.glue\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"connect":           `([a-zA-Z0-9\-\.]+\.awsapps\.com)`,
-			"chime":             `([a-zA-Z0-9\-\.]+\.chime\.aws)`,
-			"efs":               `([a-zA-Z0-9\-\.]+\.efs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"batch":             `([a-zA-Z0-9\-\.]+\.batch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"kafka":             `([a-zA-Z0-9\-\.]+\.kafka\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"medialive":         `([a-zA-Z0-9\-\.]+\.medialive\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"snowball":          `([a-zA-Z0-9\-\.]+\.snowball\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudtrail":        `([a-zA-Z0-9\-\.]+\.cloudtrail\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"datasync":          `([a-zA-Z0-9\-\.]+\.datasync\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-		},
-		"gcp": {
-			"storage":             `([a-zA-Z0-9\-\.]+\.storage\.googleapis\.com|storage\.googleapis\.com\/[a-zA-Z0-9\-\.]+)`,
-			"appengine":           `([a-zA-Z0-9\-\.]+\.appspot\.com)`,
-			"cloudfunctions":      `([a-zA-Z0-9\-\.]+\.cloudfunctions\.net)`,
-			"cloudrun":            `([a-zA-Z0-9\-\.]+\.run\.app)`,
-			"firestore":           `([a-zA-Z0-9\-\.]+\.firebaseio\.com)`,
-			"firebase":            `([a-zA-Z0-9\-\.]+\.firebaseapp\.com)`,
-			"gke":                 `([a-zA-Z0-9\-\.]+\.container\.googleapis\.com)`,
-			"compute":             `([a-zA-Z0-9\-\.]+\.compute\.googleapis\.com)`,
-			"sql":                 `([a-zA-Z0-9\-\.]+\.sql\.googleapis\.com)`,
-			"bigquery":            `([a-zA-Z0-9\-\.]+\.bigquery\.googleapis\.com)`,
-			"googleusercontent":   `([a-zA-Z0-9\-\.]+\.googleusercontent\.com)`,
-			"pubsub":              `([a-zA-Z0-9\-\.]+\.pubsub\.googleapis\.com)`,
-			"bigtable":            `([a-zA-Z0-9\-\.]+\.bigtable\.googleapis\.com)`,
-			"spanner":             `([a-zA-Z0-9\-\.]+\.spanner\.googleapis\.com)`,
-			"dataflow":            `([a-zA-Z0-9\-\.]+\.dataflow\.googleapis\.com)`,
-			"identityplatform":    `([a-zA-Z0-9\-\.]+\.identityplatform\.googleapis\.com)`,
-			"firestore_api":       `([a-zA-Z0-9\-\.]+\.firestore\.googleapis\.com)`,
-			"datastore":           `([a-zA-Z0-9\-\.]+\.datastore\.googleapis\.com)`,
-			"monitoring":          `([a-zA-Z0-9\-\.]+\.monitoring\.googleapis\.com)`,
-			"logging":             `([a-zA-Z0-9\-\.]+\.logging\.googleapis\.com)`,
-			"speech":              `([a-zA-Z0-9\-\.]+\.speech\.googleapis\.com)`,
-			"ai":                  `([a-zA-Z0-9\-\.]+\.ai\.googleapis\.com)`,
-			"filestore":           `([a-zA-Z0-9\-\.]+\.filestore\.googleapis\.com)`,
-			"dataproc":            `([a-zA-Z0-9\-\.]+\.dataproc\.googleapis\.com)`,
-			"texttospeech":        `([a-zA-Z0-9\-\.]+\.texttospeech\.googleapis\.com)`,
-			"language":            `([a-zA-Z0-9\-\.]+\.language\.googleapis\.com)`,
-			"vision":              `([a-zA-Z0-9\-\.]+\.vision\.googleapis\.com)`,
-			"automl":              `([a-zA-Z0-9\-\.]+\.automl\.googleapis\.com)`,
-			"memcached":           `([a-zA-Z0-9\-\.]+\.memcached\.googleapis\.com)`,
-			"iap":                 `([a-zA-Z0-9\-\.]+\.iap\.googleapis\.com)`,
-			"networkintelligence": `([a-zA-Z0-9\-\.]+\.networkintelligence\.googleapis\.com)`,
-			"vertexai":            `([a-zA-Z0-9\-\.]+\.vertexai\.googleapis\.com)`,
-		},
-		"azure": {
-			"blob":                `([a-zA-Z0-9\-\.]+\.blob\.core\.windows\.net)`,
-			"webapp":              `([a-zA-Z0-9\-\.]+\.azurewebsites\.net)`,
-			"function":            `([a-zA-Z0-9\-\.]+\.azurewebsites\.net)`,
-			"cosmosdb":            `([a-zA-Z0-9\-\.]+\.documents\.azure\.com)`,
-			"servicebus":          `([a-zA-Z0-9\-\.]+\.servicebus\.windows\.net)`,
-			"keyvault":            `([a-zA-Z0-9\-\.]+\.vault\.azure\.net)`,
-			"sql":                 `([a-zA-Z0-9\-\.]+\.database\.windows\.net)`,
-			"redis":               `([a-zA-Z0-9\-\.]+\.redis\.cache\.windows\.net)`,
-			"cdn":                 `([a-zA-Z0-9\-\.]+\.azureedge\.net)`,
-			"activedirectory":     `([a-zA-Z0-9\-\.]+\.microsoftonline\.com|[a-zA-Z0-9\-\.]+\.onmicrosoft\.com)`,
-			"vm":                  `([a-zA-Z0-9\-\.]+\.cloudapp\.azure\.com)`,
-			"virtualnetwork":      `([a-zA-Z0-9\-\.]+\.virtualnetwork\.azure\.com)`,
-			"azurecontainer":      `([a-zA-Z0-9\-\.]+\.azurecontainer\.io)`,
-			"eventgrid":           `([a-zA-Z0-9\-\.]+\.eventgrid\.azure\.net)`,
-			"wvd":                 `([a-zA-Z0-9\-\.]+\.wvd\.microsoft\.com)`,
-			"devops":              `([a-zA-Z0-9\-\.]+\.dev\.azure\.com)`,
-			"logic":               `([a-zA-Z0-9\-\.]+\.logic\.azure\.com)`,
-			"loadbalancer":        `([a-zA-Z0-9\-\.]+\.loadbalancer\.azure\.com)`,
-			"backup":              `([a-zA-Z0-9\-\.]+\.backup\.azure\.com)`,
-			"monitor":             `([a-zA-Z0-9\-\.]+\.monitor\.azure\.com)`,
-			"firewallmanager":     `([a-zA-Z0-9\-\.]+\.firewallmanager\.azure\.net)`,
-			"synapse":             `([a-zA-Z0-9\-\.]+\.synapse\.azure\.com)`,
-			"virtualwan":          `([a-zA-Z0-9\-\.]+\.virtualwan\.azure\.com)`,
-			"b2clogin":            `([a-zA-Z0-9\-\.]+\.b2clogin\.com)`,
-			"applicationinsights": `([a-zA-Z0-9\-\.]+\.applicationinsights\.azure\.com)`,
-			"managedhsm":          `([a-zA-Z0-9\-\.]+\.managedhsm\.azure\.net)`,
-			"purview":             `([a-zA-Z0-9\-\.]+\.purview\.azure\.com)`,
-			"datalake":            `([a-zA-Z0-9\-\.]+\.datalake\.azure\.net)`,
-			"azconfig":            `([a-zA-Z0-9\-\.]+\.azconfig\.io)`,
-			"azureapi":            `([a-zA-Z0-9\-\.]+\.azure-api\.net)`,
-			"firewall":            `([a-zA-Z0-9\-\.]+\.firewall\.azure\.net)`,
-			"sites":               `([a-zA-Z0-9\-\.]+\.sites\.azure\.com)`,
-			"azuremicroservices":  `([a-zA-Z0-9\-\.]+\.azuremicroservices\.io)`,
-			"search":              `([a-zA-Z0-9\-\.]+\.search\.windows\.net)`,
-			"media":               `([a-zA-Z0-9\-\.]+\.media\.azure\.net)`,
-		},
-		"other": {
-			"ibm_cloud":     `([a-zA-Z0-9\-\.]+\.bluemix\.net)`,
-			"ibm_cloud_s3":  `([a-zA-Z0-9\-\.]+\.s3-api\.us-geo\.objectstorage\.softlayer\.net)`,
-			"alibaba_cloud": `([a-zA-Z0-9\-\.]+\.aliyuncs\.com)`,
-			"oracle_cloud":  `([a-zA-Z0-9\-\.]+\.oraclecloud\.com)`,
-			"salesforce":    `([a-zA-Z0-9\-\.]+\.force\.com)`,
-			"tencent_cloud": `([a-zA-Z0-9\-\.]+\.tencentcloudapi\.com)`,
-		},
-	}
-
-	for cloudProvider, services := range cloudPatterns {
-		for serviceName, pattern := range services {
-			re := regexp.MustCompile(pattern)
-			matches := re.FindAllString(url, -1)
-			for _, match := range matches {
-				// Create unique key to avoid duplicates within the same URL
-				key := fmt.Sprintf("%s_%s:%s", cloudProvider, serviceName, match)
-				if !uniqueURLAssets[key] {
-					uniqueURLAssets[key] = true
+	seen := make(map[string]bool)
+	for _, text := range texts {
+		for _, candidate := range katanaCloudCandidates(text) {
+			for _, p := range katanaCloudPatterns {
+				for _, match := range p.re.FindAllString(candidate, -1) {
+					if seen[match] {
+						continue
+					}
+					seen[match] = true
 					assets = append(assets, KatanaCloudAsset{
 						Domain:      domain,
-						URL:         fmt.Sprintf("https://%s", match),
-						Type:        "cloud_service",
-						Service:     fmt.Sprintf("%s_%s", cloudProvider, serviceName),
-						Description: fmt.Sprintf("Found %s %s service: %s (source: %s)", cloudProvider, serviceName, match, url),
+						URL:         "https://" + match,
+						Type:        assetType,
+						Service:     p.provider + "_" + p.service,
+						Description: describe(p.provider, p.service, match),
 					})
 				}
 			}
 		}
 	}
-
 	return assets
+}
+
+// analyzeURLForCloudAssets looks for cloud assets in a crawled URL and in the body of its page.
+func analyzeURLForCloudAssets(domain, url, body string) []KatanaCloudAsset {
+	return findKatanaCloudAssets(domain, "cloud_service", []string{url, body}, func(provider, service, match string) string {
+		return fmt.Sprintf("Found %s %s service: %s (source: %s)", provider, service, match, url)
+	})
 }
 
 func analyzeHeadersForCloudAssets(domain, url string, headers map[string]interface{}) []KatanaCloudAsset {
 	var assets []KatanaCloudAsset
-
-	// Use a map to track unique assets within headers
-	uniqueHeaderAssets := make(map[string]bool)
-
-	// Headers to check for cloud assets
-	headersToCheck := []string{
-		"content-security-policy",
-		"strict-transport-security",
-		"referrer-policy",
-		"x-amz-*",
-		"x-goog-*",
-		"x-ms-*",
-	}
-
-	cloudPatterns := map[string]map[string]string{
-		"aws": {
-			"s3":                `([a-zA-Z0-9\-\.]+\.s3[\-\.][a-zA-Z0-9\-]*\.amazonaws\.com|[a-zA-Z0-9\-\.]+\.s3\.amazonaws\.com)`,
-			"cloudfront":        `([a-zA-Z0-9\-\.]+\.cloudfront\.net)`,
-			"lambda":            `([a-zA-Z0-9\-\.]+\.lambda\.amazonaws\.com)`,
-			"apigateway":        `([a-zA-Z0-9\-\.]+\.execute-api\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"elasticbeanstalk":  `([a-zA-Z0-9\-\.]+\.elasticbeanstalk\.com)`,
-			"elb":               `([a-zA-Z0-9\-\.]+\.elb\.amazonaws\.com)`,
-			"alb_nlb":           `([a-zA-Z0-9\-\.]+\.elb\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"ec2":               `(ec2-[0-9\-]+\.[a-zA-Z0-9\-]+\.compute\.amazonaws\.com)`,
-			"rds":               `([a-zA-Z0-9\-\.]+\.rds\.amazonaws\.com)`,
-			"dynamodb":          `([a-zA-Z0-9\-\.]+\.dynamodb\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"amplify":           `([a-zA-Z0-9\-\.]+\.amplifyapp\.com)`,
-			"appsync":           `([a-zA-Z0-9\-\.]+\.appsync-api\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudwatch":        `([a-zA-Z0-9\-\.]+\.cloudwatch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudformation":    `([a-zA-Z0-9\-\.]+\.cloudformation\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"stepfunctions":     `([a-zA-Z0-9\-\.]+\.states\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"secretsmanager":    `([a-zA-Z0-9\-\.]+\.secretsmanager\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"iot":               `([a-zA-Z0-9\-\.]+\.iot\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"eventbridge":       `([a-zA-Z0-9\-\.]+\.events\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"xray":              `([a-zA-Z0-9\-\.]+\.xray\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudsearch":       `([a-zA-Z0-9\-\.]+\.cloudsearch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"elastictranscoder": `([a-zA-Z0-9\-\.]+\.elastictranscoder\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"elasticinference":  `([a-zA-Z0-9\-\.]+\.elasticinference\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"neptune":           `([a-zA-Z0-9\-\.]+\.neptune\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"workspaces":        `([a-zA-Z0-9\-\.]+\.workspaces\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"directconnect":     `([a-zA-Z0-9\-\.]+\.directconnect\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"mobilehub":         `([a-zA-Z0-9\-\.]+\.mobilehub\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"macie":             `([a-zA-Z0-9\-\.]+\.macie\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"sagemaker":         `([a-zA-Z0-9\-\.]+\.sagemaker\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"workdocs":          `([a-zA-Z0-9\-\.]+\.workdocs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"transcribe":        `([a-zA-Z0-9\-\.]+\.transcribe\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"translate":         `([a-zA-Z0-9\-\.]+\.translate\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"appmesh":           `([a-zA-Z0-9\-\.]+\.appmesh\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"inspector":         `([a-zA-Z0-9\-\.]+\.inspector\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"glue":              `([a-zA-Z0-9\-\.]+\.glue\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"connect":           `([a-zA-Z0-9\-\.]+\.awsapps\.com)`,
-			"chime":             `([a-zA-Z0-9\-\.]+\.chime\.aws)`,
-			"efs":               `([a-zA-Z0-9\-\.]+\.efs\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"batch":             `([a-zA-Z0-9\-\.]+\.batch\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"kafka":             `([a-zA-Z0-9\-\.]+\.kafka\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"medialive":         `([a-zA-Z0-9\-\.]+\.medialive\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"snowball":          `([a-zA-Z0-9\-\.]+\.snowball\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"cloudtrail":        `([a-zA-Z0-9\-\.]+\.cloudtrail\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-			"datasync":          `([a-zA-Z0-9\-\.]+\.datasync\.[a-zA-Z0-9\-]+\.amazonaws\.com)`,
-		},
-		"gcp": {
-			"storage":             `([a-zA-Z0-9\-\.]+\.storage\.googleapis\.com)`,
-			"appengine":           `([a-zA-Z0-9\-\.]+\.appspot\.com)`,
-			"cloudfunctions":      `([a-zA-Z0-9\-\.]+\.cloudfunctions\.net)`,
-			"cloudrun":            `([a-zA-Z0-9\-\.]+\.run\.app)`,
-			"firebase":            `([a-zA-Z0-9\-\.]+\.firebaseapp\.com)`,
-			"gke":                 `([a-zA-Z0-9\-\.]+\.container\.googleapis\.com)`,
-			"compute":             `([a-zA-Z0-9\-\.]+\.compute\.googleapis\.com)`,
-			"sql":                 `([a-zA-Z0-9\-\.]+\.sql\.googleapis\.com)`,
-			"bigquery":            `([a-zA-Z0-9\-\.]+\.bigquery\.googleapis\.com)`,
-			"googleusercontent":   `([a-zA-Z0-9\-\.]+\.googleusercontent\.com)`,
-			"pubsub":              `([a-zA-Z0-9\-\.]+\.pubsub\.googleapis\.com)`,
-			"bigtable":            `([a-zA-Z0-9\-\.]+\.bigtable\.googleapis\.com)`,
-			"spanner":             `([a-zA-Z0-9\-\.]+\.spanner\.googleapis\.com)`,
-			"dataflow":            `([a-zA-Z0-9\-\.]+\.dataflow\.googleapis\.com)`,
-			"identityplatform":    `([a-zA-Z0-9\-\.]+\.identityplatform\.googleapis\.com)`,
-			"firestore_api":       `([a-zA-Z0-9\-\.]+\.firestore\.googleapis\.com)`,
-			"datastore":           `([a-zA-Z0-9\-\.]+\.datastore\.googleapis\.com)`,
-			"monitoring":          `([a-zA-Z0-9\-\.]+\.monitoring\.googleapis\.com)`,
-			"logging":             `([a-zA-Z0-9\-\.]+\.logging\.googleapis\.com)`,
-			"speech":              `([a-zA-Z0-9\-\.]+\.speech\.googleapis\.com)`,
-			"ai":                  `([a-zA-Z0-9\-\.]+\.ai\.googleapis\.com)`,
-			"filestore":           `([a-zA-Z0-9\-\.]+\.filestore\.googleapis\.com)`,
-			"dataproc":            `([a-zA-Z0-9\-\.]+\.dataproc\.googleapis\.com)`,
-			"texttospeech":        `([a-zA-Z0-9\-\.]+\.texttospeech\.googleapis\.com)`,
-			"language":            `([a-zA-Z0-9\-\.]+\.language\.googleapis\.com)`,
-			"vision":              `([a-zA-Z0-9\-\.]+\.vision\.googleapis\.com)`,
-			"automl":              `([a-zA-Z0-9\-\.]+\.automl\.googleapis\.com)`,
-			"memcached":           `([a-zA-Z0-9\-\.]+\.memcached\.googleapis\.com)`,
-			"iap":                 `([a-zA-Z0-9\-\.]+\.iap\.googleapis\.com)`,
-			"networkintelligence": `([a-zA-Z0-9\-\.]+\.networkintelligence\.googleapis\.com)`,
-			"vertexai":            `([a-zA-Z0-9\-\.]+\.vertexai\.googleapis\.com)`,
-		},
-		"azure": {
-			"blob":                `([a-zA-Z0-9\-\.]+\.blob\.core\.windows\.net)`,
-			"webapp":              `([a-zA-Z0-9\-\.]+\.azurewebsites\.net)`,
-			"cosmosdb":            `([a-zA-Z0-9\-\.]+\.documents\.azure\.com)`,
-			"keyvault":            `([a-zA-Z0-9\-\.]+\.vault\.azure\.net)`,
-			"sql":                 `([a-zA-Z0-9\-\.]+\.database\.windows\.net)`,
-			"cdn":                 `([a-zA-Z0-9\-\.]+\.azureedge\.net)`,
-			"activedirectory":     `([a-zA-Z0-9\-\.]+\.microsoftonline\.com|[a-zA-Z0-9\-\.]+\.onmicrosoft\.com)`,
-			"vm":                  `([a-zA-Z0-9\-\.]+\.cloudapp\.azure\.com)`,
-			"virtualnetwork":      `([a-zA-Z0-9\-\.]+\.virtualnetwork\.azure\.com)`,
-			"azurecontainer":      `([a-zA-Z0-9\-\.]+\.azurecontainer\.io)`,
-			"eventgrid":           `([a-zA-Z0-9\-\.]+\.eventgrid\.azure\.net)`,
-			"wvd":                 `([a-zA-Z0-9\-\.]+\.wvd\.microsoft\.com)`,
-			"devops":              `([a-zA-Z0-9\-\.]+\.dev\.azure\.com)`,
-			"logic":               `([a-zA-Z0-9\-\.]+\.logic\.azure\.com)`,
-			"loadbalancer":        `([a-zA-Z0-9\-\.]+\.loadbalancer\.azure\.com)`,
-			"backup":              `([a-zA-Z0-9\-\.]+\.backup\.azure\.com)`,
-			"monitor":             `([a-zA-Z0-9\-\.]+\.monitor\.azure\.com)`,
-			"firewallmanager":     `([a-zA-Z0-9\-\.]+\.firewallmanager\.azure\.net)`,
-			"synapse":             `([a-zA-Z0-9\-\.]+\.synapse\.azure\.com)`,
-			"virtualwan":          `([a-zA-Z0-9\-\.]+\.virtualwan\.azure\.com)`,
-			"b2clogin":            `([a-zA-Z0-9\-\.]+\.b2clogin\.com)`,
-			"applicationinsights": `([a-zA-Z0-9\-\.]+\.applicationinsights\.azure\.com)`,
-			"managedhsm":          `([a-zA-Z0-9\-\.]+\.managedhsm\.azure\.net)`,
-			"purview":             `([a-zA-Z0-9\-\.]+\.purview\.azure\.com)`,
-			"datalake":            `([a-zA-Z0-9\-\.]+\.datalake\.azure\.net)`,
-			"azconfig":            `([a-zA-Z0-9\-\.]+\.azconfig\.io)`,
-			"azureapi":            `([a-zA-Z0-9\-\.]+\.azure-api\.net)`,
-			"firewall":            `([a-zA-Z0-9\-\.]+\.firewall\.azure\.net)`,
-			"sites":               `([a-zA-Z0-9\-\.]+\.sites\.azure\.com)`,
-			"azuremicroservices":  `([a-zA-Z0-9\-\.]+\.azuremicroservices\.io)`,
-			"search":              `([a-zA-Z0-9\-\.]+\.search\.windows\.net)`,
-			"media":               `([a-zA-Z0-9\-\.]+\.media\.azure\.net)`,
-		},
-		"other": {
-			"ibm_cloud":     `([a-zA-Z0-9\-\.]+\.bluemix\.net)`,
-			"ibm_cloud_s3":  `([a-zA-Z0-9\-\.]+\.s3-api\.us-geo\.objectstorage\.softlayer\.net)`,
-			"alibaba_cloud": `([a-zA-Z0-9\-\.]+\.aliyuncs\.com)`,
-			"oracle_cloud":  `([a-zA-Z0-9\-\.]+\.oraclecloud\.com)`,
-			"salesforce":    `([a-zA-Z0-9\-\.]+\.force\.com)`,
-			"tencent_cloud": `([a-zA-Z0-9\-\.]+\.tencentcloudapi\.com)`,
-		},
-	}
-
 	for headerName, headerValue := range headers {
-		headerNameLower := strings.ToLower(headerName)
-
-		// Check if this header should be analyzed
-		shouldCheck := false
-		for _, checkHeader := range headersToCheck {
-			if strings.Contains(headerNameLower, checkHeader) || checkHeader == headerNameLower {
-				shouldCheck = true
-				break
-			}
-		}
-
-		if !shouldCheck {
+		name := strings.ToLower(headerName)
+		switch {
+		case name == "content-security-policy", name == "strict-transport-security", name == "referrer-policy":
+		case strings.HasPrefix(name, "x-amz-"), strings.HasPrefix(name, "x-goog-"), strings.HasPrefix(name, "x-ms-"):
+		default:
 			continue
 		}
-
-		// Convert header value to string
-		headerValueStr := ""
-		if str, ok := headerValue.(string); ok {
-			headerValueStr = str
-		} else if strPtr, ok := headerValue.(*string); ok && strPtr != nil {
-			headerValueStr = *strPtr
-		} else {
+		value, ok := headerValue.(string)
+		if !ok {
 			continue
 		}
-
-		// Search for cloud patterns in the header value
-		for cloudProvider, services := range cloudPatterns {
-			for serviceName, pattern := range services {
-				re := regexp.MustCompile(pattern)
-				matches := re.FindAllString(headerValueStr, -1)
-				for _, match := range matches {
-					// Create unique key to avoid duplicates within headers
-					key := fmt.Sprintf("%s_%s:%s:%s", cloudProvider, serviceName, headerName, match)
-					if !uniqueHeaderAssets[key] {
-						uniqueHeaderAssets[key] = true
-						assets = append(assets, KatanaCloudAsset{
-							Domain:      domain,
-							URL:         fmt.Sprintf("https://%s", match),
-							Type:        "cloud_service_header",
-							Service:     fmt.Sprintf("%s_%s", cloudProvider, serviceName),
-							Description: fmt.Sprintf("Found %s %s in %s header: %s (source: %s)", cloudProvider, serviceName, headerName, match, url),
-						})
-					}
-				}
-			}
-		}
+		assets = append(assets, findKatanaCloudAssets(domain, "cloud_service_header", []string{value}, func(provider, service, match string) string {
+			return fmt.Sprintf("Found %s %s in %s header: %s (source: %s)", provider, service, headerName, match, url)
+		})...)
 	}
-
 	return assets
 }
 
@@ -738,16 +603,16 @@ func countAssetsByService(assets []KatanaCloudAsset, serviceType string) int {
 	return count
 }
 
-func UpdateKatanaCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
+func UpdateKatanaCompanyScanStatus(scanID, status, result, errText, command, execTime string) {
 	log.Printf("[KATANA-COMPANY] [INFO] Updating scan status for %s to %s", scanID, status)
 
 	// Convert strings to pointers for nullable fields
-	var resultPtr, stderrPtr, commandPtr, execTimePtr *string
+	var resultPtr, errorPtr, commandPtr, execTimePtr *string
 	if result != "" {
 		resultPtr = &result
 	}
-	if stderr != "" {
-		stderrPtr = &stderr
+	if errText != "" {
+		errorPtr = &errText
 	}
 	if command != "" {
 		commandPtr = &command
@@ -756,8 +621,8 @@ func UpdateKatanaCompanyScanStatus(scanID, status, result, stderr, command, exec
 		execTimePtr = &execTime
 	}
 
-	query := `UPDATE katana_company_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, resultPtr, stderrPtr, commandPtr, execTimePtr, scanID)
+	query := `UPDATE katana_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
+	_, err := dbPool.Exec(context.Background(), query, status, resultPtr, errorPtr, commandPtr, execTimePtr, scanID)
 	if err != nil {
 		log.Printf("[KATANA-COMPANY] [ERROR] Failed to update scan status for %s: %v", scanID, err)
 	} else {

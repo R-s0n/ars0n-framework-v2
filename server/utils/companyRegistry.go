@@ -37,10 +37,8 @@ func init() {
 				"with zero bytes on stdout AND stderr, even with -v, and the row was stored 'success' with 0 " +
 				"ranges. metabigor found AS399358 / 160.79.104.0/23 for the same company one second later, so the " +
 				"zero was amass finding nothing rather than the company having nothing.\n\n" +
-				"4. THE PARSER LOSES REAL DATA ON REAL OUTPUT. Cloudflare's own first ASN line has ONE dash " +
-				"(`ASN: 203898 - CLOUDFLARENET-UK Cloudflare, Inc.`) and asnPattern requires two, so that ASN is " +
-				"dropped and its CIDRs are filed with an empty asn/organization. The CIDR pattern is IPv4-only " +
-				"while amass emits IPv6. Both are silent.\n\n" +
+				"4. THE PARSER SKIPS IPv6 RANGES. The CIDR pattern is IPv4-only while amass emits IPv6, and the " +
+				"loss is silent. An ASN line may have one separator or two; both forms are read.\n\n" +
 				"5. THE EXISTING amass_intel_configs TABLE IS NOT A TOOL CONFIG. It stores ONE key, " +
 				"selected_network_ranges, and NOBODY IN THE SCAN PATH READS IT: not ExecuteAmassIntelScan, not " +
 				"networkRangeConsolidation.go, not ipPortScanUtils.go getConsolidatedNetworkRanges, which selects " +
@@ -196,10 +194,9 @@ func init() {
 				"script's GitHub query becomes the literal string `\"acmeinc.\"` - the token plus a stray full " +
 				"stop - because tldextract returns an empty suffix and the script joins with a dot. Reproduced in " +
 				"the container.\n\n" +
-				"2. AN INVALID TOKEN IS A CLEAN ZERO. Running the installed script with a syntactically valid but " +
-				"invalid token produced exit code 0, zero bytes on stdout AND zero bytes on stderr, which the " +
-				"runner stores as status 'success' with no domains. An exhausted rate limit takes the identical " +
-				"path. A MISSING key does fail loudly; it is only an invalid one that goes quiet.\n\n" +
+				"2. A RATE LIMIT IS A CLEAN ZERO. The script exits 0 and prints nothing when GitHub limits its " +
+				"searches, which the runner stores as status 'success' with no domains. A missing or refused " +
+				"token fails loudly: the runner checks it before the script starts.\n\n" +
 				"3. A STRAY exit() CAPS THE SCRIPT AT ONE PAGE. The pagination loop and the three-pass sort " +
 				"strategy are both dead code, and GitHub's total_count is in the response and never read.\n\n" +
 				"CONSOLIDATION COMPATIBILITY: BROKEN, exactly as for securitytrails_company. github_recon stores " +
@@ -343,21 +340,13 @@ func init() {
 				"of those flags is declared framework-owned below so the two screens cannot disagree. What is " +
 				"genuinely left is the coverage switch that decides whether mutations run at all (-qs), the " +
 				"keyword-processing mode, verbosity, the three AWS credential flags that are the tool's OWN " +
-				"documented remedy for the failure it is hitting on this host right now, and two wordlist " +
+				"documented remedy when S3 limits anonymous requests, and two wordlist " +
 				"presets that select 1095, 1790 and 1013-line lists already sitting inside the container that no " +
 				"current config can reach.",
-			Notes: "LIVE ON THIS HOST, RIGHT NOW: cloud_enum's AWS S3 HTTP enumeration is being SKIPPED. It probes " +
-				"a known public bucket first, decides the IP is rate limited, prints an 'AWS RATE LIMITING " +
-				"DETECTED' block and '[warning] Skipping S3 HTTP enumeration to avoid false negatives', then " +
-				"prints 'All done, happy hacking!' and EXITS 0. The log file contains only its 43-byte header, " +
-				"the runner parses zero results, and the scan is stored as status 'success' with an empty result " +
-				"array. Every S3 scan on this host is currently a successful scan that found nothing, and " +
-				"nothing in the UI or the database distinguishes that from a real clean result. THIS IS THE MOST " +
-				"IMPORTANT FINDING FOR THIS TOOL AND IT IS NOT A FLAG PROBLEM: the runner must detect that string " +
-				"on stdout and fail the scan.\n\n" +
-				"THE RUNNER DISCARDS cloud_enum's STDOUT apart from one DEBUG log line, so everything cloud_enum " +
-				"says about what it actually did - including the rate-limit skip above - is thrown away. " +
-				"storeDiscoveryScanOutput already exists and does this correctly for the URL crawlers.\n\n" +
+			Notes: "S3 CAN BE SKIPPED WHILE THE TOOL EXITS 0. cloud_enum makes one test request to S3 first. When S3 " +
+				"asks to slow down or cannot be reached it prints that and skips the S3 bucket names. The runner " +
+				"reads both messages from stdout: the scan is an error when nothing else was found, and a success " +
+				"with the reason in its error text otherwise.\n\n" +
 				"TWO MEASURED SILENT KILLERS LIVE IN THE EXISTING MODAL RATHER THAN HERE, and both are recorded " +
 				"in the owned flags: `-ns 127.0.0.1` (settable today in the Custom DNS Server field) finishes in " +
 				"five seconds, exits 0 and writes a header-only log file, and a nonexistent -nsf path made the " +
@@ -383,17 +372,16 @@ func init() {
 				"command line that does nothing.\n" +
 				"3. It passes -v, which measurably does nothing on v1.7.0: request, response.headers and " +
 				"response.body all appear with -j alone.\n" +
-				"4. It uses exec.Command with NO context and NO deadline and loops over every selected domain, " +
-				"where the URL workflow's equivalent wraps katana in a 20-minute context. A company crawl has no " +
-				"time bound of any kind, which is why crawlDurationSeconds matters more here.\n" +
+				"4. Each domain has a 10 minute limit. A crawl that reaches it counts as failed, so set " +
+				"crawlDurationSeconds below 600 to keep what a long crawl found.\n" +
 				"5. It never passes -kf, so robots.txt and sitemap.xml are never crawled, while the URL workflow " +
 				"defaults knownFiles to 'all'. Two workflows, same binary, different behaviour, no stated reason.\n" +
 				"6. FIXED: it never passed -duc, so every katana process could contact the update endpoint before " +
 				"crawling. The runner now always passes -duc.\n" +
 				"7. Katana's DEFAULT extension filter is hiding just over half the output: 10928 lines against " +
 				"22878 with -ndef on the same target and depth, and nothing tells the operator.\n" +
-				"8. A per-domain failure is handled with `continue` and the scan is still finalised as 'success', " +
-				"so a run in which every domain failed is stored identically to a run that found nothing.\n" +
+				"8. A domain that fails keeps its earlier results and is named in the scan's error text. The scan " +
+				"is an error only when every domain failed.\n" +
 				"9. The whole of stdout for every domain is buffered in a bytes.Buffer inside the API process. At " +
 				"22878 lines per domain with -ndef, and with response.raw duplicating every body, that is a real " +
 				"memory cost - which is what makes omitRaw worth exposing.\n\n" +

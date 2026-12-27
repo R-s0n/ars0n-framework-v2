@@ -301,8 +301,7 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	log.Printf("[CLOUD-ENUM] [DEBUG] Command stdout length: %d bytes, stderr length: %d bytes", len(stdoutStr), len(stderrStr))
 
 	combinedLog := stdoutStr + "\n" + stderrStr
-	rateLimited := strings.Contains(combinedLog, "AWS RATE LIMITING DETECTED") ||
-		strings.Contains(combinedLog, "Skipping S3 HTTP enumeration")
+	s3Note := cloudEnumS3Problem(combinedLog)
 
 	catCtx, catCancel := scanHousekeepingCtx(ctx)
 	catCmd := exec.CommandContext(catCtx, "docker", "exec", containerName, "cat", logFile)
@@ -350,24 +349,35 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 		return
 	}
 
-	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources (rateLimited=%v)", len(cloudEnumResults), rateLimited)
-	if rateLimited {
-		rateNote := "AWS S3 HTTP rate limiting detected during cloud_enum; S3 enumeration was skipped or partial."
+	log.Printf("[CLOUD-ENUM] [DEBUG] Processed %d cloud resources (S3 problem: %q)", len(cloudEnumResults), s3Note)
+	if s3Note != "" {
 		if stderrStr != "" {
-			stderrStr = rateNote + "\n" + stderrStr
+			stderrStr = s3Note + "\n" + stderrStr
 		} else {
-			stderrStr = rateNote
+			stderrStr = s3Note
 		}
 		if len(cloudEnumResults) == 0 {
-			updateCloudEnumScanStatusFull(scanID, "error", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+			updateCloudEnumScanStatusFull(scanID, "error", string(resultJSON), s3Note, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 			return
 		}
-		updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), rateNote, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
+		updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), s3Note, stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 		return
 	}
 
 	updateCloudEnumScanStatusFull(scanID, "success", string(resultJSON), "", stdoutStr, stderrStr, storedCommand, time.Since(startTime).String())
 	log.Printf("[CLOUD-ENUM] [INFO] Cloud Enum scan completed and results stored successfully for company %s", companyName)
+}
+
+// cloudEnumS3Problem returns why cloud_enum did not check S3 bucket names, or "" when it did. The tool
+// exits 0 either way and says it only in its output.
+func cloudEnumS3Problem(output string) string {
+	switch {
+	case strings.Contains(output, "AWS S3 COULD NOT BE REACHED"):
+		return "Cloud Enum could not reach AWS S3, so no S3 bucket names were checked. Check the internet connection and run it again."
+	case strings.Contains(output, "AWS RATE LIMITING DETECTED"), strings.Contains(output, "Skipping S3 HTTP enumeration"):
+		return "AWS S3 is limiting requests from this address, so S3 bucket names were skipped or only partly checked. Wait 15 minutes and run it again, or add AWS keys in the tool's settings."
+	}
+	return ""
 }
 
 func UpdateCloudEnumScanStatus(scanID, status, result, errText, command, execTime string) {

@@ -1,31 +1,47 @@
 import { toolName } from '../data/toolNames';
 
+const NO_KEY = { match: /no .*(key|credentials|token) (found|configured)|(key|credentials) (is|are) empty/i, say: 'No API key is set. Add one in Settings, API keys.' };
+
+// These tools scan one domain after another. Their text quotes what went wrong per domain, so the
+// rules for a single failed request must not see it first.
+const DOMAIN_RULES = [
+  { match: /failed for every domain/i, say: 'The scan failed for every domain. View the details to see why.', fix: 'scan-generic-error' },
+  { match: /failed for \d+ of \d+ domains/i, say: 'The scan failed for some domains and kept their earlier results. Run it again for those domains.', fix: 'scan-generic-error' },
+];
+
 const TOOL_MATCHERS = {
+  'amass-enum-company': DOMAIN_RULES,
+  'dnsx-company': DOMAIN_RULES,
+  'katana-company': DOMAIN_RULES,
   ctl: [
+    { match: /\b50[23]\b|bad gateway|service unavailable/i, say: 'crt.sh is temporarily unavailable. Try again later.', fix: 'crt-sh-unavailable' },
     { match: /timeout|timed out|deadline exceeded|context deadline|504/i, say: "crt.sh didn't answer within 60 seconds. Try again later.", fix: 'crt-sh-timeout' },
-    { match: /502|503|bad gateway|service unavailable/i, say: 'crt.sh is temporarily unavailable. Try again later.', fix: 'crt-sh-unavailable' },
     { match: /429|rate limit|too many requests/i, say: 'crt.sh rate-limited the request. Wait a moment and try again.', fix: 'crt-sh-rate-limit' },
   ],
   'ctl-company': [
+    { match: /\b50[23]\b|bad gateway|service unavailable/i, say: 'crt.sh is temporarily unavailable. Try again later.', fix: 'crt-sh-unavailable' },
     { match: /timeout|timed out|deadline exceeded|context deadline|504/i, say: "crt.sh didn't answer within 60 seconds. Try again later.", fix: 'crt-sh-timeout' },
-    { match: /502|503|bad gateway|service unavailable/i, say: 'crt.sh is temporarily unavailable. Try again later.', fix: 'crt-sh-unavailable' },
     { match: /429|rate limit|too many requests/i, say: 'crt.sh rate-limited the request. Wait a moment and try again.', fix: 'crt-sh-rate-limit' },
   ],
   'shodan-company': [
+    { ...NO_KEY, fix: 'shodan-invalid-key' },
     { match: /401|unauthorized|invalid api key|access denied/i, say: 'Shodan rejected the API key. Check it in Settings, API keys.', fix: 'shodan-invalid-key' },
     { match: /403|forbidden|membership|paid|upgrade/i, say: 'Shodan requires a paid API plan for this query.', fix: 'shodan-paid-plan' },
     { match: /429|rate limit|too many requests/i, say: 'Shodan rate-limited the request. Wait a moment and try again.', fix: 'shodan-rate-limit' },
   ],
   'securitytrails-company': [
+    { ...NO_KEY, fix: 'securitytrails-invalid-key' },
     { match: /401|403|unauthorized|invalid api key/i, say: 'SecurityTrails rejected the API key. Check it in Settings, API keys.', fix: 'securitytrails-invalid-key' },
     { match: /429|rate limit|quota/i, say: 'SecurityTrails quota or rate limit reached. Try again later.', fix: 'securitytrails-rate-limit' },
   ],
   'censys-company': [
+    { ...NO_KEY, fix: 'censys-invalid-credentials' },
     { match: /401|403|unauthorized|invalid|credentials/i, say: 'Censys rejected the API credentials. Check them in Settings, API keys.', fix: 'censys-invalid-credentials' },
     { match: /429|rate limit|quota/i, say: 'Censys quota or rate limit reached. Try again later.', fix: 'censys-rate-limit' },
   ],
   'github-recon': [
-    { match: /401|403|bad credentials|unauthorized/i, say: 'GitHub rejected the API key. Check it in Settings, API keys.', fix: 'github-invalid-key' },
+    { ...NO_KEY, fix: 'github-invalid-key' },
+    { match: /401|403|bad credentials|unauthorized|rejected the token/i, say: 'GitHub rejected the API key. Check it in Settings, API keys.', fix: 'github-invalid-key' },
     { match: /429|rate limit/i, say: 'GitHub rate-limited the request. Wait a moment and try again.', fix: 'github-rate-limit' },
   ],
 };

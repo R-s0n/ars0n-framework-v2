@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 type ConsolidatedNetworkRange struct {
@@ -37,10 +39,12 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	// Map to store unique network ranges by CIDR+ASN combination
 	rangeMap := make(map[string]ConsolidatedNetworkRange)
 
-	// 1. Get network ranges from Amass Intel scans (most recent only)
+	// 1. Get network ranges from every successful Amass Intel scan. The Trim window lists the same
+	// scans, so a range that is scanned can always be seen and removed there.
 	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Fetching Amass Intel network ranges...")
 	amassRows, err := tx.Query(context.Background(), `
-		SELECT inr.id, inr.cidr_block, inr.asn, inr.organization, inr.description, inr.country, inr.scan_id
+		SELECT inr.id, inr.cidr_block, COALESCE(inr.asn, ''), COALESCE(inr.organization, ''),
+			COALESCE(inr.description, ''), COALESCE(inr.country, ''), inr.scan_id
 		FROM intel_network_ranges inr
 		JOIN amass_intel_scans ais ON inr.scan_id = ais.scan_id
 		WHERE ais.scope_target_id = $1 AND ais.status = 'success'
@@ -68,10 +72,11 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 		}
 	}
 
-	// 2. Get network ranges from Metabigor scans (most recent only)
+	// 2. Get network ranges from every successful Metabigor scan
 	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Fetching Metabigor network ranges...")
 	metabigorRows, err := tx.Query(context.Background(), `
-		SELECT mnr.id, mnr.cidr_block, mnr.asn, mnr.organization, mnr.country, mnr.scan_type, mnr.scan_id
+		SELECT mnr.id, mnr.cidr_block, COALESCE(mnr.asn, ''), COALESCE(mnr.organization, ''),
+			COALESCE(mnr.country, ''), mnr.scan_type, mnr.scan_id
 		FROM metabigor_network_ranges mnr
 		JOIN metabigor_company_scans mcs ON mnr.scan_id = mcs.scan_id
 		WHERE mcs.scope_target_id = $1 AND mcs.status = 'success'
@@ -160,6 +165,99 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	return consolidatedRanges, nil
 }
 
+// networkRangeSource names the two tables one range discovery tool writes to.
+type networkRangeSource struct {
+	ranges string
+	scans  string
+}
+
+var (
+	amassIntelRangeSource = networkRangeSource{ranges: "intel_network_ranges", scans: "amass_intel_scans"}
+	metabigorRangeSource  = networkRangeSource{ranges: "metabigor_network_ranges", scans: "metabigor_company_scans"}
+)
+
+// trimNetworkRange deletes one range, with the copies that the tool's other scans of the same
+// target hold, because the consolidation reads all of them. It returns 0 when the range is unknown.
+func trimNetworkRange(ctx context.Context, src networkRangeSource, rangeID string) (int64, error) {
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	var scopeTargetID, cidr, asn string
+	err = tx.QueryRow(ctx, `
+		SELECT s.scope_target_id::text, r.cidr_block, COALESCE(r.asn, '')
+		FROM `+src.ranges+` r JOIN `+src.scans+` s ON r.scan_id = s.scan_id
+		WHERE r.id = $1`, rangeID).Scan(&scopeTargetID, &cidr, &asn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	deleted, err := tx.Exec(ctx, `
+		DELETE FROM `+src.ranges+` r USING `+src.scans+` s
+		WHERE r.scan_id = s.scan_id AND s.scope_target_id = $1
+		AND r.cidr_block = $2 AND COALESCE(r.asn, '') = $3`, scopeTargetID, cidr, asn)
+	if err != nil {
+		return 0, err
+	}
+	if err := dropTrimmedConsolidatedRanges(ctx, tx, scopeTargetID, []string{cidr}); err != nil {
+		return 0, err
+	}
+	return deleted.RowsAffected(), tx.Commit(ctx)
+}
+
+// trimNetworkRangesOfScan deletes every range that one scan found.
+func trimNetworkRangesOfScan(ctx context.Context, src networkRangeSource, scanID string) (int64, error) {
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	var scopeTargetID string
+	err = tx.QueryRow(ctx, `SELECT scope_target_id::text FROM `+src.scans+` WHERE scan_id = $1`, scanID).Scan(&scopeTargetID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM `+src.ranges+` WHERE scan_id = $1 RETURNING cidr_block`, scanID)
+	if err != nil {
+		return 0, err
+	}
+	cidrs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	if err := dropTrimmedConsolidatedRanges(ctx, tx, scopeTargetID, cidrs); err != nil {
+		return 0, err
+	}
+	return int64(len(cidrs)), tx.Commit(ctx)
+}
+
+// dropTrimmedConsolidatedRanges takes the given ranges out of the consolidated list, which is what
+// the port scan reads, unless a tool named as their source still holds them.
+func dropTrimmedConsolidatedRanges(ctx context.Context, tx pgx.Tx, scopeTargetID string, cidrs []string) error {
+	_, err := tx.Exec(ctx, `
+		DELETE FROM consolidated_network_ranges c
+		WHERE c.scope_target_id = $1 AND c.cidr_block = ANY($2)
+		AND NOT (c.source LIKE '%amass_intel%' AND EXISTS (
+			SELECT 1 FROM intel_network_ranges r JOIN amass_intel_scans s ON r.scan_id = s.scan_id
+			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block))
+		AND NOT (c.source LIKE '%metabigor%' AND EXISTS (
+			SELECT 1 FROM metabigor_network_ranges r JOIN metabigor_company_scans s ON r.scan_id = s.scan_id
+			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block))`,
+		scopeTargetID, cidrs)
+	if err != nil {
+		return fmt.Errorf("remove the trimmed ranges from the consolidated list: %w", err)
+	}
+	return nil
+}
+
 // HandleConsolidateNetworkRanges handles the HTTP request to consolidate network ranges
 func HandleConsolidateNetworkRanges(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
@@ -192,7 +290,8 @@ func GetConsolidatedNetworkRanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT cidr_block, asn, organization, description, country, source, scan_type 
+	query := `SELECT cidr_block, COALESCE(asn, ''), COALESCE(organization, ''), COALESCE(description, ''),
+				COALESCE(country, ''), source, scan_type
 			  FROM consolidated_network_ranges 
 			  WHERE scope_target_id = $1 
 			  ORDER BY cidr_block ASC`

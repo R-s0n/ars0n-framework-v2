@@ -85,6 +85,28 @@ func RunGitHubReconScan(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
 }
 
+// gitHubAPIBase is replaced by tests, which never contact GitHub.
+var gitHubAPIBase = "https://api.github.com"
+
+// gitHubRejectsToken asks GitHub who the token belongs to. Only 401 is a refusal: an app token may
+// not read /user (403), and the search has a rate limit of its own.
+func gitHubRejectsToken(ctx context.Context, token string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gitHubAPIBase+"/user", nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusUnauthorized, nil
+}
+
 func ExecuteGitHubReconScan(scanID, companyName string) {
 	log.Printf("[GITHUB-RECON] [INFO] Starting GitHub Recon scan execution for company %s (scan ID: %s)", companyName, scanID)
 	startTime := time.Now()
@@ -131,6 +153,15 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	}
 
 	log.Printf("[GITHUB-RECON] [INFO] Successfully retrieved GitHub API key")
+
+	// The search script prints nothing and exits 0 with a token that GitHub refuses, which would be
+	// saved as a company without anything on GitHub.
+	if rejected, err := gitHubRejectsToken(ctx, apiKey); rejected {
+		UpdateGitHubReconScanStatus(scanID, "error", "", "", "GitHub rejected the token. It is wrong, expired or revoked. Save a new one in Settings, API keys, and run the scan again.", "", time.Since(startTime).String())
+		return
+	} else if err != nil {
+		log.Printf("[GITHUB-RECON] [WARN] Could not check the GitHub token, scanning anyway: %v", err)
+	}
 
 	// The per-target Company settings, from the ONE store the Settings screen and the MCP company tool
 	// both write. Absent is the normal case and produces the exact argv this runner has always built,
@@ -296,16 +327,12 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 
 	log.Printf("[GITHUB-RECON] [DEBUG] Processed %d lines, found %d unique valid domains", len(lines), len(domains))
 
-	// THE ANTI-SILENT-NOTHING CONTROL, off by default. MEASURED: running the installed script with a
-	// syntactically valid but INVALID token produced exit code 0, zero bytes on stdout AND zero bytes
-	// on stderr, so the runner sees err == nil, extracts nothing and stores 'success'. A revoked,
-	// expired or wrongly-scoped PAT is indistinguishable from a company with no GitHub footprint, and
-	// an exhausted rate limit takes the identical path.
+	// Off by default. The token was checked above, but the script also prints nothing and exits 0 when
+	// GitHub limits its searches, which looks like a company without anything on GitHub.
 	if plan.FailOnZeroDomains && len(domains) == 0 {
 		errorMsg := fmt.Sprintf("GitHub Recon extracted zero domains from %d bytes of stdout. "+
-			"failOnZeroDomains is on, so it is recorded as an error rather than as a clean result. Note "+
-			"that an INVALID or rate-limited GitHub token exits 0 with EMPTY stdout and stderr, which is "+
-			"exactly this shape; a MISSING key fails loudly instead.", len(stdoutStr))
+			"failOnZeroDomains is on, so it is recorded as an error. GitHub may have limited the searches: "+
+			"wait a few minutes and run the scan again.", len(stdoutStr))
 		UpdateGitHubReconScanStatus(scanID, "error", "", stdoutStr, errorMsg, storedCommand, time.Since(startTime).String())
 		return
 	}
@@ -324,7 +351,7 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 	resultJSON, err := json.Marshal(result)
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to marshal result: %v", err)
-		UpdateGitHubReconScanStatus(scanID, "error", "", fmt.Sprintf("Failed to marshal result: %v", err), "", "", time.Since(startTime).String())
+		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to marshal result: %v", err), "", time.Since(startTime).String())
 		return
 	}
 
@@ -348,9 +375,17 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 
 func UpdateGitHubReconScanStatus(scanID, status, result, stdout, stderr, command, execTime string) {
 	log.Printf("[GITHUB-RECON] [INFO] Updating GitHub Recon scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6 WHERE scan_id = $7` + scanStatusGuardParam
+	// The scan cards show the error column.
+	errText := ""
+	if status == "error" {
+		if errText = strings.TrimSpace(stderr); errText == "" {
+			errText = "GitHub Recon stopped without an error message. Check that its container is running, then run the scan again."
+		}
+	}
+	query := `UPDATE github_recon_scans SET status = $1, result = $2, stdout = $3, stderr = $4, command = $5, execution_time = $6,
+		error = COALESCE(NULLIF($8, ''), error) WHERE scan_id = $7` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stdout, stderr, command, execTime, scanID)
+	_, err := dbPool.Exec(context.Background(), query, status, result, stdout, stderr, command, execTime, scanID, errText)
 	if err != nil {
 		log.Printf("[GITHUB-RECON] [ERROR] Failed to update GitHub Recon scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[GITHUB-RECON] [ERROR] Update attempted with: status=%s, result_length=%d, stdout_length=%d, stderr_length=%d, command_length=%d, execTime=%s",

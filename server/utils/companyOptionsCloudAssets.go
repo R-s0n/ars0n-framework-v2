@@ -394,7 +394,7 @@ var cloudEnumCompanyOptions = map[string]CompanyOptionMeta{
 		Kind: "string", Group: "AWS Credentials", Label: "AWS access key ID",
 		Flag: "--aws-access-key", Provenance: "unverified",
 		Placeholder: "Not sent. Every AWS check is anonymous HTTP today.",
-		Why:         "THIS IS THE TOOL'S OWN DOCUMENTED FIX FOR THE FAILURE IT IS HITTING ON THIS HOST RIGHT NOW. cloud_enum probes a known public bucket before enumerating; when that probe comes back wrong it prints an AWS RATE LIMITING DETECTED block and SKIPS S3 HTTP enumeration entirely, and its own solution 3 is to use credentials. Authenticated requests are also the only way to see buckets that reject anonymous access. Measured on this machine: a live run printed the rate-limit block and 'Skipping S3 HTTP enumeration to avoid false negatives', then exited 0 having written a 43-byte log file containing only its header, which the runner stored as a successful scan.",
+		Why:         "cloud_enum makes one test request to S3 before enumerating. When S3 answers 429 or 503 it skips the S3 bucket names, and using credentials is its own advice for that. Authenticated requests are also the only way to see buckets that reject anonymous access.",
 		Danger:      "A CREDENTIAL, and it is written verbatim onto the scan row: UpdateCloudEnumScanStatus stores the joined command into cloud_enum_scans.command, so every stored command line would contain the key. Either redact the command column first or do not use this. Note also that the flag ITSELF was not run, because no AWS credentials were available; only the failure it remedies was measured.",
 	},
 	"awsSecretKey": {
