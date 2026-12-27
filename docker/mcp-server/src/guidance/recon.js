@@ -547,9 +547,9 @@ module.exports = {
     step: S_PRE,
     tool: 'Pushes a target\'s live URLs through the configured Burp proxy so they land in its sitemap, '
       + 'which is the standard handoff from recon into manual testing.',
-    lies: 'sent counts URLs the API accepted, not URLs Burp confirmed receiving: the handler returns '
-      + 'nil unconditionally. Where the list came from differs by workflow, so read source before '
-      + 'assuming the whole surface was pushed.',
+    lies: 'Where the list came from differs by workflow, so read source before assuming the whole '
+      + 'surface was pushed. sent leaves out 502 and 504 answers, which Burp gives for a host it '
+      + 'cannot reach, but a target that is down gives them too.',
     next: 'manage_manual_crawl, query_consolidated_endpoints',
     derived: false,
     actions: {

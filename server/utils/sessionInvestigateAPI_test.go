@@ -237,7 +237,7 @@ func TestAnObservedFloorIsShownAsAFloorAndNotAsALifetime(t *testing.T) {
 	if !strings.Contains(report.TTLMetric.Detail, "14m28s") {
 		t.Errorf("the tile does not carry the floor it does know: %q", report.TTLMetric.Detail)
 	}
-	if !strings.Contains(report.TTLMetric.Explain, "floor and not a lifetime") {
+	if !strings.Contains(report.TTLMetric.Explain, "That is a lower limit") {
 		t.Errorf("the tile does not say the floor is not a lifetime: %q", report.TTLMetric.Explain)
 	}
 }
@@ -364,7 +364,7 @@ func TestNoCredentialsReadsAsNoSessionAndNotAsUnknown(t *testing.T) {
 	// Searched across the notes rather than pinned to the first one: the wire reading's own
 	// sentence now leads, because whether the runner's credential source was read qualifies
 	// everything that follows it.
-	if !investigateNoteSays(report.Notes, "anonymously") {
+	if !investigateNoteSays(report.Notes, "runs without signing in") {
 		t.Errorf("the report does not say what no credentials means: %v", report.Notes)
 	}
 }
@@ -819,7 +819,7 @@ func TestAnUnreadWireIsSaidOutLoudAndIsNotAnEmptyOne(t *testing.T) {
 	if report.Wire.Known {
 		t.Fatal("an unread wire reported itself as read")
 	}
-	if !investigateNoteSays(report.Notes, "WAS NOT READ") {
+	if !investigateNoteSays(report.Notes, "What a scan sends could not be read") {
 		t.Fatalf("the report does not say the wire was not read: %v", report.Notes)
 	}
 	if !investigateNoteSays(report.Notes, "no database handle") {
@@ -1004,10 +1004,10 @@ func TestTheTileIsNotConfidentWhenASiblingIsUnmeasured(t *testing.T) {
 	if !strings.Contains(report.TTLMetric.Detail, "at most") {
 		t.Errorf("the tile's one line does not say the number is a bound: %q", report.TTLMetric.Detail)
 	}
-	if !strings.Contains(report.TTLMetric.Explain, "UPPER BOUND") {
+	if !strings.Contains(report.TTLMetric.Explain, "upper limit") {
 		t.Errorf("the tile's explanation does not say the number is a bound: %q", report.TTLMetric.Explain)
 	}
-	if !strings.Contains(report.TTLMetric.Explain, "die sooner") {
+	if !strings.Contains(report.TTLMetric.Explain, "expire sooner") {
 		t.Errorf("the tile's explanation does not say what could make it wrong: %q", report.TTLMetric.Explain)
 	}
 }
@@ -1063,7 +1063,7 @@ func TestAQueryCredentialIsSaidToBeOutsideTheSubstitutionLayer(t *testing.T) {
 	if c.OnTheWire {
 		t.Fatal("a query credential the source never substitutes is reported as one it hands out")
 	}
-	if !strings.Contains(c.WireNote, "does not substitute query-string") {
+	if !strings.Contains(c.WireNote, "does not replace credentials in the query string") {
 		t.Fatalf("the row does not say why the source is silent about it: %q", c.WireNote)
 	}
 	if investigateNoteSays(report.Notes, "disagree") {
@@ -1099,7 +1099,7 @@ func TestTheFloorSentenceSaysHowTheFloorWasGot(t *testing.T) {
 	if !strings.Contains(explain, "45m") {
 		t.Errorf("the tile lost the floor it does know: %q", explain)
 	}
-	if !strings.Contains(explain, "floor and not a lifetime") {
+	if !strings.Contains(explain, "That is a lower limit") {
 		t.Errorf("the tile no longer says the floor is not a lifetime: %q", explain)
 	}
 	if !strings.Contains(explain, tok.Profile.TTLFloorEvidence) {
@@ -1318,7 +1318,7 @@ func TestAMeasuredLifetimeTheOrderingIgnoredStillReachesTheTile(t *testing.T) {
 func TestEveryCredentialKindTheProfilerCanProduceHasWordsOnTheCard(t *testing.T) {
 	kinds := []CredentialKind{
 		CredentialKindJWT, CredentialKindJWE, CredentialKindPASETO, CredentialKindBranca,
-		CredentialKindSAML, CredentialKindSessionID, CredentialKindOpaqueBearer,
+		CredentialKindSAML, CredentialKindSessionID, CredentialKindSignedCookie, CredentialKindOpaqueBearer,
 		CredentialKindAPIKey, CredentialKindOAuthAccess, CredentialKindPrincipalName,
 		CredentialKindUnknown,
 	}
@@ -1504,7 +1504,7 @@ func TestATileNeverReportsAHealthyLifetimeForACredentialItReadsAsDead(t *testing
 			t.Errorf("a negative duration reached an operator-facing sentence: %q", s)
 		}
 	}
-	if !strings.Contains(report.Governing.WhyThisOne, "ALREADY EXPIRED") {
+	if !strings.Contains(report.Governing.WhyThisOne, "It has already expired") {
 		t.Errorf("the governing sentence does not say the credential is dead: %q",
 			report.Governing.WhyThisOne)
 	}
@@ -1709,7 +1709,7 @@ func TestFailFirstC_ZeroRemainingErasesTheLifetimeThatWasRead(t *testing.T) {
 		t.Errorf("the tile claims a settled lifetime for a scan whose credentials were never "+
 			"measured: %+v", m)
 	}
-	if !strings.Contains(m.Explain, "no measured lifetime") {
+	if !strings.Contains(m.Explain, "None of the credentials that this scan sends has a measured lifetime") {
 		t.Errorf("the explanation does not say the credentials this scan sends were never measured: %q",
 			m.Explain)
 	}
@@ -1833,19 +1833,19 @@ func TestTheLifetimeSentenceSaysWhetherThatCredentialGoesOut(t *testing.T) {
 	// measured, so a tile saying nothing going out has a lifetime would be stating something the
 	// same report contradicts two fields away.
 	for _, s := range []string{m.Detail, m.Explain} {
-		if strings.Contains(s, "Nothing this scan would send has a measured lifetime") ||
-			strings.Contains(s, "nothing this scan sends has a measured lifetime") {
+		if strings.Contains(s, "None of the credentials that this scan sends has a measured lifetime") ||
+			strings.Contains(s, "nothing that this scan sends has a measured lifetime") {
 			t.Errorf("the tile says nothing going out was measured while a credential going out "+
 				"has a measured lifetime of %s: %q", m.LifetimeShort, s)
 		}
 	}
-	if !strings.Contains(m.Explain, "one this scan would send") {
+	if !strings.Contains(m.Explain, "This scan sends that credential") {
 		t.Errorf("the tile does not say the lifetime belongs to a credential going out: %q", m.Explain)
 	}
 	// AND REMAINING STAYS ITS OWN ANSWER. Nothing measured when this credential was minted, so how
 	// much of its minute is left is UNKNOWN and is not rendered as zero.
-	if !strings.Contains(m.Detail, ttlUnknownWord) {
-		t.Errorf("an unmeasured remaining time is not said as %s: %q", ttlUnknownWord, m.Detail)
+	if !strings.Contains(m.Detail, "time left unknown") {
+		t.Errorf("an unmeasured remaining time is not said as unknown: %q", m.Detail)
 	}
 }
 
@@ -1990,10 +1990,10 @@ func TestTheLifetimeFromADeadCredentialIsNeverStyledAsALiveSession(t *testing.T)
 	if !strings.Contains(report.TTLMetric.Detail, "0 left") {
 		t.Errorf("the tile does not say how much of it is left: %q", report.TTLMetric.Detail)
 	}
-	if !strings.Contains(report.TTLMetric.Explain, "died") {
+	if !strings.Contains(report.TTLMetric.Explain, "expired") {
 		t.Errorf("the explanation does not say the credential is dead: %q", report.TTLMetric.Explain)
 	}
-	if !strings.Contains(report.TTLMetric.Explain, "Nothing this scan would send has a measured lifetime") {
+	if !strings.Contains(report.TTLMetric.Explain, "None of the credentials that this scan sends has a measured lifetime") {
 		t.Errorf("the explanation does not say the number is not about what goes out: %q", report.TTLMetric.Explain)
 	}
 }
@@ -2106,5 +2106,38 @@ func TestACredentialGoingOutStillOutranksADeadOne(t *testing.T) {
 	}
 	if !report.TTLMetric.Known {
 		t.Errorf("a measured credential that goes out is not styled as measured: %+v", report.TTLMetric)
+	}
+}
+
+// Nothing states a lifetime here, and the CSRF cookie was named as the session because it came first.
+func TestACSRFCookieIsNeverTheSession(t *testing.T) {
+	now := time.Now()
+	cookie := func(id, name string) SessionToken {
+		return profiledToken(id, name, "v"+id, CredentialCarrier{Kind: "cookie", Name: name}, true, now)
+	}
+	governing := func(tokens ...SessionToken) (string, SessionInvestigation) {
+		report := buildSessionInvestigation("target-1", tokens, sessionInvestigateOptions{}, now)
+		if report.Governing == nil {
+			return "", report
+		}
+		return report.Governing.TokenName, report
+	}
+	if name, _ := governing(cookie("1", "csrftoken"), cookie("2", "theme"), cookie("3", "sid")); name != "sid" {
+		t.Errorf("%q governs, want sid", name)
+	}
+	for _, name := range []string{"connect.sid", "myapp_session", "authToken"} {
+		if got, _ := governing(cookie("1", "XSRF-TOKEN"), cookie("2", "cart"), cookie("3", name)); got != name {
+			t.Errorf("%q governs, want %s", got, name)
+		}
+	}
+	name, report := governing(cookie("1", "csrftoken"))
+	if name != "" || report.TTLMetric.Value != "NO SESSION" || !strings.Contains(report.TTLMetric.Detail, "CSRF") {
+		t.Errorf("with only a CSRF cookie %q governs and the card says %+v", name, report.TTLMetric)
+	}
+	// One that says when it ends does not win either.
+	csrf := cookie("1", "csrftoken")
+	csrf.Profile.ExpiresAt, csrf.Profile.ExpiryKnown = now.Add(time.Minute), true
+	if name, _ := governing(csrf, cookie("2", "sid")); name != "sid" {
+		t.Errorf("%q governs, want sid", name)
 	}
 }

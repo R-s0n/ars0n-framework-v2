@@ -12,6 +12,7 @@ import {
 } from '../wildcard/WildcardSectionBodies';
 import NestedWorkflowStepBody from '../shared/NestedWorkflowStepBody';
 import { countLines } from '../../scan/adapters';
+import { resultRun } from '../../scan/resultRun';
 import { getHttpxResultsCount } from '../../utils/scanMetrics';
 import { parseServerTime } from '../../utils/formatters';
 import { gauSubdomainCount, sumOrNull } from './metricHelpers';
@@ -44,6 +45,9 @@ function latestTimestamp(scans = []) {
   }
   return max;
 }
+
+// While httpx runs again, the counts stay those of the last finished run.
+const lastHttpxRun = (ws) => resultRun(ws.mostRecentHttpxScan, ws.httpxScans);
 
 function isRoundHttpxFresh(httpxScan, sourceScans) {
   if (!httpxScan) return false;
@@ -120,7 +124,7 @@ export const WILDCARD_SECTIONS = [
       { key: 'consolidate', busy: (ws) => Boolean(ws.isConsolidating), sectionFor: resolveWildcardRoundSection },
       { key: 'httpx', sectionFor: resolveWildcardRoundSection },
     ],
-    headlineValue: (ws) => (ws.mostRecentHttpxScan ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null),
+    headlineValue: (ws) => (ws.mostRecentHttpxScan ? getHttpxResultsCount(lastHttpxRun(ws)) : null),
     Body: WildcardConsolidateRound1Body,
   },
   {
@@ -162,12 +166,12 @@ export const WILDCARD_SECTIONS = [
     helpKey: 'consolidationRound2',
     jobs: [],
     headlineValue: (ws) => {
-      const fresh = isRoundHttpxFresh(ws.mostRecentHttpxScan, [
+      const fresh = isRoundHttpxFresh(lastHttpxRun(ws), [
         ws.mostRecentShuffleDNSScan,
         ws.mostRecentShuffleDNSCustomScan,
         ws.mostRecentCeWLScan,
       ]);
-      return fresh ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null;
+      return fresh ? getHttpxResultsCount(lastHttpxRun(ws)) : null;
     },
     Body: WildcardConsolidateRound2Body,
   },
@@ -209,11 +213,11 @@ export const WILDCARD_SECTIONS = [
     helpKey: 'consolidationRound3',
     jobs: [],
     headlineValue: (ws) => {
-      const fresh = isRoundHttpxFresh(ws.mostRecentHttpxScan, [
+      const fresh = isRoundHttpxFresh(lastHttpxRun(ws), [
         ws.mostRecentGoSpiderScan,
         ws.mostRecentSubdomainizerScan,
       ]);
-      return fresh ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null;
+      return fresh ? getHttpxResultsCount(lastHttpxRun(ws)) : null;
     },
     Body: WildcardConsolidateRound3Body,
   },
@@ -338,7 +342,7 @@ export const WILDCARD_WORKFLOW = {
     {
       kind: 'live-web-servers',
       label: 'Live web servers',
-      value: (ws) => (ws.mostRecentHttpxScan ? getHttpxResultsCount(ws.mostRecentHttpxScan) : null),
+      value: (ws) => (ws.mostRecentHttpxScan ? getHttpxResultsCount(lastHttpxRun(ws)) : null),
       from: (ws) => [resolveWildcardRoundSection(ws)],
     },
     {

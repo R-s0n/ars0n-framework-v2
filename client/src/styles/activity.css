@@ -111,7 +111,7 @@
 .af-ai {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--view-h);
   background: var(--surface-canvas);
 }
 
@@ -313,7 +313,7 @@
 @media (max-width: 959px) {
   .af-ai {
     height: auto;
-    min-height: 100dvh;
+    min-height: var(--view-h);
   }
 
   .af-ai-grid {

@@ -340,7 +340,7 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 		errMsg = "Every arjun pass failed: " + strings.Join(failed, ", ")
 	}
 
-	dbPool.Exec(context.WithoutCancel(ctx), `
+	SaveScanRow(`
 		UPDATE arjun_scans
 		SET status = $1, processed_endpoints = $2, parameters_found = $3,
 		    execution_time = $4, command = $5, stdout = $6, result = $7, error = $8
@@ -382,13 +382,13 @@ func runArjunGroup(ctx context.Context, scanID, scopeTargetID string, config Arj
 		return res, "", "", 0
 	}
 
-	args := buildArjunArgs(config, g.Mode, urlsFile, outputFile)
-	cmdStr := "docker exec ars0n-framework-v2-arjun-1 arjun " + auth.MaskedCommand(args)
+	argv := withTargetHTTPArgs(ctx, append([]string{"docker", "exec", "ars0n-framework-v2-arjun-1", "arjun"},
+		buildArjunArgs(config, g.Mode, urlsFile, outputFile)...))
+	cmdStr := auth.MaskedCommand(argv)
 
 	runCtx, cancel := context.WithTimeout(ctx, arjunGroupTimeout)
 	defer cancel()
-	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID,
-		append([]string{"docker", "exec", "ars0n-framework-v2-arjun-1", "arjun"}, args...))
+	cmd, stopWatch := NewTaggedDockerCommand(runCtx, scanID, argv)
 	output, err := cmd.CombinedOutput()
 	stopWatch()
 
@@ -542,7 +542,7 @@ func parseArjunOutputBytes(ctx context.Context, data []byte, scanID, scopeTarget
 
 func UpdateArjunScanStatus(scanID, status, stdout, errorMsg string) {
 	query := `UPDATE arjun_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4` + scanStatusGuardParam
-	dbPool.Exec(context.Background(), query, status, stdout, errorMsg, scanID)
+	SaveScanRow(query, status, stdout, errorMsg, scanID)
 }
 
 func GetArjunScanStatus(w http.ResponseWriter, r *http.Request) {

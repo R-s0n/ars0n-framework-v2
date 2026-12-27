@@ -399,7 +399,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 func UpdateShuffleDNSScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating ShuffleDNS scan status for %s to %s", scanID, status)
 	query := `UPDATE shuffledns_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update ShuffleDNS scan status for %s: %v", scanID, err)
 	} else {
@@ -563,8 +563,8 @@ func RunCeWLScan(w http.ResponseWriter, r *http.Request) {
 
 // cewlArgs crawls exactly the address httpx found. A site that sends the bare domain to its www name
 // gives no words when it is crawled without the www, because CeWL does not leave the host it was given.
-func cewlArgs(siteURL, userAgent string) []string {
-	args := []string{
+func cewlArgs(siteURL string) []string {
+	return []string{
 		"docker", "exec",
 		"ars0n-framework-v2-cewl-1",
 		"timeout", "600",
@@ -575,10 +575,6 @@ func cewlArgs(siteURL, userAgent string) []string {
 		"-c",
 		"--with-numbers",
 	}
-	if userAgent != "" {
-		args = append(args, "--ua", userAgent)
-	}
-	return args
 }
 
 // cewlWords reads the usable words out of CeWL's output. message is what CeWL printed besides words:
@@ -668,10 +664,6 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 		return
 	}
 
-	// Get custom HTTP settings
-	customUserAgent, _ := GetCustomHTTPSettings() // CeWL only supports user agent
-	log.Printf("[DEBUG] Custom User Agent: %s", customUserAgent)
-
 	scopeTargetID := wildcardScopeTargetID(ctx,
 		`SELECT scope_target_id::text FROM cewl_scans WHERE scan_id = $1`, scanID)
 	cewlSettings := wildcardStoredSettings(ctx, scopeTargetID, "cewl")
@@ -731,9 +723,11 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 			return
 		}
 
-		baseArgs := append(cewlArgs(siteURL, customUserAgent), excludeArgs...)
+		baseArgs := append(cewlArgs(siteURL), excludeArgs...)
 
 		cmdArgs, urlNotes := wildcardCommandWithSettings(baseArgs, "cewl", cewlSettings)
+		cmdArgs, httpNotes, _ := targetHTTPCommand(ctx, cmdArgs)
+		urlNotes = append(urlNotes, httpNotes...)
 		if len(executedCommands) == 0 {
 			for _, note := range urlNotes {
 				log.Printf("[WARN] [CeWL config] %s", note)
@@ -856,7 +850,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 
 	log.Printf("[DEBUG] Found scope target ID: %s", scopeTargetID)
 
-	_, err = dbPool.Exec(context.Background(),
+	_, err = SaveScanRow(
 		`INSERT INTO shufflednscustom_scans (scan_id, domain, status, scope_target_id) VALUES ($1, $2, $3, $4)`,
 		shuffleDNSScanID, domain, "pending", scopeTargetID)
 	if err != nil {
@@ -974,7 +968,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 func UpdateCeWLScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating CeWL scan status for %s to %s", scanID, status)
 	query := `UPDATE cewl_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update CeWL scan status for %s: %v", scanID, err)
 	} else {
@@ -1100,7 +1094,7 @@ func GetCeWLScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 func UpdateShuffleDNSCustomScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating ShuffleDNS custom scan status for %s to %s", scanID, status)
 	query := `UPDATE shufflednscustom_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update ShuffleDNS custom scan status for %s: %v", scanID, err)
 	} else {

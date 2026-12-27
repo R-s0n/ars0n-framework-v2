@@ -137,6 +137,7 @@ async function resolveRunBody(tool, targetId, provided) {
           `Target ${targetId} is type ${targetType}.`);
       }
       out.company_name = scopeTarget;
+      if (!provided.scope_target_id) out.scope_target_id = targetId;
     }
   }
   return out;

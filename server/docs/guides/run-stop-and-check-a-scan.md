@@ -16,7 +16,7 @@ summary: What the states mean and what happens when you stop.
 
 1. Navigate to the step in the left rail and locate the tool card.
 2. Optional: click **Configure** on the card to adjust per-tool options (such as depth, concurrency, wordlist, or custom flags) or click `?` to open that tool's reference page in the right Help panel.
-3. Click **Start** on the tool card.
+3. Click the first button on the tool card. It says what the tool does: **Scan**, **Probe**, **Capture** or **Consolidate**.
 
 ### 2. Watch live progress
 

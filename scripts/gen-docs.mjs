@@ -386,7 +386,7 @@ console.log(r.status, (await r.json()).total_pages);
   'api/settings-and-keys': {
     fields: `| Field | Value | Meaning |
 | --- | --- | --- |
-| \`amass_rate_limit\`, \`httpx_rate_limit\`, \`ctl_rate_limit\`, etc. | Integer | Per-tool rate limit stored in global settings. |
+| \`amass_rate_limit\`, \`httpx_rate_limit\`, \`nuclei_rate_limit\`, etc. | Integer | Per-tool rate limit stored in global settings. |
 | \`custom_user_agent\`, \`custom_header\` | String | Optional HTTP headers sent by HTTP-capable tools. |`,
     examples: `\`\`\`tabs:lang
 === cURL
@@ -417,7 +417,7 @@ const ENV_DESCRIPTIONS = {
   ARS0N_DOMAIN: 'Public hostname for Caddy TLS certificates in docker-compose.prod.yml.',
   ARS0N_HTTP_PORT: 'Port of the web app on your computer. Set 8080 if port 80 is in use.',
   ARS0N_IMAGE_TAG: 'Version of the ready-made images, for example v2.0.0-beta.1. Empty means latest, which is always the newest version, betas included.',
-  ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key encrypting API keys, tokens, and session credentials.',
+  ARS0N_MASTER_KEY: '64-hex-character AES-256-GCM key that encrypts API keys, webhook keys, second-factor secrets and session keeper passwords. Session tokens and recorded logins are not encrypted.',
   ARS0N_MCP_PORT: 'Port of the MCP server on your computer. Set another one if port 3001 is in use.',
   ARS0N_PUBLIC_MODE: 'Set true for internet-facing deployments to block private/loopback target egress and enforce external master key.',
   ARS0N_SEED_API_KEYS: 'Optional flag to disable or control initial API key seeding.',
@@ -904,7 +904,7 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
             `| ${cleanText(rl.label)} | \`${rl.key}_rate_limit\` | \`${rl.defaultValue}\` | \`${rl.min}\` | \`${rl.max}\` | \`${rl.step}\` | ${cleanText(rl.desc)} |`
         ),
       ].join('\n'),
-      notes: 'Changes in **Settings, Rate limits** apply globally to future scans for these tools unless overridden per target in a tool **Configure** modal. Setting CTL above 10 can trigger temporary crt.sh blocks.',
+      notes: "These values count for every new scan. A rate you type in the tool's own **Configure** window wins, then the **Rate limit** of the target under **Engagement rules**, then the slider. Amass, Subfinder and ShuffleDNS do not use the rate of the target, because they ask name servers and other services. GAU, CTL, CeWL, GoSpider, Subdomainizer and the passive sources have no option for a rate.",
       related: '- [Slow down or speed up](../guides/slow-down-or-speed-up.md)\n- [Find your error message](../fix/find-your-error-message.md)',
     },
     'reference/custom-http': {
@@ -912,10 +912,10 @@ Every MCP call is authenticated and checked against your token scopes (\`mcp:rea
       table: [
         '| Setting | Key | Default | What it does |',
         '| --- | --- | --- | --- |',
-        `| Custom User-Agent | \`custom_user_agent\` | \`${clientCatalog.default_settings.custom_user_agent || 'Empty (tool default)'}\` | Overrides the HTTP User-Agent header sent by HTTP-capable scanners (httpx, GoSpider, Nuclei, CeWL). |`,
-        `| Custom HTTP header | \`custom_header\` | \`${clientCatalog.default_settings.custom_header || 'Empty'}\` | Adds a program-mandated identification header (for example \`X-Bug-Bounty: handle\`) to outbound HTTP scans. |`,
+        `| Custom User-Agent | \`custom_user_agent\` | \`${clientCatalog.default_settings.custom_user_agent || 'Empty (tool default)'}\` | The User-Agent of every request to your targets. |`,
+        `| Custom HTTP header | \`custom_header\` | \`${clientCatalog.default_settings.custom_header || 'Empty'}\` | A header added to every request to your targets, for example \`X-Bug-Bounty: your-handle\`. |`,
       ].join('\n'),
-      notes: 'Leave both blank to use each scanner default. Many bug bounty programs require a custom User-Agent or research header for attribution.',
+      notes: 'Many bug bounty programs ask for a header or User-Agent that names you. Leave both empty to let each tool send its own default.',
       related: '- [Send your own headers](../guides/send-your-own-headers.md)\n- [Test only what you may](../start/test-only-what-you-may.md)',
     },
     'reference/api-keys': {

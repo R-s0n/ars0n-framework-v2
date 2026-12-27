@@ -48,7 +48,7 @@ const initiateNucleiScan = async (
     }
 
   } catch (error) {
-    notifyScanError('nuclei', error);
+    notifyScanError('nuclei', error, activeTarget?.id);
     console.error('Error initiating Nuclei scan:', error);
     setIsNucleiScanning(false);
     return false;

@@ -125,7 +125,13 @@ func main() {
 	createTables()
 
 	if err := utils.InitMasterKEK(); err != nil {
-		log.Fatalf("[SECURITY] Master KEK initialization failed: %v", err)
+		if utils.IsPublicMode() {
+			log.Fatalf("[SECURITY] Master KEK initialization failed: %v", err)
+		}
+		// Everything but the saved secrets works without a key, and an admin reads in the app what to do.
+		log.Printf("[SECURITY] Saved secrets cannot be read and new ones cannot be saved: %v", err)
+	} else {
+		utils.LogUnreadableSecrets(context.Background())
 	}
 	if err := utils.ValidatePublicModeSecurityPosture(connStr); err != nil {
 		log.Fatalf("[SECURITY] Startup blocked by public-mode security posture check: %v", err)
@@ -618,6 +624,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/oob-webhook/rs0n/create", utils.CreateRs0nWebhookCollector).Methods("POST", "OPTIONS")
 
 	// AI API Keys routes
+	r.HandleFunc("/encryption-status", utils.HandleEncryptionStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys", getAiAPIKeys).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys", createAiAPIKey).Methods("POST", "OPTIONS")
 	r.HandleFunc("/api/ai-api-keys/{id}", updateAiAPIKey).Methods("PUT", "OPTIONS")
@@ -1336,14 +1343,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			amass_rate_limit,
 			httpx_rate_limit,
 			subfinder_rate_limit,
-			gau_rate_limit,
-			sublist3r_rate_limit,
-			ctl_rate_limit,
 			shuffledns_rate_limit,
-			cewl_rate_limit,
-			gospider_rate_limit,
-			subdomainizer_rate_limit,
+			nuclei_rate_limit,
 			nuclei_screenshot_rate_limit,
+			katana_rate_limit,
+			ffuf_rate_limit,
 			custom_user_agent,
 			custom_header,
 			burp_proxy_ip,
@@ -1355,9 +1359,8 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		LIMIT 1
 	`)
 
-	var amassRateLimit, httpxRateLimit, subfinderRateLimit, gauRateLimit,
-		sublist3rRateLimit, ctlRateLimit, shufflednsRateLimit,
-		cewlRateLimit, gospiderRateLimit, subdomainizerRateLimit, nucleiScreenshotRateLimit,
+	var amassRateLimit, httpxRateLimit, subfinderRateLimit, shufflednsRateLimit,
+		nucleiRateLimit, nucleiScreenshotRateLimit, katanaRateLimit, ffufRateLimit,
 		burpProxyPort, burpApiPort int
 	var customUserAgent, customHeader, burpProxyIP, burpApiIP, burpApiKey sql.NullString
 
@@ -1365,14 +1368,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		&amassRateLimit,
 		&httpxRateLimit,
 		&subfinderRateLimit,
-		&gauRateLimit,
-		&sublist3rRateLimit,
-		&ctlRateLimit,
 		&shufflednsRateLimit,
-		&cewlRateLimit,
-		&gospiderRateLimit,
-		&subdomainizerRateLimit,
+		&nucleiRateLimit,
 		&nucleiScreenshotRateLimit,
+		&katanaRateLimit,
+		&ffufRateLimit,
 		&customUserAgent,
 		&customHeader,
 		&burpProxyIP,
@@ -1388,15 +1388,12 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 		settings = map[string]interface{}{
 			"amass_rate_limit":             10,
 			"httpx_rate_limit":             150,
-			"subfinder_rate_limit":         20,
-			"gau_rate_limit":               10,
-			"sublist3r_rate_limit":         10,
-			"ctl_rate_limit":               10,
+			"subfinder_rate_limit":         0,
 			"shuffledns_rate_limit":        10000,
-			"cewl_rate_limit":              10,
-			"gospider_rate_limit":          5,
-			"subdomainizer_rate_limit":     5,
-			"nuclei_screenshot_rate_limit": 20,
+			"nuclei_rate_limit":            150,
+			"nuclei_screenshot_rate_limit": 5,
+			"katana_rate_limit":            150,
+			"ffuf_rate_limit":              0,
 			"custom_user_agent":            "",
 			"custom_header":                "",
 			"burp_proxy_ip":                "127.0.0.1",
@@ -1416,14 +1413,11 @@ func getUserSettings(w http.ResponseWriter, r *http.Request) {
 			"amass_rate_limit":             amassRateLimit,
 			"httpx_rate_limit":             httpxRateLimit,
 			"subfinder_rate_limit":         subfinderRateLimit,
-			"gau_rate_limit":               gauRateLimit,
-			"sublist3r_rate_limit":         sublist3rRateLimit,
-			"ctl_rate_limit":               ctlRateLimit,
 			"shuffledns_rate_limit":        shufflednsRateLimit,
-			"cewl_rate_limit":              cewlRateLimit,
-			"gospider_rate_limit":          gospiderRateLimit,
-			"subdomainizer_rate_limit":     subdomainizerRateLimit,
+			"nuclei_rate_limit":            nucleiRateLimit,
 			"nuclei_screenshot_rate_limit": nucleiScreenshotRateLimit,
+			"katana_rate_limit":            katanaRateLimit,
+			"ffuf_rate_limit":              ffufRateLimit,
 			"custom_user_agent":            customUserAgent.String,
 			"custom_header":                customHeader.String,
 			"burp_proxy_ip":                burpProxyIP.String,
@@ -1484,7 +1478,7 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 		if rawKey != "" && rawKey != maskedSecretPlaceholder {
 			encKey, encErr := utils.EncryptSecretString("user_settings", "global", "burp_api_key", rawKey)
 			if encErr != nil {
-				http.Error(w, "Failed to encrypt Burp API key", http.StatusInternalServerError)
+				utils.WriteSecretNotSaved(w, encErr)
 				return
 			}
 			burpKeyParam = encKey
@@ -1500,34 +1494,28 @@ func updateUserSettings(w http.ResponseWriter, r *http.Request) {
 			amass_rate_limit = $1,
 			httpx_rate_limit = $2,
 			subfinder_rate_limit = $3,
-			gau_rate_limit = $4,
-			sublist3r_rate_limit = $5,
-			ctl_rate_limit = $6,
-			shuffledns_rate_limit = $7,
-			cewl_rate_limit = $8,
-			gospider_rate_limit = $9,
-			subdomainizer_rate_limit = $10,
-			nuclei_screenshot_rate_limit = $11,
-			custom_user_agent = $12,
-			custom_header = $13,
-			burp_proxy_ip = $14,
-			burp_proxy_port = $15,
-			burp_api_ip = $16,
-			burp_api_port = $17,
-			burp_api_key = CASE WHEN $18 = $19 THEN burp_api_key ELSE $18 END,
+			shuffledns_rate_limit = $4,
+			nuclei_rate_limit = $5,
+			nuclei_screenshot_rate_limit = $6,
+			katana_rate_limit = $7,
+			ffuf_rate_limit = $8,
+			custom_user_agent = $9,
+			custom_header = $10,
+			burp_proxy_ip = $11,
+			burp_proxy_port = $12,
+			burp_api_ip = $13,
+			burp_api_port = $14,
+			burp_api_key = CASE WHEN $15 = $16 THEN burp_api_key ELSE $15 END,
 			updated_at = NOW()
 	`,
 		getIntSetting(settings, "amass_rate_limit", 10),
 		getIntSetting(settings, "httpx_rate_limit", 150),
-		getIntSetting(settings, "subfinder_rate_limit", 20),
-		getIntSetting(settings, "gau_rate_limit", 10),
-		getIntSetting(settings, "sublist3r_rate_limit", 10),
-		getIntSetting(settings, "ctl_rate_limit", 10),
+		getIntSetting(settings, "subfinder_rate_limit", 0),
 		getIntSetting(settings, "shuffledns_rate_limit", 10000),
-		getIntSetting(settings, "cewl_rate_limit", 10),
-		getIntSetting(settings, "gospider_rate_limit", 5),
-		getIntSetting(settings, "subdomainizer_rate_limit", 5),
-		getIntSetting(settings, "nuclei_screenshot_rate_limit", 20),
+		getIntSetting(settings, "nuclei_rate_limit", 150),
+		getIntSetting(settings, "nuclei_screenshot_rate_limit", 5),
+		getIntSetting(settings, "katana_rate_limit", 150),
+		getIntSetting(settings, "ffuf_rate_limit", 0),
 		settings["custom_user_agent"],
 		settings["custom_header"],
 		getStringSetting(settings, "burp_proxy_ip", "127.0.0.1"),
@@ -2632,21 +2620,20 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		decKeyValue, derr := utils.DecryptSecretString("api_keys", id, "api_key_value", apiKeyValue)
-		if derr != nil {
-			log.Printf("Error decrypting API key row %s: %v", id, derr)
-			continue
-		}
-
-		// Parse the key_values JSON
 		var keyValues struct {
 			APIKey    string `json:"api_key"`
 			AppID     string `json:"app_id"`
 			AppSecret string `json:"app_secret"`
 		}
-		if err := json.Unmarshal([]byte(decKeyValue), &keyValues); err != nil {
-			log.Printf("Error parsing key values: %v", err)
-			continue
+		// A key that cannot be read is listed too, without its values. It is still there, and its name is taken.
+		unreadable := false
+		decKeyValue, derr := utils.DecryptSecretString("api_keys", id, "api_key_value", apiKeyValue)
+		if derr == nil {
+			derr = json.Unmarshal([]byte(decKeyValue), &keyValues)
+		}
+		if derr != nil {
+			log.Printf("Error reading API key row %s: %v", id, derr)
+			unreadable = true
 		}
 
 		// Mask sensitive values
@@ -2677,6 +2664,7 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"tool_name":    toolName,
 			"api_key_name": apiKeyName,
 			"key_values":   keyValues,
+			"unreadable":   unreadable,
 			"is_selected":  isSelected,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
@@ -2685,6 +2673,10 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(apiKeys)
+}
+
+func keyNameTakenMessage(provider, name string) string {
+	return fmt.Sprintf("There is already a key named %q for %s. Use another name, or replace that key in Settings, API keys.", name, provider)
 }
 
 func createAPIKey(w http.ResponseWriter, r *http.Request) {
@@ -2740,8 +2732,7 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	rowID := uuid.New().String()
 	encKeyValue, encErr := utils.EncryptSecretString("api_keys", rowID, "api_key_value", string(keyValuesJSON))
 	if encErr != nil {
-		log.Printf("[ERROR] Failed to encrypt API key: %v", encErr)
-		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -2757,7 +2748,7 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 		// Check if this is a unique constraint violation
 		if strings.Contains(err.Error(), "unique constraint") {
 			log.Printf("[ERROR] API key with name '%s' already exists for tool '%s'", request.KeyName, request.ToolName)
-			http.Error(w, fmt.Sprintf("An API key with name '%s' already exists for %s", request.KeyName, request.ToolName), http.StatusConflict)
+			utils.WriteError(w, http.StatusConflict, "key_name_taken", keyNameTakenMessage(request.ToolName, request.KeyName))
 			return
 		}
 		// Any other database error
@@ -2792,8 +2783,7 @@ func updateAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	encKeyValue, encErr := utils.EncryptSecretString("api_keys", id, "api_key_value", request.APIKeyValue)
 	if encErr != nil {
-		log.Printf("Error encrypting API key: %v", encErr)
-		http.Error(w, "Failed to encrypt API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -2867,17 +2857,15 @@ func getAiAPIKeys(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		decJSON, derr := utils.DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
-		if derr != nil {
-			log.Printf("Error decrypting AI key row %s: %v", id, derr)
-			continue
-		}
-
-		// Parse the key_values JSON
 		var keyValues map[string]interface{}
-		if err := json.Unmarshal([]byte(decJSON), &keyValues); err != nil {
-			log.Printf("Error parsing AI key values: %v", err)
-			continue
+		unreadable := false
+		decJSON, derr := utils.DecryptSecretString("ai_api_keys", id, "key_values", keyValuesJSON)
+		if derr == nil {
+			derr = json.Unmarshal([]byte(decJSON), &keyValues)
+		}
+		if derr != nil {
+			log.Printf("Error reading AI key row %s: %v", id, derr)
+			unreadable = true
 		}
 
 		// Mask sensitive values
@@ -2899,6 +2887,7 @@ func getAiAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"provider":     provider,
 			"api_key_name": apiKeyName,
 			"key_values":   maskedKeyValues,
+			"unreadable":   unreadable,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
 		})
@@ -2951,8 +2940,7 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 	rowID := uuid.New().String()
 	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", rowID, "key_values", string(keyValuesJSON))
 	if encErr != nil {
-		log.Printf("[ERROR] Failed to encrypt AI key values: %v", encErr)
-		http.Error(w, "Failed to encrypt AI API key", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -2971,7 +2959,7 @@ func createAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		// Check if this is a unique constraint violation
 		if strings.Contains(err.Error(), "unique constraint") {
 			log.Printf("[ERROR] AI API key with name '%s' already exists for provider '%s'", request.KeyName, request.Provider)
-			http.Error(w, fmt.Sprintf("An API key with name '%s' already exists for %s", request.KeyName, request.Provider), http.StatusConflict)
+			utils.WriteError(w, http.StatusConflict, "key_name_taken", keyNameTakenMessage(request.Provider, request.KeyName))
 			return
 		}
 		// Any other database error
@@ -2998,6 +2986,12 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Anything less would replace the stored key with nothing.
+	if apiKey, _ := request.KeyValues["api_key"].(string); apiKey == "" || request.APIKeyName == "" {
+		http.Error(w, "api_key_name and key_values.api_key are required", http.StatusBadRequest)
+		return
+	}
+
 	// Convert key_values to JSON string and encrypt at rest
 	keyValuesJSON, err := json.Marshal(request.KeyValues)
 	if err != nil {
@@ -3007,7 +3001,7 @@ func updateAiAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	encKeyValues, encErr := utils.EncryptSecretString("ai_api_keys", id, "key_values", string(keyValuesJSON))
 	if encErr != nil {
-		http.Error(w, "Failed to encrypt AI key values", http.StatusInternalServerError)
+		utils.WriteSecretNotSaved(w, encErr)
 		return
 	}
 
@@ -3691,50 +3685,31 @@ func populateBurpsuite(w http.ResponseWriter, r *http.Request) {
 }
 
 func processApiEndpoint(w http.ResponseWriter, r *http.Request) {
-	var requestBody struct {
-		Method            string                 `json:"method"`
-		Path              string                 `json:"path"`
-		BaseURL           string                 `json:"baseUrl"`
-		Body              interface{}            `json:"body"`
-		APIKey            string                 `json:"apiKey"`
-		ProxyIP           string                 `json:"proxyIP"`
-		ProxyPort         int                    `json:"proxyPort"`
-		Parameters        []interface{}          `json:"parameters"`
-		ManualInputValues map[string]interface{} `json:"manualInputValues"`
+	if utils.IsPublicMode() && strings.ToLower(strings.TrimSpace(os.Getenv("ARS0N_ENABLE_LOCAL_BURP"))) != "true" {
+		utils.WriteError(w, http.StatusForbidden, "local_burp_disabled", "Burp Suite local bridge is disabled when ARS0N_PUBLIC_MODE=true unless ARS0N_ENABLE_LOCAL_BURP=true")
+		return
 	}
-
-	err := json.NewDecoder(r.Body).Decode(&requestBody)
+	var in utils.BurpRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "invalid_body", "Send JSON with method, url, headers and body.")
+		return
+	}
+	req, err := in.Build(r.Context())
 	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		utils.WriteError(w, http.StatusBadRequest, "invalid_request", "The request cannot be sent: "+err.Error())
 		return
 	}
 
-	if requestBody.Method == "" || requestBody.Path == "" {
-		http.Error(w, "Method and Path are required", http.StatusBadRequest)
-		return
-	}
-
-	err = utils.ProcessApiRequest(
-		requestBody.Method,
-		requestBody.Path,
-		requestBody.BaseURL,
-		requestBody.Body,
-		requestBody.APIKey,
-		requestBody.ProxyIP,
-		requestBody.ProxyPort,
-		requestBody.Parameters,
-		requestBody.ManualInputValues,
-	)
+	status, err := utils.SendRequestToBurp(req)
 	if err != nil {
-		log.Printf("[ERROR] Failed to process API endpoint: %v", err)
-		http.Error(w, fmt.Sprintf("Failed to process API endpoint: %v", err), http.StatusInternalServerError)
+		utils.WriteError(w, http.StatusBadGateway, "burp_request_failed", err.Error())
 		return
 	}
-
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"status":  "success",
-		"message": fmt.Sprintf("Successfully processed %s %s", requestBody.Method, requestBody.Path),
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":      "success",
+		"message":     fmt.Sprintf("Sent %s %s", req.Method, req.URL.Path),
+		"status_code": status,
 	})
 }
 
@@ -4336,25 +4311,6 @@ func saveKatanaCompanyConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "success"})
 }
 
-// visibleTargetSQL limits scope_targets st to those the caller may open. $2 is configReader(r).
-const visibleTargetSQL = `($2::uuid IS NULL
-						OR COALESCE(st.visibility, 'workspace') = 'workspace'
-						OR st.created_by = $2::uuid
-						OR EXISTS (SELECT 1 FROM scope_target_members m WHERE m.scope_target_id = st.id AND m.user_id = $2::uuid))`
-
-// configReader returns the user id visibleTargetSQL filters by, or nil for an admin, who sees all.
-// A request without a user gets an id nobody has, so it sees shared targets only.
-func configReader(r *http.Request) interface{} {
-	u := utils.AuthUserFromContext(r.Context())
-	if u == nil {
-		return uuid.Nil.String()
-	}
-	if u.IsAdmin() {
-		return nil
-	}
-	return u.ID
-}
-
 // canWriteConfig reports whether the caller may write a config to targetID.
 func canWriteConfig(r *http.Request, targetID string) bool {
 	u := utils.AuthUserFromContext(r.Context())
@@ -4378,29 +4334,6 @@ func getHttpxConfig(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			var scopeType string
-			typeErr := dbPool.QueryRow(context.Background(),
-				`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
-
-			if typeErr == nil && scopeType == "Wildcard" {
-				fallbackErr := dbPool.QueryRow(context.Background(),
-					`SELECT hc.config FROM httpx_configs hc
-					JOIN scope_targets st ON hc.scope_target_id = st.id
-					WHERE st.type = 'Wildcard' AND hc.scope_target_id != $1::uuid
-						AND `+visibleTargetSQL+`
-					ORDER BY hc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(&configJSON)
-
-				var config map[string]interface{}
-				if fallbackErr == nil && json.Unmarshal(configJSON, &config) == nil {
-					// These can carry the other target's session, or belong to its hosts and DNS only.
-					for _, k := range []string{"customHeaders", "httpProxy", "proxy", "body", "requestMethods", "path", "resolvers"} {
-						delete(config, k)
-					}
-					json.NewEncoder(w).Encode(config)
-					return
-				}
-			}
-
 			json.NewEncoder(w).Encode(map[string]interface{}{})
 			return
 		}
@@ -4507,52 +4440,6 @@ func getNucleiConfig(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			log.Printf("[INFO] No Nuclei config found for scope target %s, checking other wildcard targets", scopeTargetID)
-
-			var scopeType string
-			typeErr := dbPool.QueryRow(context.Background(),
-				`SELECT type FROM scope_targets WHERE id = $1::uuid`, scopeTargetID).Scan(&scopeType)
-
-			if typeErr == nil && scopeType == "Wildcard" {
-				fallbackErr := dbPool.QueryRow(context.Background(),
-					`SELECT nc.targets, nc.templates, nc.severities, nc.uploaded_templates, nc.created_at,
-						COALESCE(nc.target_mode, 'attack_surface'), COALESCE(nc.template_ids, '{}'),
-						COALESCE(nc.exclude_ids, '{}'), COALESCE(nc.exclude_tags, '{}'), COALESCE(nc.advanced_config, '{}')
-					FROM nuclei_configs nc
-					JOIN scope_targets st ON nc.scope_target_id = st.id
-					WHERE st.type = 'Wildcard' AND nc.scope_target_id != $1::uuid
-						AND `+visibleTargetSQL+`
-					ORDER BY nc.created_at DESC LIMIT 1`, scopeTargetID, configReader(r)).Scan(
-					&targets, &templates, &severities, &uploadedTemplates, &createdAt,
-					&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
-
-				if fallbackErr == nil {
-					log.Printf("[INFO] Found fallback Nuclei config from another wildcard target")
-					var advConfig map[string]interface{}
-					if len(advancedConfigJSON) > 0 {
-						json.Unmarshal(advancedConfigJSON, &advConfig)
-					}
-					// These can carry the other target's session or send this target's traffic elsewhere.
-					// The uploaded templates stay behind too: they often hold a session or that target's URLs.
-					for _, k := range []string{"custom_headers", "proxy", "interactsh_server", "interactsh_token"} {
-						delete(advConfig, k)
-					}
-					json.NewEncoder(w).Encode(map[string]interface{}{
-						"targets":            []string{},
-						"templates":          templates,
-						"severities":         severities,
-						"uploaded_templates": []interface{}{},
-						"created_at":         nil,
-						"target_mode":        targetMode.String,
-						"template_ids":       templateIDs,
-						"exclude_ids":        excludeIDs,
-						"exclude_tags":       excludeTags,
-						"advanced_config":    advConfig,
-					})
-					return
-				}
-			}
-
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"targets":            []string{},
 				"templates":          utils.DefaultNucleiTemplates,
@@ -4859,7 +4746,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		_, err := dbPool.Exec(context.Background(), `
+		_, err := utils.SaveScanRow(`
 			UPDATE nuclei_scans SET status = 'running', updated_at = NOW() WHERE scan_id = $1 AND status IS DISTINCT FROM 'cancelled'
 		`, scanID)
 
@@ -4894,7 +4781,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				findingsJSON = []byte("[]")
 			}
-			_, _ = dbPool.Exec(context.Background(), `
+			_, _ = utils.SaveScanRow(`
 				UPDATE nuclei_scans SET
 					status = 'cancelled',
 					result = $1,
@@ -4911,7 +4798,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 
 		if scanErr != nil {
 			log.Printf("[ERROR] Nuclei scan failed: %v", scanErr)
-			_, updateErr := dbPool.Exec(context.Background(), `
+			_, updateErr := utils.SaveScanRow(`
 				UPDATE nuclei_scans SET 
 					status = 'failed', 
 					error = $1, 
@@ -4934,7 +4821,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 			findingsJSON = []byte("[]")
 		}
 
-		_, err = dbPool.Exec(context.Background(), `
+		_, err = utils.SaveScanRow(`
 			UPDATE nuclei_scans SET 
 				status = 'success', 
 				result = $1, 

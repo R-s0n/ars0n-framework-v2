@@ -7,20 +7,13 @@ const initiateMetaDataScan = async (
   setMetaDataScans,
   setMostRecentMetaDataScanStatus,
   setMostRecentMetaDataScan,
-  autoScanSessionId,
-  config = null
+  autoScanSessionId
 ) => {
   if (!activeTarget) return;
 
   try {
     const body = { scope_target_id: activeTarget.id };
     if (autoScanSessionId) body.auto_scan_session_id = autoScanSessionId;
-    if (config) {
-      body.config = {
-        url_ids: config.urls,
-        steps: config.steps
-      };
-    }
     const response = await targetFetch(
       `/api/metadata/run`,
       {
@@ -48,7 +41,7 @@ const initiateMetaDataScan = async (
     
     return { success: true };
   } catch (error) {
-    notifyScanError('Meta Data scan', error);
+    notifyScanError('metadata', error, activeTarget?.id);
     console.error('Error initiating Nuclei SSL scan:', error);
     setIsMetaDataScanning(false);
     return false;
@@ -100,7 +93,7 @@ const initiateCompanyMetaDataScan = async (
     
     return { success: true };
   } catch (error) {
-    notifyScanError('company-metadata', error);
+    notifyScanError('company-metadata', error, activeTarget?.id);
     console.error('Error initiating Company metadata scan:', error);
     setIsCompanyMetaDataScanning(false);
     return false;

@@ -291,5 +291,12 @@ describe('Workflow section configs (BUILD-SPEC 1.17 A1 + Nested Workflows)', () 
     expect(headline('wildcard', 'consolidate-round-2', { mostRecentHttpxScan: olderHttpx, mostRecentShuffleDNSScan: bruteRun })).toBeNull();
     expect(headline('wildcard', 'consolidate-round-2', { mostRecentHttpxScan: newerHttpx, mostRecentShuffleDNSScan: bruteRun })).toBe(2);
     expect(headline('wildcard', 'consolidate-round-2', { mostRecentHttpxScan: newerHttpx })).toBeNull();
+
+    // A new httpx run does not hide what the last finished one found.
+    const running = { status: 'running', created_at: '2026-12-26T13:00:00Z', result: null };
+    const rerun = { mostRecentHttpxScan: running, httpxScans: [running, newerHttpx, olderHttpx], mostRecentShuffleDNSScan: bruteRun };
+    expect(headline('wildcard', 'consolidate-round-1', rerun)).toBe(2);
+    expect(headline('wildcard', 'consolidate-round-2', rerun)).toBe(2);
+    expect(headline('wildcard', 'consolidate-round-2', { ...rerun, httpxScans: [running, olderHttpx] })).toBeNull();
   });
 });

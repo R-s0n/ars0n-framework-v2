@@ -151,10 +151,40 @@ func TestWildcardRunHandlerStoresTheRunOnTheGivenTarget(t *testing.T) {
 	}
 }
 
-// Every Wildcard run handler goes through the one helper, and Auto scan always sends its target id.
-func TestEveryWildcardRunHandlerUsesTheSharedLookup(t *testing.T) {
+// Without an API key a Censys run ends at once, so nothing is sent.
+func TestCompanyRunBelongsToTheTargetId(t *testing.T) {
+	ctx := wildcardTestDB(t)
+	first, second := wildcardTestUser(t, ctx, "member"), wildcardTestUser(t, ctx, "member")
+	name := "Example " + uuid.New().String()
+	firstID := wildcardTestTarget(t, ctx, "Company", name, "restricted", first)
+	secondID := wildcardTestTarget(t, ctx, "Company", name, "restricted", second)
+
+	for body, want := range map[*map[string]string]string{
+		{"scope_target_id": secondID, "company_name": name}: secondID,
+		{"scope_target_id": secondID}:                       secondID,
+		{"company_name": name}:                              secondID,
+		{"scope_target_id": firstID, "company_name": name}:  "",
+	} {
+		rec := postAs(RunCensysCompanyScan, second, *body)
+		if want == "" {
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%v answered %d %s, want 403", *body, rec.Code, rec.Body.String())
+			}
+			continue
+		}
+		var owner string
+		if err := dbPool.QueryRow(ctx, `SELECT scope_target_id::text FROM censys_company_scans WHERE scan_id = $1`,
+			scanIDFrom(rec.Body.Bytes())).Scan(&owner); err != nil || owner != want {
+			t.Errorf("%v is stored on %q (%v, %d %s), want %q", *body, owner, err, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+// Every Wildcard and Company run handler goes through the one helper, and Auto scan always sends its
+// target id.
+func TestEveryRunHandlerUsesTheSharedLookup(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
-	byName := regexp.MustCompile(`type = 'Wildcard' AND scope_target = \$1`)
+	byName := regexp.MustCompile("type = '(Wildcard|Company|URL)' AND scope_target = \\$1(`|$)")
 	source := ""
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -165,12 +195,14 @@ func TestEveryWildcardRunHandlerUsesTheSharedLookup(t *testing.T) {
 			t.Fatal(err)
 		}
 		if byName.Match(raw) {
-			t.Errorf("%s looks a Wildcard target up by name on its own; use wildcardRunTarget", f)
+			t.Errorf("%s looks a target up by name on its own; use wildcardRunTarget or companyRunTarget", f)
 		}
 		source += string(raw)
 	}
 	for _, h := range []string{"RunAmassScan", "RunSublist3rScan", "RunAssetfinderScan", "RunGauScan", "RunCTLScan",
-		"RunSubfinderScan", "RunHttpxScan", "RunShuffleDNSScan", "RunCeWLScan", "RunGoSpiderScan", "RunSubdomainizerScan"} {
+		"RunSubfinderScan", "RunHttpxScan", "RunShuffleDNSScan", "RunCeWLScan", "RunGoSpiderScan", "RunSubdomainizerScan",
+		"RunAmassIntelScan", "RunCensysCompanyScan", "RunCloudEnumScan", "RunCTLCompanyScan", "RunGitHubReconScan",
+		"RunMetabigorCompanyScan", "RunSecurityTrailsCompanyScan", "RunShodanCompanyScan"} {
 		start := strings.Index(source, "func "+h+"(")
 		if start < 0 {
 			t.Fatalf("%s is gone", h)
@@ -179,8 +211,8 @@ func TestEveryWildcardRunHandlerUsesTheSharedLookup(t *testing.T) {
 		if end := strings.Index(body, "\n}"); end > 0 {
 			body = body[:end]
 		}
-		if !strings.Contains(body, "wildcardRunTarget(w, r,") {
-			t.Errorf("%s does not use wildcardRunTarget", h)
+		if !strings.Contains(body, "wildcardRunTarget(w, r,") && !strings.Contains(body, "companyRunTarget(w, r,") {
+			t.Errorf("%s does not use the shared lookup", h)
 		}
 	}
 
@@ -214,6 +246,18 @@ func TestAddingATargetThatExists(t *testing.T) {
 	// The same name as another type of target is a different target.
 	if rec := add(owner, "URL", "https://"+host, "restricted"); rec.Code != http.StatusCreated {
 		t.Fatalf("adding the URL answered %d: %s", rec.Code, rec.Body.String())
+	}
+	// One site has several spellings, but a path, a port or a scheme of its own makes another target.
+	for value, want := range map[string]int{
+		"https://" + strings.ToUpper(host) + ":443/": http.StatusConflict,
+		host:                        http.StatusConflict,
+		"https://" + host + ":8443": http.StatusCreated,
+		"http://" + host + ":80":    http.StatusCreated,
+		"https://" + host + "/App":  http.StatusCreated,
+	} {
+		if rec := add(owner, "URL", value, "restricted"); rec.Code != want {
+			t.Errorf("adding %s answered %d: %s, want %d", value, rec.Code, rec.Body.String(), want)
+		}
 	}
 	// The other person cannot see the first copy. An answer that differs would tell them it exists.
 	if rec := add(other, "Wildcard", "*."+host, "restricted"); rec.Code != http.StatusCreated {

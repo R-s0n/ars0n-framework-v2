@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Form, InputGroup, Button, Spinner, ProgressBar } from 'react-bootstrap';
-import { AppModal, Callout } from '../components/ui';
+import { AppModal, Callout, confirmDialog, useTypedForm } from '../components/ui';
 import RequestFlowChart from '../components/RequestFlowChart';
 import BuiltFlowRunMap from '../components/BuiltFlowRunMap';
 import QueryLanguageHelp from '../components/QueryLanguageHelp';
 import { countOf } from '../utils/formatters';
+import { applyTextEdit } from '../utils/rawRequestText';
 
 // Request Flows: the flow view, standing on its own.
 //
@@ -430,15 +431,16 @@ async function requestJSON(url, options) {
   return { ok: res.ok, status: res.status, data, body };
 }
 
-// The server's own comparison form (normalizeVersionBytes in replayRequestVersions.go): line endings
-// unified, trailing newlines dropped, and nothing else. Deliberately does NOT recompute
-// Content-Length, because a deliberately wrong Content-Length is the entire content of a smuggling
-// probe and must count as a change.
+// The server's own comparison form (normalizeVersionBytes in replayRequestVersions.go): the line
+// endings of the headers unified, and nothing else. The body is compared as it is. Deliberately does
+// NOT recompute Content-Length, because a deliberately wrong Content-Length is the entire content of
+// a smuggling probe and must count as a change.
 function normalizeVersionBytes(raw) {
-  return String(raw == null ? '' : raw)
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\n+$/, '');
+  const text = String(raw == null ? '' : raw);
+  const blank = /\r\n\r\n|\n\n/.exec(text);
+  const head = (blank ? text.slice(0, blank.index) : text).replace(/\r\n|\r/g, '\n').replace(/\n+$/, '');
+  const body = blank ? text.slice(blank.index + blank[0].length) : '';
+  return body ? `${head}\n\n${body}` : head;
 }
 
 // Reads the detection source off a flow row, whichever shape the flows endpoint reports it in, and
@@ -896,8 +898,8 @@ export const RequestFlowsModal = ({
   // The drafts are held separately from flowSummary and re-seeded when the selection changes, so that
   // typing in the box never mutates the flow the graph is drawn from and an abandoned edit leaves
   // nothing behind.
-  const [nameDraft, setNameDraft] = useState('');
-  const [descDraft, setDescDraft] = useState('');
+  const [nameDraft, setNameDraft, { dirty: nameTyped, load: loadNameDraft }] = useTypedForm('');
+  const [descDraft, setDescDraft, { dirty: descTyped, load: loadDescDraft }] = useTypedForm('');
   const [namingSaving, setNamingSaving] = useState(false);
   const [namingError, setNamingError] = useState('');
 
@@ -909,8 +911,8 @@ export const RequestFlowsModal = ({
   const [versionsAvailable, setVersionsAvailable] = useState(true);
   const [versionsNote, setVersionsNote] = useState('');
   const [selectedVersionId, setSelectedVersionId] = useState('');
-  const [draft, setDraft] = useState('');
-  const [baseUrl, setBaseUrl] = useState('');
+  const [draft, setDraft, { dirty: draftTyped, load: loadDraft }] = useTypedForm('');
+  const [baseUrl, setBaseUrl, { dirty: baseUrlTyped, load: loadBaseUrl }] = useTypedForm('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
@@ -980,8 +982,8 @@ export const RequestFlowsModal = ({
     setVersionsAvailable(true);
     setVersionsNote('');
     setSelectedVersionId('');
-    setDraft('');
-    setBaseUrl('');
+    loadDraft('');
+    loadBaseUrl('');
     setSaveError('');
     setSaveNotice('');
     setFlowVersions(null);
@@ -1188,8 +1190,18 @@ export const RequestFlowsModal = ({
     // re-request the trace every time the list refreshed.
   }, [show, selectedFlowId, selectedIsBuilt, selectedRowVerification, selectedRowLastRunId]);
 
-  const selectFlow = (flowId) => {
-    if (flowId === selectedFlowId) return;
+  const requestTyped = draftTyped || baseUrlTyped;
+  const typed = requestTyped || nameTyped || descTyped;
+  // Another flow, request or version loads its own text over what was typed here.
+  const mayReplaceTyped = async (isTyped) => !isTyped || confirmDialog({
+    title: 'Discard what you typed?',
+    body: 'Your edits here are not saved yet.',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep editing',
+  });
+
+  const selectFlow = async (flowId) => {
+    if (flowId === selectedFlowId || !await mayReplaceTyped(typed)) return;
     setSelectedFlowId(flowId);
     setSelectedNodeId(null);
     setSelectedStepId(null);
@@ -1297,8 +1309,8 @@ export const RequestFlowsModal = ({
       setEditorError(errorMessage(rawResult.data, rawResult.body, rawResult.status));
       setVersions([]);
       setSelectedVersionId('');
-      setDraft('');
-      setBaseUrl('');
+      loadDraft('');
+      loadBaseUrl('');
       setEditorLoading(false);
       return;
     }
@@ -1334,10 +1346,10 @@ export const RequestFlowsModal = ({
     setSelectedVersionId(start ? String(start.id) : '');
     // Falls back to the capture's own bytes whenever there is no version row to start from, so the
     // editor is never empty for a request the graph is displaying.
-    setDraft(start ? String(start.raw_request || '') : String(capture.raw_request || ''));
-    setBaseUrl(start ? String(start.base_url || '') : String(capture.base_url || ''));
+    loadDraft(start ? String(start.raw_request || '') : String(capture.raw_request || ''));
+    loadBaseUrl(start ? String(start.base_url || '') : String(capture.base_url || ''));
     setEditorLoading(false);
-  }, [targetId, mergeVersions]);
+  }, [targetId, mergeVersions, loadDraft, loadBaseUrl]);
 
   // Selection drives the editor. Cleared rather than left stale when nothing is selected: an editor
   // still holding the previous request's bytes would save an edit onto the wrong capture.
@@ -1353,14 +1365,14 @@ export const RequestFlowsModal = ({
       setVersionsAvailable(true);
       setVersionsNote('');
       setSelectedVersionId('');
-      setDraft('');
-      setBaseUrl('');
+      loadDraft('');
+      loadBaseUrl('');
       setSaveError('');
       setSaveNotice('');
       return;
     }
     loadEditor(id);
-  }, [show, selectedNodeId, loadEditor]);
+  }, [show, selectedNodeId, loadEditor, loadDraft, loadBaseUrl]);
 
   const selectedVersion = useMemo(() => (
     versions.find((v) => v && String(v.id) === String(selectedVersionId)) || null
@@ -1377,12 +1389,12 @@ export const RequestFlowsModal = ({
 
   // Picking a version is a DECISION about what the run sends, not just about what is on screen, so it
   // is recorded in versionChoice and it invalidates any plan computed before it.
-  const pickVersion = (versionId) => {
+  const pickVersion = async (versionId) => {
     const next = versions.find((v) => v && String(v.id) === String(versionId));
-    if (!next) return;
+    if (!next || !await mayReplaceTyped(requestTyped)) return;
     setSelectedVersionId(String(next.id));
-    setDraft(String(next.raw_request || ''));
-    setBaseUrl(String(next.base_url || ''));
+    loadDraft(String(next.raw_request || ''));
+    loadBaseUrl(String(next.base_url || ''));
     setSaveError('');
     setSaveNotice('');
     if (editorCaptureId) {
@@ -1392,8 +1404,8 @@ export const RequestFlowsModal = ({
 
   const revertDraft = () => {
     if (!selectedVersion) return;
-    setDraft(String(selectedVersion.raw_request || ''));
-    setBaseUrl(String(selectedVersion.base_url || ''));
+    loadDraft(String(selectedVersion.raw_request || ''));
+    loadBaseUrl(String(selectedVersion.base_url || ''));
     setSaveError('');
     setSaveNotice('');
   };
@@ -1428,8 +1440,8 @@ export const RequestFlowsModal = ({
         ]);
         setVersions(next);
         setSelectedVersionId(String(data.id));
-        setDraft(String(data.raw_request || ''));
-        setBaseUrl(String(data.base_url || ''));
+        loadDraft(String(data.raw_request || ''));
+        loadBaseUrl(String(data.base_url || ''));
         // A saved edit is what the run must send, and the plan on screen was computed before it
         // existed. Both facts recorded here, in one place.
         mergeVersions(editorCaptureId, next);
@@ -1451,8 +1463,8 @@ export const RequestFlowsModal = ({
           );
           setVersions(next);
           setSelectedVersionId(String(data.existing.id));
-          setDraft(String(data.existing.raw_request || ''));
-          setBaseUrl(String(data.existing.base_url || ''));
+          loadDraft(String(data.existing.raw_request || ''));
+          loadBaseUrl(String(data.existing.base_url || ''));
           mergeVersions(editorCaptureId, next);
           setVersionChoice((prev) => ({ ...prev, [String(editorCaptureId)]: String(data.existing.id) }));
         }
@@ -1504,8 +1516,8 @@ export const RequestFlowsModal = ({
   // rather than on the summary itself, so that redrawing the graph (toggling show_all, for instance)
   // does not throw away something half-typed.
   useEffect(() => {
-    setNameDraft(savedName);
-    setDescDraft(savedDesc);
+    loadNameDraft(savedName);
+    loadDescDraft(savedDesc);
     setNamingError('');
     // savedName/savedDesc are intentionally not dependencies; see above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1579,14 +1591,14 @@ export const RequestFlowsModal = ({
       const savedNameBack = data && typeof data.name === 'string' ? data.name : name;
       const savedDescBack = data && typeof data.description === 'string' ? data.description : description;
       applyNamingLocally(savedNameBack, savedDescBack);
-      setNameDraft(savedNameBack);
-      setDescDraft(savedDescBack);
+      loadNameDraft(savedNameBack);
+      loadDescDraft(savedDescBack);
     } catch (err) {
       setNamingError(`Could not reach the framework: ${err.message}`);
     } finally {
       setNamingSaving(false);
     }
-  }, [namedFlowId, selectedIsBuilt, nameDraft, descDraft, savedName, savedDesc, applyNamingLocally]);
+  }, [namedFlowId, selectedIsBuilt, nameDraft, descDraft, savedName, savedDesc, applyNamingLocally, loadNameDraft, loadDescDraft]);
 
   // Detected flows only, and deliberately so. DELETE on the detected route removes a NAME; DELETE on
   // the builder route removes the FLOW AND ITS STEPS. Pointing one button at both would make "clear
@@ -1605,8 +1617,8 @@ export const RequestFlowsModal = ({
         setNamingError((data && (data.message || data.error)) || `Could not clear (${res.status}).`);
         return;
       }
-      setNameDraft('');
-      setDescDraft('');
+      loadNameDraft('');
+      loadDescDraft('');
       applyNamingLocally('', '');
     } catch (err) {
       setNamingError(`Could not reach the framework: ${err.message}`);
@@ -2085,6 +2097,7 @@ export const RequestFlowsModal = ({
           body: JSON.stringify({
             flow_id: selectedFlowId,
             include_all: Boolean(showAllResources),
+            overrides: overridesPayload,
           }),
         }
       );
@@ -2444,7 +2457,13 @@ export const RequestFlowsModal = ({
         <Form.Control
           as="textarea"
           value={draft}
-          onChange={(e) => { setDraft(e.target.value); setSaveNotice(''); setSaveError(''); }}
+          onChange={(e) => {
+            const typed = e.target.value;
+            setDraft((prev) => applyTextEdit(prev, typed, prev.includes('\r\n') ? '\r\n' : '\n'));
+            setSaveNotice('');
+            setSaveError('');
+          }}
+          aria-label="Request"
           spellCheck={false}
           disabled={editorLoading}
           rows={14}
@@ -3988,7 +4007,10 @@ That is where conditions and branches live: a detected flow is a reading of hist
                 nodes={graphNodes}
                 edges={edges}
                 selectedId={selectedNodeId}
-                onSelect={(id) => setSelectedNodeId(id === null || id === undefined ? null : String(id))}
+                onSelect={async (id) => {
+                  const next = id === null || id === undefined ? null : String(id);
+                  if (next === selectedNodeId || await mayReplaceTyped(requestTyped)) setSelectedNodeId(next);
+                }}
                 // Deliberately undefined: it disables the chart's double-click handler AND its own
                 // in-chart button, leaving "Replay Single Request" as the single way in.
                 onOpenInRepeater={undefined}
@@ -4025,6 +4047,7 @@ That is where conditions and branches live: a detected flow is a reading of hist
       surface="workspace"
       bodyFlush
       title="Request flows"
+      dirty={typed}
       lead={activeTarget?.scope_target || ''}
     >
       <div className="af-a6-body">

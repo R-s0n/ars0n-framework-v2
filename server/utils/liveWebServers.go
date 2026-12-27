@@ -205,13 +205,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		return
 	}
 
-	rateLimit := GetHttpxRateLimit()
-	log.Printf("[INFO] Using rate limit of %d for HTTPX scan", rateLimit)
-
-	customUserAgent, customHeader := GetCustomHTTPSettings()
-	log.Printf("[DEBUG] Custom User Agent: %s", customUserAgent)
-	log.Printf("[DEBUG] Custom Header: %s", customHeader)
-
 	var scopeTargetID string
 	err := dbPool.QueryRow(context.Background(),
 		`SELECT scope_target_id FROM httpx_scans WHERE scan_id = $1`,
@@ -292,9 +285,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		if scanConfig.Retries >= 0 {
 			retries = scanConfig.Retries
 		}
-		if scanConfig.RateLimit > 0 {
-			rateLimit = scanConfig.RateLimit
-		}
 		if scanConfig.Threads > 0 {
 			threads = scanConfig.Threads
 		}
@@ -319,7 +309,11 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		"-no-color",
 		"-timeout", fmt.Sprintf("%d", timeout),
 		"-retries", fmt.Sprintf("%d", retries),
-		"-rate-limit", fmt.Sprintf("%d", rateLimit),
+	}
+
+	// Without one, the shared step fills in the rate of the target or the slider in Settings.
+	if scanConfig != nil && scanConfig.RateLimit > 0 {
+		dockerCmd = append(dockerCmd, "-rate-limit", fmt.Sprintf("%d", scanConfig.RateLimit))
 	}
 
 	if len(ports) > 0 {
@@ -547,13 +541,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		}
 	}
 
-	if customUserAgent != "" {
-		dockerCmd = append(dockerCmd, "-H", fmt.Sprintf("User-Agent: %s", customUserAgent))
-	}
-	if customHeader != "" {
-		dockerCmd = append(dockerCmd, "-H", customHeader)
-	}
-
 	dockerCmd = append(dockerCmd, "-o", containerOutputFile)
 
 	if ScanStopped(ctx, "httpx", scanID) {
@@ -644,7 +631,7 @@ func storeHttpxResults(ctx context.Context, scopeTargetID, domain, output string
 func UpdateHttpxScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating httpx scan status for %s to %s", scanID, status)
 	query := `UPDATE httpx_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update httpx scan status for %s: %v", scanID, err)
 	}

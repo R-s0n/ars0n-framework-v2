@@ -108,7 +108,6 @@ export function useToolPreferencesState(targetId) {
       } catch (err) {
         showToast({
           variant: 'danger',
-          duration: 0,
           title: `Couldn't turn on ${label}`,
           message: err?.message || 'Could not update tool preferences.',
         });
@@ -146,7 +145,6 @@ export function useToolPreferencesState(targetId) {
       } catch (err) {
         showToast({
           variant: 'danger',
-          duration: 0,
           title: `Couldn't turn off ${label}`,
           message: err?.message || 'Could not update tool preferences.',
         });
