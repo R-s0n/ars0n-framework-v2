@@ -1,8 +1,13 @@
-$ErrorActionPreference = "Stop"
+# Moves this folder to the newest Ars0n Framework v2 release and keeps the data. It also upgrades a
+# beta-0.1 install, whose own update script cannot build v2.
+
+# Docker and git write progress and warnings to stderr, which Windows PowerShell 5.1 turns into errors
+# that stop the script. Every step checks the exit code instead.
+$ErrorActionPreference = "Continue"
 
 $REPO_URL = "https://github.com/R-s0n/ars0n-framework-v2.git"
-$LATEST_RELEASE_URL = "https://github.com/R-s0n/ars0n-framework-v2/releases/latest"
-$API_URL = "https://api.github.com/repos/R-s0n/ars0n-framework-v2/releases/latest"
+$DB_CONTAINER = "ars0n-framework-v2-db-1"
+$API_CONTAINER = "ars0n-framework-v2-api-1"
 
 function Write-Banner {
     Write-Host ""
@@ -19,394 +24,413 @@ function Write-Err     { param($msg) Write-Host "[ERROR] $msg" -ForegroundColor 
 function Test-Prerequisites {
     Write-Info "Checking prerequisites..."
 
-    $dockerPath = Get-Command docker -ErrorAction SilentlyContinue
-    if (-not $dockerPath) {
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
         Write-Err "Docker is not installed. Please install Docker Desktop first."
         exit 1
     }
 
-    $gitPath = Get-Command git -ErrorAction SilentlyContinue
-    if (-not $gitPath) {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         Write-Err "Git is not installed. Please install Git first."
         exit 1
     }
 
-    try {
-        docker info 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Docker not running" }
-    } catch {
-        Write-Err "Docker daemon is not running. Please start Docker Desktop."
+    docker info --format "{{.ServerVersion}}" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Docker does not answer. Start Docker Desktop and wait until it is ready."
+        exit 1
+    }
+
+    docker compose version 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Docker Compose v2 is missing. Update Docker Desktop."
+        exit 1
+    }
+
+    if (-not (Test-Path "docker-compose.yml")) {
+        Write-Err "There is no docker-compose.yml here. Run this in the folder where you installed the framework."
         exit 1
     }
 
     Write-Info "All prerequisites met."
 }
 
-function Get-LatestVersion {
-    Write-Info "Checking latest release tag..."
-    $script:LatestTag = ""
-
-    # Prefer the GitHub /releases/latest HTTP redirect so unauthenticated API rate limits do not fail updates.
-    try {
-        $req = [System.Net.HttpWebRequest]::Create($LATEST_RELEASE_URL)
-        $req.AllowAutoRedirect = $false
-        $req.Timeout = 10000
-        $req.UserAgent = "ars0n-framework-v2-updater"
-        $resp = $req.GetResponse()
-        $location = $resp.Headers["Location"]
-        $resp.Close()
-        if ($location -and $location -match "/releases/tag/([^/?#]+)$") {
-            $script:LatestTag = $Matches[1]
-            Write-Info "Latest release (redirect): $script:LatestTag"
-            return
-        }
-    } catch [System.Net.WebException] {
-        if ($_.Exception.Response) {
-            $location = $_.Exception.Response.Headers["Location"]
-            $_.Exception.Response.Close()
-            if ($location -and $location -match "/releases/tag/([^/?#]+)$") {
-                $script:LatestTag = $Matches[1]
-                Write-Info "Latest release (redirect): $script:LatestTag"
-                return
+# Returns the highest version tag from 2.0 on. Anything else is skipped, which leaves out the old
+# beta-0.1.x tags. The words sort in the right order by themselves: alpha, beta, rc, stable.
+function Get-NewestTag {
+    param([string[]]$Tags)
+    $keyed = foreach ($tag in $Tags) {
+        if ($tag -cmatch '^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$' -and [int]$Matches[1] -ge 2) {
+            $word = if ($Matches[4]) { $Matches[4] } else { "stable" }
+            [pscustomobject]@{
+                Tag = $tag
+                Key = "{0:d6}.{1:d6}.{2:d6}.{3}.{4:d6}" -f [int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $word, [int]$Matches[5]
             }
         }
-    } catch {
-        # Fall through to GitHub API fallback below.
     }
-
-    try {
-        $response = Invoke-RestMethod -Uri $API_URL -Method Get -Headers @{ "User-Agent" = "ars0n-framework-v2-updater" } -ErrorAction Stop
-        if ($response.tag_name) {
-            $script:LatestTag = $response.tag_name
-            Write-Info "Latest release (API): $script:LatestTag"
-            return
-        }
-    } catch {
-        # Fall through to main branch.
-    }
-
-    Write-Warn "Could not determine a published release tag. Falling back to main branch."
-    $script:LatestTag = "main"
+    ($keyed | Sort-Object Key | Select-Object -Last 1).Tag
 }
 
+# Is $New newer than $Old? An empty $Old is a beta-0.1 install, which has no VERSION file.
+function Test-Newer {
+    param([string]$New, [string]$Old)
+    return [bool]($New -and ($New -cne $Old) -and ((Get-NewestTag @($New, $Old)) -ceq $New))
+}
+
+# GitHub's "latest release" skips betas, so ask git for the tags instead.
+function Select-Version {
+    Write-Info "Looking for the newest version..."
+    $refs = git ls-remote --tags --refs $REPO_URL
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Could not reach GitHub to look for a new version. Nothing was changed."
+        exit 1
+    }
+    $script:Target = Get-NewestTag @($refs | ForEach-Object { $_ -replace '^.*refs/tags/', '' })
+    $script:Current = ""
+    if (Test-Path "VERSION") {
+        $script:Current = "v" + (Get-Content -Raw "VERSION").Trim()
+    }
+    if (-not (Test-Newer $script:Target $script:Current)) {
+        $have = if ($script:Current) { $script:Current } else { "beta-0.1" }
+        $published = if ($script:Target) { $script:Target } else { "none yet" }
+        Write-Info "Already up to date ($have). Newest published version: $published."
+        exit 0
+    }
+}
+
+# Compose only knows the files it is given. Without this, updating a server or a ready-made images
+# install would go on with docker-compose.yml alone, which is the local version built from source.
+function Set-ComposeFiles {
+    $dotenv = @(if (Test-Path ".env") { Get-Content ".env" })
+    if (-not $env:COMPOSE_FILE -and -not ($dotenv -match '^COMPOSE_FILE=')) {
+        # json, because PowerShell 5.1 and 7 pass quotes inside an argument differently.
+        $labels = docker inspect $DB_CONTAINER --format '{{json .Config.Labels}}' 2>$null | ConvertFrom-Json
+        $recorded = if ($labels) { $labels.'com.docker.compose.project.config_files' } else { "" }
+        $found = @()
+        foreach ($file in @("$recorded".Split(",") | Where-Object { $_.Trim() })) {
+            $file = $file.Trim()
+            if (-not (Test-Path -LiteralPath $file)) { $file = $file -replace '^.*[\\/]', '' }
+            if (-not (Test-Path -LiteralPath $file)) {
+                Write-Err "The framework was started with $file, which is not in this folder. Run this in the folder where you installed the framework."
+                exit 1
+            }
+            $found += $file
+        }
+        if ($found) {
+            $env:COMPOSE_FILE = $found -join ","
+            $env:COMPOSE_PATH_SEPARATOR = ","
+        }
+    }
+    docker compose config --quiet
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Docker Compose cannot read its files. See the message above. Nothing was changed."
+        exit 1
+    }
+    if (($dotenv -match '^ARS0N_DOMAIN=') -and -not ((docker compose config --services) -contains "caddy")) {
+        Write-Err "This looks like a server, but the server's compose file is not in use. Nothing was changed."
+        Write-Err "Add the COMPOSE_FILE lines from the page 'Run it on a server' to .env and run this again."
+        exit 1
+    }
+    $pinned = $env:ARS0N_IMAGE_TAG
+    if (-not $pinned) {
+        $line = $dotenv -match '^ARS0N_IMAGE_TAG=' | Select-Object -Last 1
+        if ($line) { $pinned = ($line -replace '^ARS0N_IMAGE_TAG=', '').Trim().Trim('"', "'") }
+    }
+    if ($pinned -and $pinned -ne $script:Target -and $pinned -ne "latest") {
+        Write-Err "ARS0N_IMAGE_TAG holds the images at $pinned. Set it to $($script:Target) in .env, or remove it, and run this again."
+        exit 1
+    }
+}
+
+# Get the new version and look at it before anything is stopped.
+function Get-Target {
+    if (-not (Test-Path ".git")) {
+        Write-Info "This folder is not a git clone. Setting up git to get the update..."
+        git init --quiet
+    }
+    git fetch --quiet $REPO_URL "refs/tags/$($script:Target):refs/tags/$($script:Target)"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Could not download $($script:Target). Nothing was changed."
+        exit 1
+    }
+    git cat-file -e "$($script:Target):VERSION" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "$($script:Target) has no VERSION file, so it is not a v2 release. Nothing was changed."
+        exit 1
+    }
+    if (-not ((git show "$($script:Target):docker-compose.yml") -match 'image:\s*postgres:18\.')) {
+        Write-Err "$($script:Target) does not use PostgreSQL 18, which this script expects. Nothing was changed."
+        exit 1
+    }
+}
+
+function Test-DbRunning {
+    return [bool](docker ps --filter "name=^/$DB_CONTAINER$" --filter "status=running" --format "{{.Names}}" 2>$null)
+}
+
+# Only this project's own volume. Other projects have a volume called postgres_data too.
 function Resolve-PostgresVolume {
     $script:PgVolume = ""
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $inspected = docker inspect ars0n-framework-v2-db-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{if or (eq .Destination "/var/lib/postgresql") (eq .Destination "/var/lib/postgresql/data")}}{{.Name}}{{end}}{{end}}{{end}}' 2>$null
-    if ($LASTEXITCODE -eq 0 -and $inspected) {
-        $script:PgVolume = ($inspected | Select-Object -First 1).Trim()
-    }
-    if (-not $script:PgVolume) {
-        $labeled = docker volume ls --filter "label=com.docker.compose.volume=postgres_data" --format "{{.Name}}" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $labeled) {
-            $script:PgVolume = ($labeled | Select-Object -First 1).Trim()
+    $mounts = docker inspect $DB_CONTAINER --format '{{json .Mounts}}' 2>$null | ConvertFrom-Json
+    # Sorted, so /data comes first: when both are mounted, that is where the older versions keep the files.
+    foreach ($mount in @($mounts | Sort-Object Destination -Descending)) {
+        if ($mount.Type -eq "volume" -and $mount.Destination -match '^/var/lib/postgresql(/data)?$') {
+            $script:PgVolume = $mount.Name
+            break
         }
     }
     if (-not $script:PgVolume) {
-        docker volume inspect ars0n-framework-v2_postgres_data 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            $script:PgVolume = "ars0n-framework-v2_postgres_data"
-        }
+        $name = (docker compose config) -match '^name: ' | Select-Object -First 1
+        $volume = ("$name" -replace '^name:\s*', '').Trim() + "_postgres_data"
+        docker volume inspect $volume 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $script:PgVolume = $volume }
     }
-    $ErrorActionPreference = $prevPref
 }
 
-function Detect-PostgresMajorVersion {
-    $script:PgDetectedMajor = 0
-    $script:PgLayout = ""
+# Sets PgMajor (0 when there is no database yet) and PgDir, the data folder inside the volume.
+function Find-PostgresVersion {
+    $script:PgMajor = 0
+    $script:PgDir = ""
     Resolve-PostgresVolume
 
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $dbRunning = docker ps --filter "name=^/ars0n-framework-v2-db-1$" --filter "status=running" --format "{{.Names}}" 2>$null
-    if ($dbRunning) {
-        $verNum = (docker exec ars0n-framework-v2-db-1 psql -U postgres -d ars0n -tAc "SHOW server_version_num;" 2>$null)
-        if ($verNum -and ($verNum.Trim() -match '^\d{6}$')) {
-            $script:PgDetectedMajor = [int]([int]$verNum.Trim() / 10000)
-            $script:PgLayout = "running"
-            $ErrorActionPreference = $prevPref
+    if (Test-DbRunning) {
+        $num = docker exec $DB_CONTAINER psql -U postgres -d ars0n -tAc "SHOW server_version_num;" 2>$null
+        if ("$num".Trim() -match '^\d{6}$') {
+            # Not [int](x / 10000), which rounds 189999 up to 19.
+            $script:PgMajor = [int]"$num".Trim().Substring(0, 2)
             return
         }
     }
 
     if ($script:PgVolume) {
-        $probeScript = 'if [ -f /pgvol/18/docker/PG_VERSION ]; then echo "18:pg18"; elif [ -f /pgvol/PG_VERSION ]; then printf "%s:legacy-root\n" "$(tr -d "[:space:]" < /pgvol/PG_VERSION)"; elif [ -f /pgvol/data/PG_VERSION ]; then printf "%s:legacy-data\n" "$(tr -d "[:space:]" < /pgvol/data/PG_VERSION)"; fi'
-        $probeOut = docker run --rm -v "${script:PgVolume}:/pgvol:ro" alpine:3.21 sh -c $probeScript 2>$null
-        if ($probeOut -and ($probeOut.Trim() -match '^(\d+):(.+)$')) {
-            $script:PgDetectedMajor = [int]$Matches[1]
-            $script:PgLayout = $Matches[2]
+        $probe = 'for d in /pgvol/18/docker /pgvol /pgvol/data /pgvol/*/docker; do if [ -s $d/PG_VERSION ]; then echo $(cat $d/PG_VERSION) $d; break; fi; done'
+        $found = docker run --rm -v "$($script:PgVolume):/pgvol:ro" alpine:3.21 sh -c $probe
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "Could not look at the database volume $($script:PgVolume). Nothing was changed."
+            exit 1
+        }
+        if ("$found".Trim() -match '^(\d+) (\S+)$') {
+            $script:PgMajor = [int]$Matches[1]
+            $script:PgDir = $Matches[2]
         }
     }
-    $ErrorActionPreference = $prevPref
 }
 
-function Invoke-RunningDatabaseDump {
+# Dumps the database in a container to a file. It is written inside the container and copied out,
+# because Windows PowerShell 5.1 would change the bytes on the way through a pipe.
+function Export-Database {
+    param([string]$Container, [string]$DestPath, [string[]]$DumpArgs)
+    $tmp = "/tmp/ars0n-update.dump"
+    $ok = $false
+    docker exec $Container pg_dump -U postgres -d ars0n @DumpArgs -f $tmp | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        docker cp "${Container}:$tmp" $DestPath | Out-Null
+        $ok = ($LASTEXITCODE -eq 0)
+    }
+    docker exec $Container rm -f $tmp 2>$null | Out-Null
+    return ($ok -and (Test-Path $DestPath) -and (Get-Item $DestPath).Length -gt 0)
+}
+
+# The database is stopped, so read its files with a temporary server of the same major version.
+function Export-StoppedVolume {
     param([string]$DestPath)
-    $tmpInContainer = "/tmp/ars0n-pre-update.dump"
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    # Dump inside the container and copy out with docker cp so Windows PowerShell 5.1 never
-    # corrupts the dump with UTF-16LE redirection.
-    docker exec ars0n-framework-v2-db-1 pg_dump -U postgres -d ars0n -Fc -f $tmpInContainer
-    $dumpExit = $LASTEXITCODE
-    if ($dumpExit -ne 0) {
-        $ErrorActionPreference = $prevPref
+    if (docker ps -q --filter "volume=$($script:PgVolume)") {
+        Write-Err "Another container is using the volume $($script:PgVolume). Stop it and run this again."
         return $false
     }
-    docker cp "ars0n-framework-v2-db-1:$tmpInContainer" $DestPath
-    $cpExit = $LASTEXITCODE
-    docker exec ars0n-framework-v2-db-1 rm -f $tmpInContainer 2>$null | Out-Null
-    $ErrorActionPreference = $prevPref
-    return ($cpExit -eq 0)
-}
-
-function Invoke-LegacyVolumeDump {
-    param([int]$Major, [string]$Layout, [string]$DestPath)
-    $tmpName = "ars0n-pg$Major-migration-dump-$PID"
-    $mountDest = if ($Layout -eq "legacy-data") { "/var/lib/postgresql" } else { "/var/lib/postgresql/data" }
-
-    Write-Info "Starting temporary postgres:${Major} container to dump legacy volume $($script:PgVolume)..."
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    docker run -d --name $tmpName -e POSTGRES_PASSWORD=postgres -v "$($script:PgVolume):$mountDest" "postgres:${Major}-alpine" | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        $ErrorActionPreference = $prevPref
-        return $false
-    }
-
-    $ready = $false
-    for ($i = 0; $i -lt 30; $i++) {
-        docker exec $tmpName pg_isready -U postgres 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+    $name = "ars0n-pg-dump-$PID"
+    Write-Info "Starting a temporary PostgreSQL $($script:PgMajor) to read the old database..."
+    docker run -d --name $name -e POSTGRES_PASSWORD=postgres -e "PGDATA=$($script:PgDir)" -v "$($script:PgVolume):/pgvol" "postgres:$($script:PgMajor)" | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $ok = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        docker exec $name pg_isready -U postgres 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $ok = Export-Database $name $DestPath @("--no-owner", "--no-privileges")
+            break
+        }
         Start-Sleep -Seconds 1
     }
-
-    $ok = $false
-    if ($ready) {
-        docker exec $tmpName pg_dump -U postgres -d ars0n -Fc -f /tmp/ars0n-legacy.dump
-        if ($LASTEXITCODE -eq 0) {
-            docker cp "${tmpName}:/tmp/ars0n-legacy.dump" $DestPath
-            if ($LASTEXITCODE -eq 0) { $ok = $true }
-        }
-    }
-    docker rm -f $tmpName 2>$null | Out-Null
-    $ErrorActionPreference = $prevPref
+    docker stop $name 2>$null | Out-Null
+    docker rm -f $name 2>$null | Out-Null
     return $ok
 }
 
 function Backup-StateAndDatabase {
-    $timestamp = Get-Date -Format "yyyyMMddHHmmss"
-    $script:BackupDir = ".ars0n-backup-$timestamp"
+    $script:BackupDir = ".ars0n-backup-$(Get-Date -Format 'yyyyMMddHHmmss')"
     New-Item -ItemType Directory -Path $script:BackupDir -Force | Out-Null
-
-    if (Test-Path "docker-compose.yml") {
-        Copy-Item "docker-compose.yml" "$script:BackupDir\docker-compose.yml"
-    }
-
+    Copy-Item "docker-compose.yml" "$script:BackupDir\docker-compose.yml"
     if (Test-Path "wordlists") {
         Copy-Item -Recurse "wordlists" "$script:BackupDir\wordlists"
     }
 
-    Detect-PostgresMajorVersion
+    $script:MigrationDump = ""
+    Find-PostgresVersion
 
-    # Guard against pre-Dec-2025 beta installations still on PostgreSQL 14-17.
-    # Starting PostgreSQL 18 against a PG 14-17 volume creates a separate empty /18/docker cluster
-    # and makes existing beta scan data appear lost. Dump first and halt with exact restore steps.
-    if ($script:PgDetectedMajor -gt 0 -and $script:PgDetectedMajor -lt 18) {
-        $legacyDump = Join-Path $script:BackupDir "ars0n-pg$($script:PgDetectedMajor)-pre-upgrade.dump"
-        Write-Warn "Detected legacy PostgreSQL $($script:PgDetectedMajor) database (layout: $($script:PgLayout), volume: $($script:PgVolume))."
-        Write-Warn "PostgreSQL 18 cannot read PostgreSQL $($script:PgDetectedMajor) data files in place."
-        Write-Info "Creating a full custom-format backup at $legacyDump before stopping..."
-
-        $dumped = $false
-        if ($script:PgLayout -eq "running") {
-            $dumped = Invoke-RunningDatabaseDump -DestPath $legacyDump
-        } elseif ($script:PgVolume) {
-            $dumped = Invoke-LegacyVolumeDump -Major $script:PgDetectedMajor -Layout $script:PgLayout -DestPath $legacyDump
+    if ($script:PgMajor -ne 0 -and $script:PgMajor -ne 18) {
+        # PostgreSQL cannot open the files of another major version, older or newer. A dump in plain SQL
+        # can go into any version.
+        $dump = Join-Path $script:BackupDir "ars0n-pg$($script:PgMajor).sql"
+        Write-Info "Your database uses PostgreSQL $($script:PgMajor) and v2 uses PostgreSQL 18. It will be moved over for you."
+        if (Test-DbRunning) {
+            # Nothing may be written after the dump is taken.
+            docker stop $API_CONTAINER 2>$null | Out-Null
+            $dumped = Export-Database $DB_CONTAINER $dump @("--no-owner", "--no-privileges")
+            if (-not $dumped) { docker start $API_CONTAINER 2>$null | Out-Null }
+        } else {
+            $dumped = Export-StoppedVolume $dump
         }
         if (-not $dumped) {
-            Write-Err "Failed to dump legacy PostgreSQL $($script:PgDetectedMajor) database. Aborting before any changes."
+            Write-Err "Could not back up the database, so the update stopped. Nothing was changed."
             exit 1
         }
-
-        $volDisplay = if ($script:PgVolume) { $script:PgVolume } else { "ars0n-framework-v2_postgres_data" }
-        Write-Host ""
-        Write-Info "Legacy PG $($script:PgDetectedMajor) dump saved safely to: $legacyDump"
-        Write-Host ""
-        Write-Host "To complete the one-time PostgreSQL $($script:PgDetectedMajor) -> 18 migration without losing data:"
-        Write-Host "  1. Stop the old stack and remove the legacy volume:"
-        Write-Host "       docker compose down"
-        Write-Host "       docker volume rm $volDisplay"
-        Write-Host "  2. Update the code and build PostgreSQL 18:"
-        Write-Host "       git pull; .\build.ps1"
-        Write-Host "  3. Restore your backup into the fresh PostgreSQL 18 container:"
-        Write-Host "       docker cp `"$legacyDump`" ars0n-framework-v2-db-1:/tmp/restore.dump"
-        Write-Host "       docker exec ars0n-framework-v2-db-1 pg_restore -U postgres -d ars0n --clean --if-exists /tmp/restore.dump"
-        Write-Host "       docker compose restart api mcp-server"
-        Write-Host ""
-        exit 0
-    }
-
-    # Take a binary-safe custom-format PostgreSQL backup BEFORE stopping containers.
-    $dbRunning = docker ps --filter "name=^/ars0n-framework-v2-db-1$" --filter "status=running" --format "{{.Names}}" 2>$null
-    if ($dbRunning) {
-        $dumpPath = Join-Path $script:BackupDir "ars0n-pre-update.dump"
-        Write-Info "Backing up PostgreSQL database to $dumpPath..."
-        if (-not (Invoke-RunningDatabaseDump -DestPath $dumpPath)) {
-            Write-Err "Database pg_dump failed. Aborting update before stopping containers."
+        $script:MigrationDump = $dump
+    } elseif (Test-DbRunning) {
+        $dump = Join-Path $script:BackupDir "ars0n-pre-update.dump"
+        Write-Info "Backing up the database to $dump..."
+        if (-not (Export-Database $DB_CONTAINER $dump @("-Fc"))) {
+            Write-Err "Could not back up the database, so the update stopped. Nothing was changed."
             exit 1
         }
-        Write-Info "Database backup completed."
     } else {
-        Write-Warn "Database container is not running; skipping pre-update pg_dump."
+        Write-Warn "The database is not running, so there is no fresh backup of it. The update does not remove it."
     }
 
     Write-Info "Backup saved to $script:BackupDir"
 }
 
 function Stop-Containers {
-    Write-Info "Stopping running containers..."
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $running = docker ps --filter "name=ars0n-framework" --format "{{.Names}}" 2>$null
-    if ($running) {
-        docker compose down
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warn "docker compose down returned exit code $LASTEXITCODE."
-        } else {
-            Write-Info "Containers stopped."
-        }
-    } else {
-        Write-Info "No running containers found."
-    }
-    $ErrorActionPreference = $prevPref
+    Write-Info "Stopping the framework..."
+    docker compose --profile '*' down
 }
 
-function Update-ViaGit {
-    if (Test-Path ".git") {
-        Write-Info "Git repository detected. Updating via git..."
-
-        $currentRemote = git remote get-url origin 2>$null
-        if (-not $currentRemote) {
-            git remote add origin $REPO_URL
-        }
-
-        $prevPref = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
+function Switch-ToTarget {
+    git rev-parse --quiet --verify HEAD 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
         git diff --quiet 2>$null
-        $hasUnstaged = $LASTEXITCODE -ne 0
+        $changed = $LASTEXITCODE -ne 0
         git diff --cached --quiet 2>$null
-        $hasStaged = $LASTEXITCODE -ne 0
-        $ErrorActionPreference = $prevPref
-
-        if ($hasUnstaged -or $hasStaged) {
-            Write-Warn "Local changes detected. Stashing them..."
-            $timestamp = Get-Date -Format "yyyyMMddHHmmss"
-            git stash push -m "ars0n-update-$timestamp"
-            Write-Info "Changes stashed. You can restore them later with 'git stash pop'."
-        } else {
-            Write-Info "No local changes detected."
+        if ($changed -or $LASTEXITCODE -ne 0) {
+            Write-Warn "You changed files of the framework. Putting your changes aside..."
+            # Named here because git refuses to stash for someone who never told it a name.
+            git -c user.name=ars0n-updater -c user.email=updater@localhost stash push -m "ars0n-update-$(Get-Date -Format 'yyyyMMddHHmmss')" | Out-Host
+            if ($LASTEXITCODE -ne 0) { return $false }
+            Write-Info "Get them back later with 'git stash pop'."
         }
-
-        git fetch origin --tags
-
-        if ($script:LatestTag -eq "main") {
-            git checkout main
-            git pull --ff-only origin main
-        } else {
-            git checkout $script:LatestTag
-        }
+        git checkout --quiet $script:Target
     } else {
-        Write-Info "Not a git repository. Initializing git for updates..."
+        # A downloaded copy has no history to compare with, so its files are replaced. Your own
+        # wordlists stay, and the backup has the old files.
+        git checkout --quiet -f $script:Target
+    }
+    if ($LASTEXITCODE -ne 0) { return $false }
+    Write-Info "Code updated to $($script:Target)"
+    return $true
+}
 
-        git init
-        git remote add origin $REPO_URL
-        git fetch origin --tags
+# Runs before the api starts for the first time. It creates tables, and a dump cannot go in on top.
+function Move-DatabaseTo18 {
+    if (-not $script:MigrationDump) { return }
+    $keep = "old-postgres-$($script:PgMajor)"
+    Write-Info "Moving the database to PostgreSQL 18..."
+    $ok = $true
+    if ($script:PgVolume) {
+        $move = "set -e; mkdir /pgvol/$keep; find /pgvol -mindepth 1 -maxdepth 1 ! -name 'old-postgres-*' -exec mv {} /pgvol/$keep/ ';'; chmod 755 /pgvol"
+        docker run --rm -v "$($script:PgVolume):/pgvol" alpine:3.21 sh -c $move
+        $ok = ($LASTEXITCODE -eq 0)
+    }
+    if ($ok) { docker compose up -d --wait db; $ok = ($LASTEXITCODE -eq 0) }
+    if ($ok) { docker cp $script:MigrationDump "${DB_CONTAINER}:/tmp/restore.sql"; $ok = ($LASTEXITCODE -eq 0) }
+    if ($ok) { docker exec $DB_CONTAINER psql -U postgres -d ars0n -v ON_ERROR_STOP=1 -q -1 -o /dev/null -f /tmp/restore.sql; $ok = ($LASTEXITCODE -eq 0) }
+    if (-not $ok) {
+        Write-Err "The database could not be moved. Nothing is lost: the copy is in $($script:MigrationDump) and the old"
+        Write-Err "files are in the volume $($script:PgVolume), in the folder $keep. Do not start the framework yet."
+        Write-Err "Report the message above: https://github.com/R-s0n/ars0n-framework-v2/issues"
+        exit 1
+    }
+    docker exec $DB_CONTAINER rm -f /tmp/restore.sql
+    Write-Info "Database moved. The old files stay in the volume $($script:PgVolume), in the folder $keep."
+}
 
-        if ($script:LatestTag -eq "main") {
-            git checkout -f origin/main
-            git checkout -B main
-            git branch --set-upstream-to=origin/main main
-        } else {
-            git checkout -f $script:LatestTag
+function Install-AndStart {
+    # Out-Host, so that what docker prints does not become part of the returned value.
+    if ((docker compose config --images) -match '/ars0n-framework-v2-api:') {
+        Write-Info "Getting the ready-made images..."
+        docker compose --profile '*' pull | Out-Host
+        if ($LASTEXITCODE -ne 0) { return $false }
+        # Compose skips the scanners of a profile that is not active. Create them stopped, so that the
+        # docker-broker can start each one when a scan needs it.
+        if ((docker compose config --profiles) -contains "full") {
+            docker compose --profile full up --no-start | Out-Host
+            if ($LASTEXITCODE -ne 0) { return $false }
         }
+        docker compose up -d | Out-Host
+    } else {
+        Write-Info "Building the images one after the other. This can take a while..."
+        & ".\build.ps1" | Out-Host
     }
-
-    Write-Info "Code updated to $script:LatestTag"
-}
-
-function Assert-Postgres18Guard {
-    if (-not (Test-Path "docker-compose.yml")) {
-        Write-Err "docker-compose.yml not found after update."
-        exit 1
-    }
-    $composeText = Get-Content -Raw "docker-compose.yml"
-    if ($composeText -notmatch "image:\s*postgres:18\.") {
-        Write-Err "Safety check failed: docker-compose.yml does not pin PostgreSQL 18. Refusing to start against existing PG18 volume without an explicit dump/restore migration."
-        exit 1
-    }
-    Write-Info "PostgreSQL 18 volume safety check passed."
-}
-
-function Rebuild-Containers {
-    Write-Info "Rebuilding and starting containers sequentially via build.ps1..."
-    if (-not (Test-Path ".\build.ps1")) {
-        Write-Err "build.ps1 not found. Cannot run sequential build."
-        exit 1
-    }
-    & ".\build.ps1"
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err "Sequential build via build.ps1 failed (exit code $LASTEXITCODE)."
-        exit 1
-    }
-    Write-Info "Containers rebuilt and started."
+    return ($LASTEXITCODE -eq 0)
 }
 
 function Confirm-Update {
-    Write-Info "Verifying update..."
+    Write-Info "Checking that the app runs..."
     Start-Sleep -Seconds 10
-
-    $running = docker ps --filter "name=ars0n-framework" --format "{{.Names}}"
-    $count = ($running | Measure-Object).Count
-
-    if ($count -gt 0) {
-        Write-Info "$count containers running."
-        Write-Info "Framework should be accessible at http://localhost"
-    } else {
-        Write-Warn "No containers appear to be running. Check logs with: docker compose logs"
+    if (-not (docker ps -q --filter "name=^/$API_CONTAINER$")) {
+        Write-Err "The app does not run. Look at: docker logs $API_CONTAINER"
+        exit 1
     }
 }
 
-Write-Banner
-Test-Prerequisites
-Get-LatestVersion
+function Invoke-Update {
+    Write-Banner
+    Test-Prerequisites
+    Select-Version
+    Set-ComposeFiles
+    Get-Target
 
-Write-Host ""
-Write-Info "This will update your Ars0n Framework to version: $LatestTag"
-Write-Info "Your scan data and settings (stored in Docker volumes) will be preserved, and a SQL backup will be saved first."
-Write-Host ""
+    $from = if ($script:Current) { $script:Current } else { "beta-0.1" }
+    Write-Host ""
+    Write-Info "This updates Ars0n Framework from $from to $($script:Target)."
+    Write-Info "Your data stays, and the database is backed up first."
+    Write-Host ""
 
-$confirm = Read-Host "Continue with update? (y/N)"
-if ($confirm -ne "y" -and $confirm -ne "Y") {
-    Write-Info "Update cancelled."
-    exit 0
+    $confirm = Read-Host "Continue? (y/N)"
+    if ($confirm -ne "y") {
+        Write-Info "Update cancelled."
+        exit 0
+    }
+
+    Write-Host ""
+    Backup-StateAndDatabase
+    Stop-Containers
+    if (-not (Switch-ToTarget)) {
+        Write-Err "Could not switch to $($script:Target). See the message above. Start the version you had with: docker compose up -d"
+        exit 1
+    }
+    Move-DatabaseTo18
+    if (-not (Install-AndStart)) {
+        Write-Err "The framework is stopped and the code is at $($script:Target). Your data is safe."
+        Write-Err "Fix the problem above, then run build.ps1, or 'docker compose up -d' for ready-made images."
+        exit 1
+    }
+    Confirm-Update
+
+    Write-Host ""
+    Write-Host "  +============================================+" -ForegroundColor Green
+    Write-Host "  |            Update Complete!                |" -ForegroundColor Green
+    Write-Host "  +============================================+" -ForegroundColor Green
+    Write-Host ""
+    Write-Info "Version: $($script:Target)"
+    Write-Info "Open http://localhost, or the port you set in ARS0N_HTTP_PORT."
+    if (-not $script:Current) {
+        Write-Info "New in v2: you sign in. Create your account at http://localhost/setup with the setup token from:"
+        Write-Info "  docker logs $API_CONTAINER 2>&1 | Select-String bootstrap"
+    }
+    Write-Info "Backup: $script:BackupDir"
+    Write-Host ""
 }
 
-Write-Host ""
-Backup-StateAndDatabase
-Stop-Containers
-Update-ViaGit
-Assert-Postgres18Guard
-Rebuild-Containers
-Confirm-Update
-
-Write-Host ""
-Write-Host "  +============================================+" -ForegroundColor Green
-Write-Host "  |            Update Complete!                |" -ForegroundColor Green
-Write-Host "  +============================================+" -ForegroundColor Green
-Write-Host ""
-Write-Info "Version: $LatestTag"
-Write-Info "Access the framework at: http://localhost"
-Write-Info "Backup saved in: $BackupDir"
-Write-Host ""
+# The tests load this file to call its functions.
+if ($MyInvocation.InvocationName -ne '.') {
+    Set-Location $PSScriptRoot
+    Invoke-Update
+}
