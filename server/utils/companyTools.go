@@ -248,17 +248,14 @@ func CompanyAdvisories(tool CompanyTool, settings map[string]any) map[string]str
 				strconv.FormatFloat(mins*10/60, 'g', 3, 64) + " hours."
 		}
 	case "shodan_company":
-		if pages, ok := numericSetting(settings["maxPages"]); ok && pages > 1 {
-			queries := 4
-			if items, ok := listSetting(settings["enabledQueries"]); ok && len(items) > 0 {
-				queries = len(items)
-			}
-			out["maxPages"] = "This scan can use up to " + strconv.Itoa(queries*int(pages)) + " query credits of your monthly allowance."
+		if len(settings) > 0 {
+			plan := shodanCompanyPlanFor("", settings)
+			out["maxPages"] = "This scan can use up to " + strconv.Itoa(len(plan.Queries)*plan.MaxPages) + " query credits of your monthly allowance."
 		}
 	case "censys_company":
-		if _, ok := settings["perPage"]; ok {
+		if size, ok := numericSetting(settings["perPage"]); ok && size < 100 {
 			if _, paged := settings["maxPages"]; !paged {
-				out["perPage"] = "Only one page is read, so fewer results for each page means that the scan finds less. Read more pages, or leave this empty."
+				out["perPage"] = "The number of pages stays the same, so fewer results for each page means that the scan finds less. Read more pages, or leave this empty."
 			}
 		}
 	}

@@ -4,10 +4,7 @@ package utils
 // tools that take an API key - github_recon, shodan_company and censys_company.
 //
 // github_recon is the ONLY tool in this phase with a real command line, and its real flags are worth
-// exposing. The other two are single HTTP requests, and both of them were MEASURED returning HTTP
-// 400 with an empty body for any company name containing a space, because neither percent-encodes
-// the query string. That is not a setting, it is a defect, and it is recorded in owned_flags so that
-// nobody tries to configure their way around it.
+// exposing. The other two are HTTP requests made from Go.
 
 // ---------------------------------------------------------------------------------------------
 // github_recon  (step 6)  -  gwen001/github-search
@@ -90,7 +87,7 @@ var githubReconCompanyOptions = map[string]CompanyOptionMeta{
 		Kind: "int", Group: "Runtime", Label: "Time limit", Unit: "seconds",
 		Provenance: "runner", Min: cfNum(30), Max: cfNum(1800),
 		Placeholder: "120 seconds.",
-		Why:         "The scan is stopped after this time and stores no domains. Raise it for a company with a lot of public code.",
+		Why:         "The scan is stopped after this time and keeps the domains found until then. Raise it for a company with a lot of public code.",
 	},
 	"excludeDomainSuffixes": {
 		Kind: "list", Group: "Output Shape", Label: "Domains to leave out",
@@ -114,9 +111,9 @@ var githubReconCompanyOptions = map[string]CompanyOptionMeta{
 	"failOnZeroDomains": {
 		Kind: "bool", Group: "Output Shape", Label: "Report an empty result as an error",
 		Provenance:  "measured",
-		Placeholder: "Off.",
-		Why:         "Shows the scan as failed when it finds no domain. GitHub sometimes limits searches, and the result is then empty.",
-		Danger:      "A small company can really have no results. The scan then shows as failed although nothing went wrong.",
+		Placeholder: "On.",
+		Why:         "Turn it off if this company really has no public code, so that the scan counts as successful.",
+		Danger:      "With it off, an empty scan replaces the domains of the scan before it when you consolidate.",
 	},
 }
 
@@ -144,20 +141,20 @@ var shodanCompanyOptions = map[string]CompanyOptionMeta{
 		Provenance: "runner", MinItems: cfNum(1),
 		Placeholder: "All four.",
 		Why:         "ssl.cert.subject.O is the most precise, because the name comes from a certificate. org finds the owner of the network, which can be a hosting company. http.title and http.html search page text and match many unrelated sites.",
-		Danger:      "Every search uses one query credit for each page.",
+		Danger:      "Every page of every search uses one query credit.",
 	},
 	"customQueries": {
 		Kind: "list", Group: "Queries", Label: "Extra searches",
 		Provenance:  "unverified",
 		Placeholder: "None.",
 		Why:         "Adds your own Shodan searches, such as ssl.cert.subject.CN:\"example.com\" or net:192.0.2.0/24.",
-		Danger:      "Every search uses at least one query credit of your monthly allowance.",
+		Danger:      "Every page of every search uses one query credit of your monthly allowance.",
 	},
 	"maxPages": {
 		Kind: "int", Group: "Pagination & Volume", Label: "Pages for each search",
 		Provenance: "runner", Min: cfNum(1), Max: cfNum(20),
-		Placeholder: "1. A page holds up to 100 results.",
-		Why:         "Raise it for a large company.",
+		Placeholder: "5. A page holds up to 100 results.",
+		Why:         "Raise it for a large company, or lower it to save credits. The scan says when there is more to read.",
 		Danger:      "Every page of every search uses one query credit of your monthly allowance.",
 	},
 	"perQueryDelaySeconds": {
@@ -177,7 +174,7 @@ var shodanCompanyOptions = map[string]CompanyOptionMeta{
 		Kind: "int", Group: "Reliability", Label: "Retries",
 		Provenance: "unverified", Min: cfNum(0), Max: cfNum(10),
 		Placeholder: "0.",
-		Why:         "How often a search is repeated after a connection or server error. A rate limit error is not repeated.",
+		Why:         "How often a search is repeated after a connection, rate limit or server error.",
 	},
 	"failWhenAllQueriesFail": {
 		Kind: "bool", Group: "Result Handling", Label: "Report an error when every search fails",
@@ -187,11 +184,10 @@ var shodanCompanyOptions = map[string]CompanyOptionMeta{
 		Danger:      "With it off, a scan that could not reach Shodan looks like a company without results.",
 	},
 	"treatRateLimitAsError": {
-		Kind: "bool", Group: "Result Handling", Label: "Report a rate limit as an error",
+		Kind: "bool", Group: "Result Handling", Label: "Drop the results at a rate limit",
 		Provenance:  "runner",
-		Placeholder: "On.",
-		Why:         "When Shodan refuses further requests, the scan ends as failed. Turn it off to store what was found until then.",
-		Danger:      "With it off, a partial result looks like a complete one.",
+		Placeholder: "Off. What was found until then is stored and marked as partial.",
+		Why:         "Turn it on to end the scan as failed when Shodan refuses further requests, even if some searches had results.",
 	},
 	"publicSuffixAwareRootDomain": {
 		Kind: "bool", Group: "Result Handling", Label: "Recognize endings such as co.uk",
@@ -229,12 +225,12 @@ var shodanCompanyOptions = map[string]CompanyOptionMeta{
 var censysCompanyGroups = []string{"Query", "Pagination & Volume", "Reliability", "Result Handling"}
 
 var censysCompanyOwned = map[string]string{
-	"q= parameter value":                                  "Set from the scope target.",
-	"query string percent-encoding":                       "The company name is always encoded, so names with spaces and symbols work.",
-	"Basic auth app_id / app_secret":                      "The key comes from Settings, under API keys.",
-	"Accept: application/json":                            "Fixed, because the framework reads this format.",
-	"https://search.censys.io/api/v2/certificates/search": "Fixed, because the framework reads the answer of this address.",
-	"per_page above 100":                                  "Censys returns at most 100 results for each page.",
+	"query":                             "Set from the scope target.",
+	"quotes around the company name":    "The company name is always quoted, so names with spaces and symbols work.",
+	"Authorization and organization_id": "The access token and the organization ID come from Settings, under API keys.",
+	"Accept: application/json":          "Fixed, because the framework reads this format.",
+	"https://api.platform.censys.io/v3/global/search/query": "Fixed, because the framework reads the answer of this address.",
+	"page_size above 100": "Censys returns at most 100 results for each page.",
 }
 
 var censysCompanyOptions = map[string]CompanyOptionMeta{
@@ -246,15 +242,15 @@ var censysCompanyOptions = map[string]CompanyOptionMeta{
 		},
 		Provenance:  "unverified",
 		Placeholder: "parsed.subject.organization, the organization name in the certificate.",
-		Why:         "Many companies use free certificates that carry no organization name. If you get no results, try parsed.subject_dn or names.",
+		Why:         "Many companies use free certificates that carry no organization name. If you get no results, try names, which finds host names that contain the company name without spaces.",
 		Danger:      "The wider fields can also match other companies.",
 	},
 	"extraQueryTerms": {
 		Kind: "string", Group: "Query", Label: "Extra search terms",
 		Provenance:  "unverified",
 		Placeholder: "None.",
-		Why:         "Added to the search with \"and\". Use it to limit the results, for example to certificates that are still valid.",
-		Danger:      "A mistake in the search can give an empty result.",
+		Why:         "Added to the search with \"and\", in the Censys Query Language. For example cert.parsed.issuer.organization: \"Example CA\" keeps the certificates of one issuer.",
+		Danger:      "Terms for the old Censys search no longer work. Certificate fields now start with cert.",
 	},
 	"perPage": {
 		Kind: "int", Group: "Pagination & Volume", Label: "Results for each page",
@@ -266,9 +262,9 @@ var censysCompanyOptions = map[string]CompanyOptionMeta{
 	"maxPages": {
 		Kind: "int", Group: "Pagination & Volume", Label: "Pages to read",
 		Provenance: "runner", Min: cfNum(1), Max: cfNum(100),
-		Placeholder: "1. A page holds up to 100 certificates.",
-		Why:         "Raise it for a large company.",
-		Danger:      "Every page uses one query of your monthly allowance.",
+		Placeholder: "5. A page holds up to 100 certificates.",
+		Why:         "Raise it for a large company, or lower it to save credits. The scan says when there is more to read.",
+		Danger:      "Every page uses one credit of your allowance. The Starter plan stops after 5 pages.",
 	},
 	"requestTimeoutSeconds": {
 		Kind: "int", Group: "Reliability", Label: "Request time limit", Unit: "seconds",
@@ -291,16 +287,16 @@ var censysCompanyOptions = map[string]CompanyOptionMeta{
 	},
 	"rateLimitPerSecond": {
 		Kind: "float", Group: "Reliability", Label: "Requests per second",
-		Provenance: "unverified", Min: cfNum(0.1), Max: cfNum(10), RequiresKey: "maxPages",
+		Provenance: "unverified", Min: cfNum(0.1), Max: cfNum(10),
 		Placeholder: "No limit.",
-		Why:         "Only used when more than one page is read. Lower it if Censys refuses requests.",
+		Why:         "Lower it if Censys refuses requests.",
 	},
 	"namesFieldPath": {
 		Kind: "enum", Group: "Result Handling", Label: "Where to read names from",
 		Choices: []string{"parsed.names", "names", "both"}, Provenance: "unverified",
-		Placeholder: "both.",
-		Why:         "Censys can return the names in two places. Reading both finds all of them, so there is rarely a reason to change this.",
-	},
+
+		Why:    "Censys now returns the names of a certificate in one place only.",
+		Hidden: true},
 	"includeSubjectCommonName": {
 		Kind: "bool", Group: "Result Handling", Label: "Read the main name of the certificate too",
 		Provenance:  "unverified",
@@ -323,8 +319,8 @@ var censysCompanyOptions = map[string]CompanyOptionMeta{
 	"failOnZeroDomains": {
 		Kind: "bool", Group: "Result Handling", Label: "Report an empty result as an error",
 		Provenance:  "unverified",
-		Placeholder: "Off.",
-		Why:         "Shows the scan as failed when it finds no domain, so that you notice it.",
-		Danger:      "A small company can really have no results. The scan then shows as failed although nothing went wrong.",
+		Placeholder: "On.",
+		Why:         "Turn it off if Censys really has no certificates for this company, so that the scan counts as successful.",
+		Danger:      "With it off, an empty scan replaces the domains of the scan before it when you consolidate.",
 	},
 }
