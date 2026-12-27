@@ -172,6 +172,7 @@ func NewTaggedDockerPartCommand(ctx context.Context, scanID, partID string, args
 }
 
 func newTaggedDockerCommand(ctx context.Context, scanID string, args []string, kill func(isRun bool, container string)) (*exec.Cmd, func()) {
+	args, _, httpErr := targetHTTPCommand(ctx, args)
 	tagged := TagDockerArgsWithScanID(args, scanID)
 	bin := "docker"
 	cmdArgs := tagged
@@ -180,6 +181,10 @@ func newTaggedDockerCommand(ctx context.Context, scanID string, args []string, k
 		cmdArgs = tagged[1:]
 	}
 	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
+	if httpErr != nil {
+		// The tool does not start: its traffic would not say who it comes from.
+		cmd.Err = httpErr
+	}
 	isRun, container := DockerTargetFromArgs(tagged)
 
 	if scanID == "" || (!isRun && container == "") {

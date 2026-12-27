@@ -3835,7 +3835,7 @@ func enrichFQDNsWithInvestigateData(scopeTargetID string) (int, error) {
 		}
 
 		// Get HTTP information (optimized version with 7s timeout)
-		if status, titleStr, server := getHTTPInfoFast(fqdn.FQDN); status > 0 {
+		if status, titleStr, server := getHTTPInfoFast(WithTargetHTTP(context.Background(), scopeTargetID), fqdn.FQDN); status > 0 {
 			statusCode = &status
 			title = titleStr
 			webServer = server
@@ -4063,7 +4063,7 @@ func getASNInfoFast(domain string) (string, string) {
 	return "", ""
 }
 
-func getHTTPInfoFast(domain string) (int, string, string) {
+func getHTTPInfoFast(ctx context.Context, domain string) (int, string, string) {
 	// Skip obviously non-HTTP domains to save time
 	if strings.Contains(domain, "_") || strings.HasPrefix(domain, "*.") {
 		return 0, "", ""
@@ -4083,7 +4083,15 @@ func getHTTPInfoFast(domain string) (int, string, string) {
 	}
 
 	for _, url := range urls {
-		resp, err := client.Get(url)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			continue
+		}
+		if err := labelRequest(ctx, req); err != nil {
+			log.Printf("[ERROR] %v", err)
+			return 0, "", ""
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			continue
 		}

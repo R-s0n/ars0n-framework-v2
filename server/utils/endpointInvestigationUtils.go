@@ -600,6 +600,11 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	}
 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	if err := labelRequest(ctx, req); err != nil {
+		log.Printf("[ERROR] %v", err)
+		return result
+	}
+	reqStart = time.Now()
 	if applied, _ := material.Apply(req); !applied {
 		// Recorded rather than assumed. A row that says authenticated when nothing went on the wire
 		// is worse than one that admits it was anonymous.
@@ -609,7 +614,7 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	// DoFollowing, not client.Do. This client DOES walk the chain, and net/http abandons the whole
 	// walk when any hop carries a Location it cannot parse: no response, no page, no analysis. The
 	// retry re-sends once without following so at least the hop that broke the chain is recorded.
-	resp, err := DoFollowing(client, req)
+	resp, err := DoFollowing(paceRedirects(ctx, client), req)
 	if err != nil {
 		log.Printf("[ERROR] Failed to request %s: %v", urlStr, err)
 		return result

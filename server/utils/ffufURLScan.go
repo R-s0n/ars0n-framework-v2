@@ -253,18 +253,18 @@ func preflightFailureText(err error) string {
 // which is the difference between a useful result and an operator concluding the tool is broken.
 // The second is a response filter the operator can read and check, rather than one ffuf derived
 // from probe strings nobody sees.
-func preflightTarget(base string) ffufPreflight {
+func preflightTarget(ctx context.Context, base string) ffufPreflight {
 	out := ffufPreflight{}
 
-	client := &http.Client{
+	client := paceRedirects(ctx, &http.Client{
 		Timeout: 20 * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
-	}
+	})
 
-	// GetFollowing, not client.Get. This client FOLLOWS, and net/http throws the whole response
+	// DoFollowing, not client.Do. This client FOLLOWS, and net/http throws the whole response
 	// away when any hop carries a Location it cannot parse, returning an error instead. get()
 	// turns any error into ok=false, so a target that answered every request in full was reported
 	// Reachable=false with the note "The target did not answer a request from the framework" and
@@ -273,7 +273,14 @@ func preflightTarget(base string) ffufPreflight {
 	// chain actually reached.
 	var lastErr error
 	get := func(u string) (int, int, bool) {
-		resp, err := GetFollowing(client, u)
+		var resp *http.Response
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err == nil {
+			err = labelRequest(ctx, req)
+		}
+		if err == nil {
+			resp, err = DoFollowing(client, req)
+		}
 		if err != nil {
 			lastErr = err
 			return 0, 0, false
@@ -409,7 +416,7 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 
 	// Measured first, because it decides how each phase separates a real finding from the target's
 	// catch-all response.
-	pre := preflightTarget(targetURL)
+	pre := preflightTarget(ctx, targetURL)
 	if ScanStopped(runCtx, "ffuf_url", scanID) {
 		if cause, ok := ScanStopCauseOf(runCtx); ok && cause.By == "limit" {
 			RecordScanStop(context.Background(), "ffuf_url", scanID, cause)
@@ -671,6 +678,7 @@ func runFFUFPhase(ctx context.Context, scanID string, phase ffufPhase, cfg ffufC
 	}
 	args = append(args, phase.extra...)
 	args = append(args, buildFFUFFlags(cfg, phase)...)
+	args = withTargetHTTPArgs(ctx, args)
 
 	cmd, stopWatch := NewTaggedDockerCommand(ctx, scanID, append([]string{"docker"}, args...))
 	cmdStr := "docker " + strings.Join(args, " ")

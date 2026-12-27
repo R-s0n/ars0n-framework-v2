@@ -138,6 +138,17 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 
 	attachFFUFAuth(scopeTargetID, target)
 
+	engagement, err := LoadTargetHTTP(scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	target["http"] = map[string]interface{}{
+		"header_name":  engagement.HeaderName,
+		"header_value": engagement.HeaderValue,
+		"user_agent":   engagement.UserAgent,
+		"max_rps":      engagement.MaxRPS,
+	}
+
 	return json.Marshal(cfg)
 }
 

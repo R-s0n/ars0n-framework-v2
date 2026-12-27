@@ -131,8 +131,7 @@ var gospiderWildcardRegexOptions = map[string]string{
 // PURE, so the thing the tests pin is the thing the scan runs. With an empty settings map it returns
 // exactly the vector this runner has always produced, which is asserted byte for byte by
 // TestGoSpiderWildcardDefaultCommandIsUnchanged.
-func buildGoSpiderWildcardCommand(targetURL, customUserAgent, customHeader string,
-	tool WildcardTool, settings map[string]any) ([]string, []string) {
+func buildGoSpiderWildcardCommand(targetURL string, tool WildcardTool, settings map[string]any) ([]string, []string) {
 
 	settings, notes := sanitizeGoSpiderWildcardSettings(tool, settings)
 
@@ -154,30 +153,6 @@ func buildGoSpiderWildcardCommand(targetURL, customUserAgent, customHeader strin
 		"--debug",
 		"--json",
 		"-v",
-	}
-
-	// PRECEDENCE, DECIDED AND STATED: a per-target Wildcard setting BEATS the global custom HTTP
-	// setting it declares in shadowed_by. Both reach the same GoSpider flag, so one of them has to
-	// win, and it has to be the specific one or the per-target field is a control that saves
-	// successfully and never applies. The global is then not appended at all rather than being
-	// appended and silently overridden by flag ordering, so the stored command shows one value for
-	// one flag and there is nothing to reverse-engineer later.
-	if customUserAgent != "" {
-		if wildcardSettingIsSet(settings, "userAgent") {
-			notes = append(notes, "The framework's global custom User-Agent was NOT sent: this target's "+
-				"userAgent setting takes precedence over it, because a per-target field that loses to a "+
-				"global one is a field that never applies.")
-		} else {
-			base = append(base, "--user-agent", customUserAgent)
-		}
-	}
-	if customHeader != "" {
-		if wildcardSettingIsSet(settings, "headers") {
-			notes = append(notes, "The framework's global custom header was NOT sent: this target's headers "+
-				"setting takes precedence over it, for the same reason as the User-Agent.")
-		} else {
-			base = append(base, "--header", customHeader)
-		}
 	}
 
 	overlay := wildcardOverlay{
@@ -362,11 +337,6 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		return
 	}
 
-	// Get custom HTTP settings
-	customUserAgent, customHeader := GetCustomHTTPSettings()
-	log.Printf("[DEBUG] Custom User Agent: %s", customUserAgent)
-	log.Printf("[DEBUG] Custom Header: %s", customHeader)
-
 	// The per-target Wildcard settings, from the ONE store the Settings screen and the MCP tool both
 	// write. Absent is the normal case and produces the command line this runner has always built.
 	var gospiderScopeTargetID string
@@ -422,8 +392,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 		log.Printf("[INFO] Running GoSpider against URL: %s", httpxResult.URL)
 		scanStartTime := time.Now()
 
-		argv, settingNotes := buildGoSpiderWildcardCommand(
-			httpxResult.URL, customUserAgent, customHeader, gospiderTool, gospiderSettings)
+		argv, settingNotes := buildGoSpiderWildcardCommand(httpxResult.URL, gospiderTool, gospiderSettings)
 		if preamble := wildcardSettingsPreamble(
 			gospiderTool, gospiderScopeTargetID, gospiderSettings, settingNotes); preamble != "" && !settingsRecorded {
 			allStdout.WriteString(preamble)
@@ -1038,6 +1007,12 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 		log.Printf("[INFO] Running Subdomainizer against URL: %s", httpxResult.URL)
 
 		argv, settingNotes := buildSubdomainizerWildcardCommand(mount, httpxResult.URL, subdomainizerTool, subdomainizerSettings)
+		if len(commands) == 0 {
+			_, httpNotes, _ := targetHTTPCommand(ctx, argv)
+			for _, note := range httpNotes {
+				allStdout.WriteString(note + "\n")
+			}
+		}
 		if preamble := wildcardSettingsPreamble(
 			subdomainizerTool, subdomainizerScopeTargetID, subdomainizerSettings, settingNotes); preamble != "" && !settingsRecorded {
 			allStdout.WriteString(preamble)

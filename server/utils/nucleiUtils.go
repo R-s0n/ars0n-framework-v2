@@ -582,7 +582,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	args, pagesNote := limitHeadlessPages(args)
 
 	dockerArgs := []string{"exec", "-i", "ars0n-framework-v2-nuclei-1", "nuclei"}
-	dockerArgs = append(dockerArgs, args...)
+	dockerArgs = withTargetHTTPArgs(ctx, append(dockerArgs, args...))
 
 	nucleiCommand = "docker " + strings.Join(dockerArgs, " ")
 	log.Printf("[INFO] Executing Nuclei command: %s", nucleiCommand)

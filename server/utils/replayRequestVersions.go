@@ -890,7 +890,7 @@ func SendReplayRequestVersion(w http.ResponseWriter, r *http.Request) {
 		baseURL = baseURLForTarget(r.Context(), version.ScopeTargetID, version.RawRequest)
 	}
 
-	result := executeReplaySend(version.RawRequest, baseURL, payload.RawMode)
+	result := executeReplaySend(version.ScopeTargetID, version.RawRequest, baseURL, payload.RawMode)
 	saveReplayVersionResponse(version.ScopeTargetID, version.ID, baseURL, result)
 	json.NewEncoder(w).Encode(replayVersionSendResponse{
 		VersionID:   version.ID,
@@ -1007,7 +1007,7 @@ func GetReplayRequestVersionResponse(w http.ResponseWriter, r *http.Request) {
 // disagreement between Content-Length and Transfer-Encoding IS the payload in a smuggling probe, a
 // parse failure is reported as a result rather than an error, and a fresh cookie jar per send stops
 // a jar re-attaching a cookie the operator just deleted.
-func executeReplaySend(rawRequest, baseURL string, rawMode bool) replaySendResponse {
+func executeReplaySend(scopeTargetID, rawRequest, baseURL string, rawMode bool) replaySendResponse {
 	result := replaySendResponse{Headers: map[string][]string{}}
 
 	if strings.TrimSpace(rawRequest) == "" {
@@ -1036,9 +1036,9 @@ func executeReplaySend(rawRequest, baseURL string, rawMode bool) replaySendRespo
 	}
 
 	jar, _ := cookiejar.New(nil)
-	status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestWithNote(request, baseURL, jar)
+	status, headers, body, bodyNote, elapsed, sendErr := sendRawRequestFor(scopeTargetID, request, baseURL, jar)
 
-	result.Note = replayJoinNotes(result.Note, bodyNote)
+	result.Note = replayJoinNotes(result.Note, targetHTTPAddedNote(scopeTargetID, request), bodyNote)
 	result.Status = status
 	result.Headers = headers
 	result.Body = body

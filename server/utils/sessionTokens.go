@@ -1845,7 +1845,7 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 		}
 
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
+		status, headers, body, _, ms, sendErr := sendRawRequestFor(token.ScopeTargetID, request, effBase, jar)
 
 		errStr := ""
 		if sendErr != nil {

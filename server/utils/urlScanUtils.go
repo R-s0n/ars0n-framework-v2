@@ -161,6 +161,9 @@ func fetchStatusCode(ctx context.Context, urlStr string) int {
 			return 0, err
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+		if err := labelRequest(ctx, req); err != nil {
+			return 0, err
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			return 0, err
@@ -1524,8 +1527,7 @@ func buildLinkFinderCommand(in linkFinderInput, cfg LinkFinderURLConfig, cookie 
 		cmd = append(cmd, "-r", cfg.RegexFilter)
 	}
 
-	// LinkFinder takes cookies but not headers, so a token carried in an Authorization header cannot be
-	// passed. Authenticated bundles behind header auth stay out of reach.
+	// Only the cookie is passed on, so a session that lives in an Authorization header is not used here.
 	if strings.TrimSpace(cookie) != "" {
 		cmd = append(cmd, "-c", cookie)
 	}
@@ -1733,7 +1735,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 			break
 		}
 		ReportScanProgress(ctx, "linkfinder_url", scanID, i, len(inputs), "Input", in.url)
-		dockerCmd := buildLinkFinderCommand(in, cfg, cookie(in.url))
+		dockerCmd := withTargetHTTPArgs(ctx, buildLinkFinderCommand(in, cfg, cookie(in.url)))
 		lastCmd = dockerCmd
 
 		// The container fetches over the network, so a hung asset must not hold the scan open.

@@ -61,6 +61,9 @@ type ScanScope struct {
 	// Hosts the operator named explicitly.
 	extra map[string]bool
 
+	// The header, User-Agent and rate for this target, which every request through this scope carries.
+	http *targetHTTPSource
+
 	// Set when the boundary could not be established at all. Refusing everything is the safe
 	// failure: a scan that measures nothing is recoverable, unauthorized traffic is not.
 	refuseAll bool
@@ -84,6 +87,12 @@ var ErrOutOfScope = fmt.Errorf("scanHTTP: host is outside the scope of this targ
 
 // LoadScanScope builds the boundary for a scope target.
 func LoadScanScope(scopeTargetID string) *ScanScope {
+	s := loadScanScope(scopeTargetID)
+	s.http = newTargetHTTPSource(scopeTargetID)
+	return s
+}
+
+func loadScanScope(scopeTargetID string) *ScanScope {
 	host := scopeTargetHost(scopeTargetID)
 	if host == "" {
 		// No host means no boundary can be established. Refusing everything is the safe failure:
