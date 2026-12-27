@@ -243,6 +243,14 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		domainsToScan = []string{domain}
 	}
 
+	scope := LoadScanScope(scopeTargetID)
+	domainsToScan, leftOut := KeepInScope(scope, domainsToScan, httpxAddresses(scope, scanConfig))
+	if len(domainsToScan) == 0 {
+		UpdateHttpxScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	defer NoteLeftOut("httpx", scanID, leftOut)
+
 	containerDir := fmt.Sprintf("/tmp/httpx-%s", scanID)
 	containerDomainsFile := containerDir + "/domains.txt"
 	containerOutputFile := containerDir + "/httpx-output.json"
@@ -450,7 +458,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 
 		if scanConfig.Misc != nil {
 			if val, ok := scanConfig.Misc["followRedirects"].(bool); ok && val {
-				dockerCmd = append(dockerCmd, "-follow-redirects")
+				dockerCmd = append(dockerCmd, "-follow-host-redirects")
 			}
 			if val, ok := scanConfig.Misc["maxRedirects"].(float64); ok && int(val) != 10 {
 				dockerCmd = append(dockerCmd, "-max-redirects", fmt.Sprintf("%d", int(val)))
@@ -458,11 +466,11 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 			if val, ok := scanConfig.Misc["probeAllIps"].(bool); ok && val {
 				dockerCmd = append(dockerCmd, "-probe-all-ips")
 			}
-			if val, ok := scanConfig.Misc["tlsProbe"].(bool); ok && val {
-				dockerCmd = append(dockerCmd, "-tls-probe")
-			}
-			if val, ok := scanConfig.Misc["cspProbe"].(bool); ok && val {
-				dockerCmd = append(dockerCmd, "-csp-probe")
+			// These request every name in a certificate or a policy, in scope or not.
+			tlsProbe, _ := scanConfig.Misc["tlsProbe"].(bool)
+			cspProbe, _ := scanConfig.Misc["cspProbe"].(bool)
+			if tlsProbe || cspProbe {
+				defer noteOnRun("httpx", scanID, "The TLS and CSP probes were left off, because they request hosts without asking the scope.")
 			}
 			if val, ok := scanConfig.Misc["tlsGrab"].(bool); ok && val {
 				dockerCmd = append(dockerCmd, "-tls-grab")

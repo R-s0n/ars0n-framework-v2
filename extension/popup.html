@@ -103,9 +103,8 @@
             <div id="authHostList" class="d-flex flex-wrap gap-1"></div>
           </div>
 
-          <!-- Rules. When any exist they are the WHOLE boundary and the host list above is not
-               consulted, which the banner says out loud rather than leaving the two lists looking
-               like they add together. -->
+          <!-- Rules. Allow rules take the place of the host list above, which the banner says out loud
+               rather than leaving the two lists looking like they add together. -->
           <div id="scopeRulesBlock" class="mt-2">
             <div class="d-flex align-items-center justify-content-between mb-1">
               <span class="text-muted small">Scope rules</span>
@@ -122,6 +121,8 @@
               <div><code>re:prod-[0-9]+\.acme\.io</code> full-match regex</div>
               <div><code>!cdn.example.com</code> <strong>deny</strong> that subtree</div>
               <div><code>!=cdn.example.com</code> <strong>deny</strong> that exact host</div>
+              <div><code>!/logout</code> <strong>deny</strong> that path and everything below it, on every host</div>
+              <div><code>!app.example.com/admin</code> the same on one host</div>
               <div><code>@cognito-idp.us-east-1.amazonaws.com</code> <strong class="text-info">auth</strong>: record for session refresh, never scanned</div>
               <div class="mt-1">A deny always wins, whatever else matches; a deny beats an auth too.</div>
               <div>Add many at once: one rule per line, or comma-separated.</div>
@@ -129,8 +130,8 @@
 
             <div id="scopeRulesActive" class="d-none alert alert-warning py-1 px-2 mb-2"
                  style="font-size: 11px;">
-              Rules are in force. The host list above is <strong>not</strong> consulted while any
-              rule exists.
+              The allow rules decide what is recorded. The host list above is <strong>not</strong> used
+              while there is one.
             </div>
 
             <div id="scopeRulesDivergence" class="d-none alert alert-danger py-1 px-2 mb-2"

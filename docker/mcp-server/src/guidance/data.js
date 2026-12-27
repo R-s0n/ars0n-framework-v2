@@ -83,8 +83,8 @@ module.exports = {
   manage_scope_rules: {
     step: S_CRAWL,
     tool: 'Authors the pattern-capable boundary that decides what the crawl records and what every ' +
-      'scanner is allowed to contact: exact hosts, whole subtrees, subdomains-only, substring and ' +
-      'regex, with denies that beat every allow.',
+      'scanner is allowed to contact: exact hosts, whole subtrees, subdomains-only, substring, regex ' +
+      'and paths, with denies that beat every allow. Rules of a Company or Wildcard reach the targets below it.',
     vuln: 'Not a vulnerability check. It is the control that keeps an engagement inside the ' +
       'programme, and the thing that decides whether a real finding was even reachable.',
     lies: 'A boundary that is too narrow produces silence that looks like a clean target: on one ' +
@@ -109,8 +109,9 @@ module.exports = {
         next: 'manage_scope_rules action:"add"',
       },
       add: {
-        tool: 'Stores a rule. A rule whose blast radius is "wide" is refused unless confirm_wide ' +
-          'carries its exact canonical text, which is quoted back to you in the refusal.',
+        tool: 'Stores a rule. A rule whose blast radius is "wide", or that puts the target itself out of ' +
+          'scope, is refused unless confirm_wide carries its exact canonical text, which is quoted back ' +
+          'to you in the refusal.',
         lies: 'confirm_wide is the canonical text rather than a boolean precisely so a rule cannot ' +
           'be confirmed by accident or in place of a different one. Copying the string from an ' +
           'older refusal confirms that older rule, not this one.',
@@ -119,9 +120,9 @@ module.exports = {
       disable: {
         tool: 'Switches a stored rule off without losing its text, which is how you narrow the ' +
           'boundary for one scan and put it back afterwards.',
-        lies: 'Disabling an allow does not automatically deny what it covered: the legacy host list ' +
-          'still applies when no rule is left enabled, so check list afterwards rather than ' +
-          'assuming the boundary shrank.',
+        lies: 'Disabling an allow does not automatically deny what it covered: the target and its host ' +
+          'list are the boundary again when no allow rule is left enabled, so check list afterwards ' +
+          'rather than assuming the boundary shrank.',
         next: 'manage_scope_rules action:"list"',
       },
     },
@@ -592,10 +593,9 @@ module.exports = {
     vuln: 'Not a scan. It is the prerequisite for every authenticated test: without a working flow ' +
       'an expired token turns the entire application into a login wall that the scanners will ' +
       'happily fingerprint as the application.',
-    lies: 'replay honours NO exclusion list and NO scope boundary. server/utils/authFlowsUtils.go ' +
-      'contains no scope check at all, so a stored step whose Host is out of scope will be sent ' +
-      'there, and auth_flow_steps has no enabled column so a single dangerous step cannot be ' +
-      'switched off. Deleting the step is the only real control.',
+    lies: 'replay does not send a step whose address is out of scope, and says so on the step. It honours ' +
+      'no other exclusion list, and a single dangerous step cannot be switched off. Deleting the step, ' +
+      'or a deny rule for its address, is the control.',
     next: 'manage_session_tokens action:"parse", then check_session_tokens action:"validate"',
     derived: false,
     actions: {
@@ -629,8 +629,8 @@ module.exports = {
       replay: {
         tool: 'Re-sends the flow end to end with one shared cookie jar, or one step with step_id, ' +
           'and overwrites the recorded response on every step it runs.',
-        lies: 'It sends real traffic and it is unguarded: no exclusion row, no scope rule and no ' +
-          '"DO NOT REPLAY" in the name will stop it. Running it in a loop can trip rate limiting or ' +
+        lies: 'It sends real traffic. Scope rules stop a step that is out of scope, but no exclusion row ' +
+          'and no "DO NOT REPLAY" in the name will. Running it in a loop can trip rate limiting or ' +
           'an account lockout, because it is a full login sequence each time.',
         next: 'check_session_tokens action:"validate"',
       },

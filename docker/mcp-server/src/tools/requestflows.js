@@ -216,6 +216,9 @@ const replayRequestSchema = z.object({
     'Transfer-Encoding IS the payload and "helpfully" repairing it turns the test into an ' +
     'ordinary POST. The response carries a note when Go\'s HTTP client will still re-frame what ' +
     'you wrote, which it does for chunked bodies - read it before concluding the target is safe.'),
+  send_out_of_scope: z.boolean().optional().describe(
+    'send: a request that leaves the scope of the target is not sent, and the result says ' +
+    'out_of_scope. Pass true only after the user has read that and told you to send it.'),
   follow_redirects: z.boolean().optional().describe(
     'send: follow the chain and return EVERY hop, not just the destination. Off by default, ' +
     'because a 302 followed silently is a 302 you cannot see. Credentials are dropped at a host ' +
@@ -329,7 +332,8 @@ async function replayRequest(params) {
         res = await apiPost('/replay-request/send', {
           raw_request: params.raw_request,
           base_url: params.base_url || '',
-          scope_target_id: params.target_id || '',
+          scope_target_id: params.target_id || await activeTargetID() || '',
+          send_out_of_scope: Boolean(params.send_out_of_scope),
           raw_mode: Boolean(params.raw_mode),
           follow_redirects: Boolean(params.follow_redirects),
           max_redirects: params.max_redirects || 0,
@@ -482,6 +486,9 @@ const manageRequestVersionsSchema = z.object({
   raw_mode: z.boolean().optional().describe(
     'send: send the stored bytes as they are instead of recomputing Content-Length. Same rule as ' +
     'replay_request: on for a smuggling probe, off otherwise.'),
+  send_out_of_scope: z.boolean().optional().describe(
+    'send: a request that leaves the scope of the target is not sent, and the result says ' +
+    'out_of_scope. Pass true only after the user has read that and told you to send it.'),
 
   max_results: z.number().optional().describe(
     `list: versions to return (default ${VERSION_LIST_DEFAULT}, max 1000).`),
@@ -637,6 +644,7 @@ async function manageRequestVersions(params) {
       try {
         res = await apiPost(`/replay-request/versions/${params.version_id}/send`, {
           base_url: params.base_url || '',
+          send_out_of_scope: Boolean(params.send_out_of_scope),
           raw_mode: Boolean(params.raw_mode),
         });
       } catch (err) {
@@ -1500,6 +1508,10 @@ function projectSendResult(res, params) {
     out.send_error = res.error;
     out.note = 'The request was attempted and this is what happened. It is a result about the ' +
                'target, not a broken call.';
+    if (res.out_of_scope) {
+      out.out_of_scope = true;
+      out.note = 'Nothing was sent. Tell the user what send_error says and let them decide.';
+    }
   }
   // Raised only when the transport is about to overrule something written on purpose, so it is
   // rare enough to mean something. Never drop it.

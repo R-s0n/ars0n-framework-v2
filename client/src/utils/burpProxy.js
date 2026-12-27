@@ -56,13 +56,18 @@ async function post(path, payload) {
   return { ok: res.ok, data, reason: data.message || data.error || text || `HTTP ${res.status}` };
 }
 
-/** Sends URLs through Burp. Says how many got an answer and why the others did not. */
-export async function sendUrlsToBurp(urls) {
+/**
+ * Sends URLs through Burp. Says how many got an answer and why the others did not. With a target, the ones
+ * out of its scope are left out and counted as `leftOut`.
+ */
+export async function sendUrlsToBurp(urls, scopeTargetId) {
   try {
-    const { ok, data, reason } = await post('/api/burpsuite/populate', { urls });
+    const { ok, data, reason } = await post('/api/burpsuite/populate', { urls, scope_target_id: scopeTargetId });
     const result = data.result || data;
     if (ok || result.attempted > 0) {
-      return { sent: result.succeeded || 0, failed: urls.length - (result.succeeded || 0), errors: result.errors || [] };
+      const sent = result.succeeded || 0;
+      const leftOut = data.out_of_scope || 0;
+      return { sent, failed: urls.length - leftOut - sent, errors: result.errors || [], ...(leftOut ? { leftOut } : {}) };
     }
     return { sent: 0, failed: urls.length, errors: [reason] };
   } catch (err) {

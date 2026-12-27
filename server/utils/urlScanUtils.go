@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -693,6 +694,10 @@ func processURLGroup(runCtx context.Context, urls []string, isDirect bool, scanI
 		}
 		if !scope.AllowsURL(endpoints[i].URL) {
 			outOfScope++
+			continue
+		}
+		// Asking for /logout or /delete can change something, also with HEAD.
+		if destructiveSegmentIn(endpoints[i].Path) != "" {
 			continue
 		}
 		endpoints[i].StatusCode = fetchStatusCode(fetchCtx, endpoints[i].URL)
@@ -1507,6 +1512,8 @@ func GetLinkFinderJSFiles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const linkFinderContainer = "ars0n-framework-v2-linkfinder-1"
+
 // buildLinkFinderCommand reads one file. cookie is what this input's own host may be sent.
 //
 // LinkFinder's -d, which reads every script a page loads, is not used: it fetches them wherever they
@@ -1515,7 +1522,7 @@ func GetLinkFinderJSFiles(w http.ResponseWriter, r *http.Request) {
 func buildLinkFinderCommand(in linkFinderInput, cfg LinkFinderURLConfig, cookie string) []string {
 	cmd := []string{
 		"docker", "exec",
-		"ars0n-framework-v2-linkfinder-1",
+		linkFinderContainer,
 		"python3", "linkfinder.py",
 		"-i", in.url,
 		"-o", "cli",
@@ -1708,6 +1715,18 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 		transcript strings.Builder
 	)
 
+	scopeFolder := "/tmp/linkfinder-" + scanID + ".scope"
+	scopeArgs, err := pythonScopeGuard(ctx, LoadScanScope(scopeTargetID), linkFinderContainer, scopeFolder, false)
+	if err != nil {
+		UpdateLinkFinderURLScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
+		return
+	}
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", linkFinderContainer, "rm", "-rf", scopeFolder).Run()
+	}()
+
 	queued := map[string]bool{}
 	for _, in := range inputs {
 		queued[in.url] = true
@@ -1741,7 +1760,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 
 		// The container fetches over the network, so a hung asset must not hold the scan open.
 		inCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		cmd, stopWatch := NewTaggedDockerCommand(inCtx, scanID, dockerCmd)
+		cmd, stopWatch := NewTaggedDockerCommand(inCtx, scanID, withExecArgs(dockerCmd, scopeArgs))
 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

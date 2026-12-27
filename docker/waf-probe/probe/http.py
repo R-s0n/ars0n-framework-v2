@@ -20,6 +20,7 @@ import socket
 import threading
 import time
 
+import re
 import requests
 import urllib3
 from requests.adapters import HTTPAdapter
@@ -126,6 +127,11 @@ class Recorder:
         self.g = cfg["global"]
         self.governor = governor
         self.secrets = list(secrets or [])
+        # The scope rules of the target, as the server writes them. A request outside is not sent.
+        scope = (cfg.get("target") or {}).get("scope") or {}
+        self.scope_allow = re.compile(scope["allow"]) if scope.get("allow") else None
+        self.scope_deny = re.compile(scope["deny"]) if scope.get("deny") else None
+        self.out_of_scope = 0
         self.redact = cfg.get("reporting", {}).get("redact_credentials", True)
         self.log = []
         self.transcript = []
@@ -196,8 +202,9 @@ class Recorder:
                 data=None, timeout=None, allow_redirects=False, identity="default",
                 ua=None, count=True, session=None):
         """Issue one request. Returns a Response; never raises."""
-        if count:
-            allowed, reason = self.governor.take_request()
+        in_scope = self.in_scope(url)
+        if count or not in_scope:
+            allowed, reason = self.governor.take_request() if in_scope else (False, "out_of_scope")
             if not allowed:
                 return Response(status=0, wire_size=0, decoded_size=0, ms=0, headers={},
                                 body="", error=f"budget:{reason}", url=url, final_url=url,
@@ -276,6 +283,15 @@ class Recorder:
         self._record(resp, hdrs)
         self.governor.observe(resp)
         return resp
+
+    def in_scope(self, url):
+        """Whether the scope rules of the target let this address be asked."""
+        inside = not (self.scope_deny and self.scope_deny.search(url)) and (
+            not self.scope_allow or bool(self.scope_allow.search(url)))
+        if not inside:
+            with self._lock:
+                self.out_of_scope += 1
+        return inside
 
     def get(self, url, **kw):
         return self.request("GET", url, **kw)

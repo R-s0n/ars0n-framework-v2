@@ -492,6 +492,8 @@ type replaySendPayload struct {
 	MaxRedirects int `json:"max_redirects"`
 	// VersionID is the saved version that is open in the editor. The response is kept with it.
 	VersionID string `json:"version_id"`
+	// SendOutOfScope is the answer to an out_of_scope response: the person wants it sent all the same.
+	SendOutOfScope bool `json:"send_out_of_scope"`
 }
 
 // rawResponseBodyCap is how much of a response body the repeater and the flows read.
@@ -520,6 +522,8 @@ type replaySendResponse struct {
 	TimeMs      float64             `json:"time_ms"`
 	SizeBytes   int                 `json:"size_bytes"`
 	Error       string              `json:"error"`
+	// OutOfScope says that nothing was sent, and that send_out_of_scope would send it.
+	OutOfScope bool `json:"out_of_scope,omitempty"`
 	// Raised only when the transport is about to overrule something the operator wrote on purpose.
 	// Kept rare so that seeing one means something.
 	Note string `json:"note,omitempty"`
@@ -588,6 +592,12 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 		payload.BaseURL = baseURLForTarget(r.Context(), payload.ScopeTargetID, request)
 	}
 
+	warning, refuse := repeaterScope(payload.ScopeTargetID, request, payload.BaseURL, payload.SendOutOfScope)
+	if warning != "" {
+		writeReplaySendResult(w, replaySendResponse{Error: warning, OutOfScope: true, Note: note})
+		return
+	}
+
 	// A fresh jar per send. The repeater is for isolated experiments, and a jar that outlived one
 	// send would quietly re-attach a cookie the operator had just deleted from the request.
 	//
@@ -600,7 +610,7 @@ func SendReplayRequest(w http.ResponseWriter, r *http.Request) {
 
 	if payload.FollowRedirects {
 		hops, capReached, finalHeaders, finalBody := runReplayRedirectChain(
-			payload.ScopeTargetID, request, payload.BaseURL, jar, replayRedirectCap(payload.MaxRedirects))
+			payload.ScopeTargetID, request, payload.BaseURL, jar, replayRedirectCap(payload.MaxRedirects), refuse)
 		chain := buildReplayChainResult(hops, capReached, note, finalHeaders, finalBody)
 		chain.VersionID = saveReplayVersionResponse(payload.ScopeTargetID, payload.VersionID, payload.BaseURL, chain)
 		writeReplaySendResult(w, chain)
@@ -698,7 +708,7 @@ func replayIsRedirect(status int) bool {
 // runReplayRedirectChain sends the request, and keeps sending the request each Location names, until
 // something that is not a followable redirect comes back or the cap is hit. Every exchange is
 // returned, in order. The bool says the cap stopped a chain that was still going.
-func runReplayRedirectChain(scopeTargetID, firstRequest, baseURL string, jar http.CookieJar, maxHops int) (
+func runReplayRedirectChain(scopeTargetID, firstRequest, baseURL string, jar http.CookieJar, maxHops int, refuse func(address string) string) (
 	[]replayHop, bool, map[string][]string, string) {
 
 	hops := []replayHop{}
@@ -763,6 +773,11 @@ func runReplayRedirectChain(scopeTargetID, firstRequest, baseURL string, jar htt
 		if seen[nextMethod+" "+nextURL] {
 			hop.Note = replayJoinNotes(hop.Note, note,
 				"That is a hop this chain already made, so it is a loop and the chain stops here")
+			return append(hops, hop), false, lastHeaders, lastBody
+		}
+
+		if why := refuse(nextURL); why != "" {
+			hop.Note = replayJoinNotes(hop.Note, note, why)
 			return append(hops, hop), false, lastHeaders, lastBody
 		}
 

@@ -6,12 +6,10 @@ import {
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
-import { importScopeTargets } from '../utils/addChildTarget';
+import { EMPTY_REVIEW, ImportResult, ImportReview } from '../components/ImportReview';
+import { importScopeTargets, planOutOfScope } from '../utils/addChildTarget';
 import { formatBytes, formatCount } from '../utils/formatters';
-import { COMMON_TLDS, parseBurpScope, parseHackerOneCsv } from '../utils/scopeImport';
-import SkippedEntries, { CoveredWarning } from './SkippedEntries';
-
-const EMPTY_REVIEW = { skipped: [], notes: [] };
+import { parseBurpScope, parseHackerOneCsv } from '../utils/scopeImport';
 
 function Stepper({ step }) {
   const steps = [
@@ -126,10 +124,12 @@ export default function ConfigUploadModal({
       if (targets.length === 0 && skipped.length === 0) {
         throw new Error('no scope targets found in this file.');
       }
+      const plan = await planOutOfScope(targets, skipped);
       const withIds = targets.map((t, idx) => ({ ...t, id: `target-${idx}` }));
       setParsedTargets(withIds);
-      setSelectedTargets(new Set(withIds.map((t) => t.id)));
-      setReview({ skipped, notes });
+      // A target with an original is a guess.
+      setSelectedTargets(new Set(withIds.filter((t) => !t.original).map((t) => t.id)));
+      setReview({ ...plan, notes });
       setStep(2);
     } catch (err) {
       setError(`Could not parse file: ${err.message}`);
@@ -147,7 +147,7 @@ export default function ConfigUploadModal({
     setUploadResult(null);
 
     try {
-      const result = await importScopeTargets(targetsToImport.map(({ id, original, ...payload }) => payload));
+      const result = await importScopeTargets(targetsToImport.map(({ id, original, ...payload }) => payload), review.rules);
       setUploadResult(result);
       setStep(1);
       setSelectedFile(null);
@@ -253,21 +253,7 @@ export default function ConfigUploadModal({
       }
     >
       <div className="af-form-stack">
-        {uploadResult && (
-          <Callout tone={uploadResult.failed > 0 ? 'warning' : 'success'} compact>
-            <strong>Import complete.</strong> Imported {uploadResult.success} of {uploadResult.total}{' '}
-            targets.
-            {uploadResult.alreadyAdded > 0
-              && ` ${formatCount(uploadResult.alreadyAdded)} ${uploadResult.alreadyAdded === 1 ? 'was' : 'were'} already in your target list.`}
-            {uploadResult.errors.length > 0 && (
-              <ul className="af-drawer-md-list mt-1 mb-0">
-                {uploadResult.errors.map((e, idx) => (
-                  <li key={idx}>{e}</li>
-                ))}
-              </ul>
-            )}
-          </Callout>
-        )}
+        {uploadResult && <ImportResult result={uploadResult} />}
 
         {step === 1 ? (
           <>
@@ -359,16 +345,7 @@ export default function ConfigUploadModal({
             />
           </>
         ) : (
-          <>
-            {review.notes.map((note) => (
-              <Callout key={note} tone="warning" compact>{note}</Callout>
-            ))}
-            <CoveredWarning entries={review.skipped} />
-            {parsedTargets.some((t) => t.original) && (
-              <Callout tone="info" compact>
-                TLD wildcards (*.domain.*) were expanded to common TLDs: {COMMON_TLDS.join(', ')}.
-              </Callout>
-            )}
+          <ImportReview targets={parsedTargets} selected={selectedTargets} review={review}>
             <PickerTable
               tableId="config-upload-review"
               noun={{ one: 'target', many: 'targets' }}
@@ -380,8 +357,7 @@ export default function ConfigUploadModal({
               searchPlaceholder="Filter parsed targets…"
               maxHeight="44vh"
             />
-            <SkippedEntries tableId="config-upload-skipped" entries={review.skipped} />
-          </>
+          </ImportReview>
         )}
 
         {error && <Callout tone="danger" compact>{error}</Callout>}

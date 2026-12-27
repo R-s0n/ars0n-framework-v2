@@ -251,11 +251,15 @@ func recordTargetHTTPNotes(ctx context.Context, scanID, scopeTargetID string, to
 }
 
 // curlWithTargetHeaders makes every curl in a script send the shared headers, also one the script calls.
+// The one of GitTools follows redirects to any host, so it may not follow them at all.
 func curlWithTargetHeaders(v VectorInput, shell string) string {
-	if len(v.TargetHeaders) == 0 {
+	if len(v.TargetHeaders) == 0 && shell != "bash" {
 		return ""
 	}
 	var flags strings.Builder
+	if shell == "bash" {
+		flags.WriteString(" --max-redirs 0")
+	}
 	for _, line := range v.TargetHeaders {
 		flags.WriteString(" -H " + shellQuote(line))
 	}

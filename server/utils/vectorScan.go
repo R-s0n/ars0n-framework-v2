@@ -1019,6 +1019,13 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 				"sh", "-c", `rm -rf -- "$1" "$1".*`, "_", reportPath).Run()
 		}
 	}()
+	var scopeArgs []string
+	if !vector.IsCanary {
+		var err error
+		if settings, scopeArgs, err = stayOnHost(ctx, scopeTargetID, tool, input, settings, reportPath+".scope"); err != nil {
+			return nil, nil, err
+		}
+	}
 	var warnings []string
 
 	// WCVS discovers unkeyed inputs from a wordlist, and a generic wordlist does not contain this
@@ -1195,7 +1202,7 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// folder is gone.
 			execArgs := append([]string{"exec", tool.Container, tool.Binary}, args...)
 			cmd, stopWatch := vectorToolCommand(runCtx, scanID,
-				slices.Concat([]string{"docker", "exec"}, tempDir, execArgs[1:]))
+				slices.Concat([]string{"docker", "exec"}, tempDir, scopeArgs, execArgs[1:]))
 			startedAt := time.Now()
 			output, err = cmd.CombinedOutput()
 			elapsed := time.Since(startedAt)

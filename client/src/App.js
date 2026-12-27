@@ -168,7 +168,7 @@ import { WIRED_CATEGORIES } from './data/wiredCategories';
 
 import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers';
 import { summariseSessionTtl } from './utils/sessionCardHelpers';
-import { addScopeTarget } from './utils/addChildTarget';
+import { importScopeTargets, planOutOfScope } from './utils/addChildTarget';
 import { addCompanyDomains, describeLeftOut } from './utils/addCompanyDomains';
 import { hackerOnePage, readProgram } from './utils/hackerOne';
 import { assetsOfProgram, readHackerOneAssets } from './utils/scopeImport';
@@ -2849,7 +2849,8 @@ function App() {
           continue;
         }
 
-        const { targets, skipped } = readHackerOneAssets(assetsOfProgram(programData).filter((asset) => (
+        const assets = assetsOfProgram(programData);
+        const { targets, skipped } = readHackerOneAssets(assets.filter((asset) => (
           asset.eligible && (asset.type === 'WILDCARD' || String(asset.name || '').includes('*')))));
         skipped.forEach(({ name, reason }) => {
           addSlowburnLog(setSlowburnProgress, `Left out ${name}: ${reason}`, 'info');
@@ -2862,12 +2863,20 @@ function App() {
           continue;
         }
 
+        const outOfScope = await planOutOfScope(wildcardScopes, readHackerOneAssets(assets.filter((asset) => !asset.eligible)).skipped);
+        const withoutRule = outOfScope.skipped.find((entry) => entry.openEnd);
+        if (withoutRule) {
+          addSlowburnLog(setSlowburnProgress, `Skipping ${handle}: ${withoutRule.name} is out of scope, and no scope rule can hold it. Import this program yourself.`, 'info');
+          continue;
+        }
+
         addSlowburnLog(setSlowburnProgress, `Found ${countOf(wildcardScopes.length, 'wildcard targets')} for ${handle}`, 'success');
         programsScanned++;
         setSlowburnProgress(prev => prev ? { ...prev, programsScanned } : null);
 
         // Scan each wildcard target
-        for (const { scope_target: domain } of wildcardScopes) {
+        for (const wildcard of wildcardScopes) {
+          const domain = wildcard.scope_target;
           if (slowburnCancelledRef.current) break;
 
           addSlowburnLog(setSlowburnProgress, `Adding and scanning ${domain}...`, 'info');
@@ -2875,8 +2884,11 @@ function App() {
 
           // Add the wildcard target to the framework
           try {
-            const added = await addScopeTarget({ type: 'Wildcard', mode: 'Passive', scope_target: domain, active: false });
-            if (added) addSlowburnLog(setSlowburnProgress, `Added ${domain} as Wildcard target`, 'success');
+            const added = await importScopeTargets([wildcard], outOfScope.rules);
+            const refused = added.errors[0] || added.rulesFailed[0];
+            if (refused) throw new Error(refused);
+            if (added.rules > 0) addSlowburnLog(setSlowburnProgress, `Saved ${countOf(added.rules, 'scope rules')} for what is out of scope`, 'info');
+            if (added.success > 0) addSlowburnLog(setSlowburnProgress, `Added ${domain} as Wildcard target`, 'success');
             else addSlowburnLog(setSlowburnProgress, `${domain} is already a target`, 'info');
 
             // Refresh scope targets and find the one we just added

@@ -5,19 +5,13 @@ import {
   Callout,
   DataTable,
   HttpStatusCode,
-  InlineConfirm,
   SegmentedControl,
-  Spin,
   Tabs,
   showToast,
   standardRowActions,
 } from '../components/ui';
+import ScopeRules, { useScopeRules } from '../components/ScopeRules';
 import { countOf, formatCount, formatTimestamp } from '../utils/formatters';
-
-function summarizeHosts(hosts) {
-  const more = hosts.length > 4 ? ` and ${formatCount(hosts.length - 4)} more` : '';
-  return `${formatCount(hosts.length)} recorded ${hosts.length === 1 ? 'host' : 'hosts'}: ${hosts.slice(0, 4).join(', ')}${more}`;
-}
 
 function getParameterSignature(capture) {
   const getParamNames = capture.get_params
@@ -153,27 +147,9 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
   const [scopeDescription, setScopeDescription] = useState('');
   const [hostsBusy, setHostsBusy] = useState(false);
   const [hostNotice, setHostNotice] = useState('');
-  const [scopeRules, setScopeRules] = useState([]);
-  const [rulesActive, setRulesActive] = useState(false);
-  const [ruleInput, setRuleInput] = useState('');
-  const [rulePreview, setRulePreview] = useState(null);
-  const [ruleBusy, setRuleBusy] = useState(false);
-  const [ruleError, setRuleError] = useState('');
-  const [pendingWideRule, setPendingWideRule] = useState(null);
+  const [scopeRules, loadScopeRules] = useScopeRules(scopeTargetId);
+  const hasAllowRules = Boolean(scopeRules?.allow_rules_present);
   const [footerMeta, setFooterMeta] = useState('');
-
-  const loadScopeRules = useCallback(async () => {
-    if (!scopeTargetId) return;
-    try {
-      const response = await fetch(`/api/scope-rules/${scopeTargetId}`);
-      if (!response.ok) return;
-      const data = await response.json();
-      setScopeRules(data.rules || []);
-      setRulesActive(Boolean(data.rules_active));
-    } catch {
-      // Non-blocking
-    }
-  }, [scopeTargetId]);
 
   const loadHosts = useCallback(async () => {
     if (!scopeTargetId) return;
@@ -245,91 +221,9 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
 
   useEffect(() => {
     if (show && scopeTargetId) {
-      setPendingWideRule(null);
       handleRefresh();
     }
   }, [show, scopeTargetId, handleRefresh]);
-
-  useEffect(() => {
-    if (!show) return undefined;
-    const typed = ruleInput.trim();
-    if (!typed) {
-      setRulePreview(null);
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch('/api/scope-rules/preview', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ scope_target_id: scopeTargetId, typed }),
-        });
-        const body = await res.json();
-        if (!cancelled) setRulePreview(body);
-      } catch {
-        if (!cancelled) setRulePreview(null);
-      }
-    }, 300);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [ruleInput, show, scopeTargetId]);
-
-  const submitScopeRule = async (typed, confirmWide) => {
-    setRuleBusy(true);
-    setRuleError('');
-    try {
-      const res = await fetch('/api/scope-rules', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope_target_id: scopeTargetId, typed, confirm_wide: confirmWide || '' }),
-      });
-      if (res.status === 428 && !confirmWide) {
-        const message = await res.text();
-        const canonical = (message.match(/confirm_wide exactly as "([^"]+)"/) || [])[1];
-        if (!canonical) {
-          setRuleError('Not added. Add "within <domain>" to bound it.');
-          return;
-        }
-        setPendingWideRule({ typed, canonical, message });
-        return;
-      }
-      if (!res.ok) {
-        setRuleError((await res.text()) || `Framework returned ${res.status}`);
-        return;
-      }
-      setPendingWideRule(null);
-      setRuleInput('');
-      setRulePreview(null);
-      await loadScopeRules();
-      await loadHosts();
-    } catch (err) {
-      setRuleError(err.message);
-    } finally {
-      setRuleBusy(false);
-    }
-  };
-
-  const addScopeRule = () => {
-    const typed = ruleInput.trim();
-    if (!typed) return;
-    submitScopeRule(typed, '');
-  };
-
-  const removeScopeRule = async (ruleId) => {
-    setRuleBusy(true);
-    try {
-      await fetch(`/api/scope-rules/${ruleId}`, { method: 'DELETE' });
-      await loadScopeRules();
-      await loadHosts();
-    } catch (err) {
-      setRuleError(err.message);
-    } finally {
-      setRuleBusy(false);
-    }
-  };
 
   const setHostScope = async (hostList, inScope) => {
     if (!hostList.length) return;
@@ -728,7 +622,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
 
         {activeTab === 'hosts' && (
           <div className="d-flex flex-column gap-3">
-            {scopeDescription && !rulesActive && (
+            {scopeDescription && !hasAllowRules && (
               <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
                 Current scan boundary: <code className="af-mono" style={{ color: 'var(--text)' }}>{scopeDescription}</code>
               </div>
@@ -736,105 +630,19 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
 
             <details className="af-a2-card">
               <summary style={{ cursor: 'pointer', fontSize: 'var(--font-size-13)', fontWeight: 'var(--font-weight-semibold)' }}>
-                Scope rules ({scopeRules.length}){rulesActive ? ' - in force' : ''}
+                Scope rules ({(scopeRules?.rules.length || 0) + (scopeRules?.inherited_rules.length || 0)})
               </summary>
               <div className="mt-3 d-flex flex-column gap-2">
-                {rulesActive && (
+                {hasAllowRules && (
                   <Callout tone="warning" compact>
-                    Rules are the whole boundary. Per-host toggles below are not consulted while any rule exists.
+                    The allow rules decide what is in scope. The host list below is not used while there is one.
                   </Callout>
                 )}
-
-                {scopeRules.length === 0 ? (
-                  <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                    No rules. The host list below is the boundary.
-                  </div>
-                ) : (
-                  <div className="d-flex flex-column gap-2">
-                    {scopeRules.map((rule) => (
-                      <div key={rule.id} className="d-flex align-items-start gap-2">
-                        <span className={`af-a2-badge ${rule.effect === 'deny' ? 'is-danger' : 'is-muted'}`}>
-                          {rule.effect === 'deny' ? 'DENY' : 'ALLOW'}
-                        </span>
-                        <div className="flex-grow-1">
-                          <div style={{ fontSize: 'var(--font-size-13)' }}>{rule.sentence}</div>
-                          <code className="af-mono" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                            {rule.canonical}
-                          </code>
-                          {rule.blast === 'wide' && <span className="af-a2-badge is-warning ms-2">wide</span>}
-                        </div>
-                        <Button
-                          tier="ghost"
-                          size="sm"
-                          icon="bi-x-lg"
-                          aria-label={`Remove rule ${rule.canonical}`}
-                          disabled={ruleBusy}
-                          onClick={() => removeScopeRule(rule.id)}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="d-flex gap-2">
-                  <input
-                    type="text"
-                    className="af-filter-search-input"
-                    style={{ paddingLeft: 'var(--space-3)' }}
-                    placeholder="e.g. *.example.com, =api.example.com, ~jivo within acme.io, !cdn.example.com"
-                    value={ruleInput}
-                    disabled={ruleBusy}
-                    onChange={(e) => {
-                      setRuleInput(e.target.value);
-                      setRuleError('');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addScopeRule();
-                      }
-                    }}
-                  />
-                  <Button tier="primary" size="sm" disabled={ruleBusy || !ruleInput.trim()} onClick={addScopeRule}>
-                    {ruleBusy ? <Spin size={14} /> : 'Add'}
-                  </Button>
-                </div>
-
-                {pendingWideRule && (
-                  <InlineConfirm
-                    open
-                    tone="primary"
-                    title="Add wide scope rule?"
-                    body={pendingWideRule.message}
-                    confirmLabel="Add rule"
-                    pending={ruleBusy}
-                    onConfirm={() => submitScopeRule(pendingWideRule.typed, pendingWideRule.canonical)}
-                    onCancel={() => {
-                      setPendingWideRule(null);
-                      setRuleError('Not added. Add "within <domain>" to bound it.');
-                    }}
-                  />
-                )}
-
-                {ruleError && <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--danger-text)' }}>{ruleError}</div>}
-
-                {rulePreview && !rulePreview.ok && (
-                  <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--danger-text)' }}>{rulePreview.error}</div>
-                )}
-                {rulePreview && rulePreview.ok && (
-                  <div style={{ fontSize: 'var(--font-size-12)', color: rulePreview.rule.blast === 'wide' ? 'var(--warning-text)' : 'var(--info-text)' }}>
-                    {rulePreview.rule.sentence}
-                    {rulePreview.newly_allowed?.length > 0 && (
-                      <div className="mt-1">Adds {summarizeHosts(rulePreview.newly_allowed)}</div>
-                    )}
-                    {rulePreview.newly_denied?.length > 0 && (
-                      <div className="mt-1" style={{ color: 'var(--warning-text)' }}>
-                        Removes {summarizeHosts(rulePreview.newly_denied)}
-                      </div>
-                    )}
-                    {rulePreview.warning && <div className="mt-1">{rulePreview.warning}</div>}
-                  </div>
-                )}
+                <ScopeRules
+                  scopeTargetId={scopeTargetId}
+                  scope={scopeRules}
+                  onChanged={async () => { await loadScopeRules(); await loadHosts(); }}
+                />
               </div>
             </details>
 
@@ -852,7 +660,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
               <Button
                 tier="secondary"
                 size="sm"
-                disabled={hostsBusy || rulesActive || excludedHosts.length === 0}
+                disabled={hostsBusy || hasAllowRules || excludedHosts.length === 0}
                 onClick={() => setHostScope(excludedHosts, true)}
               >
                 Include all in scope ({excludedHosts.length})
@@ -871,7 +679,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
                 const items = [
                   { key: 'copy', label: 'Copy value', icon: 'bi-clipboard', copyText: h.host },
                 ];
-                if (!h.within_target_domain && !rulesActive) {
+                if (!h.within_target_domain && !hasAllowRules) {
                   items.push({
                     key: 'toggle-scope',
                     label: h.in_scope ? 'Exclude from scope' : 'Include in scope',

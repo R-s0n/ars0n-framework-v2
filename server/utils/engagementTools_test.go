@@ -158,6 +158,7 @@ func TestNoToolIsStartedAroundTheSharedStep(t *testing.T) {
 		"runFuzzCanary":                "RenderFuzzStep writes them into the request",
 		"DetectGraphQLEndpoints":       "adds them itself",
 		"metabigorStdinCommandForTest": "asks an outside service",
+		"nucleiScopeArgs":              "searches the templates",
 	}
 	files, _ := filepath.Glob("*.go")
 	for _, name := range files {
@@ -440,12 +441,12 @@ func TestTheFrameworksOwnRequestsCarryTheHeader(t *testing.T) {
 		},
 		"status check":     func() { fetchStatusCode(run, srv.URL) },
 		"crawl start":      func() { _, _, _ = seedAnswer(run, srv.URL, crawlAuth{}) },
-		"fuzz preflight":   func() { preflightTarget(run, srv.URL+"/hop") },
-		"investigate":      func() { getHTTPInfo(run, strings.TrimPrefix(srv.URL, "http://"), "") },
+		"fuzz preflight":   func() { preflightTarget(run, srv.URL+"/hop", nil) },
+		"investigate":      func() { getHTTPInfo(run, nil, strings.TrimPrefix(srv.URL, "http://"), "") },
 		"attack surface":   func() { getHTTPInfoFast(run, strings.TrimPrefix(srv.URL, "http://")) },
 		"auth flow":        func() { _, _, _, _, _, _ = sendRawRequestFor(targetID, raw, srv.URL, jar) },
 		"repeater":         func() { executeReplaySend(targetID, raw, srv.URL, false) },
-		"repeater, chain":  func() { runReplayRedirectChain(targetID, raw, srv.URL, jar, 3) },
+		"repeater, chain":  func() { runReplayRedirectChain(targetID, raw, srv.URL, jar, 3, func(string) string { return "" }) },
 		"endpoint details": func() { investigateEndpointCtx(run, "", srv.URL+"/hop", srv.URL+"/hop", "GET", nil, nil, nil) },
 	} {
 		send()

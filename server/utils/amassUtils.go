@@ -578,6 +578,12 @@ func ExecuteAndParseAmassScan(scanID, domain string) {
 	// amassWildcardCommandArgs in wildcardWire.go for the composition and precedence rules.
 	stored, scopeTargetID := wildcardWireStoredSettings(ctx, "amass_scans", scanID, "amass")
 	args, configNotes := amassWildcardCommandArgs(domain, rateLimit, stored)
+	scope := LoadScanScope(scopeTargetID)
+	if scope.shutsOutDomain(domain) {
+		UpdateScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		return
+	}
+	args = append(args, amassScopeArgs(scope)...)
 	if len(stored) > 0 {
 		log.Printf("[INFO] Amass is using %d stored Wildcard setting(s) for scope target %s", len(stored), scopeTargetID)
 	}

@@ -14,6 +14,21 @@ export function hostMatches(host, suffixes) {
   });
 }
 
+// deniedByScope reports whether a scope rule shuts an address out. The pattern comes from the server and
+// starts with (?i), which JavaScript writes as a flag. A pattern that cannot be read shuts out everything.
+let denyRule = { pattern: '', test: () => false };
+export function deniedByScope(address, pattern) {
+  pattern = String(pattern || '');
+  if (denyRule.pattern !== pattern) {
+    denyRule = { pattern, test: () => pattern !== '' };
+    try {
+      const re = new RegExp(pattern.replace(/^\(\?i\)/, ''), 'i');
+      denyRule.test = (a) => re.test(a);
+    } catch { /* stays closed */ }
+  }
+  return pattern !== '' && denyRule.test(String(address || ''));
+}
+
 export function hostOf(u) {
   try { return new URL(u).hostname.toLowerCase(); } catch { return ''; }
 }
