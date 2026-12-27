@@ -100,7 +100,7 @@ const FRAMEWORK_AND_DV_TOKENS = {
   '--workspace-rail-w': '20rem',
   '--help-w': '432px',
   '--docs-tree-w': '292px',
-  '--kb-sidebar-w': '20rem',
+  '--kb-sidebar-w': '22rem',
   '--pane-max': '1600px',
   '--drawer-w': '420px',
   '--modal-sm': '34rem',

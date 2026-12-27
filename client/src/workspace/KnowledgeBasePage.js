@@ -89,13 +89,16 @@ export default function KnowledgeBasePage({ articlePath = null, onOpenArticle = 
   const pendingLine = useRef(null);
   const wantedPath = useRef(null);
   const docRef = useRef(null);
+  const layoutRef = useRef(null);
   const kbPane = useResizablePane({
     storageKey: 'ars0n.layout.kbSidebarWidth',
-    defaultWidth: 320,
+    defaultWidth: 352,
     minWidth: 220,
     maxWidth: 440,
     side: 'left',
-    getDynamicMax: () => (typeof window === 'undefined' ? 440 : window.innerWidth - 420),
+    containerRef: layoutRef,
+    // Keeps 320px for the article, also with the help panel open.
+    getDynamicMax: () => (layoutRef.current?.clientWidth || window.innerWidth) - 320,
   });
 
   useEffect(() => {
@@ -288,7 +291,7 @@ export default function KnowledgeBasePage({ articlePath = null, onOpenArticle = 
         </div>
       </header>
 
-      <div className="kb-layout" style={{ '--kb-sidebar-w': `${kbPane.width}px` }}>
+      <div className="kb-layout" ref={layoutRef} style={{ '--kb-sidebar-w': `${kbPane.width}px` }}>
         <aside id="af-kb-sidebar" className="kb-sidebar" aria-label="Knowledge base files">
           <div className="kb-search">
             <Form.Control

@@ -49,6 +49,7 @@ export function useResizablePane({
   maxWidth,
   side = 'left',
   getDynamicMax = null,
+  containerRef = null,
 }) {
   const [preferredWidth, setPreferredWidth] = useState(() =>
     readStoredWidth(storageKey, defaultWidth, minWidth, maxWidth)
@@ -66,6 +67,16 @@ export function useResizablePane({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // A container can also change without a window resize, for example when the
+  // help panel opens beside it.
+  useEffect(() => {
+    const el = containerRef?.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => setViewportTick((n) => n + 1));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [containerRef]);
 
   void viewportTick;
   const rawDynamicMax =
@@ -141,6 +152,7 @@ export function useResizablePane({
         startX: e.clientX,
         startWidth: widthRef.current,
         latestWidth: widthRef.current,
+        moved: false,
       };
       setIsDragging(true);
       setResizingClass(true);
@@ -157,6 +169,7 @@ export function useResizablePane({
       const next = clamp(Math.round(drag.startWidth + signedDelta), minWidth, effectiveMaxRef.current);
       if (next !== drag.latestWidth) {
         drag.latestWidth = next;
+        drag.moved = true;
         widthRef.current = next;
         setPreferredWidth(next);
       }
@@ -185,7 +198,9 @@ export function useResizablePane({
       }
       setIsDragging(false);
       setResizingClass(false);
-      writeStoredWidth(storageKey, drag.latestWidth);
+      // A plain click must not replace a wider saved width with the one that
+      // happens to fit right now.
+      if (drag.moved) writeStoredWidth(storageKey, drag.latestWidth);
     },
     [setResizingClass, storageKey]
   );
