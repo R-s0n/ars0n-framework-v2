@@ -523,17 +523,22 @@ func TestInvestigateKeepsTheRulesOfTheTarget(t *testing.T) {
 	)
 	if _, err := dbPool.Exec(target.ctx, `INSERT INTO scope_target_engagement_config
 			(scope_target_id, custom_header_name, custom_header_value, custom_user_agent, user_agent_mode, max_rps, max_requests_per_run)
-		VALUES ($1, 'X-Research', 'tester', 'tester-agent', 'append', 40, 30)`, target.id); err != nil {
+		VALUES ($1, 'X-Research', 'tester', 'tester-agent', 'append', 40, 2)`, target.id); err != nil {
 		t.Fatal(err)
 	}
 	reflection, err := StartReflectionProbe(target.ctx, target.id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, message := waitForReflectionRun(target.ctx, reflection); status != "completed" {
-		t.Fatalf("the reflection probe ended as %q: %s", status, message)
+	if status, message := waitForReflectionRun(target.ctx, reflection); status != "completed" ||
+		!strings.HasPrefix(message, "Stopped after 1 of 3 inputs") || sent.Load() != 2 {
+		t.Fatalf("the reflection probe sent %d requests and ended as %q: %s", sent.Load(), status, message)
 	}
 	before := sent.Load()
+	if _, err := dbPool.Exec(target.ctx,
+		`UPDATE scope_target_engagement_config SET max_requests_per_run = 30 WHERE scope_target_id = $1`, target.id); err != nil {
+		t.Fatal(err)
+	}
 
 	status, message, _ := target.finish(target.start(quickSettings()))
 	if n := sent.Load() - before; n != 30 {

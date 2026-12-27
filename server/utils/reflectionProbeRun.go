@@ -282,7 +282,8 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 	var untested []reflectionPlanItem
 
 	for i, item := range plan {
-		if limit > 0 && completed >= limit {
+		// The check of the session before the run was a request too.
+		if limit > 0 && completed+1 >= limit {
 			limited = true
 			break
 		}
