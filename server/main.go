@@ -3600,31 +3600,11 @@ func getLiveWebServersCount(w http.ResponseWriter, r *http.Request) {
 
 	// If no results from IP/Port scans, try HTTPx scans (for Wildcard targets)
 	if count == 0 {
-		httpxQuery := `
-			SELECT COALESCE(
-				ARRAY_LENGTH(
-					ARRAY_REMOVE(
-						STRING_TO_ARRAY(TRIM(result), E'\n'), 
-						''
-					), 
-					1
-				), 
-				0
-			) as count
-			FROM httpx_scans 
-			WHERE scope_target_id = $1 
-			AND status = 'success' 
-			AND result IS NOT NULL 
-			AND TRIM(result) != ''
-			ORDER BY created_at DESC 
-			LIMIT 1
-		`
-
-		err = dbPool.QueryRow(context.Background(), httpxQuery, scopeTargetID).Scan(&count)
+		live, err := utils.LatestLiveWebServers(context.Background(), scopeTargetID)
 		if err != nil {
-			log.Printf("Error fetching live web servers count from HTTPx scans for scope target %s: %v", scopeTargetID, err)
-			count = 0
+			log.Printf("No live web servers from HTTPx scans for scope target %s: %v", scopeTargetID, err)
 		}
+		count = len(live)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -4783,15 +4763,28 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 		scopeTargetID).Scan(&targets, &templates, &severities, &uploadedTemplatesJSON,
 		&targetMode, &templateIDs, &excludeIDs, &excludeTags, &advancedConfigJSON)
 
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
+		templates, severities = utils.DefaultNucleiTemplates, utils.DefaultNucleiSeverities
+	} else if err != nil {
 		log.Printf("[ERROR] Failed to get Nuclei config: %v", err)
-		http.Error(w, "No Nuclei configuration found. Please configure targets and templates first.", http.StatusBadRequest)
+		http.Error(w, "Could not read the Nuclei settings of this target. Try again.", http.StatusInternalServerError)
 		return
 	}
 
+	message := "Nuclei scan started successfully"
 	if len(targets) == 0 {
-		http.Error(w, "No targets configured. Please configure targets first.", http.StatusBadRequest)
-		return
+		found, foundMode, reason, err := utils.NucleiTargetsWhenNoneChosen(r.Context(), scopeTargetID)
+		if err != nil {
+			log.Printf("[ERROR] Failed to work out the Nuclei targets of %s: %v", scopeTargetID, err)
+			http.Error(w, "Could not work out what to scan on this target. Try again.", http.StatusInternalServerError)
+			return
+		}
+		if len(found) == 0 {
+			http.Error(w, reason, http.StatusBadRequest)
+			return
+		}
+		targets, targetMode.String = found, foundMode
+		message = fmt.Sprintf("Nuclei scan started. No targets were chosen, so it runs on everything found so far: %d.", len(found))
 	}
 
 	var uploadedTemplates []map[string]interface{}
@@ -4933,7 +4926,7 @@ func startNucleiScan(w http.ResponseWriter, r *http.Request) {
 	response := map[string]string{
 		"scan_id": scanID,
 		"status":  "pending",
-		"message": "Nuclei scan started successfully",
+		"message": message,
 	}
 
 	log.Printf("[INFO] Nuclei scan %s initiated for scope target %s", scanID, scopeTargetID)
@@ -5095,50 +5088,21 @@ func getWildcardNucleiTargets(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[INFO] Getting wildcard Nuclei targets (HTTPX results) for scope target: %s", scopeTargetID)
 
-	var result sql.NullString
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT result FROM httpx_scans 
-		WHERE scope_target_id = $1::uuid AND status = 'success'
-		ORDER BY created_at DESC LIMIT 1
-	`, scopeTargetID).Scan(&result)
-
-	if err != nil {
-		if err == pgx.ErrNoRows {
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"targets": []interface{}{},
-				"count":   0,
-			})
-			return
-		}
+	live, err := utils.LatestLiveWebServers(r.Context(), scopeTargetID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, utils.ErrLastHttpxFoundNothing) {
 		log.Printf("[ERROR] Failed to get HTTPX results: %v", err)
 		http.Error(w, "Failed to get live web servers", http.StatusInternalServerError)
 		return
 	}
 
-	var targets []map[string]interface{}
-	if result.Valid && result.String != "" {
-		lines := strings.Split(result.String, "\n")
-		for i, line := range lines {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-
-			var httpxResult map[string]interface{}
-			urlStr := line
-			if err := json.Unmarshal([]byte(line), &httpxResult); err == nil {
-				if u, ok := httpxResult["url"].(string); ok && u != "" {
-					urlStr = u
-				}
-			}
-
-			targets = append(targets, map[string]interface{}{
-				"id":               fmt.Sprintf("httpx-%d", i),
-				"url":              urlStr,
-				"asset_type":       "live_web_server",
-				"asset_identifier": urlStr,
-			})
-		}
+	targets := make([]map[string]interface{}, 0, len(live))
+	for i, address := range live {
+		targets = append(targets, map[string]interface{}{
+			"id":               fmt.Sprintf("httpx-%d", i),
+			"url":              address,
+			"asset_type":       "live_web_server",
+			"asset_identifier": address,
+		})
 	}
 
 	log.Printf("[INFO] Found %d live web server targets for wildcard scope target %s", len(targets), scopeTargetID)

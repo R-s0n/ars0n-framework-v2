@@ -147,13 +147,14 @@ const X8_FIELDS = {
 // object. advanced_config is a map on the Go side, so keys outside this list survive a round trip,
 // unlike every other tool here.
 const NUCLEI_FIELDS = {
-  targets: 'Attack-surface asset ids to scan. Empty means the target mode decides.',
+  targets: 'What to scan: attack-surface asset ids in "attack_surface" mode, plain URLs in "httpx" mode. ' +
+    'Empty means the scan picks them when it starts: the live web servers of a Wildcard target, the address and valid endpoints of a URL target, every attack-surface asset of a Company target.',
   templates: 'Template categories to run: cves, vulnerabilities, exposures, technologies, misconfiguration, takeovers, network, dns, headless. ' +
     'Defaults to cves, vulnerabilities, exposures, misconfiguration and takeovers. The other four are off by default because network and dns duplicate the port and DNS enumeration stages, technologies is fingerprinting rather than a vulnerability class, and headless needs a browser per template.',
   severities: 'Severities to report: critical, high, medium, low, info. ' +
     'Defaults to everything except info, which is the bulk of Nuclei output and buries the actionable findings.',
   uploaded_templates: 'Custom templates uploaded through the UI. Objects, passed through untouched.',
-  target_mode: '"attack_surface" (URL and Company workflows) or "httpx" (Wildcard, scan the live web servers). Empty saves as attack_surface.',
+  target_mode: 'How to read targets: "attack_surface" for asset ids (Company), "httpx" for plain URLs (Wildcard and URL). Empty saves as attack_surface. It does not matter when targets is empty.',
   template_ids: 'Individual template ids to run, which narrows far harder than a category.',
   exclude_ids: 'Template ids to skip. Reach for this when one noisy template floods the findings.',
   exclude_tags: 'Template tags to skip.',
@@ -659,12 +660,12 @@ async function manageWordlists(params) {
 
 // Returns the stored config plus whether anything was actually stored. The config routes answer a
 // missing row with {} for ffuf, arjun and x8, and with a fully populated default object
-// for the crawlers and nuclei, so "empty object" is the only signal that nothing exists yet.
+// for the crawlers and nuclei. nuclei marks its defaults with created_at null.
 async function readConfig(spec, path) {
   const raw = await apiGet(path);
   const cfg = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const stored = Object.keys(cfg).length > 0;
-  if (stored) return { stored: true, config: cfg };
+  if (stored) return { stored: cfg.created_at !== null, config: cfg };
 
   const seed = SEED_DEFAULTS[toolNameFor(spec)];
   return { stored: false, config: seed ? { ...seed } : {} };
