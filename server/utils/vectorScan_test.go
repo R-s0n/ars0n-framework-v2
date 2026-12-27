@@ -486,9 +486,10 @@ func TestAResponseIsNeverComposed(t *testing.T) {
 	}
 }
 
-func TestExitDescriptionSaysWhyZeroIsSuspicious(t *testing.T) {
-	if got := exitDescription(nil); !strings.Contains(got, "0") || !strings.Contains(got, "clean") {
-		t.Errorf("a zero exit next to a refusal is the surprising part and must be spelled out, got %q", got)
+// This text is stored with every successful run and shown next to its findings.
+func TestExitDescriptionOfASuccessfulRun(t *testing.T) {
+	if got := exitDescription(nil); got != "0 (success)" {
+		t.Errorf("got %q", got)
 	}
 }
 

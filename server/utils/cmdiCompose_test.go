@@ -278,7 +278,7 @@ func TestSSTImapFindingCarriesTheEngine(t *testing.T) {
 	stdout := `[+] SSTImap identified the following injection point:
   Query parameter: name
   Engine: Jinja2
-  Injection: *
+  Injection: {{*}}
   Context: text
   OS: linux
   Technique: render
@@ -291,6 +291,9 @@ func TestSSTImapFindingCarriesTheEngine(t *testing.T) {
 	f := findings[0]
 	if !strings.Contains(f.Confidence, "Jinja2") || f.InjectType != "Jinja2" {
 		t.Errorf("the engine was lost: confidence=%q injectType=%q", f.Confidence, f.InjectType)
+	}
+	if f.Payload != "{{7*7}}" || !strings.Contains(f.Evidence, "Technique: render") {
+		t.Errorf("the payload must be something to send, not the technique: %q in %q", f.Payload, f.Evidence)
 	}
 	if !strings.Contains(f.Evidence, "Shell command execution") {
 		t.Errorf("the confirmed capabilities are the impact and must be kept: %q", f.Evidence)
@@ -320,10 +323,10 @@ func TestTInjACertaintyBecomesSeverity(t *testing.T) {
 	// evidence". They are doc.Default, its UNPAYLOADED baseline probe, so storing them put a GET with
 	// no payload and no credentials on a POST-body finding, claimed the CAPTURED evidence class for
 	// it, and suppressed the framework's own reconstruction because RawRequest was non-empty.
-	// TInjA reports no PER-FINDING bytes, so the honest answer is to store none and let the framework
-	// compose a request from the vector and label it COMPOSED.
-	if f.RawRequest != "" || f.RawResponse != "" {
-		t.Errorf("TInjA has no per-finding request or response; storing its baseline probe claims "+
+	// This report lists no payload request, so none is stored and the framework composes one from the
+	// vector and labels it COMPOSED.
+	if f.RawRequest != "" || f.RawResponse != "" || f.Payload != "" {
+		t.Errorf("this report has no payload request; storing the baseline probe claims "+
 			"evidence about a different request. got request %q response %q", f.RawRequest, f.RawResponse)
 	}
 	if tinjaSeverityFor("Very Low") == "critical" {
@@ -785,7 +788,7 @@ func TestTInjAFindingsDoNotCarryTheBaselineProbeAsEvidence(t *testing.T) {
 		}
 		// Empty is the honest answer: the framework composes from the vector and marks it COMPOSED.
 		if strings.TrimSpace(f.RawRequest) != "" || strings.TrimSpace(f.RawResponse) != "" {
-			t.Errorf("TInjA reports no per-finding bytes, so nothing should be claimed as captured; "+
+			t.Errorf("this report lists no payload request, so nothing should be claimed as captured; "+
 				"got request %q response %q", f.RawRequest, f.RawResponse)
 		}
 	}
