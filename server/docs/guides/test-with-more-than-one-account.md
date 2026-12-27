@@ -14,8 +14,8 @@ summary: Identities, roles, and who may do what.
 ### 1. Record a login flow for each test account
 
 1. Open the **Authentication** step on your URL target.
-2. In the Chrome extension (**Auth Recording**), label the first recording clearly (for example `Northwind Admin`) and sign in with Account A. Stop recording and verify it replays cleanly.
-3. Sign out in Chrome, label the second recording (for example `Northwind Member`), and sign in with Account B. Stop recording and verify it replays cleanly.
+2. In the Chrome extension (**Auth Recording**), label the first recording clearly (for example `Northwind Admin`) and sign in with Account A. Stop recording, open the flow in **Record auth flows**, click **Replay**, then **Save as session**.
+3. Sign out in Chrome, label the second recording (for example `Northwind Member`), and sign in with Account B. Stop recording, then replay it and save its session the same way.
 4. If either session expires quickly, attach **Session Keeper** to keep each account's token refreshed automatically. See [Keep a session alive](./keep-a-session-alive.md).
 
 ### 2. Document identities and expected access rules

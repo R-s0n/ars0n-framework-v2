@@ -3070,3 +3070,41 @@ func TestThePrincipalSegmentIsTheAccountItNames(t *testing.T) {
 		}
 	}
 }
+
+// These cookies hold the session themselves. They were all called "Server-side session id".
+func TestSignedCookiesAreNamedAsSuch(t *testing.T) {
+	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
+	issued := now.Add(-2 * time.Hour)
+	seconds := make([]byte, 4)
+	binary.BigEndian.PutUint32(seconds, uint32(issued.Unix()))
+	base62 := ""
+	for n := issued.Unix(); n > 0; n /= 62 {
+		base62 = string("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[n%62]) + base62
+	}
+	sha1, sha256 := strings.Repeat("aB3", 9), strings.Repeat("x", 43)
+	body := "eyJ1c2VyIjoxfQ"
+	for name, c := range map[string]struct {
+		cookie, value string
+		signed, dated bool
+	}{
+		"flask":                     {"session", body + "." + b64url(seconds) + "." + sha1, true, true},
+		"flask, compressed":         {"session", "." + body + "." + b64url(seconds) + "." + sha1, true, true},
+		"flask shape, no date":      {"session", body + ".AAAAAA." + sha1, false, false},
+		"django":                    {"sessionid", body + ":" + base62 + ":" + sha256, true, true},
+		"rails, signed":             {"_shop_session", "BAh7B0kiD3Nlc3Npb25faWQ%3D--" + strings.Repeat("a1", 20), true, false},
+		"rails, encrypted":          {"_shop_session", "a1B2c3D4e5F6--" + strings.Repeat("Q", 16) + "--" + strings.Repeat("Z", 22) + "%3D%3D", true, false},
+		"express cookie-session":    {"session", "eyJ1c2VyIjoxfQ==", true, false},
+		"settings, not a session":   {"theme", "eyJ1c2VyIjoxfQ==", false, false},
+		"laravel, id on the server": {"laravel_session", base64.StdEncoding.EncodeToString([]byte(`{"iv":"a","value":"b","mac":"c"}`)), false, false},
+		"express, id on the server": {"connect.sid", "s%3Aabcdef0123456789." + sha256, false, false},
+		"an id":                     {"sid", "0f8b2c1d4e5a69788796a5b4c3d2e1f0", false, false},
+	} {
+		p := ProfileCredential(NewCredential(c.value), CredentialCarrier{Kind: "cookie", Name: c.cookie}, now)
+		if (p.Kind == CredentialKindSignedCookie) != c.signed || (!c.signed && p.Kind != CredentialKindSessionID) {
+			t.Errorf("%s: kind = %s (%s)", name, p.Kind, p.KindEvidence)
+		}
+		if p.IssuedAtKnown != c.dated || (c.dated && !p.IssuedAt.Equal(issued)) {
+			t.Errorf("%s: issued %v, want %v", name, p.IssuedAt, issued)
+		}
+	}
+}
