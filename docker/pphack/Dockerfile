@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # Debian 13 (trixie) slim, pinned by multi-arch index digest. trixie, not bookworm: Chromium is only
 # patched in trixie-security (DSA-6577-1). Take the signed security updates and fail the build if the
 # trust store still holds a root of the 2026-10 eMudhra/emSign compromise.
-FROM debian:trixie-20261005-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f
+FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates chromium fonts-liberation \
     && rm -rf /var/lib/apt/lists/* \
