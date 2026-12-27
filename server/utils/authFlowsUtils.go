@@ -793,6 +793,17 @@ func resolveBaseURL(rawRequest, flowBaseURL string) string {
 	return ""
 }
 
+// baseURLForTarget is resolveBaseURL for a request that belongs to a scope target and names no base URL.
+// The host and port stay the request's own. Only the scheme, which raw bytes do not carry, is looked up.
+func baseURLForTarget(ctx context.Context, scopeTargetID, rawRequest string) string {
+	base := resolveBaseURL(rawRequest, "")
+	host := strings.TrimPrefix(base, "https://")
+	if host == "" {
+		return ""
+	}
+	return schemeForHost(ctx, scopeTargetID, host) + "://" + host
+}
+
 // hostOnly strips a port so a Host header can be compared with a base URL's authority.
 func hostOnly(hostport string) string {
 	if i := strings.LastIndex(hostport, ":"); i > 0 && !strings.Contains(hostport[i:], "]") {
