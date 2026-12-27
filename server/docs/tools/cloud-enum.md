@@ -40,6 +40,10 @@ This table is generated directly from the application registries so names, defau
 | Verbose enumeration output (`-v`) | Off. | On or off | cloud_enum's stdout is where it announces the things that never reach the log file at all: the rate-limit skip, the mutation count, the active wordlist paths, the region and service selection it actually used. The runner already captures stdout via CombinedOutput, so turning this on is the difference between diagnosing a zero-result scan and guessing at it. Warning: IT CANNOT CHANGE RESULTS. It changes stdout, and the runner parses the LOG FILE, never stdout. Present it as a diagnostic, not as coverage. Note also that the runner currently DISCARDS stdout apart from one log line and never writes it onto the scan row, so this option is only half useful until stdout is stored the way storeDiscoveryScanOutput already does it for the URL crawlers. What -v adds beyond the default banner was NOT observed. |
 <!-- /generated -->
 
+## Use your own lists
+
+You can upload a mutations list, a brute-force list and a file with resolvers in **Configure**. The dialog shows the file in use and how many lines it has. Press **Remove** and then **Save** to go back to the default list. A scan whose uploaded file is gone stops and says so.
+
 ## Read the results
 
 Press **Results** or the count on the **Cloud Enum** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.

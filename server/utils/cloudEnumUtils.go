@@ -128,8 +128,25 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 	log.Printf("[CLOUD-ENUM] [INFO] Loaded config for company %s: keywords=%v, dns_mode=%s, resolver_config=%s",
 		companyName, config.Keywords, config.DNSResolverMode, config.ResolverConfig)
 
-	containerName := "ars0n-framework-v2-cloud_enum-1"
+	containerName := cloudEnumContainer
 	logFile := fmt.Sprintf("/tmp/cloud_enum_%s.json", scanID)
+
+	// The lists of this scan are copied in under its own name, and one that cannot be copied stops the scan.
+	listFile := func(kind string) string { return fmt.Sprintf("/tmp/custom_%s_%s.txt", kind, scanID) }
+	defer func() {
+		rmCtx, rmCancel := scanHousekeepingCtx(ctx)
+		defer rmCancel()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", containerName, "rm", "-f",
+			listFile("resolvers"), listFile("mutations"), listFile("brute"), fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID)).Run()
+	}()
+	useList := func(path, kind string) bool {
+		err := copyCloudEnumFile(ctx, path, listFile(kind))
+		if err != nil {
+			log.Printf("[CLOUD-ENUM] [ERROR] Scan %s: %v", scanID, err)
+			UpdateCloudEnumScanStatus(scanID, "error", "", "Cloud Enum did not run: "+err.Error()+".", "", time.Since(startTime).String())
+		}
+		return err == nil
+	}
 
 	// Build base command
 	command := []string{
@@ -153,13 +170,22 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 		if config.ResolverConfig == "default" {
 			// Use built-in resolver file
 			command = append(command, "-nsf", "/app/resolvers.txt")
-		} else if config.ResolverConfig == "custom" && config.ResolverFilePath != "" {
-			// Copy custom resolver file to container
-			copyResolverFile(containerName, config.ResolverFilePath, scanID)
-			command = append(command, "-nsf", fmt.Sprintf("/tmp/custom_resolvers_%s.txt", scanID))
+		} else if config.ResolverConfig == "custom" {
+			if config.ResolverFilePath == "" {
+				UpdateCloudEnumScanStatus(scanID, "error", "", "Cloud Enum did not run: the settings ask for your own resolvers, but no file was uploaded. Upload one or choose another resolver pool.", "", time.Since(startTime).String())
+				return
+			}
+			if !useList(config.ResolverFilePath, "resolvers") {
+				return
+			}
+			command = append(command, "-nsf", listFile("resolvers"))
 		} else if config.ResolverConfig == "hybrid" {
 			// Create hybrid resolver file
-			createHybridResolverFile(containerName, config.AdditionalResolvers, scanID)
+			if err := createHybridResolverFile(containerName, config.AdditionalResolvers, scanID); err != nil {
+				log.Printf("[CLOUD-ENUM] [ERROR] Scan %s: %v", scanID, err)
+				UpdateCloudEnumScanStatus(scanID, "error", "", "Cloud Enum did not run: your resolvers could not be added to the built-in ones. "+err.Error(), "", time.Since(startTime).String())
+				return
+			}
 			command = append(command, "-nsf", fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID))
 		}
 	} else if config.DNSResolverMode == "single" && config.CustomDNSServer != "" {
@@ -190,14 +216,18 @@ func ExecuteAndParseCloudEnumScan(scanID, companyName string) {
 
 	// Add custom mutation file if available
 	if config.MutationsFilePath != "" {
-		copyMutationFile(containerName, config.MutationsFilePath, scanID)
-		command = append(command, "-m", fmt.Sprintf("/tmp/custom_mutations_%s.txt", scanID))
+		if !useList(config.MutationsFilePath, "mutations") {
+			return
+		}
+		command = append(command, "-m", listFile("mutations"))
 	}
 
 	// Add custom brute force file if available
 	if config.BruteFilePath != "" {
-		copyBruteFile(containerName, config.BruteFilePath, scanID)
-		command = append(command, "-b", fmt.Sprintf("/tmp/custom_brute_%s.txt", scanID))
+		if !useList(config.BruteFilePath, "brute") {
+			return
+		}
+		command = append(command, "-b", listFile("brute"))
 	}
 
 	// Add service selection flags
@@ -595,76 +625,21 @@ func loadCloudEnumConfig(scopeTargetID string) CloudEnumConfig {
 	return config
 }
 
-// copyResolverFile copies a custom resolver file to the container
-func copyResolverFile(containerName, sourcePath, scanID string) {
-	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyResolverFile: %q", scanID)
-		return
-	}
-	destPath := fmt.Sprintf("/tmp/custom_resolvers_%s.txt", scanID)
-
-	// Copy file to container
-	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
-	if err := copyCmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to copy resolver file to container: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Copied resolver file to container: %s", destPath)
-	}
-}
-
 // createHybridResolverFile creates a hybrid resolver file combining defaults with additional resolvers
-func createHybridResolverFile(containerName, additionalResolvers, scanID string) {
+func createHybridResolverFile(containerName, additionalResolvers, scanID string) error {
 	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in createHybridResolverFile: %q", scanID)
-		return
+		return fmt.Errorf("unsafe scan id %q", scanID)
 	}
 	destPath := fmt.Sprintf("/tmp/hybrid_resolvers_%s.txt", scanID)
 
 	// Read default resolvers without shell interpolation, combine in Go, and stream over stdin.
 	baseBytes, err := exec.Command("docker", "exec", containerName, "cat", "/app/resolvers.txt").Output()
 	if err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to read default resolvers from container: %v", err)
-		return
+		return err
 	}
 	combined := BuildHybridResolverContent(string(baseBytes), additionalResolvers)
 
 	cmd := exec.Command("docker", "exec", "-i", containerName, "sh", "-c", `cat > "$1"`, "_", destPath)
 	cmd.Stdin = strings.NewReader(combined)
-	if err := cmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to create hybrid resolver file: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Created hybrid resolver file: %s", destPath)
-	}
-}
-
-// copyMutationFile copies a custom mutation file to the container
-func copyMutationFile(containerName, sourcePath, scanID string) {
-	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyMutationFile: %q", scanID)
-		return
-	}
-	destPath := fmt.Sprintf("/tmp/custom_mutations_%s.txt", scanID)
-
-	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
-	if err := copyCmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to copy mutation file to container: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Copied mutation file to container: %s", destPath)
-	}
-}
-
-// copyBruteFile copies a custom brute force file to the container
-func copyBruteFile(containerName, sourcePath, scanID string) {
-	if !IsSafeIdentifier(scanID) {
-		log.Printf("[CLOUD-ENUM] [ERROR] Refusing unsafe scanID in copyBruteFile: %q", scanID)
-		return
-	}
-	destPath := fmt.Sprintf("/tmp/custom_brute_%s.txt", scanID)
-
-	copyCmd := exec.Command("docker", "cp", sourcePath, fmt.Sprintf("%s:%s", containerName, destPath))
-	if err := copyCmd.Run(); err != nil {
-		log.Printf("[CLOUD-ENUM] [ERROR] Failed to copy brute file to container: %v", err)
-	} else {
-		log.Printf("[CLOUD-ENUM] [INFO] Copied brute file to container: %s", destPath)
-	}
+	return cmd.Run()
 }
