@@ -97,13 +97,15 @@ export default function AddWildcardTargetsModal({
       setAddingDomains((prev) => new Set([...prev, domain]));
       setError('');
       try {
-        await addChildScopeTarget({
+        const added = await addChildScopeTarget({
           parentId,
           type: 'Wildcard',
           value: `*.${domain}`,
         });
         setAddedDomains((prev) => new Set([...prev, domain]));
-        showToast({ variant: 'success', title: `Added *.${domain} as target` });
+        showToast(added
+          ? { variant: 'success', title: `Added *.${domain} as target` }
+          : { variant: 'info', title: `*.${domain} is already a target` });
         try {
           await fetchScopeTargets?.();
         } catch {

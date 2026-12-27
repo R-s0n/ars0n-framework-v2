@@ -167,6 +167,7 @@ import { WIRED_CATEGORIES } from './data/wiredCategories';
 
 import { normalizeTriageStatus, triageCardLine } from './utils/triageCardHelpers';
 import { summariseSessionTtl } from './utils/sessionCardHelpers';
+import { addScopeTarget } from './utils/addChildTarget';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
 const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
@@ -1638,36 +1639,6 @@ function App() {
     );
   };
 
-  const handleAddWildcardTarget = async (domain) => {
-    try {
-      const response = await fetch(`/api/scopetarget/add`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          type: 'Wildcard',
-          mode: 'Passive',
-          scope_target: domain,
-          active: false,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to add wildcard target');
-      }
-
-      await fetchScopeTargets();
-      setToastTitle('Success');
-      setToastMessage(`Added ${domain} as Wildcard target successfully`);
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
-    } catch (error) {
-      console.error('Error adding wildcard target:', error);
-      throw error;
-    }
-  };
-
   useEffect(() => {
     fetchScopeTargets();
   }, [isScanning]);
@@ -2120,7 +2091,7 @@ function App() {
 
         if (!response.ok) {
           // A refused target comes back with the reason in plain text.
-          const reason = response.status === 400 ? (await response.text().catch(() => '')).trim() : '';
+          const reason = [400, 409].includes(response.status) ? (await response.text().catch(() => '')).trim() : '';
           setErrorMessage(reason || 'Could not save the scope target. Try again.');
           return;
         }
@@ -2915,27 +2886,13 @@ function App() {
 
           const domain = scope.attributes.asset_identifier;
           addSlowburnLog(setSlowburnProgress, `Adding and scanning ${domain}...`, 'info');
-          setSlowburnProgress(prev => prev ? { ...prev, currentTarget: domain } : null);
+          setSlowburnProgress(prev => prev ? { ...prev, currentTarget: domain, currentTargetId: null } : null);
 
           // Add the wildcard target to the framework
           try {
-            const addRes = await fetch('/api/scopetarget/add', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                type: 'Wildcard',
-                mode: 'Passive',
-                scope_target: domain,
-                active: false,
-              }),
-            });
-
-            if (!addRes.ok) {
-              // Target might already exist, try to find it
-              addSlowburnLog(setSlowburnProgress, `Target ${domain} may already exist, looking up...`, 'info');
-            } else {
-              addSlowburnLog(setSlowburnProgress, `Added ${domain} as Wildcard target`, 'success');
-            }
+            const added = await addScopeTarget({ type: 'Wildcard', mode: 'Passive', scope_target: domain, active: false });
+            if (added) addSlowburnLog(setSlowburnProgress, `Added ${domain} as Wildcard target`, 'success');
+            else addSlowburnLog(setSlowburnProgress, `${domain} is already a target`, 'info');
 
             // Refresh scope targets and find the one we just added
             await fetchScopeTargets();
@@ -2944,7 +2901,7 @@ function App() {
             // Find the target we just added (refetch latest)
             const readRes = await fetch('/api/scopetarget/read');
             const allTargets = readRes.ok ? await readRes.json() : [];
-            const matchedTarget = allTargets.find(t => t.scope_target === domain && t.type === 'Wildcard');
+            const matchedTarget = allTargets.find(t => t.type === 'Wildcard' && t.scope_target.toLowerCase() === domain.toLowerCase());
 
             if (!matchedTarget) {
               addSlowburnLog(setSlowburnProgress, `Could not find target ${domain} after adding, skipping...`, 'error');
@@ -5825,10 +5782,7 @@ function App() {
         if (res.status === 409) {
           setDetectRun({ status: 'running' });
         } else {
-          const msg = (data && (data.message || data.error)) || `Could not start the run (${res.status}).`;
-          setDetectRun({ status: 'error', last_error: msg });
-          setDetectStarting(false);
-          return;
+          throw new Error((data && (data.message || data.error)) || `The server answered ${res.status}.`);
         }
       } else {
         setDetectRun({
@@ -8774,7 +8728,6 @@ function App() {
         show={showAddWildcardTargetsModal}
         handleClose={handleCloseAddWildcardTargetsModal}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
-        onAddWildcardTarget={handleAddWildcardTarget}
         scopeTargets={scopeTargets}
         fetchScopeTargets={fetchScopeTargets}
         investigateResults={mostRecentInvestigateScan?.result ? JSON.parse(mostRecentInvestigateScan.result) : []}

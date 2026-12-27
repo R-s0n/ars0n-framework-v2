@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import NestedWorkflowStepBody from './NestedWorkflowStepBody';
+import { showToast } from '../../components/ui/ToastProvider';
+
+vi.mock('../../components/ui/ToastProvider', async (original) => ({ ...(await original()), showToast: vi.fn() }));
 
 afterEach(() => {
   cleanup();
@@ -138,5 +141,31 @@ describe('NestedWorkflowStepBody (Board 4)', () => {
     });
     expect(screen.queryByRole('tab', { name: /Finished/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Auto scan these targets/i })).toBeNull();
+  });
+
+  it('says how many targets were already added', async () => {
+    const answers = [{ created: ['w3'], reused: ['w4', 'w5'] }, { created: [], reused: ['w4'] }];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => ({
+      ok: true,
+      json: async () => (opts?.method === 'POST'
+        ? answers.shift()
+        : { items: [{ name: '*.fresh.example', target_id: null, linked: false, status: 'not_added', counts: {} }] }),
+    }));
+    render(
+      <NestedWorkflowStepBody
+        childType="Wildcard"
+        sectionId="wildcard-workflow"
+        ws={{ activeTarget: { id: 'c1', type: 'Company', scope_target: 'Example' }, scopeTargets: [] }}
+      />
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 1 wildcard target' }));
+    await waitFor(() => expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({
+      title: 'Added 1 wildcard target',
+      message: '2 wildcard targets were already added.',
+    })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({
+      title: '*.fresh.example was already added',
+    })));
   });
 });
