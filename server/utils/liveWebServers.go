@@ -560,7 +560,7 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 			UpdateHttpxScanStatus(scanID, "cancelled", "", stderr.String(), MaskedCommand(cmd.Args), execTime)
 			return
 		}
-		errMsg := stderr.String()
+		errMsg := toolErrorText(err, stderr.String())
 		log.Printf("[ERROR] httpx scan failed for %s: %v\nStderr: %s", domain, err, errMsg)
 		log.Printf("[DEBUG] Command stdout: %s", stdout.String())
 		UpdateHttpxScanStatus(scanID, "error", "", errMsg, MaskedCommand(cmd.Args), execTime)

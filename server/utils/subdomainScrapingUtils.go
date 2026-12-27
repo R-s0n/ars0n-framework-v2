@@ -578,7 +578,7 @@ func ExecuteAndParseAssetfinderScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] Assetfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateAssetfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateAssetfinderScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 
@@ -835,7 +835,7 @@ func ExecuteAndParseGauScan(scanID, domain string) {
 		gauCancel()
 		log.Printf("[ERROR] GAU scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(stderr.String(), configNotes), cmd.String(), execTime)
+		UpdateGauScanStatus(scanID, "error", "", wildcardAnnotatedStderr(toolErrorText(err, stderr.String()), configNotes), cmd.String(), execTime)
 		return
 	}
 	gauCancel()
@@ -1633,7 +1633,7 @@ func ExecuteAndParseSubfinderScan(scanID, domain string) {
 	if err != nil && !limited {
 		log.Printf("[ERROR] Subfinder scan failed for %s: %v", domain, err)
 		log.Printf("[ERROR] stderr output: %s", stderr.String())
-		UpdateSubfinderScanStatus(scanID, "error", "", stderr.String(), cmd.String(), execTime)
+		UpdateSubfinderScanStatus(scanID, "error", "", toolErrorText(err, stderr.String()), cmd.String(), execTime)
 		return
 	}
 

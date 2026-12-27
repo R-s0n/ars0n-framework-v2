@@ -269,7 +269,9 @@ func (h *hostRuns) add(host string, err error, timedOut bool, stderr string, kep
 		return
 	}
 	reason := shortReason(stderr)
-	if reason == "" {
+	if toolWasKilled(err) {
+		reason = toolKilledReason
+	} else if reason == "" {
 		reason = err.Error()
 	}
 	h.failed = append(h.failed, host+" ("+reason+")")
