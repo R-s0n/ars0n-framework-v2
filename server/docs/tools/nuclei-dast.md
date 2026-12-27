@@ -34,7 +34,6 @@ This table is generated directly from the application registries so names, defau
 | Show fuzz points (`-dfp`) | off. Useful when a vector reports nothing and you want to see what was actually fuzzed | On or off | off. Useful when a vector reports nothing and you want to see what was actually fuzzed |
 | Exclude templates (`-et`) | Tool default | string | Passed to tool runner. |
 | Additional template path (`-t`) | a directory inside the container | path | a directory inside the container |
-| Follow redirects (`-fr`) | off, and it should stay off: the open redirect matchers read the Location header of the 30x itself | On or off | off, and it should stay off: the open redirect matchers read the Location header of the 30x itself |
 | Aggression (`-fa`) | low. Measured on a lab with a real SSRF, all three levels found it, so higher is more payloads rather than the difference between finding and not | low, medium, high | low. Measured on a lab with a real SSRF, all three levels found it, so higher is more payloads rather than the difference between finding and not |
 | Uninteresting parameter frequency (`-fuzz-param-frequency`) | 10 | int | 10 |
 | Override fuzzing mode (`-fm`) | whatever the template says | single, multiple | whatever the template says |

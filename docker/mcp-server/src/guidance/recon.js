@@ -630,7 +630,8 @@ module.exports = {
       program: {
         tool: 'One program\'s in-scope and out-of-scope assets by handle.',
         lies: 'A wildcard in the scope table is not permission to scan every host that matches it; '
-          + 'read the out-of-scope rows in the same response.',
+          + 'read the out-of-scope rows in the same response. add_target does not store them: add a deny '
+          + 'rule for each of them on the targets that contain it, before the first scan.',
         next: 'add_target, manage_scope_rules',
       },
       programs: { tool: 'The programs this API key can see, paged.', next: 'hackerone_scope action:\"program\"' },

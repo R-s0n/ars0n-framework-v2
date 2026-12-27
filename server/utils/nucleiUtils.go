@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -276,6 +277,16 @@ func composeNucleiWildcardArgs(tool WildcardTool, settings map[string]any, args 
 	}
 
 	return out, notes
+}
+
+// nucleiWithoutRedirectFlags takes out the settings that follow redirects, also to another host.
+func nucleiWithoutRedirectFlags(args []string) []string {
+	for _, flag := range []string{"-fr", "-fhr"} {
+		for at := wildcardFlagIndex(args, nucleiWildcardBaseArity, flag); at >= 0; at = wildcardFlagIndex(args, nucleiWildcardBaseArity, flag) {
+			args = slices.Delete(slices.Clone(args), at, at+1)
+		}
+	}
+	return args
 }
 
 // nucleiUnsignedJSTemplateNote returns a note when an uploaded template is one nuclei v3.11 will not
@@ -564,7 +575,11 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	if err != nil {
 		return nucleiCommand, err
 	}
-	args = append(args, inScope...)
+	args = append(nucleiWithoutRedirectFlags(args), inScope...)
+	if wildcardFlagIndex(args, nucleiWildcardBaseArity, "-dr") >= 0 {
+		// Nuclei does not start with both.
+		args = nucleiWithoutRedirectFlags(args)
+	}
 	for _, note := range scopeNotes {
 		defer noteOnRun("nuclei", scanID, note)
 	}

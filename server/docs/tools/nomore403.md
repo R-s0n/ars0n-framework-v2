@@ -61,7 +61,6 @@ This table is generated directly from the application registries so names, defau
 | Raw authority forms | Tool default | On or off | Passed to tool runner. |
 | Raw desync. WRITES TO THE TARGET: it sends four raw POST requests, three of them with a body, to probe how the front end and the back end disagree about request framing. Skipped unless state-changing requests are allowed. | Tool default | On or off | Passed to tool runner. |
 | Raw duplicate headers | Tool default | On or off | Passed to tool runner. |
-| Follow redirects (`-r`) | Tool default | On or off | Passed to tool runner. |
 | Retry backoff (ms) (`--retry-backoff-ms`) | 500 | int | 500 |
 | Retries (`--retry-count`) | 2 | int | 2 |
 | Only these status codes (`--status`) | 200,301 | string | 200,301 |

@@ -18,21 +18,28 @@ const SYNTAX = `
   re:prod-[0-9]+\\.acme\\.io  full-match regex                      (WIDE)
   !cdn.example.com         DENY that subtree
   !=cdn.example.com        DENY that exact host
+  https://example.com/app  only /app and what is below it, on example.com and its subdomains
+  !example.com/admin       DENY that path and what is below it
+  !/logout                 DENY that path on every host of the target
 
 A deny always wins, whatever else matches, with no ordering and no specificity override.
-Once ANY rule exists it is the whole boundary: the old host list is no longer consulted.`;
+Rules of a Company reach its Wildcards and URLs, and rules of a Wildcard reach its URLs.
+A target without an allow rule of its own keeps its normal boundary, so a deny rule only takes away.
+The first allow rule replaces that boundary: from then on only what an allow rule names is in scope.
+A pasted address with a path becomes a rule for that path, never for the whole host.`;
 
 const manageScopeRulesSchema = z.object({
   action: z.enum(['list', 'preview', 'add', 'remove', 'enable', 'disable', 'syntax']).describe(
     'list: the rules on a target, each with the sentence it renders as and whether it is enabled, ' +
-    'plus the legacy host list that still applies when no rule exists. ' +
+    'the rules it takes over from its Wildcard or Company, and the host list that applies while ' +
+    'it has no allow rule. ' +
     'preview: parse a rule WITHOUT storing it and report the sentence, the blast radius, and which ' +
     'already-recorded hosts it would newly allow or newly deny. Always do this before add. ' +
-    'add: store a rule. A rule whose blast radius is "wide" is refused unless confirm_wide carries ' +
-    'its exact canonical text. ' +
+    'add: store a rule. A rule whose blast radius is "wide", or that puts the target itself out of ' +
+    'scope, is refused unless confirm_wide carries its exact canonical text. ' +
     'remove: delete a rule by id. ' +
-    'enable / disable: switch a stored rule on or off without losing its text. Enabling a wide ' +
-    'rule needs the same confirmation adding one does. ' +
+    'enable / disable: switch a stored rule on or off without losing its text. The same ' +
+    'confirmation is needed when that widens the scope or puts the target itself out of scope. ' +
     'syntax: the rule grammar, with no arguments needed.'),
 
   target_id: z.string().uuid().optional().describe(
@@ -44,7 +51,8 @@ const manageScopeRulesSchema = z.object({
   note: z.string().optional().describe('add: why this rule exists. Shown next to it.'),
   confirm_wide: z.string().optional().describe(
     'add / enable: the rule\'s exact canonical text, which is what the refusal message quotes back. ' +
-    'Required only for a rule that can admit hosts nobody has seen yet. It is the canonical text ' +
+    'Required for a rule that can admit hosts nobody has seen yet, and for one that puts the target ' +
+    'itself out of scope. Ask the person before you confirm the second kind. It is the canonical text ' +
     'rather than a boolean so a rule cannot be confirmed by accident or in place of a different one.'),
 });
 
@@ -72,12 +80,15 @@ async function manageScopeRules(params) {
           enabled: r.enabled,
           note: r.note || undefined,
         })),
-        // Shown because until a rule exists this list IS the enforced boundary, and a view that
+        inherited_rules: (body.inherited_rules || []).map((r) => ({
+          rule: r.canonical, means: r.sentence, effect: r.effect, enabled: r.enabled, set_on: r.from,
+        })),
+        // Shown because without an allow rule this list IS the enforced boundary, and a view that
         // hid it would be describing something other than what the scanners will do.
         legacy_hosts: body.legacy_hosts || [],
-        note: body.rules_active
-          ? 'Rules are in force. legacy_hosts is NOT consulted while any rule exists.'
-          : 'No rules yet, so legacy_hosts is the enforced boundary.',
+        note: body.allow_rules_present
+          ? 'Only what an allow rule names is in scope. legacy_hosts is NOT consulted.'
+          : 'No allow rule, so the boundary is the target and legacy_hosts, less what a deny rule names.',
       };
     }
 
@@ -95,6 +106,7 @@ async function manageScopeRules(params) {
         blast: body.rule.blast,
         newly_allowed: body.newly_allowed || [],
         newly_denied: body.newly_denied || [],
+        targets_out_of_scope: body.targets_out_of_scope?.length ? body.targets_out_of_scope : undefined,
         warning: body.warning,
         note: body.rule.blast === 'wide'
           ? 'This is WIDE. newly_allowed only lists hosts already recorded; the rule can admit ' +
@@ -146,7 +158,7 @@ async function manageScopeRules(params) {
   }
 }
 
-// A 428 is the wide-rule gate doing its job, not an outage. The message names the exact text that
+// A 428 is the confirmation gate doing its job, not an outage. The message names the exact text that
 // would confirm it, so it is surfaced rather than flattened into "request failed".
 function refusal(err, subject) {
   const raw = String(err.message || err);

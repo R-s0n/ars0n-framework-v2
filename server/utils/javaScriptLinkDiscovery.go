@@ -977,6 +977,12 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 	var hosts hostRuns
 	settingsRecorded := false
 	scope := LoadScanScope(subdomainizerScopeTargetID)
+	// It reads the scripts of a page wherever they are, so it is told what is denied.
+	scopeArgs, scopeErr := pythonScopeGuard(ctx, scope, "ars0n-framework-v2-subdomainizer-1", mount+"/scope", true)
+	if scopeErr != nil {
+		updateSubdomainizerScanStatus(scanID, "error", "", scopeErr.Error(), "", time.Since(startTime).String(), "")
+		return
+	}
 
 	for _, urlLine := range urls {
 		if urlLine == "" {
@@ -1020,7 +1026,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 			settingsRecorded = true
 		}
 		subCtx, subCancel := context.WithTimeout(ctx, 10*time.Minute)
-		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, argv)
+		cmd, stopWatch := NewTaggedDockerCommand(subCtx, scanID, withExecArgs(argv, scopeArgs))
 
 		commands = append(commands, MaskedCommand(cmd.Args))
 		log.Printf("[INFO] Executing command: %s", MaskedCommand(cmd.Args))
