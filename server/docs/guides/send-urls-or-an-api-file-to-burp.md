@@ -42,7 +42,7 @@ summary: The Tools page, step by step.
 ## If something goes wrong
 
 - **Proxy verification fails on local Docker:** Make sure Burp's proxy listener is reachable from Docker (on Windows/macOS via `host.docker.internal`, or bind Burp to all interfaces / the Docker bridge interface on Linux) and is not blocked by your host firewall.
-- **`403` on `/burpsuite/populate`:** Confirm you are signed in as an `admin` and that `ARS0N_ENABLE_LOCAL_BURP` is not disabled on a server install.
+- **`403` on `/burpsuite/populate`:** Confirm you are signed in as an `admin` and that `ARS0N_ENABLE_LOCAL_BURP` is not disabled on a server install. There, a Burp proxy with a private address also needs `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env`.
 - **OpenAPI parse error:** Validate that your JSON or YAML syntax is well-formed and includes a `paths` object.
 
 ## Related pages
