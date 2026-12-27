@@ -116,41 +116,13 @@ func ExecuteGitHubReconScan(scanID, companyName string) {
 		return
 	}
 
-	// Get GitHub API key from database
-	var keyRowID, rawKeyValue string
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT id, api_key_value FROM api_keys WHERE tool_name = 'GitHub' ORDER BY created_at DESC LIMIT 1`).Scan(&keyRowID, &rawKeyValue)
+	key, err := loadToolAPIKey(ctx, "GitHub")
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			log.Printf("[GITHUB-RECON] [ERROR] No GitHub API key found in database")
-			UpdateGitHubReconScanStatus(scanID, "error", "", "", "No GitHub API key configured", "", time.Since(startTime).String())
-			return
-		}
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to get GitHub API key: %v", err)
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to get GitHub API key: %v", err), "", time.Since(startTime).String())
+		log.Printf("[GITHUB-RECON] [ERROR] %v", err)
+		UpdateGitHubReconScanStatus(scanID, "error", "", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	apiKeyJSON, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
-	if derr != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to decrypt GitHub API key: %v", derr)
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", "Failed to decrypt GitHub API key", "", time.Since(startTime).String())
-		return
-	}
-
-	// Parse the API key JSON to extract the actual key
-	var keyData map[string]interface{}
-	if err := json.Unmarshal([]byte(apiKeyJSON), &keyData); err != nil {
-		log.Printf("[GITHUB-RECON] [ERROR] Failed to parse API key JSON: %v", err)
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", fmt.Sprintf("Failed to parse API key JSON: %v", err), "", time.Since(startTime).String())
-		return
-	}
-
-	apiKey, ok := keyData["api_key"].(string)
-	if !ok || apiKey == "" {
-		log.Printf("[GITHUB-RECON] [ERROR] GitHub API key is empty")
-		UpdateGitHubReconScanStatus(scanID, "error", "", "", "GitHub API key is empty", "", time.Since(startTime).String())
-		return
-	}
+	apiKey := key.APIKey
 
 	log.Printf("[GITHUB-RECON] [INFO] Successfully retrieved GitHub API key")
 

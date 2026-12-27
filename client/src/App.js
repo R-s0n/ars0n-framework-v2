@@ -100,7 +100,7 @@ import initiateMetaDataScan, { initiateCompanyMetaDataScan, cancelMetaDataScan }
 import monitorMetaDataScanStatus, { monitorCompanyMetaDataScanStatus } from './utils/monitorMetaDataScanStatus';
 import { AUTO_SCAN_STEPS, AUTO_SCAN_STEP_CONFIG_KEY } from './utils/autoScanConstants';
 import { cancelAutoScanOf, startAutoScanSession } from './utils/autoScanSessions';
-import { chooseApiKey } from './utils/apiKeyChoice';
+import { isUsableKey, keyInUse } from './utils/apiKeyChoice';
 import monitorAmassIntelScanStatus from './utils/monitorAmassIntelScanStatus';
 import initiateAmassIntelScan from './utils/initiateAmassIntelScan';
 import initiateCTLCompanyScan from './utils/initiateCTLCompanyScan';
@@ -1330,10 +1330,10 @@ function App() {
       const response = await fetch('/api/api/api-keys');
       if (!response.ok) return;
       const keys = await response.json();
-      setHasSecurityTrailsApiKey(Boolean(chooseApiKey(keys, 'SecurityTrails')));
-      setHasGitHubApiKey(Boolean(chooseApiKey(keys, 'GitHub')));
-      setHasCensysApiKey(Boolean(chooseApiKey(keys, 'Censys')));
-      setHasShodanApiKey(Boolean(chooseApiKey(keys, 'Shodan')));
+      setHasSecurityTrailsApiKey(isUsableKey(keyInUse(keys, 'SecurityTrails')));
+      setHasGitHubApiKey(isUsableKey(keyInUse(keys, 'GitHub')));
+      setHasCensysApiKey(isUsableKey(keyInUse(keys, 'Censys')));
+      setHasShodanApiKey(isUsableKey(keyInUse(keys, 'Shodan')));
     } catch (error) {
       console.error('[API-KEYS] Error checking API keys:', error);
     }
