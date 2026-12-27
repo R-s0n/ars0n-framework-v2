@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Form } from 'react-bootstrap';
 import { Button, Callout, LoadingState } from './ui';
 import { useAuth } from '../contexts/AuthContext';
-import { loginWithPasskey, passkeyBlocker, setCSRFToken } from '../utils/authClient';
+import { DATABASE_DOWN_TEXT, loginWithPasskey, passkeyBlocker, setCSRFToken } from '../utils/authClient';
 
 function readInviteTokenFromURL() {
   if (typeof window === 'undefined') return '';
@@ -21,6 +21,8 @@ export default function AuthGate({ children }) {
     authenticated,
     publicMode,
     authError,
+    databaseDown,
+    statusKnown,
     refreshStatus,
     completeLogin,
   } = useAuth();
@@ -58,7 +60,8 @@ export default function AuthGate({ children }) {
   const passkeyNotice = passkeyBlocker();
   const passkeysAvailable = !passkeyNotice;
 
-  if (loading) {
+  // Somebody who is signed in keeps the page, and what they typed in it, while the status is read again.
+  if (loading && !authenticated) {
     return (
       <div className="af-auth-page" data-bs-theme="dark">
         <div className="af-auth-brand">
@@ -71,6 +74,20 @@ export default function AuthGate({ children }) {
 
   if (authenticated && !setupCompletePayload) {
     return children;
+  }
+
+  // Without the database nobody can sign in, and a sign-in form would look like the session is gone.
+  if (databaseDown && !statusKnown) {
+    return (
+      <div className="af-auth-page" data-bs-theme="dark">
+        <div className="af-auth-brand">
+          <img src="/images/logo.avif" alt="Ars0n Framework" className="af-auth-logo" />
+          <Callout tone="warning" action={{ label: 'Try again', onClick: refreshStatus }}>
+            {DATABASE_DOWN_TEXT}
+          </Callout>
+        </div>
+      </div>
+    );
   }
 
   const handleSetupSubmit = async (e) => {

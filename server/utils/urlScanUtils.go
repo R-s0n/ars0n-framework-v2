@@ -1230,7 +1230,7 @@ func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 }
 func UpdateKatanaURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
 	query := `UPDATE katana_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Katana URL scan status: %v", err)
 	}
@@ -1238,7 +1238,7 @@ func UpdateKatanaURLScanStatus(scanID, status, result, errorMsg, command, execTi
 
 func UpdateKatanaURLScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
 	query := `UPDATE katana_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Katana URL scan status: %v", err)
 	}
@@ -1900,7 +1900,7 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 
 func UpdateLinkFinderURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
 	query := `UPDATE linkfinder_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update LinkFinder URL scan status: %v", err)
 	}
@@ -1908,7 +1908,7 @@ func UpdateLinkFinderURLScanStatus(scanID, status, result, errorMsg, command, ex
 
 func UpdateLinkFinderURLScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
 	query := `UPDATE linkfinder_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update LinkFinder URL scan status: %v", err)
 	}
@@ -2054,7 +2054,7 @@ func ExecuteAndParseWaybackURLsScan(scanID, targetURL, scopeTargetID string) {
 
 func UpdateWaybackURLsScanStatus(scanID, status, result, errorMsg, command, execTime string) {
 	query := `UPDATE waybackurls_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update WaybackURLs scan status: %v", err)
 	}
@@ -2062,7 +2062,7 @@ func UpdateWaybackURLsScanStatus(scanID, status, result, errorMsg, command, exec
 
 func UpdateWaybackURLsScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
 	query := `UPDATE waybackurls_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update WaybackURLs scan status: %v", err)
 	}
@@ -2210,7 +2210,7 @@ func ExecuteAndParseGAUURLScan(scanID, targetURL, scopeTargetID string) {
 
 func UpdateGAUURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
 	query := `UPDATE gau_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GAU URL scan status: %v", err)
 	}
@@ -2218,7 +2218,7 @@ func UpdateGAUURLScanStatus(scanID, status, result, errorMsg, command, execTime 
 
 func UpdateGAUURLScanStatusWithCodes(scanID, status, result, errorMsg, command, execTime, statusCodeJSON string) {
 	query := `UPDATE gau_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, status_code = $6::jsonb WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, statusCodeJSON, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GAU URL scan status: %v", err)
 	}
@@ -2513,7 +2513,7 @@ func executeLegacyFFUFURLScan(w http.ResponseWriter, r *http.Request) {
 
 func UpdateFFUFURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
 	query := `UPDATE ffuf_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[FFUF-URL] Failed to update FFUF URL scan status: %v", err)
 	}
@@ -2759,7 +2759,7 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 }
 func UpdateGoSpiderURLScanStatus(scanID, status, result, errorMsg, command, execTime string) {
 	query := `UPDATE gospider_url_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errorMsg, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errorMsg, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[GOSPIDER-URL] Failed to update GoSpider URL scan status: %v", err)
 	}

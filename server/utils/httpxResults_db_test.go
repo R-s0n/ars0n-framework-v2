@@ -125,7 +125,7 @@ func TestAnEmptyHttpxRunIsTheOneLaterToolsUse(t *testing.T) {
 	if err != nil || data["live_web_servers"] {
 		t.Errorf("live_web_servers = %v, %v", data["live_web_servers"], err)
 	}
-	if n, err := autoScanCount(liveServerCountQuery, target); err != nil || n != 0 {
+	if n, err := autoScanCount(context.Background(), liveServerCountQuery, target); err != nil || n != 0 {
 		t.Errorf("Auto scan counts %d live servers, %v", n, err)
 	}
 	children, err := collectParentCandidates(ctx, target, "Wildcard", "URL")
