@@ -138,6 +138,17 @@ describe('useResizablePane and ResizeHandle', () => {
     expect(window.localStorage.getItem('test.pane.width')).toBeNull();
   });
 
+  it('keeps the saved width when the handle is only clicked in a squeezed layout', () => {
+    window.localStorage.setItem('test.pane.width', '420');
+    render(<Harness getDynamicMax={() => 300} />);
+    const sep = screen.getByRole('separator', { name: 'Resize test sidebar' });
+    expect(sep).toHaveAttribute('aria-valuenow', '300');
+
+    fireEvent.pointerDown(sep, { pointerId: 3, pointerType: 'mouse', button: 0, clientX: 300 });
+    fireEvent.pointerUp(sep, { pointerId: 3 });
+    expect(window.localStorage.getItem('test.pane.width')).toBe('420');
+  });
+
   it('respects dynamic viewport max without losing saved preferred width', () => {
     window.localStorage.setItem('test.pane.width', '420');
     let cap = 350;
