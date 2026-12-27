@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1163,20 +1164,32 @@ func TestTheValueShapeOrdersTheLadderAndNeverSuppressesIt(t *testing.T) {
 	}
 }
 
-// A cookie that does not percent-decode gets the whitespace-free forms, and the probes it cannot
-// carry are recorded as unreachable rather than quietly dropped.
-func TestACookieThatDoesNotDecodeGetsTheCommentFormAndSaysWhichProbesItCannotCarry(t *testing.T) {
+// A cookie gets the whitespace-free pair, and the probes it cannot carry are recorded rather than
+// quietly dropped.
+func TestACookieGetsTheCommentFormAndSaysWhichProbesItCannotCarry(t *testing.T) {
 	ctx := sqlTestCtx()
 	ctx.Slot.Kind = triage.KindCookie
 	ctx.Slot.Key = "cookie:theme"
 	ctx.Slot.Name = "theme"
-	ctx.Slot.Constraints.DecodeDepth = 0
+	if r := sqlSkipReason(sqlA1, ctx.PlanCtx); !strings.Contains(r, "SQL-A1w") {
+		t.Errorf("SQL-A1 on a cookie is skipped with %q, which does not name what goes out instead", r)
+	}
+	planned := false
+	for _, rung := range sqlLadderFor(ctx.Slot) {
+		planned = planned || slices.Contains(rung, sqlA1w) && slices.Contains(rung, sqlA2w)
+	}
+	if !planned {
+		t.Error("SQL-A1w and SQL-A2w are announced for a cookie and no rung sends them")
+	}
 
+	ev := &sqlEvidence{byProbe: map[triage.ProbeID][]sqlSeen{sqlA1w: {{}}}}
+	if r := sqlBooleanArmCleanReason(ev, ctx, 3); !strings.Contains(r, "Oracle or SQL Server") {
+		t.Errorf("a clean from the comment form does not name the engines it was never run with: %q", r)
+	}
+
+	ctx.Slot.Constraints.DecodeDepth = 0
 	if r := sqlSkipReason(sqlC3, ctx.PlanCtx); !strings.Contains(r, "decode_depth_0") {
 		t.Errorf("SQL-C3 on a non-decoding cookie is skipped with %q, want a decode_depth_0 reason: the space cannot be delivered", r)
-	}
-	if r := sqlSkipReason(sqlA1, ctx.PlanCtx); !strings.Contains(r, "decode_depth_0") {
-		t.Errorf("SQL-A1 on a non-decoding cookie is skipped with %q", r)
 	}
 	if r := sqlSkipReason(sqlA1w, ctx.PlanCtx); r != "" {
 		t.Errorf("the comment form was skipped on the one slot it exists for: %q", r)
