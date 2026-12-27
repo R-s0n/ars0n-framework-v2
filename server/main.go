@@ -332,7 +332,6 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/metabigor/network-range/{id}", utils.DeleteMetabigorNetworkRange).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/metabigor/scan/{scan_id}/network-ranges", utils.DeleteAllMetabigorNetworkRanges).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/metabigor-company/{scan_id}/asn", utils.GetMetabigorASNData).Methods("GET", "OPTIONS")
-	r.HandleFunc("/metabigor-netd/run", utils.RunMetabigorNetdScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/metabigor-asn/run", utils.RunMetabigorASNScan).Methods("POST", "OPTIONS")
 	r.HandleFunc("/metabigor-ip/run", utils.RunMetabigorIPIntelligence).Methods("POST", "OPTIONS")
 	r.HandleFunc("/metabigor-ip/{scan_id}/intelligence", utils.GetMetabigorIPIntelligence).Methods("GET", "OPTIONS")
