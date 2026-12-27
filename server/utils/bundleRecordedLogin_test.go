@@ -53,6 +53,9 @@ func TestExportHidesARecordedLoginInToolResults(t *testing.T) {
 	run(`INSERT INTO triage_verdicts (run_id, slot_key, class_id, state, state_kind, is_unknown, reason, annotations) VALUES ($1, 's1', 1, 'x', 'x', false, $2, $3)`,
 		triage, "the value "+cookie+" came back next to "+password, `["seen '`+cookie+`' twice"]`)
 
+	run(`INSERT INTO triage_fidelity (run_id, ordinal, class_id, resp_headers) VALUES ($1, 1, 1, $2)`,
+		triage, `{"Set-Cookie":["sid=`+cookie+`; Path=/"]}`)
+
 	export := func(handler http.HandlerFunc, more string) []byte {
 		rec := httptest.NewRecorder()
 		handler(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"scope_target_ids":["`+target+`"]`+more+`}`)))
