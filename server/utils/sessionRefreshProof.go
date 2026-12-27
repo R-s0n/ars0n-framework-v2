@@ -190,21 +190,19 @@ func ProveSessionRefreshForTarget(ctx context.Context, scopeTargetID, tokenID st
 	out := SessionRefreshProofResult{TokenID: tokenID, At: time.Now().UTC(), Evidence: []string{}}
 	if dbPool == nil {
 		out.Code, out.Detail = RefreshProofNoDatabase,
-			"There is no database connection, so the credential could not be read and no refresh was attempted."
+			"The database is not available, so the credential could not be read. Nothing was sent."
 		return out
 	}
 	tok, err := loadSessionToken(tokenID)
 	if err != nil {
 		out.Code, out.Detail = RefreshProofNoSuchToken,
-			"No credential with that id is stored, so there was nothing to refresh."
+			"This credential no longer exists. Reload the window."
 		return out
 	}
 	if strings.TrimSpace(scopeTargetID) != "" && tok.ScopeTargetID != scopeTargetID {
 		out.TokenName = tok.Name
 		out.Code, out.Detail = RefreshProofWrongTarget, fmt.Sprintf(
-			"The credential %q belongs to a different scope target, so it was not refreshed from here. "+
-				"A refresh spends a real login and replaces a real stored value; doing that to another "+
-				"target's session because its id was in a request body is not something this endpoint does.",
+			"The credential %q belongs to another target. Open that target to renew it.",
 			tok.Name)
 		return out
 	}
@@ -231,8 +229,8 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 
 	if strings.TrimSpace(tok.TokenValue) == "" {
 		out.Code, out.Detail = RefreshProofNoCredential,
-			"No value is stored for this credential, so there is nothing to compare a refreshed one against "+
-				"and no proof could be taken. A proof is two credentials that differ; with no value there is only one."
+			"This credential has no value stored, so there is nothing to compare a new one with. Capture "+
+				"the session first."
 		return finishRefreshProof(out)
 	}
 	out.BeforeValue = tok.TokenValue
@@ -240,9 +238,8 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 
 	if tok.TokenRole == tokenRoleCompanion {
 		out.Code, out.Detail = RefreshProofCompanion, fmt.Sprintf(
-			"%s is a companion value rather than a credential, so it is not refreshed on its own and cannot "+
-				"prove anything about a session. Companions are taken from the same login response as the "+
-				"credential they travel with, when that credential is refreshed.", tok.Name)
+			"%s is only sent along with a credential, so it cannot be renewed on its own. It is renewed "+
+				"together with the credential.", tok.Name)
 		return finishRefreshProof(out)
 	}
 
@@ -250,8 +247,8 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	flowID := refreshFlowIDFor(tok)
 	if strings.TrimSpace(flowID) == "" {
 		out.Code, out.Detail = RefreshProofNoFlow, fmt.Sprintf(
-			"%s is not tied to an auth flow, so there is no recorded sequence to replay and nothing that could "+
-				"mint another one. Link it to the login flow that issues it in the Session Manager, then take the proof.",
+			"%s is not linked to an auth flow, so the framework cannot sign in again. Link it to the "+
+				"sign-in flow in the Session Manager, then test again.",
 			tok.Name)
 		return finishRefreshProof(out)
 	}
@@ -266,18 +263,17 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	if reDoNotReplay.MatchString(flowName) {
 		out.Code, out.MintInScope = RefreshProofMintOutOfScope, false
 		out.Detail = fmt.Sprintf(
-			"The linked auth flow %q is labelled do-not-replay, so the mint is documented and must not be exercised "+
-				"from here. Nothing was sent. Re-authenticate by hand and paste a fresh value before a long run.", flowName)
+			"The auth flow %q is marked as not to be replayed, so nothing was sent. Sign in by hand and "+
+				"paste the new value before a long run.", flowName)
 		return finishRefreshProof(out)
 	}
 	scope := LoadScanScope(tok.ScopeTargetID)
 	if outside := hostsOutsideScope(scope, hosts); len(outside) > 0 {
 		out.Code, out.MintInScope = RefreshProofMintOutOfScope, false
 		out.Detail = fmt.Sprintf(
-			"The linked auth flow %q would send to %s, which is outside this engagement's scope, so NOTHING WAS SENT. "+
-				"The mechanism is documented and the framework must not exercise it. Re-authenticate by hand and paste "+
-				"a fresh value before a long run.", flowName, strings.Join(outside, ", "))
-		out.Evidence = append(out.Evidence, "the engagement boundary is "+scopeDescribe(scope))
+			"The auth flow %q goes to %s, which is outside the scope of this target, so nothing was "+
+				"sent. Sign in by hand and paste the new value before a long run.", flowName, strings.Join(outside, ", "))
+		out.Evidence = append(out.Evidence, "the scope is "+scopeDescribe(scope))
 		return finishRefreshProof(out)
 	}
 	out.MintInScope = true
@@ -295,13 +291,13 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	}
 	if len(inScopeHosts) > 0 {
 		out.Evidence = append(out.Evidence, fmt.Sprintf(
-			"every in-scope host the flow %q would send to (%s) is inside this engagement's scope",
+			"every host that the flow %q sends to (%s) is in scope",
 			flowName, strings.Join(inScopeHosts, ", ")))
 	}
 	if len(authAdmitted) > 0 {
 		out.Evidence = append(out.Evidence, fmt.Sprintf(
-			"the flow %q also sends to %s, admitted as classified auth host(s): reachable to refresh the "+
-				"session but excluded from every scan", flowName, strings.Join(authAdmitted, ", ")))
+			"the flow %q also sends to %s. Sign-in hosts are used only to renew the session, never for "+
+				"scans", flowName, strings.Join(authAdmitted, ", ")))
 	}
 
 	// ---- From here on, requests go out.
@@ -311,7 +307,7 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	value, expires, evidence, err := replayFlowForToken(tok, &issuedCookies)
 	if steps, ok := evidence["steps_replayed"].(int); ok {
 		out.FlowSteps = steps
-		out.Evidence = append(out.Evidence, fmt.Sprintf("%d step(s) of the flow were replayed", steps))
+		out.Evidence = append(out.Evidence, fmt.Sprintf("%d steps of the flow were sent", steps))
 	}
 	if failed, ok := evidence["steps_failed"].(int); ok {
 		out.FlowStepsFailed = failed
@@ -322,16 +318,14 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	loginFailure, _ := evidence["login_failure"].(string)
 	if err != nil {
 		out.Code = RefreshProofReplayFailed
-		out.Detail = "The auth flow could not be replayed, so no credential was minted and nothing is proven: " +
-			truncateReason(err.Error())
+		out.Detail = "The auth flow could not be repeated, so there is no new credential: " + truncateReason(err.Error())
 		return finishRefreshProof(out, evidence)
 	}
 	if strings.TrimSpace(value) == "" {
 		out.Code = RefreshProofNoTokenFound
 		out.Detail = fmt.Sprintf(
-			"The flow replayed, but no new value for %s turned up in the responses, so there is nothing to compare and "+
-				"nothing is proven. Check that the flow's steps still succeed and that the credential really is issued "+
-				"as a Set-Cookie or in a response body rather than by a redirect this replay does not follow. %s",
+			"The flow ran, but no new value for %s was in the responses. Check that its steps still work "+
+				"and that the credential comes back as a cookie or in a response body. %s",
 			sessionTokenIdentity(tok), loginFailure)
 		return finishRefreshProof(out, evidence)
 	}
@@ -341,8 +335,8 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	if out.AfterFingerprint == out.BeforeFingerprint {
 		out.Code = RefreshProofSameCredential
 		out.Detail = fmt.Sprintf(
-			"The flow replayed and returned THE SAME credential (%s, %s). That proves the endpoint answers; it does not "+
-				"prove the session can be renewed, so no proof was recorded and automatic renewal stays unavailable.",
+			"The flow ran but returned the same credential (%s, %s). This does not show that the session "+
+				"can be renewed, so automatic renewal stays off.",
 			out.BeforeFingerprint, out.BeforeValue)
 		return finishRefreshProof(out, evidence)
 	}
@@ -360,14 +354,13 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	if status != tokenStatusActive {
 		aftermath := loginFailure
 		if aftermath == "" {
-			aftermath = "A login DID happen, so if this application rotates the session on login the stored value may " +
-				"have been invalidated by it: validate it before a long run."
+			aftermath = "The flow signed in again, which can end the old session. Check the session before a long " +
+				"run."
 		}
 		out.Code = RefreshProofNotHonoured
 		out.Detail = fmt.Sprintf(
-			"A DIFFERENT credential came back (%s became %s: %s became %s), but the target did not honour it (%s), so a "+
-				"refresh that produces a working session has NOT been shown. The stored value (%s) was left alone rather "+
-				"than replaced with one nothing has seen work. %s",
+			"A different credential came back (%s became %s: %s became %s), but the target did not "+
+				"accept it (%s). The stored value (%s) was kept. %s",
 			out.BeforeFingerprint, out.AfterFingerprint, out.BeforeValue, out.AfterValue, status, out.BeforeValue,
 			joinSentences(aftermath, detail))
 		return finishRefreshProof(out, evidence)
@@ -384,8 +377,8 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 		// arm a renewal against a credential the framework is not actually holding.
 		out.Code = RefreshProofNotRecorded
 		out.Detail = fmt.Sprintf(
-			"A refresh was performed and a different working credential came back (%s became %s: %s became %s), but it "+
-				"could not be stored, so the framework is still holding the old value and no proof was recorded: %s",
+			"A new working credential came back (%s became %s: %s became %s), but it could not be "+
+				"stored: %s",
 			out.BeforeFingerprint, out.AfterFingerprint, out.BeforeValue, out.AfterValue, truncateReason(err.Error()))
 		return finishRefreshProof(out, evidence)
 	}
@@ -405,8 +398,8 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 		out.BeforeValue, out.AfterValue); err != nil {
 		out.Code = RefreshProofNotRecorded
 		out.Detail = fmt.Sprintf(
-			"A refresh was performed and a different working credential came back (%s became %s: %s became %s) and was "+
-				"stored, but the proof itself could not be written, so automatic renewal stays unavailable: %s",
+			"A new working credential came back (%s became %s: %s became %s) and was stored, but the "+
+				"test result could not be saved, so automatic renewal stays off: %s",
 			out.BeforeFingerprint, out.AfterFingerprint, out.BeforeValue, out.AfterValue, truncateReason(err.Error()))
 		return finishRefreshProof(out, evidence)
 	}
@@ -414,13 +407,12 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	out.Proven = true
 	out.Code = RefreshProofProven
 	out.Detail = fmt.Sprintf(
-		"A refresh was performed: the flow was replayed, a DIFFERENT credential came back (%s became %s: %s became %s), "+
-			"and the target answered differently with it than without it, so it is being honoured. That is the proof "+
-			"automatic renewal requires, and it is now recorded.",
+		"The renewal works: a different credential came back (%s became %s: %s became %s) and the "+
+			"target accepts it. Automatic renewal is now available.",
 		out.BeforeFingerprint, out.AfterFingerprint, out.BeforeValue, out.AfterValue)
 	// RecordRefreshProof has already written the kind=refresh status=success row, which IS the
 	// proof. Writing a second one here would put two successes on the timeline for one refresh.
-	out.Evidence = append(out.Evidence, "the target's answer with the new credential: "+detail)
+	out.Evidence = append(out.Evidence, "the answer of the target to the new credential: "+detail)
 	return out
 }
 
@@ -477,7 +469,7 @@ func finishRefreshProof(out SessionRefreshProofResult, evidence ...map[string]in
 func sessionRefreshTargets(flowID string) (hosts []string, flowName string, refusal string) {
 	baseURL, err := getFlowBaseURL(flowID)
 	if err != nil {
-		return nil, "", "The linked auth flow no longer exists, so there is nothing to replay."
+		return nil, "", "The linked auth flow no longer exists."
 	}
 	if dbPool != nil {
 		_ = dbPool.QueryRow(context.Background(),
@@ -485,12 +477,12 @@ func sessionRefreshTargets(flowID string) (hosts []string, flowName string, refu
 	}
 	steps, err := getStepsByFlow(flowID)
 	if err != nil {
-		return nil, flowName, "The linked auth flow's steps could not be read, so nothing was sent: " + truncateReason(err.Error())
+		return nil, flowName, "The steps of the linked auth flow could not be read, so nothing was sent: " + truncateReason(err.Error())
 	}
 	if len(steps) == 0 {
 		return nil, flowName, fmt.Sprintf(
-			"The linked auth flow %q has no steps, so it documents the mint without being able to perform it. "+
-				"Record the login once in the Auth Flows tab, then take the proof.", flowName)
+			"The linked auth flow %q has no steps. Record the sign-in in the Auth Flows tab, then test "+
+				"again.", flowName)
 	}
 
 	seen := map[string]bool{}
@@ -510,8 +502,8 @@ func sessionRefreshTargets(flowID string) (hosts []string, flowName string, refu
 	}
 	if len(hosts) == 0 {
 		return nil, flowName, fmt.Sprintf(
-			"The linked auth flow %q names no host in its base URL or in any of its %d step(s), so where a replay "+
-				"would send cannot be established and nothing was sent.", flowName, len(steps))
+			"The linked auth flow %q has no host in its base URL or in its steps (%d), so nothing was "+
+				"sent.", flowName, len(steps))
 	}
 	return hosts, flowName, ""
 }
@@ -539,7 +531,7 @@ func hostsOutsideScope(scope *ScanScope, hosts []string) []string {
 // scopeDescribe renders the boundary for an evidence line, tolerating a nil scope.
 func scopeDescribe(scope *ScanScope) string {
 	if scope == nil {
-		return "unknown: the engagement boundary could not be read, which is refused rather than treated as permission"
+		return "unknown, because the scope could not be read. Nothing is sent in that case"
 	}
 	return scope.Describe()
 }
@@ -849,10 +841,9 @@ func (d *TriageSessionRenewalDriver) start(ctx context.Context) *TriageSessionRe
 		// login flow spent on nothing, while the screen says the session is being kept alive.
 		if !o.IsActive {
 			d.Decision = fmt.Sprintf(
-				"automatic session renewal is switched on for %s, which is not an active credential on this target. "+
-					"The triage runner's credential source reads the ACTIVE session credentials only, so renewing this "+
-					"row would not change what the scan sends. Activate it in the Session Manager, or point renewal at "+
-					"the credential the scan is using.", o.Name)
+				"automatic renewal is on for %s, which is not an active credential of this target. Scans use "+
+					"only the active ones. Activate it in the Session Manager, or choose the credential that the "+
+					"scan uses.", o.Name)
 			close(d.done)
 			d.record(ctx)
 			log.Printf("[TRIAGE-RENEWAL] %s: not renewing: %s", d.ScopeTargetID, d.Decision)
@@ -879,9 +870,8 @@ func (d *TriageSessionRenewalDriver) start(ctx context.Context) *TriageSessionRe
 // it is doing, character for character, and a test can assert that rather than trust it.
 func triageRenewalClampWhy(asked, floor time.Duration) string {
 	return fmt.Sprintf(
-		"A renewal is a whole recorded login, and faster than the %s floor it is an authentication burst "+
-			"against the engagement rather than a schedule, so the %s asked for is CLAMPED UP and renewal is "+
-			"performed every %s instead.",
+		"Renewal signs in again each time, so it runs at most every %s. You asked for %s, so it runs "+
+			"every %s instead.",
 		humaniseTTL(floor), humaniseTTL(asked), humaniseTTL(floor))
 }
 
@@ -899,10 +889,8 @@ func triageRenewalClampGap(floor time.Duration, o TriageRenewalOption, haveOptio
 		return ""
 	}
 	return fmt.Sprintf(
-		" THE CREDENTIAL DOES NOT LIVE THAT LONG: its measured lifetime is %s, so about %s of every %s "+
-			"cycle is spent holding a credential that has already expired and the run is unauthenticated "+
-			"for that window. It renews anyway, because the alternative is being unauthenticated for "+
-			"everything after the first %s of the run.",
+		" The credential lives only %s, so about %s of every %s runs without a session. Without "+
+			"renewal, everything after the first %s would.",
 		humaniseTTL(ttl), humaniseTTL(gap), humaniseTTL(floor), humaniseTTL(ttl))
 }
 
@@ -921,7 +909,7 @@ func (d *TriageSessionRenewalDriver) clampInterval(interval time.Duration, why s
 		return interval, why
 	}
 	d.Clamped = true
-	return d.minInterval, fmt.Sprintf("renewing every %s. %s The interval came from: %s.%s",
+	return d.minInterval, fmt.Sprintf("renewing every %s. %s The time was chosen from: %s.%s",
 		humaniseTTL(d.minInterval), triageRenewalClampWhy(interval, d.minInterval), why,
 		triageRenewalClampGap(d.minInterval, o, haveOption))
 }
@@ -938,7 +926,8 @@ func (d *TriageSessionRenewalDriver) loop(ctx context.Context) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[TRIAGE-RENEWAL] PANIC while renewing the session for %s: %v", d.ScopeTargetID, rec)
-			crashed := "The session renewal schedule crashed, so nothing has been renewed since. The run continued with whatever credential it was holding."
+			crashed := "Automatic renewal stopped because of an internal error. The run continued with the " +
+				"credential it had."
 			d.Stopped, d.StoppedWhy = true, crashed
 			d.appendAttempt(TriageSessionRenewalAttempt{
 				At: d.now(), Code: "renewal_crashed", Withdrawn: true, Detail: crashed,
@@ -990,8 +979,7 @@ func (d *TriageSessionRenewalDriver) renewOnce(ctx context.Context) bool {
 	// target the run has already backed off from is the framework ignoring its own brake.
 	if d.budget != nil {
 		if aborted := d.budget.Aborted(); aborted != "" {
-			d.Decision = "renewal stopped because the run's pacing budget aborted: " + aborted +
-				". A renewal is a whole login against the same target the run has just stopped sending to."
+			d.Decision = "renewal stopped because the run stopped sending requests to the target: " + aborted
 			d.Stopped, d.StoppedWhy = true, d.Decision
 			d.appendAttempt(TriageSessionRenewalAttempt{
 				At: d.now(), Code: "renewal_stopped_pacing", Withdrawn: true, Detail: d.Decision,
@@ -1170,7 +1158,7 @@ func (d *TriageSessionRenewalDriver) Runtime() map[string]any {
 // at any moment, because no request in this file measured that.
 func (d *TriageSessionRenewalDriver) Summary() string {
 	if !d.On {
-		return "This run did NOT renew its session, so it ran on the credential it started with for its whole length. " + d.Decision
+		return "This run did not renew its session. It used the same credential from start to end. " + d.Decision
 	}
 	// THE THREE OUTCOMES ARE COUNTED APART, because they are three different facts and adding
 	// them up wrong is how a sentence stops matching its own numbers: a renewal REFUSED before
@@ -1190,36 +1178,37 @@ func (d *TriageSessionRenewalDriver) Summary() string {
 		}
 	}
 	cost := d.Cost()
-	out := fmt.Sprintf("Renewal was scheduled every %s for %s. ", humaniseTTL(d.Interval),
+	out := fmt.Sprintf("Renewal was planned every %s for %s. ", humaniseTTL(d.Interval),
 		triageOrDefault(d.TokenName, d.TokenID))
 	switch {
 	case cost.Logins == 0:
-		out += "No login was replayed, so nothing about the credential changed during this run."
+		out += "No renewal was due, so the credential did not change during this run."
 	default:
-		out += fmt.Sprintf("%d login replay(s) went to the target: %d replaced the stored credential and %d did not.",
+		out += fmt.Sprintf("The run signed in again %d times: %d new credentials were stored and %d were not.",
 			cost.Logins, stored, failed)
 		if failed > 0 {
 			// Only said when it happened. The stored value is left alone by a renewal that could
 			// not produce a working one (see proveSessionRefresh), so this describes a real branch
 			// rather than a hypothetical one.
-			out += " After one that did not, the run carried on with the credential it was already holding."
+			out += " When one was not stored, the run continued with the credential it had."
 		}
 	}
 	if refused > 0 {
-		out += fmt.Sprintf(" A further %d renewal(s) were refused before anything was sent, so they are not requests against the target; the attempt list carries the reason for each.", refused)
+		out += fmt.Sprintf(" %d more renewals were refused before anything was sent. The list shows why.", refused)
 	}
 	if cost.Logins > 0 {
-		out += fmt.Sprintf(" Those logins replayed %d flow step(s) in total (%d of which did not complete) and are NOT counted in probes_sent, which counts classifier probes.",
+		out += fmt.Sprintf(" These sign-ins sent %d flow steps (%d of them failed). They are not part of the number of "+
+			"tests sent.",
 			cost.FlowSteps, cost.FlowStepsFailed)
 		if cost.Unpaced > 0 {
-			out += fmt.Sprintf(" %d of them went out with no run pacing budget behind them.", cost.Unpaced)
+			out += fmt.Sprintf(" %d of them were sent without the rate limit of the run.", cost.Unpaced)
 		}
 	}
 	if d.Clamped {
-		out += " The schedule is the floor rather than the interval that was derived: " + d.Decision
+		out += " The time between renewals was raised to the minimum: " + d.Decision
 	}
 	if withdrawn != "" {
-		out += " THE SCHEDULE THEN STOPPED: " + withdrawn + " Every request the run made after that carried whatever credential it was holding."
+		out += " Renewal then stopped: " + withdrawn + " The run continued with the credential it had."
 	}
 	return out
 }
