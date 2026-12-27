@@ -29,8 +29,8 @@ import { applyTextEdit } from '../utils/rawRequestText';
 //
 //   2. WHAT IS IN THE EDITOR IS WHAT GETS SAVED. Nothing here reformats, re-orders headers or trims
 //      whitespace. The one exception is the line terminator, because a browser textarea normalises
-//      every terminator in its value to a bare LF; handleBufferChange puts the CRs back to match the
-//      style the step was loaded with. Same rule, and the same reason, as the repeater.
+//      every terminator in its value to a bare LF; applyTextEdit keeps the ones that were not
+//      touched. Same rule, and the same reason, as the repeater.
 //
 //   3. UNSAVED BYTES ARE NOT THROWN AWAY BY A CLICK. Selecting another step, another flow, or
 //      closing the modal with an edited buffer asks first.
@@ -2994,7 +2994,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
               disabled={!selectedStep}
               style={{ width: '90px', fontSize: 'var(--font-size-12)' }}
               data-bs-theme="dark"
-              title="The terminator every line in this buffer carries. A browser textarea cannot hold a bare CR, so edits are written back in the style chosen here."
+              title="The line ending of new lines. Changing it rewrites every line break in the request, the body too."
             >
               <option value="CRLF">CRLF</option>
               <option value="LF">LF</option>
