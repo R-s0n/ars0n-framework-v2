@@ -253,7 +253,9 @@ func (xssReflectedClassifier) Probes() []triage.ProbeSpec {
 				"deeper than the slot needs, so the marker appears in the response only if the application "+
 				"decoded it. decode_depth >= 1 is precondition 2 of this class's clean"),
 
-		p(xssrP1, xssrM+"<"+xssrM+">-rx1", all, enc, triage.TierFull,
+		// RX-1, RX-2, RX-3 and their control RX-NC3 go out at the default depth: they are the three
+		// placements a plain reflected XSS has, and only a slot whose census reflected sends any.
+		p(xssrP1, xssrM+"<"+xssrM+">-rx1", all, enc, triage.TierReduced,
 			"HTML_TEXT, SVG_TEXT, MATHML_TEXT and UNRESOLVED. RX-D1"),
 		p(xssrP1c, xssrM+"<"+xssrM+"/-rx1c", all, enc, triage.TierFull,
 			"the > filtered case. It carries no > of its own: the page's next > closes the tag, the bytes "+
@@ -267,12 +269,12 @@ func (xssReflectedClassifier) Probes() []triage.ProbeSpec {
 				"mechanism as RX-1 with Variant compose=prefix_observed, which on a templated page frequently "+
 				"moves the reflection out of the inert container"),
 
-		p(xssrP2, xssrM+dq+" "+xssrM+"="+dq+"rx2", noCookie, encNoCookie, triage.TierFull,
+		p(xssrP2, xssrM+dq+" "+xssrM+"="+dq+"rx2", noCookie, encNoCookie, triage.TierReduced,
 			"ATTR_DOUBLE. RX-D2. The marker appears twice on purpose: at offset 0 so a truncation stays "+
 				"attributable, and as the attribute NAME so the oracle is a parse-tree fact rather than a "+
 				"substring. An attribute whose VALUE contains the marker is not a hit, and that is the whole "+
 				"discrimination"),
-		p(xssrP3, xssrM+"' "+xssrM+"='rx3", all, enc, triage.TierFull,
+		p(xssrP3, xssrM+"' "+xssrM+"='rx3", all, enc, triage.TierReduced,
 			"ATTR_SINGLE. RX-D2. The single quote is cookie-octet and needs no decoding, which makes this "+
 				"the attribute probe that survives a cookie slot"),
 		p(xssrP4, xssrM+" "+xssrM+"=rx4", noCookie, encNoCookie, triage.TierFull,
@@ -367,7 +369,7 @@ func (xssReflectedClassifier) Probes() []triage.ProbeSpec {
 			"NC-A2. The letters x and y sit where < and > would: the same length class with no "+
 				"metacharacter. No element, no attribute and no lexer transition may be reported from this "+
 				"response"),
-		p(xssrPNC3, xssrM+"&lt;"+xssrM+"&gt;-rxnc3", all, enc, triage.TierFull,
+		p(xssrPNC3, xssrM+"&lt;"+xssrM+"&gt;-rxnc3", all, enc, triage.TierReduced,
 			"NC-A3, THE MOST IMPORTANT CONTROL IN THE FAMILY. A character reference decodes to a CHARACTER "+
 				"TOKEN and can never produce a tag, so RX-D1 must not fire on this response. It asserts at "+
 				"run time the correction the whole encoding ladder rests on, and a detector that fires here "+
@@ -3063,6 +3065,9 @@ func xssrUnprobedPlacementRows(ctx triage.ClassifyCtx, run xssrRun, ann map[stri
 			continue
 		}
 		state, why := triage.StateNotRun, "the ladder did not reach them"
+		if refused := ctx.Refused[triage.ProbeID(missing[0])]; refused != "" {
+			why = refused
+		}
 		if ctx.Budget.Exhausted() {
 			why = "probe_budget_exhausted: the run budget was spent"
 		}
@@ -3679,6 +3684,8 @@ func xssrUntested(ctx triage.PlanCtx, run xssrRun) []triage.ProbeSkip {
 		switch {
 		case !xssrProbeReachesSlot(p.ID, ctx.Slot).OK:
 			out = append(out, triage.ProbeSkip{ProbeID: p.ID, Reason: xssrProbeReachesSlot(p.ID, ctx.Slot).Reason})
+		case ctx.Refused[p.ID] != "":
+			out = append(out, triage.ProbeSkip{ProbeID: p.ID, Reason: ctx.Refused[p.ID]})
 		case promoted[p.ID] != "":
 			reason := "the census placed the marker in " + promoted[p.ID] + " and the ladder did not reach this probe"
 			if len(run.Items) >= xssrPerSlotCap {

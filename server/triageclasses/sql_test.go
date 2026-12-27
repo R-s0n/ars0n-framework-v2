@@ -414,8 +414,69 @@ func TestTheJunkControlVoidsTheErrorOracleRatherThanProducingAClean(t *testing.T
 	if sqlAnyClean(vs) {
 		t.Error("a junk-sensitive slot produced a clean")
 	}
-	if reqs := sqlNextRequests(sqlTestCtx().PlanCtx, ev); len(reqs) != 0 {
-		t.Errorf("the ladder kept going after the junk control fired: %v", reqs)
+	for _, req := range sqlNextRequests(sqlTestCtx().PlanCtx, ev) {
+		switch req.Spec {
+		case sqlA1, sqlA2, sqlA3, sqlA4, sqlA5:
+		default:
+			t.Errorf("the junk control fired and the ladder still sent %s, which only the void oracle can read", req.Spec)
+		}
+	}
+}
+
+// Letters after an unquoted number are always a syntax error, so on where id=<input> the junk control
+// always fires. The numeric pair needs neither the letters nor the error, and it settles the slot.
+func TestANumericInjectionIsConfirmedOnASlotWhereJunkErrors(t *testing.T) {
+	ctx := sqlTestCtx()
+	ctx.Slot.Value, ctx.Slot.ValueKind = "1", triage.ValueNumeric
+	row, none := sqlTestObs(`[{"id":1,"name":"chair"}]`), sqlTestObs(`[]`)
+	answers := map[triage.ProbeID]triage.Observation{sqlA4: row, sqlA5: none}
+
+	run := func(answers map[triage.ProbeID]triage.Observation) []triage.ClassVerdict {
+		probes := []sqlTestProbe{{id: sqlNC1, obs: sqlTestObs(sqlPGError())}}
+		for sent := 0; sent < 10; {
+			reqs := sqlNextRequests(ctx.PlanCtx, sqlTestEvidence(row, probes...))
+			if len(reqs) == 0 {
+				return sqlDecide(ctx, sqlTestEvidence(row, probes...), false)
+			}
+			for _, req := range reqs {
+				obs, ok := answers[req.Spec]
+				if !ok {
+					obs = sqlTestObs(sqlPGError())
+				}
+				probes = append(probes, sqlTestProbe{id: req.Spec, obs: obs})
+				sent++
+			}
+		}
+		t.Fatal("the ladder never ended")
+		return nil
+	}
+
+	vs := run(answers)
+	if len(vs) != 1 || vs[0].State != triage.StateFinding || vs[0].Oracle != "boolean_differential" {
+		t.Errorf("want one boolean finding, got %s", sqlReasons(vs))
+	}
+	// The same endpoint refusing every changed value is not injectable, and it is not clean either.
+	vs = run(nil)
+	if len(vs) != 1 || vs[0].State != triage.StateCannotDetermine || !strings.Contains(vs[0].Reason, "junk_sensitive") {
+		t.Errorf("want junk_sensitive, got %s", sqlReasons(vs))
+	}
+}
+
+// A run below the depth of a rung refuses every probe on it. The ladder has to go on to the next one.
+func TestTheLadderStepsOverProbesTheRunnerRefused(t *testing.T) {
+	ctx := sqlTestCtx()
+	ctx.Slot.Value, ctx.Slot.ValueKind = "1", triage.ValueNumeric
+	ctx.Refused = map[triage.ProbeID]string{sqlC5: "not sent", sqlC6: "not sent"}
+	ev := sqlTestEvidence(sqlTestObs("ok"), sqlTestProbe{id: sqlNC1, obs: sqlTestObs("none")},
+		sqlTestProbe{id: sqlDEC, obs: sqlTestObs("none")}, sqlTestProbe{id: sqlU1, obs: sqlTestObs("none")})
+	reqs := sqlNextRequests(ctx.PlanCtx, ev)
+	if len(reqs) == 0 || reqs[0].Spec != sqlA4 {
+		t.Errorf("want the numeric pair next, got %v", reqs)
+	}
+	for _, skip := range sqlUntested(sqlClassifier{}, ctx, ev) {
+		if skip.ProbeID == sqlC5 && skip.Reason != "not sent" {
+			t.Errorf("the reason the runner gave is lost: %q", skip.Reason)
+		}
 	}
 }
 
@@ -822,8 +883,17 @@ func TestDriftAndAUniformBlockEndTheSlotWithAStatement(t *testing.T) {
 	if bvs[0].State != triage.StateCannotDetermine || !strings.Contains(bvs[0].Reason, "blocked") {
 		t.Errorf("uniform block produced %s %q", bvs[0].State, bvs[0].Reason)
 	}
+	// The boolean pair is the one thing still sent: an application with a single error page for every
+	// broken statement looks like this too, and only the true arm getting through tells them apart.
+	reqs := sqlNextRequests(sqlTestCtx().PlanCtx, bev)
+	if len(reqs) != 2 || reqs[0].Spec != sqlA1 || reqs[1].Spec != sqlA2 {
+		t.Errorf("want only the boolean pair after a block, got %v", reqs)
+	}
+	bev = sqlTestEvidence(silent,
+		sqlTestProbe{id: sqlQ1, obs: block}, sqlTestProbe{id: sqlD1P, obs: block}, sqlTestProbe{id: sqlB1, obs: block},
+		sqlTestProbe{id: sqlA1, obs: block}, sqlTestProbe{id: sqlA2, obs: block})
 	if reqs := sqlNextRequests(sqlTestCtx().PlanCtx, bev); len(reqs) != 0 {
-		t.Errorf("the ladder kept spending requests into a block: %v", reqs)
+		t.Errorf("the pair was blocked too and the ladder kept going: %v", reqs)
 	}
 }
 
