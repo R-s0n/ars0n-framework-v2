@@ -236,8 +236,8 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	// category must be one of the valid set (a DB CHECK); the creation/refresh axis is flow_purpose, set
 	// to 'refresh' here (this is the first Go writer of flow_purpose).
 	flowID := uuid.New().String()
-	description := fmt.Sprintf("Adopted as a refresh flow from %d recorded request(s) on %s",
-		len(steps), time.Now().Format("2006-01-02 15:04"))
+	description := fmt.Sprintf("Adopted as a refresh flow from %s on %s",
+		plural(len(steps), "recorded request"), time.Now().Format("2006-01-02 15:04"))
 	if _, err := dbPool.Exec(context.Background(),
 		`INSERT INTO auth_flows (id, scope_target_id, category, name, description, base_url, flow_purpose)
 		 VALUES ($1,$2,'login',$3,$4,$5,'refresh')`,

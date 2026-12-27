@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -1395,8 +1394,8 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 	result.Finished = deps.now()
 	result.StopReason = FlowStopCompleted
 	result.StopDetail = fmt.Sprintf(
-		"the flow ran to the end: %d executed step(s), %d request(s) sent.",
-		result.Executions, result.RequestsSent)
+		"the flow ran to the end: %s run, %s sent.",
+		plural(result.Executions, "step"), plural(result.RequestsSent, "request"))
 	return result
 }
 
@@ -1586,15 +1585,9 @@ func setRawRequestHeader(raw, name, value string) string {
 func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 	timeout time.Duration) (int, map[string][]string, string, string, float64, error) {
 
-	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(rawRequest)))
+	req, bodyBytes, err := readRawRequest(rawRequest)
 	if err != nil {
 		return 0, nil, "", "", 0, fmt.Errorf("failed to parse raw request: %w", err)
-	}
-
-	var bodyBytes []byte
-	if req.Body != nil {
-		bodyBytes, _ = io.ReadAll(req.Body)
-		req.Body.Close()
 	}
 
 	scheme, host := "https", req.Host

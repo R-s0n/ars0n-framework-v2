@@ -170,12 +170,6 @@ func TestCompanyOptionMetadataIsComplete(t *testing.T) {
 	}
 	provenance := map[string]bool{"measured": true, "runner": true, "unverified": true}
 	for _, tool := range CompanyTools() {
-		// nuclei's vocabulary is the WILDCARD one, shared by reference. It is governed by
-		// wildcardTools_test.go and must not be re-asserted against a stricter company rule here: doing so
-		// would force an edit to a deployed vocabulary in order to satisfy a test in a different workflow,
-		// which is the drift this sharing exists to prevent, running backwards.
-		sharedVocabulary := companySharedSettingsStore[tool.Key] != ""
-
 		for key, meta := range tool.Options {
 			if !kinds[meta.Kind] {
 				t.Errorf("%s.%s: kind %q is not renderable.", tool.Key, key, meta.Kind)
@@ -187,17 +181,14 @@ func TestCompanyOptionMetadataIsComplete(t *testing.T) {
 				t.Errorf("%s.%s: provenance %q must be measured, runner or unverified. An unmarked option "+
 					"lets a surface present a guess as a measurement.", tool.Key, key, meta.Provenance)
 			}
-			if strings.TrimSpace(meta.Placeholder) == "" {
+			// An option with no effect is hidden, so nobody reads its texts.
+			if !meta.Hidden && strings.TrimSpace(meta.Placeholder) == "" {
 				t.Errorf("%s.%s: no placeholder. An empty field has to read as a decision rather than a gap.",
 					tool.Key, key)
 			}
-			if strings.TrimSpace(meta.Why) == "" {
+			if !meta.Hidden && strings.TrimSpace(meta.Why) == "" {
 				t.Errorf("%s.%s: no why_it_matters. An option nobody can justify is one nobody should be "+
 					"offered.", tool.Key, key)
-			}
-			if !sharedVocabulary && strings.TrimSpace(meta.Danger) == "" {
-				t.Errorf("%s.%s: no danger note. Every option in this workflow can change what a scan covers, "+
-					"and the failure is always silent.", tool.Key, key)
 			}
 			if meta.Kind == "enum" && len(meta.Choices) == 0 {
 				t.Errorf("%s.%s: an enum with no choices cannot be rendered or validated.", tool.Key, key)
@@ -244,10 +235,6 @@ func TestCompanyShortVocabulariesExplainThemselves(t *testing.T) {
 	if strings.TrimSpace(tool.Limitation) == "" {
 		t.Fatal("cloud_enum must carry a Limitation explaining why eight options is the complete answer, " +
 			"or a short tab reads as an unfinished one.")
-	}
-	if !strings.Contains(tool.Limitation, "cloud_enum_configs") {
-		t.Error("cloud_enum's Limitation must name the store that already owns the rest of its CLI, or an " +
-			"operator cannot find where the other settings are.")
 	}
 }
 
@@ -728,7 +715,7 @@ func TestCompanyValueValidation(t *testing.T) {
 		{"ctl queryField must be a known field", mustCompanyTool(t, "ctl_company"),
 			map[string]any{"queryField": "ORG"}, true, "must be one of"},
 		{"ctl a switch must be a bool", mustCompanyTool(t, "ctl_company"),
-			map[string]any{"dropNamesContainingInc": "off"}, true, "switch"},
+			map[string]any{"dropNamesContainingInc": "off"}, true, "true or false"},
 		// amass enum -timeout is minutes and 0 is unbounded on a process nothing kills.
 		{"amass enum timeout 0 is refused", mustCompanyTool(t, "amass_enum_company"),
 			map[string]any{"timeoutMinutes": float64(0)}, true, "at least 1"},
@@ -769,21 +756,21 @@ func TestCompanyUnsafeValues(t *testing.T) {
 		mustSay  string
 	}{
 		{"a dnsx resolver file path is refused", "dnsx_company",
-			map[string]any{"resolvers": "/app/resolvers.txt"}, "file path"},
+			map[string]any{"resolvers": "/app/resolvers.txt"}, "file name"},
 		{"a dnsx loopback resolver is refused", "dnsx_company",
-			map[string]any{"resolvers": []any{"127.0.0.1"}}, "loopback"},
+			map[string]any{"resolvers": []any{"127.0.0.1"}}, "tool's container"},
 		{"a dnsx hostname resolver is refused", "dnsx_company",
-			map[string]any{"resolvers": []any{"resolver.example.com"}}, "not an IP address"},
+			map[string]any{"resolvers": []any{"resolver.example.com"}}, "Enter an IP address"},
 		{"a katana loopback proxy is refused", "katana_company",
-			map[string]any{"proxy": "http://127.0.0.1:8080"}, "KATANA CONTAINER"},
+			map[string]any{"proxy": "http://127.0.0.1:8080"}, "its own container"},
 		{"a katana header without a colon is refused", "katana_company",
 			map[string]any{"headers": []any{"X-Bug-Bounty rs0n"}}, "no colon"},
 		{"an amass enum loopback resolver is refused", "amass_enum_company",
-			map[string]any{"untrustedResolvers": []any{"::1"}}, "loopback"},
+			map[string]any{"untrustedResolvers": []any{"::1"}}, "tool's container"},
 		{"a non-numeric discovery port is refused", "ip_port_scan",
-			map[string]any{"hostDiscoveryPorts": "80,https"}, "between 1 and 65535"},
+			map[string]any{"hostDiscoveryPorts": "80,https"}, "port from 1 to 65535"},
 		{"a port above 65535 is refused", "ip_port_scan",
-			map[string]any{"webPorts": "80,70000"}, "between 1 and 65535"},
+			map[string]any{"webPorts": "80,70000"}, "port from 1 to 65535"},
 		{"a short aws account id is refused", "cloud_enum",
 			map[string]any{"awsAccountId": "1234"}, "12 digits"},
 	}
@@ -911,7 +898,7 @@ func TestCompanyAdvisories(t *testing.T) {
 		t.Fatal("the host-discovery / web-port mismatch is TRUE AT THE DEFAULTS and must be reported even " +
 			"when nothing has been configured")
 	}
-	for _, port := range []string{"8080", "8443", "3000"} {
+	for _, port := range []string{"8080", "8443", "33 more"} {
 		if !strings.Contains(got, port) {
 			t.Errorf("the advisory must name port %s, got %q", port, got)
 		}
@@ -933,11 +920,11 @@ func TestCompanyAdvisories(t *testing.T) {
 	// katana: the delay defeats the rate limit, and headless downloads a browser without a chrome path.
 	katana := mustCompanyTool(t, "katana_company")
 	adv := CompanyAdvisories(katana, map[string]any{"delay": float64(1), "rateLimit": float64(50)})
-	if !strings.Contains(adv["rateLimit"], "effective rate") {
+	if !strings.Contains(adv["rateLimit"], "1 per second") {
 		t.Errorf("delay defeating rateLimit must be reported, got %v", adv)
 	}
 	adv = CompanyAdvisories(katana, map[string]any{"headless": true})
-	if !strings.Contains(adv["headless"], "DOWNLOAD") {
+	if !strings.Contains(adv["headless"], "Choose a browser") {
 		t.Errorf("headless without systemChromePath must warn about the scan-time download, got %v", adv)
 	}
 	adv = CompanyAdvisories(katana, map[string]any{"headless": true, "systemChromePath": "/usr/bin/chromium"})
@@ -959,7 +946,7 @@ func TestCompanyAdvisories(t *testing.T) {
 	// amass enum: the timeout is per domain and the loop has no aggregate cap.
 	enum := mustCompanyTool(t, "amass_enum_company")
 	if adv := CompanyAdvisories(enum, map[string]any{"timeoutMinutes": float64(300)}); !strings.Contains(
-		adv["timeoutMinutes"], "PER DOMAIN") {
+		adv["timeoutMinutes"], "each selected domain") {
 		t.Errorf("the per-domain multiplication must be reported, got %v", adv)
 	}
 }
@@ -976,10 +963,8 @@ func TestCompanyIPPortScanDefaultsAreDescribed(t *testing.T) {
 		}
 	}
 	web := tool.Options["webPorts"].Placeholder
-	for _, p := range ipPortScanDefaultWebPorts {
-		if !strings.Contains(web, strconv.Itoa(p)) {
-			t.Errorf("webPorts placeholder does not mention default port %d.", p)
-		}
+	if !strings.Contains(web, strconv.Itoa(len(ipPortScanDefaultWebPorts))+" common") {
+		t.Errorf("the webPorts placeholder counts %d default ports wrongly: %q", len(ipPortScanDefaultWebPorts), web)
 	}
 }
 

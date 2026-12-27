@@ -95,6 +95,11 @@ var AuthSessionSchema = []string{
 	`ALTER TABLE session_tokens
 	   ADD COLUMN IF NOT EXISTS activated_at TIMESTAMP NOT NULL DEFAULT NOW(),
 	   ADD COLUMN IF NOT EXISTS keeper_harvested BOOLEAN NOT NULL DEFAULT FALSE;`,
+	// accepted_probe_url: the last address where a check saw this session work. auto_refresh_stopped: why
+	// auto-refresh switched itself off.
+	`ALTER TABLE session_tokens
+	   ADD COLUMN IF NOT EXISTS accepted_probe_url TEXT NOT NULL DEFAULT '',
+	   ADD COLUMN IF NOT EXISTS auto_refresh_stopped TEXT NOT NULL DEFAULT '';`,
 	// token_role gains 'refresh'. Guarded to avoid unconditional drop/add locks on converged DBs.
 	`DO $$
 	 BEGIN

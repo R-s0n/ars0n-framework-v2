@@ -76,10 +76,8 @@ func parseUploadBypassOutput(stdout, report string, row vectorRow) []VectorFindi
 			Tool:     "upload-bypass",
 			Kind:     "upload-restriction-bypass",
 			Severity: "high",
-			Confidence: "the server accepted a file it was meant to refuse, judged by the success " +
-				"indicator you configured. Fetch the uploaded file to confirm it is really stored and " +
-				"really served: an upload that is accepted but never reachable is a weaker finding " +
-				"than one that executes.",
+			Confidence: "The server accepted a file it should refuse. Open the uploaded file to check that it " +
+				"is really stored and can be reached.",
 			InsertionPoint:  row.InsertionPoint,
 			Method:          row.Method,
 			URL:             row.EvidenceURL,
@@ -141,9 +139,8 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 				Tool:     "jwt-tool",
 				Kind:     "jwt-weak-secret",
 				Severity: "critical",
-				Confidence: "the signing secret was recovered, so any token can be forged with any " +
-					"claims. This is arithmetic rather than an inference: the recovered key reproduces " +
-					"the token's own signature.",
+				Confidence: "The signing secret is known, so anyone who has it can create valid tokens with any " +
+					"content.",
 				InsertionPoint:  row.InsertionPoint,
 				Method:          row.Method,
 				URL:             row.EvidenceURL,
@@ -182,15 +179,13 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 				Tool:     "jwt-tool",
 				Kind:     "jwt-accepted-forgery",
 				Severity: "critical",
-				Confidence: "a token this tool forged was accepted by the server: the response carried " +
-					canary + ", which you named as appearing only when a request is authenticated. " +
-					"That is authentication bypass rather than a weakness in the token's contents.",
-				InsertionPoint: row.InsertionPoint,
-				Method:         row.Method,
-				URL:            firstNonEmpty(row.SentTo, row.EvidenceURL),
-				Payload:        attack,
-				Evidence: attack + " was accepted (HTTP " + code + ", canary " + canary +
-					" present in the response)",
+				Confidence: "The server accepted a changed token: the answer contains " + canary +
+					", which only a logged-in user should see.",
+				InsertionPoint:  row.InsertionPoint,
+				Method:          row.Method,
+				URL:             firstNonEmpty(row.SentTo, row.EvidenceURL),
+				Payload:         attack,
+				Evidence:        attack + " was accepted (HTTP " + code + ", the answer contains " + canary + ")",
 				DetectionMethod: "jwt_tool",
 				InjectType:      attack,
 				IsGraphQLTarget: row.IsGraphQLTarget,
@@ -213,10 +208,8 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 			Tool:     "jwt-tool",
 			Kind:     "jwt-forgery-not-rejected",
 			Severity: "medium",
-			Confidence: "NOT confirmed. These forged tokens came back 2xx, but no canary value was " +
-				"set, so this cannot tell an endpoint that accepted the forgery from one that answers " +
-				"2xx to everything including a request carrying no token at all. Set a canary value " +
-				"that appears only in an authenticated response and run it again for a real answer.",
+			Confidence: "Not confirmed. The page answered 2xx to changed tokens, but it may do that for every " +
+				"request. Set \"Text that shows the token was accepted\" and run the scan again.",
 			InsertionPoint:  row.InsertionPoint,
 			Method:          row.Method,
 			URL:             firstNonEmpty(row.SentTo, row.EvidenceURL),
@@ -238,12 +231,11 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 			evidence += ", issued by " + issuer
 		}
 		return []VectorFinding{{
-			VectorID: row.ID,
-			Tool:     "jwt-tool",
-			Kind:     "jwt-observed",
-			Severity: "info",
-			Confidence: "not a vulnerability: this is what the token says about itself, and nothing " +
-				"was confirmed against a server",
+			VectorID:       row.ID,
+			Tool:           "jwt-tool",
+			Kind:           "jwt-observed",
+			Severity:       "info",
+			Confidence:     "not a vulnerability: this is only what the token contains",
 			InsertionPoint: row.InsertionPoint,
 			Method:         row.Method,
 			URL:            row.EvidenceURL,
@@ -342,11 +334,8 @@ func parsePphackOutput(stdout, report string, row vectorRow) []VectorFinding {
 			Tool:     "pphack",
 			Kind:     "client-side-prototype-pollution",
 			Severity: "high",
-			Confidence: "pphack loaded the page in a real browser and read the injected value back off " +
-				"Object.prototype, so the pollution itself is proven rather than inferred. What it " +
-				"REACHES decides the impact: find a gadget that turns the polluted property into " +
-				"script execution before reporting this as XSS, because pollution with no gadget " +
-				"behind it is usually low.",
+			Confidence: "Confirmed in a browser. The impact depends on what the page does with the value, so " +
+				"look for a script that uses it before you report this as XSS.",
 			InsertionPoint:  row.InsertionPoint,
 			Method:          "GET",
 			URL:             url,

@@ -107,9 +107,8 @@ function compactOption(key, meta, full = false) {
   // apart: a framework-level switch that changes what the runner DOES, and an option on a tool that
   // has no command line at all (ctl is native Go). Either way nothing is composed for it.
   if (!meta.flag) {
-    row.no_flag = 'This setting composes no command-line argument. It either switches runner '
-      + 'behaviour rather than an argument, or belongs to a tool with no command line, in which case '
-      + 'honouring it needs runner code. The danger note says which.';
+    row.no_flag = 'This setting composes no command-line argument. It changes what the framework does, '
+      + 'or the tool has no command line.';
   }
 
   for (const [field, name] of PROSE_FIELDS) {
@@ -242,27 +241,30 @@ function parseRefusal(error) {
 }
 
 const REFUSAL_HINTS = {
-  framework_owned: 'This flag is set by the runner itself. It is refused rather than stored, because '
-    + 'a stored setting that is then displaced at run time is how an operator comes to believe a scan '
-    + 'did something it did not. Call action owned_flags for the full list and the reason on each.',
-  unknown_option: 'Nothing reads this key, so it is refused rather than kept. The reason above lists '
-    + 'the valid keys for this tool; action option_reference returns them with their types and bounds.',
-  invalid_value: 'The vocabulary type-checks and range-checks before storing, because a value that '
-    + 'the tool rejects at run time reports an error long after the caller was told it was saved.',
-  unsafe_value: 'Refused because of what this TARGET is, not because of the type. Two of these were '
-    + 'measured to empty a scan while it still exited 0: an amass blacklist entry equal to or a parent '
-    + 'of the scope target, and a subfinder proxy or resolver pointing at loopback, which inside the '
-    + 'container means the container and not your host.',
-  no_vocabulary: 'This tool has nothing to configure, and the reason above says why. For assetfinder '
-    + 'and sublist3r an empty vocabulary is the measured answer rather than a gap; for httpx the '
-    + 'configuration lives in the existing httpx_configs store instead.',
+  framework_owned: 'The framework sets this flag itself, so it cannot be changed. Action owned_flags '
+    + 'lists these flags with the reason for each.',
+  unknown_option: 'This tool has no such option. The reason above lists the valid keys; action '
+    + 'option_reference returns them with their types and bounds.',
+  invalid_value: 'The value has the wrong type or is out of range. The reason above says what is '
+    + 'accepted.',
+  unsafe_value: 'With this value the scan of this target would finish normally and find nothing. '
+    + 'Typical causes: an exclusion that covers the target itself, or a proxy or resolver on loopback '
+    + '(127.0.0.1 is the container of the tool, not your computer).',
+  no_vocabulary: 'This tool has nothing to configure here. The reason above says why.',
   unknown_tool: 'Call action tools for the registry.',
 };
+
+// Options marked hidden have no effect in this version. The Configure windows leave them out, so the
+// assistant does not see them either.
+function visibleOptions(options) {
+  return Object.fromEntries(Object.entries(options || {}).filter(([, meta]) => !(meta && meta.hidden)));
+}
 
 async function fetchRegistry() {
   const registry = await apiGet('/wildcard-tools');
   return {
-    tools: Array.isArray(registry.tools) ? registry.tools : [],
+    tools: (Array.isArray(registry.tools) ? registry.tools : [])
+      .map((t) => ({ ...t, options: visibleOptions(t.options) })),
     provenance_meaning: registry.provenance_meaning,
     owned_flags_meaning: registry.owned_flags_meaning,
   };
@@ -297,11 +299,9 @@ async function resolveTargetId(params) {
 function pendingWiringNote(tools) {
   const unwired = tools.filter((t) => t.runner_reads_settings === false).map((t) => t.tool || t.key);
   if (unwired.length === 0) return undefined;
-  return `The runner does not read this store yet for: ${unwired.join(', ')}. For those, settings `
-    + 'save, validate and compose (see would_add_args) but the next scan still uses the hardcoded '
-    + 'command line, so treat a saved setting as a reviewed intention rather than as applied scan '
-    + 'behaviour. runner_reads_settings on each tool is the authority, and the tools it is true for '
-    + 'take effect on the next scan.';
+  return `These tools do not read their settings yet: ${unwired.join(', ')}. You can save settings for `
+    + 'them, but the next scan still runs with the defaults. runner_reads_settings says it for each '
+    + 'tool.';
 }
 
 const ACTIONS = ['tools', 'option_reference', 'owned_flags', 'settings', 'save_settings'];
@@ -314,9 +314,8 @@ const manageWildcardToolsSchema = z.object({
     + 'tool does when it is unset, and PROVENANCE. This is the server\'s own vocabulary, the same map '
     + 'a scan reads, so it can never drift from what the Settings screen shows. Omit tool to get an '
     + 'index of option keys per tool; filter with group, provenance or option. '
-    + 'owned_flags: the flags the RUNNER sets, each with the reason it is refused. These are NOT '
-    + 'options. Read this before concluding a flag is missing: several are absent because they are '
-    + 'broken in the installed build, not because nobody added them. '
+    + 'owned_flags: the flags the framework sets itself, each with the reason it is refused. These '
+    + 'are NOT options. Read this before concluding a flag is missing. '
     + 'settings: the stored settings for one tool on one target, with the command-line arguments they '
     + 'would compose and any that cannot take effect. Omit tool for every tool\'s settings at once. '
     + 'save_settings: MERGE settings into the store. A null value removes a key; replace: true makes '
@@ -333,11 +332,9 @@ const manageWildcardToolsSchema = z.object({
     + 'The group names for a tool are in its registry entry. Use this rather than detail:"full" on a '
     + 'tool with many options.'),
   provenance: z.enum(['measured', 'runner', 'unverified']).optional().describe(
-    'option_reference only: filter by how the entry was established. measured = probed against the '
-    + 'installed container and the behaviour observed, so its danger note describes something that was '
-    + 'actually seen. runner = the flag is on the command line the runner already executes, so the '
-    + 'image accepts it, but what a DIFFERENT value does was not measured. unverified = accepted, or '
-    + 'read out of the installed source, with its semantics unproven.'),
+    'option_reference only: filter by how well the option is known. measured = it was tried on the '
+    + 'installed tool. runner = the framework already passes this flag, but other values were not '
+    + 'tried. unverified = the tool accepts it, but its effect was not tried.'),
   option: z.string().optional().describe(
     'option_reference only: one option key, returned in full whatever detail says. The way to read one '
     + 'option\'s reasoning without pulling the whole tool.'),
@@ -350,8 +347,7 @@ const manageWildcardToolsSchema = z.object({
   detail: z.enum(['compact', 'full']).optional().describe(detailDescription(
     'returns each option\'s flag, kind, bounds, provenance and the HEADLINE of its danger and default '
     + 'behaviour, plus how many characters the full prose runs to.',
-    'returns the complete why, danger and default-behaviour text, which is where the measured '
-    + 'behaviour of that flag is actually written.')),
+    'returns the complete why, danger and default-behaviour text.')),
 });
 
 async function manageWildcardTools(params) {
@@ -395,10 +391,8 @@ async function toolsAction(params) {
       + 'surface carries its own option list.',
   };
   if (rows.some((t) => t.option_count === 0)) {
-    out.tools_with_no_vocabulary = 'A zero option_count is an answer, not a gap, and the tool\'s '
-      + 'limitation says which kind: assetfinder has exactly one flag and the runner sets it, '
-      + 'sublist3r no longer shells out to anything, and httpx delegates to the httpx_configs store '
-      + 'that is already wired. Saving to one of these is refused with that reason.';
+    out.tools_with_no_vocabulary = 'A zero option_count is an answer, not a gap: the limitation of '
+      + 'the tool says why it has nothing to configure here.';
   }
   out.pending_wiring = pendingWiringNote(rows);
   return dropEmpty(out);
@@ -529,9 +523,7 @@ async function ownedFlagsAction(params) {
         flags: Object.keys(t.owned_flags || {}).sort(),
       })),
       owned_flags_meaning: registry.owned_flags_meaning,
-      note: 'Pass tool to read the reason on each. The reason is the useful part: it says whether the '
-        + 'flag is set by the runner, blacklisted for what it does, broken in the installed build, or '
-        + 'blocked because the container has no volume mount for a path to live in.',
+      note: 'Pass tool to read the reason on each.',
     };
   }
 
@@ -549,9 +541,8 @@ async function ownedFlagsAction(params) {
     downgraded_from_full: projected.downgraded_from_full,
     owned_flags: projected.rows,
     owned_flags_meaning: registry.owned_flags_meaning,
-    note: 'These are NOT options and sending one to save_settings is refused with the reason above. '
-      + 'A flag never appears in both lists: an option and an owned flag naming the same flag would '
-      + 'make every save 400 with nothing on screen to explain it.',
+    note: 'These are NOT options, and sending one to save_settings is refused with the reason above. '
+      + 'A flag never appears in both lists.',
   });
 }
 
@@ -577,7 +568,7 @@ async function settingsAction(params) {
   }
 
   const data = await apiGet(`/wildcard-tools/${targetId}/${params.tool}/settings`);
-  const options = data.options || {};
+  const options = visibleOptions(data.options);
   const owned = data.owned_flags || {};
 
   const out = {
@@ -623,10 +614,9 @@ async function settingsAction(params) {
       + 'with what each does and what the tool does when it is unset.';
   }
   if (!(out.would_add_args || []).length && Object.keys(data.settings || {}).length) {
-    out.composes_nothing = 'These settings add no command-line arguments. That is expected for a '
-      + 'tool whose options carry no flag, either because the setting switches runner behaviour or '
-      + 'because the tool has no command line at all. Anything else means the values were dropped, '
-      + 'and compose_warnings and inert say which.';
+    out.composes_nothing = 'These settings add no command-line arguments. That is expected for a tool '
+      + 'with no command line and for switches that change what the framework does. Otherwise '
+      + 'compose_warnings and inert say why.';
   }
   // A stored key the vocabulary no longer contains cannot be composed and nothing reads it, so it is
   // named rather than left sitting in the response looking configured.
@@ -634,8 +624,8 @@ async function settingsAction(params) {
   if (orphaned.length && Object.keys(options).length) {
     out.stored_but_unknown = orphaned;
     out.stored_but_unknown_warning = `${orphaned.join(', ')} ${orphaned.length === 1 ? 'is' : 'are'} `
-      + 'stored but not in this tool\'s vocabulary, so nothing reads them and they compose no '
-      + 'arguments. Send them as null to remove them.';
+      + 'stored, but this tool does not read '
+      + `${orphaned.length === 1 ? 'it' : 'them'}. Send them as null to remove them.`;
   }
   const trimmed = dropEmpty(out);
   // Re-attached after dropEmpty, because an EMPTY args list is an answer: it says these settings
@@ -692,9 +682,7 @@ async function saveSettingsAction(params) {
       http_status: refusal.http_status,
       reason: refusal.reason,
       what_this_means: REFUSAL_HINTS[refusal.refusal_code],
-      note: 'Nothing was stored. The refusal names what was wrong: the whole point of refusing rather '
-        + 'than storing is that a setting nothing reads, or one the runner overwrites, changes '
-        + 'nothing while reading as configured.',
+      note: 'Nothing was stored. The reason says what was wrong.',
     });
   }
 }
@@ -712,6 +700,7 @@ module.exports = {
   pendingWiringNote,
   projectRows,
   parseRefusal,
+  visibleOptions,
   ACTIONS,
   ROW_BUDGET,
 };

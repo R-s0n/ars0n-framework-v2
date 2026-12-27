@@ -115,7 +115,7 @@ const DNSxConfigModal = ({
       const wildcardDomainsData = [];
       for (const wt of wildcardTargets) {
         try {
-          const res = await fetch(`/api/api/scope-targets/${wt.id}/target-urls`);
+          const res = await fetch(`/api/api/scope-targets/${wt.id}/target-urls?lean=true`);
           if (!res.ok) continue;
           const body = await res.json();
           const urls = Array.isArray(body) ? body : (body?.target_urls || []);

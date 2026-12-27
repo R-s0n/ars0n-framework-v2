@@ -4,6 +4,7 @@ import {
   TOOLS,
   TOOL_NAMES,
   VERB_BUSY,
+  defaultSectionLabelFor,
   jobLabel,
   cancelDiscards,
   repoLinkLabel,
@@ -58,6 +59,13 @@ describe('toolNames records (BUILD-SPEC 2.15, 2.18 check 23)', () => {
     expect(jobLabel('gau-url', 'url/archive-js-mining')).toBe('GAU');
     expect(jobLabel('subfinder', 'wildcard/subdomain-scraping')).toBe('Subfinder');
     expect(jobLabel('shufflednscustom', 'wildcard/brute-force')).toBe('ShuffleDNS (CeWL wordlist)');
+  });
+
+  test('a section key becomes a readable name', () => {
+    expect(defaultSectionLabelFor('url/xss')).toBe('XSS');
+    expect(defaultSectionLabelFor('url/sqli')).toBe('SQL injection');
+    expect(defaultSectionLabelFor('url/exposed-git')).toBe('Exposed Git');
+    expect(defaultSectionLabelFor('company/network-ranges')).toBe('Network ranges');
   });
 
   test('cancelDiscards and repoLinkLabel match the spec', () => {

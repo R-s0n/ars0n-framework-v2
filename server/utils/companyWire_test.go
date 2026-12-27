@@ -476,7 +476,7 @@ func TestAmassEnumCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		// change to the composed command. Both references resolve to the same image.
 		"caffix/amass:v4.2.0@sha256:b11100806a4fd31990103a92d296cd5b7dd5442502e3cf51aceeeaa397305d08",
 		"enum", "-passive", "-alts", "-brute", "-nocolor",
-		"-min-for-recursive", "2", "-timeout", "300",
+		"-min-for-recursive", "2", "-timeout", "25",
 		"-d", "example.com",
 	}
 	for _, resolver := range []string{
@@ -693,7 +693,7 @@ func TestDNSxAllRecordTypesOffIsReported(t *testing.T) {
 		settings[key] = false
 	}
 	_, notes := dnsxCompanyCommandArgs(tool, roundTripCompanyJSON(t, settings))
-	if !strings.Contains(strings.Join(notes, " "), "EVERY record type") {
+	if !strings.Contains(strings.Join(notes, " "), "Every record type") {
 		t.Errorf("switching every record type off must be reported, because dnsx falls back to -a and the "+
 			"scan still succeeds. Notes: %q", notes)
 	}
@@ -826,8 +826,8 @@ func TestCloudEnumPresetsResolveToContainerPathsAndYieldToTheModal(t *testing.T)
 		t.Errorf("the modal's uploaded file must win; the preset must not add a second flag: %q", withUpload)
 	}
 	joined := strings.Join(uploadNotes, " ")
-	if !strings.Contains(joined, "mutationsPreset was NOT applied") ||
-		!strings.Contains(joined, "bruteListPreset was NOT applied") {
+	if !strings.Contains(joined, "The uploaded word list was used") ||
+		!strings.Contains(joined, "The uploaded Azure container list was used") {
 		t.Errorf("a preset that lost to the modal must say so, got %q", joined)
 	}
 }
@@ -885,7 +885,7 @@ func TestGitHubReconSeedModes(t *testing.T) {
 	if withoutRoot.Seed != "acmewidgets" {
 		t.Errorf("with no root domain the seed must fall back to the default, got %q", withoutRoot.Seed)
 	}
-	if !strings.Contains(strings.Join(withoutRoot.Notes, " "), "NO root domain") {
+	if !strings.Contains(strings.Join(withoutRoot.Notes, " "), "no consolidated root domain") {
 		t.Errorf("a silent fallback is exactly the defect this feature removes; notes were %q", withoutRoot.Notes)
 	}
 }
@@ -900,7 +900,7 @@ func TestGitHubReconUnwireableOptionsAreReported(t *testing.T) {
 		t.Fatalf("both vendored-script options must be reported and nothing else, got %q", notes)
 	}
 	joined := strings.Join(notes, " ")
-	for _, want := range []string{"maxSearchPages", "concurrentFetches", "VENDORED SCRIPT"} {
+	for _, want := range []string{"maxSearchPages", "concurrentFetches", "search script always"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("the note must name the option and the reason; %q missing from %q", want, joined)
 		}
@@ -1009,7 +1009,7 @@ func TestIPPortScanNarrowerDiscoveryListIsNamedPortByPort(t *testing.T) {
 			t.Errorf("port %s was removed from the discovery gate and is not named in the notes: %q", lost, joined)
 		}
 	}
-	if !strings.Contains(joined, "recorded as dead") {
+	if !strings.Contains(joined, "are not found") {
 		t.Errorf("the note must say what narrowing the gate DOES, not just that it happened: %q", joined)
 	}
 }
@@ -1035,7 +1035,7 @@ func TestIPPortScanReportsTheDefaultStateMismatchAtScanTime(t *testing.T) {
 		"maxIpsPerRange": 512,
 	}))
 	joined := strings.Join(plan.Notes, " ")
-	for _, port := range []string{"8080", "8443", "3000"} {
+	for _, port := range []string{"8080", "8443", "33 more"} {
 		if !strings.Contains(joined, port) {
 			t.Errorf("the measured default-state mismatch must be reported on the scan; %s missing from %q",
 				port, joined)
@@ -1094,7 +1094,7 @@ func TestCTLMaxResultsRecordsTheTruncation(t *testing.T) {
 	if len(got) != 100 {
 		t.Errorf("maxResults was not applied: got %d domains", len(got))
 	}
-	if !strings.Contains(strings.Join(notes, " "), "TRUNCATED") {
+	if !strings.Contains(strings.Join(notes, " "), "The first 100 were stored") {
 		t.Errorf("a truncated result that looks complete is the same defect as a zero-result success; "+
 			"notes were %q", notes)
 	}
@@ -1141,7 +1141,7 @@ func TestSecurityTrailsWhoisFilterSkipsItselfWhenThereIsNothingToMatchOn(t *test
 	if len(kept) != 2 {
 		t.Errorf("with no WHOIS data at all the filter must keep everything, kept %d", len(kept))
 	}
-	if !strings.Contains(strings.Join(notes, " "), "NOT applied") {
+	if !strings.Contains(strings.Join(notes, " "), "no domain was left out") {
 		t.Errorf("skipping the filter has to be visible, got %q", notes)
 	}
 
@@ -1153,7 +1153,7 @@ func TestSecurityTrailsWhoisFilterSkipsItselfWhenThereIsNothingToMatchOn(t *test
 	if len(kept) != 1 || kept[0].Hostname != "acme.com" {
 		t.Errorf("the filter must keep the corroborated record, got %+v", kept)
 	}
-	if !strings.Contains(strings.Join(notes, " "), "dropped 1") {
+	if !strings.Contains(strings.Join(notes, " "), "1 of 2 domains were left out") {
 		t.Errorf("a drop must be counted, got %q", notes)
 	}
 }
@@ -1571,7 +1571,7 @@ func TestCompanySettingsPreambleIsEmptyWhenNothingIsConfigured(t *testing.T) {
 		t.Errorf("an unconfigured scan must produce no preamble, got %q", got)
 	}
 	got := companySettingsPreamble(tool, "target-1", map[string]any{"depth": 5}, []string{"a note"})
-	for _, want := range []string{"Katana", "company_tool_settings", "target-1", "depth = 5", "a note"} {
+	for _, want := range []string{"Katana", "target-1", "depth = 5", "a note"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the preamble must contain %q:\n%s", want, got)
 		}

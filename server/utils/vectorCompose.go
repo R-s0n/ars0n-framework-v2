@@ -529,7 +529,7 @@ func composeVectorSettings(tool VectorTool, settings map[string]any, suppressedH
 		if !known {
 			// Reported rather than dropped. A misspelled key that vanishes silently is how an operator
 			// comes to believe a setting is in force.
-			*warnings = append(*warnings, "Ignored unknown "+tool.Name+" setting "+key+".")
+			*warnings = append(*warnings, tool.Name+" has no setting named "+key+", so it was not used.")
 			continue
 		}
 		value := settings[key]
@@ -569,9 +569,8 @@ func composeVectorSettings(tool VectorTool, settings map[string]any, suppressedH
 				// The header the scan is aiming at, dropped from the user's auth headers. Passing it
 				// alongside -p <name>:header suppresses the finding entirely.
 				if suppressedHeader != "" && meta.Flag == "-H" && headerNameOf(item) == suppressedHeader {
-					*warnings = append(*warnings, "Dropped your "+item[:min(len(item), 40)]+
-						" header for this vector: dalfox reports nothing for a header that is both "+
-						"supplied with -H and targeted with -p.")
+					*warnings = append(*warnings, "Your header "+headerNameOf(item)+" was left out, because "+
+						"this vector tests that header.")
 					continue
 				}
 				args = append(args, meta.Flag, item)

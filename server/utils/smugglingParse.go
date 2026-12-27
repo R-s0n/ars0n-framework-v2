@@ -95,13 +95,12 @@ func parseSmugglexReport(stdout, report string, row vectorRow) []VectorFinding {
 			Tool:           "smugglex",
 			Kind:           "scan-incomplete",
 			Severity:       "info",
-			Confidence:     "not a vulnerability: these checks did not run, so this URL is untested for them",
+			Confidence:     "some checks did not run, so this URL is not fully tested",
 			InsertionPoint: row.InsertionPoint,
 			Method:         row.Method,
 			URL:            row.EvidenceURL,
-			Evidence: "smugglex recorded " + itoa(len(failed)) + " check(s) as CHECK_FAILED: " +
-				strings.Join(failed, "; ") + ". A failed check is stored as not vulnerable, so a run " +
-				"in this state would otherwise read as clean.",
+			Evidence: "These checks failed: " + strings.Join(failed, ", ") + ". Scan again before you treat " +
+				"this URL as clean.",
 			DetectionMethod: "smugglex diagnostics",
 		})
 	}
@@ -133,27 +132,21 @@ func smugglexGrade(confidence string, signals []string, normalStatus, attackStat
 	// never fetched. So a 3xx baseline means the whole check was run against a redirect stub, which
 	// has no body, no back-end and nothing to desync.
 	case isRedirect(normalStatus):
-		return "low", "the baseline returned " + normalStatus + ", and smugglex does not follow " +
-			"redirects, so these checks were run against the redirect itself rather than against the " +
-			"application. Re-run against the URL the redirect points at."
+		return "low", "The URL answers with a redirect (" + normalStatus + "), so the redirect was " +
+			"tested and not the application. Scan the address it points to."
 
 	case isServerError(normalStatus):
-		return "low", "the baseline request itself returned " + normalStatus + ", so smugglex had no " +
-			"working control to compare against and this comparison is unreliable. Measured: a " +
-			"front-end that correctly rejects an ambiguous request drops its upstream connection, " +
-			"the follow-up requests then differ, and that difference alone is reported as a desync. " +
-			"Re-run against a healthy baseline before believing it."
+		return "low", "A normal request already failed with " + normalStatus + ", so this result is " +
+			"not reliable. Scan again when the URL works."
 	case strings.EqualFold(confidence, "high") && !timingOnly:
-		return "high", "reported by smugglex at high confidence, backed by a difference in the " +
-			"response itself rather than only in how long it took. Worth confirming by hand before reporting."
+		return "high", "The answer itself was different, not only the time it took. Confirm it by hand " +
+			"before you report it."
 	case timingOnly:
-		return "low", "reported by smugglex at " + smugglexConfidenceText(confidence) + " confidence, evidenced " +
-			"ONLY by the connection timing out. An endpoint that hangs on a malformed body produces " +
-			"this without any desync existing, and on a lab with a single desync five separate checks " +
-			"reported it. Treat as a lead, not a finding."
+		return "low", "Only a timeout points to this problem, and many servers time out on invalid " +
+			"requests. Treat it as a hint."
 	default:
-		return "medium", "reported by smugglex at " + smugglexConfidenceText(confidence) + " confidence. Confirm by " +
-			"hand: the check name is the probe that fired, not necessarily the class of the bug."
+		return "medium", "smugglex reports " + smugglexConfidenceText(confidence) + " confidence. Confirm " +
+			"it by hand."
 	}
 }
 
@@ -246,15 +239,11 @@ func parseHTTP2SmuglReport(stdout, report string, row vectorRow) []VectorFinding
 
 		byTimingOnly := strings.Contains(result, "by timing") && !strings.Contains(result, "not by timing")
 		severity := "medium"
-		confidence := "http2smugl found the valid and invalid variants distinguishable by something " +
-			"other than timing, which is its stronger signal. It still means the front-end treated a " +
-			"malformed HTTP/2 header as meaningful, not that a request was smuggled end to end: " +
-			"confirm by hand."
+		confidence := "The site treated an invalid HTTP/2 header differently, and not only in time. " +
+			"This is not yet request smuggling, so confirm it by hand."
 		if byTimingOnly {
 			severity = "low"
-			confidence = "http2smugl found the variants distinguishable ONLY by timing. Its own logic " +
-				"returns this when one set of responses is nothing but timeouts, so a slow or " +
-				"unresponsive target produces it without any parsing difference existing."
+			confidence = "Only the time was different. A slow site can cause this, so treat it as a hint."
 			if controlUnstable {
 				confidence += " On this target the control probe, which applies no smuggling at all, " +
 					"was ALSO reported distinguishable, so the responses vary on their own and this " +
@@ -284,14 +273,12 @@ func parseHTTP2SmuglReport(stdout, report string, row vectorRow) []VectorFinding
 			Tool:           "http2smugl",
 			Kind:           "unstable-baseline",
 			Severity:       "info",
-			Confidence:     "not a vulnerability: a note on how much the timing verdicts above are worth",
+			Confidence:     "the answers of this site vary by themselves",
 			InsertionPoint: row.InsertionPoint,
 			Method:         row.Method,
 			URL:            row.EvidenceURL,
-			Evidence: "http2smugl's own control probe, which applies no header smuggling at all, came " +
-				"back distinguishable for this target. Its responses therefore vary between identical " +
-				"requests, and any verdict here that rests only on timing is measuring that variance " +
-				"rather than a parsing difference.",
+			Evidence: "Two equal requests already got different answers. Results that rest only on time " +
+				"are not reliable for this site.",
 			DetectionMethod: "http2smugl control probe",
 		})
 	}

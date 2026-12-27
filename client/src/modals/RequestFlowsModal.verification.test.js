@@ -539,7 +539,7 @@ describe('a built flow\'s map and its verification state', () => {
 
     // ...and marked, with when it ran and what it no longer describes.
     expect(text()).toContain('a step has been edited since');
-    expect(text()).toContain('NOT what would be sent now');
+    expect(text()).toContain('not what would be sent now');
     expect(text()).toContain('Run the flow again to make it current');
     expect(text()).not.toContain('This flow has never been run.');
   });

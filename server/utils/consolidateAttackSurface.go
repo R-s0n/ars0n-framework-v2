@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -222,6 +221,14 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[ATTACK SURFACE] Removed %d assets that no source lists any more", removed)
 
+	// PostgreSQL has no numbers yet about the rows this transaction wrote. Without them it joins the
+	// assets with each other row by row, which does not finish on a company with many hosts.
+	if _, err := tx.Exec(ctx, `ANALYZE consolidated_attack_surface_assets`); err != nil {
+		log.Printf("Error analyzing consolidated assets: %v", err)
+		http.Error(w, "Failed to create asset relationships", http.StatusInternalServerError)
+		return
+	}
+
 	// Create comprehensive relationships between assets
 	log.Printf("[ATTACK SURFACE] Creating comprehensive asset relationships...")
 	relationshipCount, err := createComprehensiveAssetRelationships(ctx, tx, scopeTargetID)
@@ -275,42 +282,6 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[ATTACK SURFACE]   • FQDNs: %d", fqdns)
 	log.Printf("[ATTACK SURFACE]   • Asset Relationships: %d", relationshipCount)
 	log.Printf("[ATTACK SURFACE]   • Execution Time: %s", executionTime.String())
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
-}
-
-func InvestigateFQDNs(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	scopeTargetID := vars["scope_target_id"]
-
-	if scopeTargetID == "" {
-		http.Error(w, "Missing scope_target_id", http.StatusBadRequest)
-		return
-	}
-
-	log.Printf("[INVESTIGATE] Starting FQDN investigation for scope target: %s", scopeTargetID)
-	startTime := time.Now()
-
-	enrichedFqdns, err := enrichFQDNsWithInvestigateData(scopeTargetID)
-	if err != nil {
-		log.Printf("Error investigating FQDNs: %v", err)
-		http.Error(w, "Failed to investigate FQDNs", http.StatusInternalServerError)
-		return
-	}
-
-	executionTime := time.Since(startTime)
-
-	result := map[string]interface{}{
-		"enriched_fqdns":  enrichedFqdns,
-		"execution_time":  executionTime.String(),
-		"investigated_at": time.Now(),
-	}
-
-	log.Printf("[INVESTIGATE] ✅ INVESTIGATION COMPLETE!")
-	log.Printf("[INVESTIGATE] Summary for scope target %s:", scopeTargetID)
-	log.Printf("[INVESTIGATE]   • Enriched FQDNs: %d", enrichedFqdns)
-	log.Printf("[INVESTIGATE]   • Execution Time: %s", executionTime.String())
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
@@ -3047,7 +3018,7 @@ func createAssetRelationships(scopeTargetID string) (int, error) {
 			AND ip.ip_address IS NOT NULL
 			AND nr.cidr_block ~ '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
 			AND ip.ip_address ~ '^(\d{1,3}\.){3}\d{1,3}$'
-			AND ip.ip_address::inet <<= nr.cidr_block::cidr
+			AND ip.ip_address::inet <<= nr.cidr_block::inet
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
@@ -3170,7 +3141,7 @@ func createComprehensiveAssetRelationships(ctx context.Context, tx pgx.Tx, scope
 			AND ip.ip_address IS NOT NULL
 			AND nr.cidr_block ~ '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
 			AND ip.ip_address ~ '^(\d{1,3}\.){3}\d{1,3}$'
-			AND ip.ip_address::inet <<= nr.cidr_block::cidr
+			AND ip.ip_address::inet <<= nr.cidr_block::inet
 		ON CONFLICT (parent_asset_id, child_asset_id, relationship_type) DO NOTHING
 	`
 
@@ -3709,279 +3680,6 @@ func GetAttackSurfaceAssets(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func enrichFQDNsWithInvestigateData(scopeTargetID string) (int, error) {
-	log.Printf("[FQDN ENRICHMENT] Starting FQDN enrichment with investigate data for scope target: %s", scopeTargetID)
-	startTime := time.Now()
-
-	// Get all consolidated FQDNs for this scope target (excluding infrastructure domains)
-	query := `
-		SELECT id, fqdn 
-		FROM consolidated_attack_surface_assets 
-		WHERE scope_target_id = $1 
-		AND asset_type = 'fqdn' 
-		AND fqdn IS NOT NULL
-		-- Filter out infrastructure/cloud domains from enrichment
-		AND fqdn NOT LIKE '%.awsdns-%'
-		AND fqdn NOT LIKE 'ns-%.awsdns-%'
-		AND fqdn NOT LIKE '%.googledns.com'
-		AND fqdn NOT LIKE '%.googledomains.com'
-		AND fqdn NOT LIKE '%.google.com'
-		AND fqdn NOT LIKE 'ns%.google.com'
-		AND fqdn NOT LIKE '%.outlook.com'
-		AND fqdn NOT LIKE '%.live.com'
-		AND fqdn NOT LIKE '%.hotmail.com'
-		AND fqdn NOT LIKE 'mx%.mail.protection.outlook.com'
-		AND fqdn NOT LIKE '%.mail.protection.outlook.com'
-		AND fqdn NOT LIKE '%.onmicrosoft.com'
-		AND fqdn NOT LIKE '%.microsoftonline.com'
-		AND fqdn NOT LIKE '%.azure.com'
-		AND fqdn NOT LIKE '%.azurefd.net'
-		AND fqdn NOT LIKE '%.azureedge.net'
-		AND fqdn NOT LIKE '%.cloudapp.net'
-		AND fqdn NOT LIKE '%.trafficmanager.net'
-		AND fqdn NOT LIKE '%.core.windows.net'
-		AND fqdn NOT LIKE '%.database.windows.net'
-		ORDER BY fqdn
-	`
-
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
-	if err != nil {
-		log.Printf("[FQDN ENRICHMENT] Error querying FQDNs: %v", err)
-		return 0, err
-	}
-	defer rows.Close()
-
-	var fqdnsToEnrich []struct {
-		ID   string
-		FQDN string
-	}
-
-	for rows.Next() {
-		var fqdn struct {
-			ID   string
-			FQDN string
-		}
-		if err := rows.Scan(&fqdn.ID, &fqdn.FQDN); err != nil {
-			log.Printf("[FQDN ENRICHMENT] Error scanning FQDN: %v", err)
-			continue
-		}
-		fqdnsToEnrich = append(fqdnsToEnrich, fqdn)
-	}
-
-	if len(fqdnsToEnrich) == 0 {
-		log.Printf("[FQDN ENRICHMENT] No FQDNs found for enrichment")
-		return 0, nil
-	}
-
-	log.Printf("[FQDN ENRICHMENT] Found %d FQDNs to enrich", len(fqdnsToEnrich))
-
-	// Get company name for HTTP info matching
-	var companyName string
-	err = dbPool.QueryRow(context.Background(), `
-		SELECT scope_target FROM scope_targets 
-		WHERE id = $1`, scopeTargetID).Scan(&companyName)
-	if err != nil {
-		log.Printf("[FQDN ENRICHMENT] Failed to get company name: %v", err)
-		companyName = ""
-	}
-
-	enrichedCount := 0
-
-	// Process each FQDN with optimized timeouts (5-7s per operation)
-	for i, fqdn := range fqdnsToEnrich {
-		log.Printf("[FQDN ENRICHMENT] Processing domain %d/%d: %s", i+1, len(fqdnsToEnrich), fqdn.FQDN)
-
-		// Get enriched data
-		var resolvedIPs []string
-		var sslInfo map[string]interface{}
-		var asnNumber, asnOrganization string
-		var sslExpiryDate *time.Time
-		var sslIssuer, sslSubject, sslVersion string
-		var sslCipherSuite *string
-		var sslProtocols []string
-		var statusCode *int
-		var title, webServer string
-		var lastSSLScan, lastDNSScan time.Time
-		var dnsRecordData map[string]interface{}
-
-		// Get comprehensive DNS information (fast version with 5s timeout)
-		if ips, dnsInfo := getDNSInfoFast(fqdn.FQDN); len(ips) > 0 || len(dnsInfo) > 0 {
-			resolvedIPs = ips
-			dnsRecordData = dnsInfo
-			lastDNSScan = time.Now()
-		}
-
-		// Get SSL information (optimized version with 5s timeout)
-		if sslInfoFast := getSSLInfoFast(fqdn.FQDN); sslInfoFast != nil {
-			lastSSLScan = time.Now()
-			sslInfo = sslInfoFast
-
-			if expDate, ok := sslInfoFast["expiration"].(time.Time); ok {
-				sslExpiryDate = &expDate
-			}
-			if issuer, ok := sslInfoFast["issuer"].(string); ok {
-				sslIssuer = issuer
-			}
-			if domain, ok := sslInfoFast["domain"].(string); ok {
-				sslSubject = domain
-			}
-			sslVersion = "TLS"
-		}
-
-		// Get ASN information (optimized version with 5s timeout)
-		if asn, org := getASNInfoFast(fqdn.FQDN); asn != "" {
-			asnNumber = asn
-			asnOrganization = org
-		}
-
-		// Get HTTP information (optimized version with 7s timeout)
-		if status, titleStr, server := getHTTPInfoFast(WithTargetHTTP(context.Background(), scopeTargetID), fqdn.FQDN); status > 0 {
-			statusCode = &status
-			title = titleStr
-			webServer = server
-		}
-
-		if lastDNSScan.IsZero() {
-			lastDNSScan = time.Now()
-		}
-
-		// Extract DNS record fields from the DNS data
-		var aRecords, aaaaRecords, cnameRecords, mxRecords, txtRecords, nsRecords []string
-		var spfRecord, dmarcRecord, dkimRecord string
-		var mailServers, nameServers []string
-
-		if dnsRecordData != nil {
-			if records, ok := dnsRecordData["a_records"].([]string); ok {
-				aRecords = records
-			}
-			if records, ok := dnsRecordData["aaaa_records"].([]string); ok {
-				aaaaRecords = records
-			}
-			if records, ok := dnsRecordData["cname_records"].([]string); ok {
-				cnameRecords = records
-			}
-			if records, ok := dnsRecordData["mx_records"].([]string); ok {
-				mxRecords = records
-			}
-			if records, ok := dnsRecordData["txt_records"].([]string); ok {
-				txtRecords = records
-			}
-			if records, ok := dnsRecordData["ns_records"].([]string); ok {
-				nsRecords = records
-			}
-			if record, ok := dnsRecordData["spf_record"].(string); ok {
-				spfRecord = record
-			}
-			if record, ok := dnsRecordData["dmarc_record"].(string); ok {
-				dmarcRecord = record
-			}
-			if record, ok := dnsRecordData["dkim_record"].(string); ok {
-				dkimRecord = record
-			}
-			if servers, ok := dnsRecordData["mail_servers"].([]string); ok {
-				mailServers = servers
-			}
-			if servers, ok := dnsRecordData["name_servers"].([]string); ok {
-				nameServers = servers
-			}
-		}
-
-		// Update the database record with enriched data
-		updateQuery := `
-			UPDATE consolidated_attack_surface_assets 
-			SET 
-				resolved_ips = $2,
-				ssl_info = $3,
-				asn_number = $4,
-				asn_organization = $5,
-				ssl_expiry_date = $6,
-				ssl_issuer = $7,
-				ssl_subject = $8,
-				ssl_version = $9,
-				ssl_cipher_suite = $10,
-				ssl_protocols = $11,
-				status_code = $12,
-				title = $13,
-				web_server = $14,
-				a_records = $15,
-				aaaa_records = $16,
-				cname_records = $17,
-				mx_records = $18,
-				txt_records = $19,
-				ns_records = $20,
-				spf_record = $21,
-				dmarc_record = $22,
-				dkim_record = $23,
-				mail_servers = $24,
-				name_servers = $25,
-				last_ssl_scan = $26,
-				last_dns_scan = $27,
-				last_updated = NOW()
-			WHERE id = $1
-		`
-
-		// Convert arrays to PostgreSQL arrays
-		resolvedIPsArray := "{" + strings.Join(resolvedIPs, ",") + "}"
-		sslProtocolsArray := "{" + strings.Join(sslProtocols, ",") + "}"
-		aRecordsArray := "{" + strings.Join(aRecords, ",") + "}"
-		aaaaRecordsArray := "{" + strings.Join(aaaaRecords, ",") + "}"
-		cnameRecordsArray := "{" + strings.Join(cnameRecords, ",") + "}"
-		mxRecordsArray := "{" + strings.Join(mxRecords, ",") + "}"
-		txtRecordsArray := "{" + strings.Join(txtRecords, ",") + "}"
-		nsRecordsArray := "{" + strings.Join(nsRecords, ",") + "}"
-		mailServersArray := "{" + strings.Join(mailServers, ",") + "}"
-		nameServersArray := "{" + strings.Join(nameServers, ",") + "}"
-
-		var sslInfoJSON []byte
-		if sslInfo != nil {
-			sslInfoJSON, _ = json.Marshal(sslInfo)
-		}
-
-		_, err = dbPool.Exec(context.Background(), updateQuery,
-			fqdn.ID,
-			resolvedIPsArray,
-			sslInfoJSON,
-			asnNumber,
-			asnOrganization,
-			sslExpiryDate,
-			sslIssuer,
-			sslSubject,
-			sslVersion,
-			sslCipherSuite,
-			sslProtocolsArray,
-			statusCode,
-			title,
-			webServer,
-			aRecordsArray,
-			aaaaRecordsArray,
-			cnameRecordsArray,
-			mxRecordsArray,
-			txtRecordsArray,
-			nsRecordsArray,
-			spfRecord,
-			dmarcRecord,
-			dkimRecord,
-			mailServersArray,
-			nameServersArray,
-			lastSSLScan,
-			lastDNSScan,
-		)
-
-		if err != nil {
-			log.Printf("[FQDN ENRICHMENT] Error updating FQDN %s: %v", fqdn.FQDN, err)
-			continue
-		}
-
-		enrichedCount++
-		log.Printf("[FQDN ENRICHMENT] ✓ Successfully enriched domain %d/%d: %s", i+1, len(fqdnsToEnrich), fqdn.FQDN)
-	}
-
-	duration := time.Since(startTime)
-	log.Printf("[FQDN ENRICHMENT] ✅ Successfully enriched %d FQDNs out of %d in %v (avg: %v per domain)",
-		enrichedCount, len(fqdnsToEnrich), duration, duration/time.Duration(len(fqdnsToEnrich)))
-	return enrichedCount, nil
-}
-
 // Optimized enrichment functions with reasonable timeouts for attack surface consolidation
 
 func getSSLInfoFast(domain string) map[string]interface{} {
@@ -3991,10 +3689,7 @@ func getSSLInfoFast(domain string) map[string]interface{} {
 	}
 
 	// 2 second timeout for SSL connections (faster)
-	dialer := &net.Dialer{Timeout: 2 * time.Second}
-	conn, err := tls.DialWithDialer(dialer, "tcp", domain+":443", &tls.Config{
-		InsecureSkipVerify: true,
-	})
+	conn, err := dialTargetTLS(context.Background(), domain+":443", 2*time.Second)
 	if err != nil {
 		return nil
 	}

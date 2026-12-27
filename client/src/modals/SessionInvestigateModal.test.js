@@ -705,7 +705,7 @@ test('FAILFIRST B2: a source that could not be consulted looks different from an
   expect(panel).not.toBeNull();
   expect(panel.getAttribute('data-wire-known')).toBe('false');
   expect(panel.textContent).toContain('no database handle');
-  expect(panel.textContent).not.toMatch(/\b0 credential\(s\) would go out\b/);
+  expect(panel.textContent).not.toMatch(/\b0 credentials would be sent\b/);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -735,7 +735,7 @@ test('the upper bound is said in words as well as in the comparison sign', async
   const tile = document.querySelector('[data-testid="tile-ttl"]');
   expect(tile.getAttribute('data-ttl-shape')).toBe(DURATION_BOUNDED);
   expect(tile.getAttribute('data-ttl-known')).toBe('false');
-  expect(text()).toContain('UPPER BOUND, NOT A LIFETIME');
+  expect(text()).toContain('Upper limit, not a lifetime');
 
   // And a measured one is not labelled as a bound.
   unmount();
@@ -743,7 +743,7 @@ test('the upper bound is said in words as well as in the comparison sign', async
   await openModal();
   expect(document.querySelector('[data-testid="tile-ttl"]').getAttribute('data-ttl-shape'))
     .toBe(DURATION_MEASURED);
-  expect(text()).not.toContain('UPPER BOUND, NOT A LIFETIME');
+  expect(text()).not.toContain('Upper limit, not a lifetime');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -806,7 +806,7 @@ test('an unconsulted source leaves every credential row UNKNOWN rather than sile
   ['tok-bearer', 'tok-cookie', 'tok-stale'].forEach((id) => {
     const row = document.querySelector(`[data-testid="onwire-${id}"]`);
     expect(row.getAttribute('data-on-wire')).toBe(ON_WIRE_UNKNOWN);
-    expect(row.textContent).toContain('UNKNOWN');
+    expect(row.textContent).toContain('Unknown');
   });
   // tok-bearer's on_the_wire was true in the fixture and is still not reported as a yes.
   expect(document.querySelector('[data-testid="onwire-tok-bearer"]').textContent).not.toContain('Yes');
@@ -823,7 +823,7 @@ test('a source that held a credential and holds none now says so, which is not n
   const panel = document.querySelector('[data-testid="wire-reading"]');
   expect(panel.getAttribute('data-wire-known')).toBe('true');
   expect(document.querySelector('[data-testid="wire-on-wire"]').textContent).toBe('0');
-  expect(panel.textContent).toContain('holds none now');
+  expect(panel.textContent).toContain('has none now');
   expect(panel.textContent).toContain('3 rejected');
   expect(panel.textContent).toContain('every captured credential for this host has expired');
 });
@@ -835,9 +835,9 @@ test('a consulted source with no count says UNKNOWN in a sentence that cannot be
   const panel = document.querySelector('[data-testid="wire-reading"]');
   expect(panel.getAttribute('data-wire-known')).toBe('true');
   expect(document.querySelector('[data-testid="wire-on-wire"]').textContent.trim()).toBe(TTL_UNKNOWN);
-  // "UNKNOWN credential(s) would go out" would read as credentials nobody recognises.
+  // "UNKNOWN credentials would be sent" would read as credentials nobody recognises.
   expect(panel.textContent).toContain('UNKNOWN is how many credentials would go out to');
-  expect(panel.textContent).not.toContain('UNKNOWN credential(s) would go out');
+  expect(panel.textContent).not.toContain('UNKNOWN credentials would be sent');
 });
 
 // ------------------------------------------------------------------------------------------------

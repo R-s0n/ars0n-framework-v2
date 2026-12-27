@@ -1,9 +1,7 @@
-import { targetFetch } from './scanPolling';
+import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
 export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, setIsScanning, setAmassIntelScans, setMostRecentAmassIntelScanStatus, setMostRecentAmassIntelScan, setAmassIntelNetworkRanges, autoScanSessionId) => {
     if (!activeTarget || activeTarget.type !== 'Company') return;
-    
-    setAmassIntelNetworkRanges([]);
     
     let companyName = activeTarget.scope_target;
     
@@ -17,10 +15,9 @@ export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, se
             body: JSON.stringify(body),
         });
 
-        if (!response.ok) {
-            throw new Error('Failed to initiate Amass Intel scan');
-        }
+        await throwIfRefused(response);
 
+        setAmassIntelNetworkRanges([]);
         setIsScanning(true);
         monitorScanStatus && monitorScanStatus(activeTarget, setAmassIntelScans, setMostRecentAmassIntelScan, setIsScanning, setMostRecentAmassIntelScanStatus, setAmassIntelNetworkRanges);
     } catch (error) {

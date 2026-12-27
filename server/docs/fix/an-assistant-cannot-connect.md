@@ -26,7 +26,7 @@ You should get HTTP `200` with `"tools": 163`. If connection is refused locally,
 
 Unauthenticated MCP calls are **always** refused, even on `127.0.0.1:3001`:
 
-- **Local install:** Open **Account & Security > API Tokens**, mint an `ars0n_mcp_...` token with `mcp:read` (and optionally `mcp:hunt`), and pass `Authorization: Bearer ars0n_mcp_...` in your client config.
+- **Local install:** Open **Account security > Tokens**, mint an `ars0n_mcp_...` token with `mcp:read` (and optionally `mcp:hunt`), and pass `Authorization: Bearer ars0n_mcp_...` in your client config.
 - **Server install (`https://your-domain.example/mcp`):** Complete the OAuth 2.1 browser consent flow at `/oauth/authorize` or send a valid `ars0n_mcp_...` Bearer token.
 
 ### 3. Fix `403` errors

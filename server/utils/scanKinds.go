@@ -118,6 +118,8 @@ type ScanKind struct {
 	StartedAtColumn string // "" means "created_at"
 	AutoScanColumn  string // "auto_scan_session_id" where the table has it
 
+	RawStatusExpr       string // SQL text for a status the column does not say on its own, "" means the column
+	ErrorExpr           string // SQL text shown with that status, "" means the error column
 	CancelRequestedExpr string // SQL boolean, default "FALSE"
 	Progress            ProgressExprs
 	ProgressUnit        string
@@ -155,6 +157,20 @@ func (k ScanKind) statusCol() string {
 		return k.StatusColumn
 	}
 	return "status"
+}
+
+func (k ScanKind) rawStatusSQL() string {
+	if k.RawStatusExpr != "" {
+		return k.RawStatusExpr
+	}
+	return "t." + k.statusCol() + "::text"
+}
+
+func (k ScanKind) errorSQL() string {
+	if k.ErrorExpr != "" {
+		return k.ErrorExpr
+	}
+	return "t." + k.errorCol()
 }
 
 func (k ScanKind) errorCol() string {
@@ -747,6 +763,27 @@ var (
 			Runners:     []RunnerRef{{File: "investigateUtils.go", Func: "ExecuteInvestigateScan", HasLoop: true}},
 		},
 		{
+			Key:             "investigate_fqdns",
+			Aliases:         []string{"investigate-fqdns"},
+			Tool:            "investigate-fqdns",
+			Label:           "Investigate domains",
+			Workflow:        "company",
+			Section:         "company/attack-surface",
+			Placements:      []string{"company/attack-surface"},
+			Table:           "fqdn_investigation_runs",
+			ProgressUnit:    "domain",
+			TotalKnown:      true,
+			ResultCountExpr: "COALESCE(t.result_count, 0)",
+			ResultNoun:      "domains",
+			InProcess:       true,
+			Reach:           ReachActive,
+			Cancel:          CancelFlip,
+			Stops:           StopsAfterCurrentTarget,
+			OnCancel:        "keep",
+			StartRoutes:     []StartRoute{{Template: "/investigate-fqdns/{scope_target_id}", Method: "POST", Handler: InvestigateFQDNs}},
+			Runners:         []RunnerRef{{File: "fqdnInvestigationRun.go", Func: "ExecuteFQDNInvestigation", HasLoop: true}},
+		},
+		{
 			Key:          "amass_enum_company",
 			Aliases:      []string{"amass-enum-company"},
 			Tool:         "amass-enum",
@@ -1251,6 +1288,8 @@ var (
 			SectionFor:          vectorSectionFor,
 			Table:               "vector_scans",
 			IDColumn:            "id",
+			RawStatusExpr:       vectorRawStatusSQL,
+			ErrorExpr:           vectorRunErrorSQL,
 			CancelRequestedExpr: "COALESCE(t.cancel_requested, false)",
 			Progress:            ProgressExprs{Done: "t.completed_vectors", Total: "t.eligible_vectors", Item: "t.current_host"},
 			ProgressUnit:        "vector",

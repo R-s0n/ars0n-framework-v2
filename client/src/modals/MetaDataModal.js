@@ -326,14 +326,15 @@ const MetaDataModal = memo(({
     }
     setAddingUrls((prev) => new Set(prev).add(row.id));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId: ws?.activeTarget?.id || null,
         type: 'URL',
         value: row.url,
       });
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
-      showToast(`Added ${row.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${row.url} as a URL scope target`, 'success');
+      else showToast(`${row.url} is already a URL scope target`, 'info');
     } catch (error) {
       showToast(`Failed to add ${row.url} as scope target: ${error.message}`, 'danger');
     } finally {

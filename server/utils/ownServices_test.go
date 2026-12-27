@@ -2,11 +2,13 @@ package utils
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,6 +18,7 @@ func useOwnServiceAddrs(t *testing.T, byName map[string]string) {
 	t.Helper()
 	prev := lookupOwnService
 	forget := func() {
+		waitForOwnServiceRefresh()
 		ownServiceAddrs.Lock()
 		ownServiceAddrs.byName, ownServiceAddrs.loaded = nil, time.Time{}
 		ownServiceAddrs.Unlock()
@@ -28,6 +31,24 @@ func useOwnServiceAddrs(t *testing.T, byName map[string]string) {
 	}
 	forget()
 	t.Cleanup(func() { lookupOwnService = prev; forget() })
+}
+
+func waitForOwnServiceRefresh() {
+	for {
+		ownServiceAddrs.Lock()
+		busy := ownServiceAddrs.refreshing
+		ownServiceAddrs.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func setOwnServiceAddrsAge(age time.Duration) {
+	ownServiceAddrs.Lock()
+	ownServiceAddrs.loaded = time.Now().Add(-age)
+	ownServiceAddrs.Unlock()
 }
 
 func TestTargetsCannotBeTheFrameworkItself(t *testing.T) {
@@ -86,11 +107,36 @@ func TestOwnServiceAddressesSurviveAFailedLookup(t *testing.T) {
 	lookupOwnService = func(context.Context, string) ([]netip.Addr, error) {
 		return nil, &net.DNSError{Err: "server misbehaving", IsTemporary: true}
 	}
-	ownServiceAddrs.Lock()
-	ownServiceAddrs.loaded = time.Time{}
-	ownServiceAddrs.Unlock()
-	if !isOwnServiceAddr(broker) {
-		t.Error("the broker's address was forgotten after a failed lookup")
+	for _, age := range []time.Duration{2 * ownServiceAddrsTooOld, 2 * ownServiceAddrsMaxAge} {
+		setOwnServiceAddrsAge(age)
+		isOwnServiceAddr(broker)
+		waitForOwnServiceRefresh()
+		if !isOwnServiceAddr(broker) {
+			t.Errorf("the broker's address was forgotten after a failed lookup of a list %v old", age)
+		}
+	}
+}
+
+// A port scan has dial timeouts of a second or less. Waiting for a slow lookup inside a dial would make
+// it slow and make it miss open ports.
+func TestPortScansDoNotWaitForTheGuard(t *testing.T) {
+	useOwnServiceAddrs(t, map[string]string{"docker-broker": "192.0.2.10"})
+	loadOwnServiceAddrs()
+	lookupOwnService = func(context.Context, string) ([]netip.Addr, error) {
+		time.Sleep(300 * time.Millisecond)
+		return []netip.Addr{netip.MustParseAddr("192.0.2.77")}, nil
+	}
+	setOwnServiceAddrsAge(2 * ownServiceAddrsMaxAge)
+	start := time.Now()
+	for i := 0; i < 5000; i++ {
+		_ = refuseOwnService(context.Background(), "tcp4", "192.0.2.20:80", nil)
+	}
+	if took := time.Since(start); took > 200*time.Millisecond {
+		t.Errorf("5000 checks took %v", took)
+	}
+	waitForOwnServiceRefresh()
+	if !isOwnServiceAddr(netip.MustParseAddr("192.0.2.77")) {
+		t.Error("the new address was not picked up")
 	}
 }
 
@@ -105,5 +151,29 @@ func TestScanRequestsCannotReachTheFrameworkItself(t *testing.T) {
 	}
 	if _, err := SendOrdered(context.Background(), RequestTemplate{Method: "GET", URL: target}); !errors.Is(err, ErrBlockedDestination) {
 		t.Errorf("SendOrdered: %v", err)
+	}
+	if note := preflightTarget(context.Background(), "http://docker-broker:23750").Note; !strings.Contains(note, "does not send requests to this address") {
+		t.Errorf("the ffuf preflight does not say why: %q", note)
+	}
+}
+
+func TestDialTargetTLSReadsTheCertificateOfTheNameAskedFor(t *testing.T) {
+	t.Setenv("ARS0N_PUBLIC_MODE", "false")
+	asked := make(chan string, 1)
+	srv := httptest.NewUnstartedServer(nil)
+	srv.TLS = &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		asked <- h.ServerName
+		return nil, nil
+	}}
+	srv.StartTLS()
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	conn, err := dialTargetTLS(context.Background(), "localhost:"+port, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if got := <-asked; got != "localhost" || len(conn.ConnectionState().PeerCertificates) == 0 {
+		t.Errorf("asked for %q, got %d certificates", got, len(conn.ConnectionState().PeerCertificates))
 	}
 }

@@ -39,7 +39,7 @@ function CompanyToolConfigModal({ show, handleClose, activeTarget, tool }) {
         <div className="d-flex flex-column gap-3">
           {!ctl.hasVocabulary && !ctl.data.limitation && (
             <div className="af-option-help">
-              The registry lists no configurable options for {displayName}.
+              {displayName} has no settings.
             </div>
           )}
           <CompanyToolReferencePane ctl={ctl} />
@@ -63,7 +63,7 @@ function CompanyToolConfigModal({ show, handleClose, activeTarget, tool }) {
       metaText={
         ctl.hasVocabulary
           ? `${ctl.configuredCount} of ${ctl.optionCount} options set`
-          : 'No configurable options'
+          : 'No settings'
       }
     >
       {!ctl.data && <CompanyToolStatusStrip ctl={ctl} />}

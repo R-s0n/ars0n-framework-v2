@@ -39,74 +39,74 @@ import (
 var wcvsGroups = []string{"Tests", "Detection", "Request", "Wordlists", "Crawling", "Pacing", "Output"}
 
 var wcvsOwned = map[string]string{
-	"--url":               "The URL is built per vector, and one scan runs per distinct URL.",
-	"-u":                  "The URL is built per vector, and one scan runs per distinct URL.",
-	"--generatereport":    "Always set. The JSON report is how findings are read back; without it there is nothing to parse.",
-	"-gr":                 "Always set. The JSON report is how findings are read back; without it there is nothing to parse.",
-	"--generatepath":      "The report path is per scan and per URL.",
-	"-gp":                 "The report path is per scan and per URL.",
-	"--nocolor":           "Always set. Escape codes corrupt the stored evidence.",
-	"-nc":                 "Always set. Escape codes corrupt the stored evidence.",
-	"--nostatusline":      "Always set. A redrawing status line is not parseable and fills the log with control characters.",
-	"-ns":                 "Always set. A redrawing status line is not parseable and fills the log with control characters.",
-	"--generatecompleted": "The framework tracks which URLs completed, in the database.",
-	"--generatelog":       "The framework captures the run's output itself.",
+	"--url":               "Taken from the attack vector.",
+	"-u":                  "Taken from the attack vector.",
+	"--generatereport":    "Always on, because the framework reads the findings from it.",
+	"-gr":                 "Always on, because the framework reads the findings from it.",
+	"--generatepath":      "Each URL gets its own report file.",
+	"-gp":                 "Each URL gets its own report file.",
+	"--nocolor":           "Always on, so the stored output stays readable.",
+	"-nc":                 "Always on, so the stored output stays readable.",
+	"--nostatusline":      "Always on, so the stored output stays readable.",
+	"-ns":                 "Always on, so the stored output stays readable.",
+	"--generatecompleted": "The framework keeps track of the finished URLs.",
+	"--generatelog":       "The framework stores the output itself.",
 }
 
 var wcvsOptions = map[string]VectorOptionMeta{
 	// Tests
-	"onlytest": {Kind: "csv", Group: "Tests", Label: "Only these tests", Flag: "--onlytest",
+	"onlytest": {Kind: "csv", Group: "Tests", Label: "Run only these tests", Flag: "--onlytest",
 		Choices: []string{"deception", "cookies", "css", "forwarding", "smuggling", "dos", "headers",
 			"parameters", "fatget", "cloaking", "splitting", "pollution", "encoding"},
-		Placeholder: "all thirteen"},
-	"skiptest": {Kind: "csv", Group: "Tests", Label: "Skip these tests", Flag: "--skiptest",
+		Placeholder: "all"},
+	"skiptest": {Kind: "csv", Group: "Tests", Label: "Leave out these tests", Flag: "--skiptest",
 		Choices: []string{"deception", "cookies", "css", "forwarding", "smuggling", "dos", "headers",
 			"parameters", "fatget", "cloaking", "splitting", "pollution", "encoding"},
-		Placeholder: "none skipped. Note that dos and smuggling send requests designed to break a cache or a front end"},
+		Placeholder: "none", Help: "The tests dos and smuggling can disturb a cache or a web server. Leave them out for a fragile target."},
 
 	// Detection
-	"force": {Kind: "bool", Group: "Detection", Label: "Test even without a cache", Flag: "--force",
-		Placeholder: "off, and WITHOUT this a URL where no cache or cachebuster was found is not tested at all"},
-	"cacheheader":             {Kind: "string", Group: "Detection", Label: "Custom cache header", Flag: "--cacheheader", Placeholder: "detected automatically from the response"},
-	"cachebuster":             {Kind: "string", Group: "Detection", Label: "Cachebuster", Flag: "--cachebuster", Placeholder: "cbwcvs"},
-	"reasontypes":             {Kind: "csv", Group: "Detection", Label: "What counts as poisoned", Flag: "--reasontypes", Choices: []string{"body", "header", "status", "length"}, Placeholder: "body,header,status,length. Drop `status` against a target that is rate limited or under load: any 502 or 429 during the scan is then read as a status change and reported as poisoning. Measured, a stressed origin produced nine such findings in one run"},
-	"ignorestatus":            {Kind: "string", Group: "Detection", Label: "Ignore status code", Flag: "--ignorestatus"},
-	"contentlengthdifference": {Kind: "int", Group: "Detection", Label: "Body length difference threshold", Flag: "--contentlengthdifference", Placeholder: "5000. 0 disables. Low values are prone to false positives"},
-	"hitmissdifference":       {Kind: "int", Group: "Detection", Label: "Hit/miss time threshold", Flag: "--hitmissdifference", Placeholder: "30 milliseconds"},
-	"skiptimebased":           {Kind: "bool", Group: "Detection", Label: "Skip time-based cache detection", Flag: "--skiptimebased"},
-	"skipwordlistcachbuster":  {Kind: "bool", Group: "Detection", Label: "Skip wordlist cachebuster search", Flag: "--skipwordlistcachbuster", Placeholder: "off. Skipping is faster but a URL whose cachebuster is not the default may then be reported as having no cache"},
+	"force": {Kind: "bool", Group: "Detection", Label: "Test without a cache too", Flag: "--force",
+		Placeholder: "off", Help: "Otherwise a URL is skipped if no cache is found."},
+	"cacheheader":             {Kind: "string", Group: "Detection", Label: "Cache header", Flag: "--cacheheader", Placeholder: "found automatically", Help: "The response header that shows a cache hit."},
+	"cachebuster":             {Kind: "string", Group: "Detection", Label: "Name of the cachebuster parameter", Flag: "--cachebuster", Placeholder: "cbwcvs", Help: "The parameter that keeps a test away from other visitors."},
+	"reasontypes":             {Kind: "csv", Group: "Detection", Label: "What counts as poisoned", Flag: "--reasontypes", Choices: []string{"body", "header", "status", "length"}, Placeholder: "body,header,status,length", Help: "Leave out status if the target is slow or limits requests. An error answer is otherwise reported as a finding."},
+	"ignorestatus":            {Kind: "string", Group: "Detection", Label: "Ignore this status code", Flag: "--ignorestatus"},
+	"contentlengthdifference": {Kind: "int", Group: "Detection", Label: "Change in page size that counts", Flag: "--contentlengthdifference", Placeholder: "5000 bytes", Help: "0 turns this check off. A low value gives more false results."},
+	"hitmissdifference":       {Kind: "int", Group: "Detection", Label: "Time between cache hit and miss", Flag: "--hitmissdifference", Placeholder: "30 milliseconds", Help: "A smaller difference counts as no cache."},
+	"skiptimebased":           {Kind: "bool", Group: "Detection", Label: "Do not use time to find a cache", Flag: "--skiptimebased", Placeholder: "off"},
+	"skipwordlistcachbuster":  {Kind: "bool", Group: "Detection", Label: "Try only the standard cachebuster", Flag: "--skipwordlistcachbuster", Placeholder: "off", Help: "Faster, but a cache can be missed."},
 
 	// Request
-	"setheaders":         {Kind: "string", Group: "Request", Label: "Headers", Flag: "--setheaders", Repeatable: true, Placeholder: "Name: value. Sent with every request, for authentication"},
-	"setcookies":         {Kind: "string", Group: "Request", Label: "Cookies", Flag: "--setcookies", Repeatable: true, Placeholder: "name=value"},
-	"setparameters":      {Kind: "string", Group: "Request", Label: "Query parameters", Flag: "--setparameters", Repeatable: true, Placeholder: "name=value"},
+	"setheaders":         {Kind: "string", Group: "Request", Label: "Headers", Flag: "--setheaders", Repeatable: true, Placeholder: "Name: value", Help: "Sent with every request."},
+	"setcookies":         {Kind: "string", Group: "Request", Label: "Cookies", Flag: "--setcookies", Repeatable: true, Placeholder: "name=value", Help: "Sent with every request."},
+	"setparameters":      {Kind: "string", Group: "Request", Label: "Query parameters", Flag: "--setparameters", Repeatable: true, Placeholder: "name=value", Help: "Sent with every request."},
 	"setbody":            {Kind: "string", Group: "Request", Label: "Body", Flag: "--setbody"},
-	"post":               {Kind: "bool", Group: "Request", Label: "Use POST", Flag: "--post", Placeholder: "GET. The framework sets this from the vector's method"},
+	"post":               {Kind: "bool", Group: "Request", Label: "Use POST", Flag: "--post", Placeholder: "from the vector"},
 	"contenttype":        {Kind: "string", Group: "Request", Label: "Content type", Flag: "--contenttype", Placeholder: "application/x-www-form-urlencoded"},
-	"declineCookies":     {Kind: "bool", Group: "Request", Label: "Do not keep response cookies", Flag: "--declineCookies"},
-	"usehttp":            {Kind: "bool", Group: "Request", Label: "Use http for scheme-less URLs", Flag: "--usehttp"},
-	"useragentchrome":    {Kind: "bool", Group: "Request", Label: "Send Chrome's user agent", Flag: "--useragentchrome", Placeholder: "WebCacheVulnerabilityScanner v2.0.0, which some WAFs block on sight"},
-	"parameterseparator": {Kind: "string", Group: "Request", Label: "Parameter separator", Flag: "--parameterseparator", Placeholder: "&"},
-	"useproxy":           {Kind: "bool", Group: "Request", Label: "Use a proxy", Flag: "--useproxy"},
-	"proxyurl":           {Kind: "string", Group: "Request", Label: "Proxy URL", Flag: "--proxyurl", Placeholder: "http://127.0.0.1:8080"},
+	"declineCookies":     {Kind: "bool", Group: "Request", Label: "Ignore cookies from the target", Flag: "--declineCookies"},
+	"usehttp":            {Kind: "bool", Group: "Request", Label: "Use HTTP for URLs without a protocol", Flag: "--usehttp"},
+	"useragentchrome":    {Kind: "bool", Group: "Request", Label: "Use the Chrome user agent", Flag: "--useragentchrome", Placeholder: "off", Help: "The own user agent of the scanner is blocked by some web application firewalls."},
+	"parameterseparator": {Kind: "string", Group: "Request", Label: "Character between parameters", Flag: "--parameterseparator", Placeholder: "&"},
+	"useproxy":           {Kind: "bool", Group: "Request", Label: "Use the proxy", Flag: "--useproxy", Placeholder: "off"},
+	"proxyurl":           {Kind: "string", Group: "Request", Label: "Proxy", Flag: "--proxyurl", Placeholder: "http://127.0.0.1:8080", Help: "Used if \"Use the proxy\" is on. Use an address the scanner container can reach."},
 
 	// Wordlists
-	"headerwordlist":    {Kind: "path", Group: "Wordlists", Label: "Header wordlist", Flag: "--headerwordlist", Placeholder: "WCVS's own 2917 headers. The framework also appends the custom headers this target was seen using"},
-	"parameterwordlist": {Kind: "path", Group: "Wordlists", Label: "Parameter wordlist", Flag: "--parameterwordlist", Placeholder: "WCVS's own 6452 parameters, plus the ones discovered on this target"},
+	"headerwordlist":    {Kind: "path", Group: "Wordlists", Label: "Header word list", Flag: "--headerwordlist", Placeholder: "the built-in list", Help: "A file inside the scanner container. Custom headers seen on this target are added."},
+	"parameterwordlist": {Kind: "path", Group: "Wordlists", Label: "Parameter word list", Flag: "--parameterwordlist", Placeholder: "the built-in list", Help: "A file inside the scanner container. Parameters found on this target are added."},
 
 	// Crawling
-	"recursivity": {Kind: "int", Group: "Crawling", Label: "Recursion depth", Flag: "--recursivity", Placeholder: "0, no recursion. The workflow's own crawlers already produced the URL list"},
-	"reclimit":    {Kind: "int", Group: "Crawling", Label: "Recursion file limit", Flag: "--reclimit", Placeholder: "0, unlimited"},
-	"recinclude":  {Kind: "string", Group: "Crawling", Label: "Recurse only into", Flag: "--recinclude", Placeholder: ".js .css"},
-	"recdomains":  {Kind: "string", Group: "Crawling", Label: "Additional domains", Flag: "--recdomains"},
+	"recursivity": {Kind: "int", Group: "Crawling", Label: "Depth for following links", Flag: "--recursivity", Placeholder: "0", Help: "0 tests only the known URLs, which the crawlers have already found."},
+	"reclimit":    {Kind: "int", Group: "Crawling", Label: "Most links to follow", Flag: "--reclimit", Placeholder: "no limit"},
+	"recinclude":  {Kind: "string", Group: "Crawling", Label: "Follow only links with", Flag: "--recinclude", Placeholder: ".js .css"},
+	"recdomains":  {Kind: "string", Group: "Crawling", Label: "Other domains to follow", Flag: "--recdomains"},
 
 	// Pacing
-	"threads": {Kind: "int", Group: "Pacing", Label: "Threads", Flag: "--threads", Placeholder: "20"},
-	"reqrate": {Kind: "float", Group: "Pacing", Label: "Requests per second", Flag: "--reqrate", Placeholder: "unlimited"},
-	"timeout": {Kind: "int", Group: "Pacing", Label: "Timeout", Flag: "--timeout", Placeholder: "15 seconds"},
+	"threads": {Kind: "int", Group: "Pacing", Label: "Requests at the same time", Flag: "--threads", Placeholder: "20"},
+	"reqrate": {Kind: "float", Group: "Pacing", Label: "Requests per second", Flag: "--reqrate", Placeholder: "no limit"},
+	"timeout": {Kind: "int", Group: "Pacing", Label: "Request timeout", Flag: "--timeout", Placeholder: "15 seconds"},
 
 	// Output
-	"verbosity":  {Kind: "enum", Group: "Output", Label: "Verbosity", Flag: "--verbosity", Choices: []string{"0", "1", "2"}, Placeholder: "1"},
+	"verbosity":  {Kind: "enum", Group: "Output", Label: "Detail of the output", Flag: "--verbosity", Choices: []string{"0", "1", "2"}, Placeholder: "1"},
 	"escapejson": {Kind: "bool", Group: "Output", Label: "Escape HTML in the report", Flag: "--escapejson"},
 }
 
@@ -117,23 +117,23 @@ var wcvsOptions = map[string]VectorOptionMeta{
 var cacheBoomGroups = []string{"Scan", "Request"}
 
 var cacheBoomOwned = map[string]string{
-	"-u":            "The URL is built per vector, and one scan runs per distinct URL.",
-	"--url":         "The URL is built per vector, and one scan runs per distinct URL.",
-	"-l":            "The framework supplies one URL per run so a finding can be tied to a vector.",
-	"--list":        "The framework supplies one URL per run so a finding can be tied to a vector.",
-	"-r":            "CacheBoom's raw request reader forces https:// regardless of the recorded scheme, and loses the body of any request with CRLF line endings, which is every real capture.",
-	"--raw_request": "CacheBoom's raw request reader forces https:// regardless of the recorded scheme, and loses the body of any request with CRLF line endings, which is every real capture.",
-	"-m":            "Both modes are run for every URL, so deception and poisoning are covered without configuring two scans.",
-	"--mode":        "Both modes are run for every URL, so deception and poisoning are covered without configuring two scans.",
-	"-o":            "The report path is per scan and per URL.",
-	"--output":      "The report path is per scan and per URL.",
-	"-s":            "Always set. CacheBoom prints a line per negative result, and 55 extensions times a URL list is a log nobody reads.",
-	"--silent":      "Always set. CacheBoom prints a line per negative result, and 55 extensions times a URL list is a log nobody reads.",
+	"-u":            "Taken from the attack vector.",
+	"--url":         "Taken from the attack vector.",
+	"-l":            "Each run tests one URL.",
+	"--list":        "Each run tests one URL.",
+	"-r":            "Taken from the attack vector.",
+	"--raw_request": "Taken from the attack vector.",
+	"-m":            "Both modes run for every URL.",
+	"--mode":        "Both modes run for every URL.",
+	"-o":            "Each URL gets its own report file.",
+	"--output":      "Each URL gets its own report file.",
+	"-s":            "Always on, so the stored output stays readable.",
+	"--silent":      "Always on, so the stored output stays readable.",
 }
 
 var cacheBoomOptions = map[string]VectorOptionMeta{
-	"thread": {Kind: "int", Group: "Scan", Label: "Threads", Flag: "-t", Placeholder: "10. Also used as a rate limit: CacheBoom sleeps 1/threads seconds between requests"},
-	"cookie": {Kind: "string", Group: "Request", Label: "Cookies", Flag: "-c", Placeholder: "name=value; name2=value2"},
+	"thread": {Kind: "int", Group: "Scan", Label: "Requests at the same time", Flag: "-t", Placeholder: "10", Help: "A lower value also makes the scan pause longer between requests."},
+	"cookie": {Kind: "string", Group: "Request", Label: "Cookies", Flag: "-c", Placeholder: "name=value; name2=value2", Help: "Sent with every request."},
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -157,10 +157,7 @@ func init() {
 			// the way dalfox's skipReflectionPath does. The thing that DOES make a WCVS run report
 			// nothing is failing to find a cache, and that is recorded per URL rather than guessed at
 			// from settings.
-			Limitation: "A cache scan tests a URL rather than a parameter, so vectors that share a URL " +
-				"are scanned once between them. WCVS finds unkeyed inputs from its own wordlists, to " +
-				"which the framework appends the header and parameter names this target was actually " +
-				"seen using.",
+			Limitation: "The scanner tests each URL once, also when several vectors share it.",
 		},
 		VectorTool{
 			Key: "cacheboom", Name: "CacheBoom", Category: "cache",
@@ -176,13 +173,8 @@ func init() {
 			Incomplete: cacheBoomIncomplete,
 			// Three minutes, not thirty. CacheBoom's work is BOUNDED: about 120 probes for deception and
 			// 17 headers for poisoning, paced at one request per 1/threads of a second.
-			Timeout:         3 * time.Minute,
-			TimeoutIsNormal: true,
-			Limitation: "CacheBoom's poisoning mode tries 17 headers and no parameters, and its check is " +
-				"`reflected in the body`: the cache-hit half of the condition is dead code, so a match " +
-				"means the header is reflected, not that anything was cached. Those findings are " +
-				"recorded as unconfirmed. Its deception mode does verify a cache hit and is sound. Its " +
-				"URL validator also rejects hosts without a dot.",
+			Timeout:    3 * time.Minute,
+			Limitation: "CacheBoom tests 17 headers and web cache deception. A header finding means that the value shows up on the page, so check by hand that it is really stored in the cache. Host names without a dot are not tested.",
 		},
 	)
 	VectorCategories = append(VectorCategories, struct {
@@ -211,6 +203,20 @@ func cacheURLKey(v VectorInput) string {
 	return parsed.Scheme + "://" + parsed.Host + path
 }
 
+// cacheCredentials is the session a cache scan carries: the stored one, or the tool's own Cookies
+// setting alone when that is filled in, so a scan never mixes two sessions. Both tools have their own
+// names for these settings, which is why they are passed in.
+func cacheCredentials(tool string, v VectorInput, settings map[string]any, cookieSetting, headerSetting string) (cmdiCredentials, []string) {
+	if strings.TrimSpace(strings.Join(settingValues(settings[cookieSetting]), "")) != "" {
+		own := cmdiCredentials{Sources: []string{"your Cookies setting"}}
+		return own, cmdiCredentialWarnings(tool, own)
+	}
+	creds := cmdiCredentialsFor(v, map[string]any{"headers": settings[headerSetting]}, "")
+	// Neither tool reads an asterisk as a marker.
+	creds.Marked = nil
+	return creds, cmdiCredentialWarnings(tool, creds)
+}
+
 // ComposeWCVS builds the WCVS argv for one URL.
 func ComposeWCVS(v VectorInput, settings map[string]any, reportPath string) ([]string, []string) {
 	tool, _ := VectorToolByKey("wcvs")
@@ -230,6 +236,15 @@ func ComposeWCVS(v VectorInput, settings map[string]any, reportPath string) ([]s
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+
+	creds, said := cacheCredentials(tool.Name, v, settings, "setcookies", "setheaders")
+	warnings = append(warnings, said...)
+	for _, cookie := range creds.Cookies {
+		args = append(args, "--setcookies", cookie)
+	}
+	for _, header := range creds.Headers {
+		args = append(args, "--setheaders", header)
+	}
 
 	// The combined wordlists, but only where the operator has not named one of their own. A wordlist
 	// they chose deliberately must not be silently swapped for ours.
@@ -302,6 +317,18 @@ func ComposeCacheBoom(v VectorInput, settings map[string]any, reportPath string)
 	// findings only exist on stdout.
 	args := []string{"-u", "/opt/CacheBoom/cacheboom.py", "-u", cacheURLKey(v), "-m", mode}
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+	creds, said := cacheCredentials(tool.Name, v, settings, "cookie", "")
+	if len(creds.Cookies) > 0 {
+		args = append(args, "-c", strings.Join(creds.Cookies, "; "))
+	}
+	if len(creds.Headers) > 0 {
+		if len(creds.Cookies) == 0 {
+			said = nil
+		}
+		said = append(said, "CacheBoom can only send cookies, so the stored credential headers were not "+
+			"sent. Use the Web Cache Vulnerability Scanner for pages that need them.")
+	}
+	warnings = append(warnings, said...)
 	args = append(args, "-s")
 
 	// -o is only wired up for the poisoning mode: scanner.py calls scan_cd WITHOUT the output

@@ -50,7 +50,7 @@ Browser / Chrome Extension / MCP Client
 | --- | --- | --- | --- |
 | `edge-net` | `false` | `nginx` (or `caddy` in prod), `client`, `api`, `mcp-server` | Incoming traffic from your browser, Chrome extension, and MCP clients. |
 | `control-net` | `true` | `api`, `db`, `docker-broker`, `mcp-server`, `oracle` | Private control plane with no outbound internet route. Shields PostgreSQL and the Docker broker from all scanners and browsers. |
-| `scanner-net` | `false` | 50 scanner containers + `oracle` | Outbound scanning against targets and the canary `oracle`, with zero path to `db`, `api`, `docker-broker`, or `mcp-server`. |
+| `scanner-net` | `false` | 50 scanner containers + `oracle` | Outbound scanning against targets and the canary `oracle`, with no way to `db`, `api` or `docker-broker`. |
 | `keeper-egress-net` | `false` | `session-keeper` | Isolated network for headless Chromium. Exchanges desired state and harvested tokens with `api` only through the shared `session_keeper_ipc` volume. |
 
 ### Core components

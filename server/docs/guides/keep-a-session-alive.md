@@ -34,7 +34,7 @@ summary: Renew short-lived tokens while a scan runs.
 ## If something goes wrong
 
 - **Status changes to `needs_recapture`:** The identity provider revoked the refresh cookie or prompted for MFA or a CAPTCHA. Sign in again using the browser extension to re-seed the keeper.
-- **Testing a local or private staging lab:** Set `ARS0N_ALLOW_PRIVATE_TARGETS=true` on both `api` and `session-keeper` in a local Compose override file.
+- **Testing a local or private staging lab:** Put `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env` and run `docker compose up -d`.
 - **Imported `.rs0n` file:** Imported session keepers and self-refreshing tokens always arrive switched off so importing a file never starts unexpected traffic. Turn them on manually when you are ready.
 
 ## Related pages

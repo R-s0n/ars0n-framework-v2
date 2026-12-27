@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -74,15 +75,22 @@ func TestKatanaStaysInScopeAndWithItsCredentials(t *testing.T) {
 	}
 	cfg.FieldScope = "rdn"
 	ip, args := confineKatana(cfg, "http://10.0.0.18:8080/", crawlAuth{}, newScanScope("10.0.0.18", nil, nil))
-	if ip.FieldScope != `(?i)^10\.0\.0\.18$` || strings.Contains(joined(args), "-dr") {
+	if ip.FieldScope != `(?i)^10\.0\.0\.18$` || !strings.Contains(joined(args), "-dr") {
 		t.Errorf("an address without rules went to Katana as %s %v", ip.FieldScope, args)
+	}
+	// Headers from the settings narrow the crawl to the target's own host and the names below it.
+	typed := crawlAuth{}.addTyped("app.example.test", "app.example.test", []NameVal{{Name: "X-Key", Value: "a"}}, "")
+	own, _ := confineKatana(cfg, seed, typed, rules)
+	hosts = regexp.MustCompile(own.FieldScope)
+	if !hosts.MatchString("app.example.test") || !hosts.MatchString("v2.app.example.test") || hosts.MatchString("api.example.test") {
+		t.Errorf("a crawl with typed headers runs with %s", own.FieldScope)
 	}
 }
 
 func TestGoSpiderReadsScriptsOnItsOwnHostOnly(t *testing.T) {
 	rules := scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"},
 		ScopeRule{Effect: EffectDeny, Kind: KindHost, Value: "admin.example.test"})
-	cfg := confineGoSpider(GoSpiderURLConfig{Blacklist: `\.png$`}, "https://app.example.test/", crawlAuth{}, rules)
+	cfg := confineGoSpider(GoSpiderURLConfig{Blacklist: `\.png$`}, "https://app.example.test/", &crawlAuth{}, rules)
 	white, black := regexp.MustCompile(cfg.Whitelist), regexp.MustCompile(cfg.Blacklist)
 	if !white.MatchString("https://app.example.test/a.js") || white.MatchString("https://cdn.test/a.js") {
 		t.Errorf("whitelist is %s", cfg.Whitelist)
@@ -91,34 +99,154 @@ func TestGoSpiderReadsScriptsOnItsOwnHostOnly(t *testing.T) {
 		black.MatchString("https://app.example.test/a") {
 		t.Errorf("blacklist is %s", cfg.Blacklist)
 	}
-	if !cfg.NoRedirect {
-		t.Error("a target with scope rules lets GoSpider follow redirects, which it does not check")
+	if bare := confineGoSpider(GoSpiderURLConfig{}, "https://app.example.test/", &crawlAuth{}, newScanScope("app.example.test", nil, nil)); !cfg.NoRedirect || !bare.NoRedirect {
+		t.Error("GoSpider follows redirects, which it does not check against the scope")
 	}
-	if own := confineGoSpider(GoSpiderURLConfig{Whitelist: "mine"}, "https://app.example.test/", crawlAuth{}, rules); own.Whitelist != "mine" {
+	if own := confineGoSpider(GoSpiderURLConfig{Whitelist: "mine"}, "https://app.example.test/", &crawlAuth{}, rules); own.Whitelist != "mine" {
 		t.Errorf("the operator's own whitelist became %s", own.Whitelist)
+	}
+	// With credentials a whitelist may not lead off the hosts they are for.
+	sent := crawlAuth{Cookie: "sid=1", HostOnly: true}
+	own := confineGoSpider(GoSpiderURLConfig{Whitelist: `/shop/`}, "https://app.example.test/", &sent, rules)
+	white = regexp.MustCompile(own.Whitelist)
+	if !white.MatchString("https://app.example.test/shop/1") || white.MatchString("https://evil.test/shop/1") ||
+		white.MatchString("https://evil.test/?u=https://app.example.test/shop/1") || !sent.sends() {
+		t.Errorf("a whitelist with a session became %s", own.Whitelist)
+	}
+	if confineGoSpider(GoSpiderURLConfig{Whitelist: `^https://.*`}, "https://app.example.test/", &sent, rules); sent.sends() || sent.Withheld == "" {
+		t.Errorf("a whitelist that admits every host went along with %+v", sent)
 	}
 }
 
-// The crawlers may not follow redirects where that could leave the scope, so the api finds the first page.
+func TestAWhitelistIsHeldToTheHostsOfItsCredentials(t *testing.T) {
+	hosts, _ := scopeRuleHostPattern(ScopeRule{Kind: KindSubtree, Value: "example.test"})
+	for whitelist, want := range map[string]struct{ in, out string }{
+		"app.example.test":     {"https://app.example.test/a", "https://evil.test/?u=app.example.test"},
+		`app\.example\.test`:   {"https://v2.app.example.test/", "https://api.example.test/"},
+		"app.example.test/api": {"https://app.example.test:8443/api/1", "https://app.example.test/x"},
+		`\.js$`:                {"https://cdn.example.test/a.js", "https://cdn.test/a.js"},
+	} {
+		got, ok := bindWhitelist([]string{whitelist, ""}, hosts)
+		if !ok || !regexp.MustCompile(got).MatchString(want.in) || regexp.MustCompile(got).MatchString(want.out) {
+			t.Errorf("%s became %s, %v", whitelist, got, ok)
+		}
+	}
+	for _, whitelist := range []string{"^https://", "https?://evil", "cdn.test", "("} {
+		if got, ok := bindWhitelist([]string{whitelist}, hosts); ok {
+			t.Errorf("%s was accepted as %s", whitelist, got)
+		}
+	}
+}
+
+func TestTypedCredentialsGoToTheTargetsOwnHost(t *testing.T) {
+	for host, want := range map[string]bool{"app.example.test": true, "V2.App.example.test": true, "example.test": false,
+		"api.example.test": false, "xapp.example.test": false, "app.example.test.evil.test": false, "": false} {
+		if TypedCredentialsGoTo("App.example.test", host) != want {
+			t.Errorf("%q: want %v", host, want)
+		}
+	}
+	if TypedCredentialsGoTo("", "") {
+		t.Error("a target without an address got credentials")
+	}
+	other := crawlAuth{Cookie: "saved=1"}.addTyped("app.example.test", "api.example.test", []NameVal{{Name: "X-Key", Value: "a"}}, "sid=1")
+	if other.sendsTyped() || !strings.Contains(other.Withheld, "api.example.test") || other.Cookie == "" {
+		t.Errorf("a neighbour is sent %+v", other)
+	}
+}
+
+// namedServer answers for every host name, so a test can redirect from one to another.
+func namedServer(t *testing.T, answer http.HandlerFunc) {
+	t.Helper()
+	srv := httptest.NewServer(answer)
+	prev := statusCheckTransport
+	statusCheckTransport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}}
+	t.Cleanup(func() { statusCheckTransport = prev; srv.Close() })
+}
+
+// The crawlers may not follow redirects, so the api finds the first page. It asks no host outside the
+// scope, and each host gets only what it may be sent.
 func TestACrawlStartsWhereItsFirstAddressLeads(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var asked []string
+	namedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Host+r.URL.Path+" "+r.Header.Get("Cookie"))
 		switch r.URL.Path {
 		case "/":
 			http.Redirect(w, r, "/app", http.StatusFound)
 		case "/app":
 			http.Redirect(w, r, "login?next=%2Fapp#form", http.StatusFound)
-		case "/away":
-			http.Redirect(w, r, strings.Replace("http://"+r.Host, "127.0.0.1", "localhost", 1)+"/x", http.StatusFound)
+		case "/out":
+			http.Redirect(w, r, "http://evil.test/x", http.StatusFound)
+		case "/api":
+			http.Redirect(w, r, "http://api.example.test/x", http.StatusFound)
 		case "/loop":
 			http.Redirect(w, r, "/loop", http.StatusFound)
 		}
-	}))
-	defer srv.Close()
-	scope := newScanScope("127.0.0.1", nil, nil)
-	for from, want := range map[string]string{"/": "/login?next=%2Fapp", "/away": "/away", "/loop": "/loop", "/plain": "/plain"} {
-		if got := crawlStart(context.Background(), srv.URL+from, crawlAuth{}, scope); got != srv.URL+want {
-			t.Errorf("%s starts at %s, want %s", from, got, want)
+	})
+	const app = "http://app.example.test"
+	authFor := func(host string) crawlAuth { return crawlAuth{Cookie: "for=" + host} }
+	for name, scope := range map[string]*ScanScope{"no rules": newScanScope("app.example.test", nil, nil),
+		"rules": scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"})} {
+		for from, want := range map[string]string{"/": app + "/login?next=%2Fapp", "/out": app + "/out", "/loop": app + "/loop",
+			"/plain": app + "/plain", "/api": "http://api.example.test/x"} {
+			if got, auth := crawlStart(context.Background(), app+from, scope, authFor); got != want || auth.Cookie != "for="+extractDomain(want) {
+				t.Errorf("%s: %s starts at %s with %s, want %s", name, from, got, auth.Cookie, want)
+			}
 		}
+	}
+	for _, line := range asked {
+		host, cookie, _ := strings.Cut(line, " ")
+		host, _, _ = strings.Cut(host, "/")
+		if host == "evil.test" || cookie != "for="+host {
+			t.Errorf("a request went out as %q", line)
+		}
+	}
+}
+
+// x8 follows no redirect itself. The page a GET address leads to is found for it, on the same host only.
+func TestX8IsGivenThePageBehindARedirect(t *testing.T) {
+	namedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "app.example.test" && r.Header.Get("X-Key") != "" {
+			t.Errorf("%s was sent the headers of app.example.test", r.Host)
+		}
+		switch {
+		case r.URL.Path == "/old" && r.Header.Get("X-Key") == "a":
+			http.Redirect(w, r, "/new?b=1", http.StatusFound)
+		case r.URL.Path == "/api":
+			http.Redirect(w, r, "http://api.example.test/x", http.StatusFound)
+		}
+	})
+	const app = "http://app.example.test"
+	g := VerbGroup{Verb: "GET", Host: "app.example.test", Targets: []ParamTarget{{URL: app + "/old"}, {URL: app + "/api"}, {URL: app + "/plain"}}}
+	got := followX8Redirects(context.Background(), g, []map[string]string{{"X-Key": "a"}}, newScanScope("app.example.test", nil, nil))
+	for i, want := range []string{"/new?b=1", "/api", "/plain"} {
+		if got[i].RequestURL() != app+want {
+			t.Errorf("x8 is given %s, want %s", got[i].RequestURL(), want)
+		}
+	}
+	if g.Targets[0].ObservedURL != "" {
+		t.Error("the plan itself was changed")
+	}
+	if args := buildX8Args(X8Config{FollowRedirects: true}, g.Mode, "in", "out", []string{"GET"}); strings.Contains(joined(args), "redirect") {
+		t.Errorf("x8 is told to follow redirects: %v", args)
+	}
+}
+
+func TestCompanyKatanaKeepsThePagesOfRobotsAndSitemap(t *testing.T) {
+	tool, _ := CompanyToolByKey("katana_company")
+	for word, want := range map[string]string{"": `(?i)(?:^|\.)example\.test$`, "fqdn": `(?i)^www\.example\.test$`, "dn": `(?i)example`} {
+		settings := map[string]any{"knownFiles": "all"}
+		if word != "" {
+			settings["fieldScope"] = word
+		}
+		args, _ := katanaCompanyCommandArgs("https://www.example.test", tool, settings)
+		if !containsFlagValue(args, "-fs", want) || countFlag(args, "-fs") != 1 {
+			t.Errorf("scope %q: %v", word, args)
+		}
+	}
+	if args, _ := katanaCompanyCommandArgs("https://www.example.test", tool, nil); containsFlag(args, "-fs") {
+		t.Errorf("a crawl without those files got a scope of its own: %v", args)
 	}
 }
 

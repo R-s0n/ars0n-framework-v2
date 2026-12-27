@@ -1209,15 +1209,13 @@ func ExecuteAndParseCTLScan(scanID, domain string) {
 	configNotes = append(configNotes, policyNotes...)
 
 	if cfg.minResultsWarn > 0 && len(subdomains) < cfg.minResultsWarn {
-		warning := fmt.Sprintf("Only %d subdomains were returned, below the configured warning threshold of %d. "+
-			"Source: %s. An unauthenticated certspotter fallback returns single-digit counts for domains with "+
-			"hundreds, so check the source before trusting this result.", len(subdomains), cfg.minResultsWarn, source)
+		warning := fmt.Sprintf("Only %d subdomains were found, fewer than the %d you asked to be warned about. "+
+			"The source was %s.", len(subdomains), cfg.minResultsWarn, source)
 		log.Printf("[CTL] [WARN] %s", warning)
 		configNotes = append(configNotes, warning)
 	}
 	if cfg.failOnZeroResults && len(subdomains) == 0 {
-		failure := "failOnZeroResults is on and this scan returned no subdomains, so it is recorded as an " +
-			"error rather than a success. Source: " + source
+		failure := "No subdomains were found, and this tool is set to report that as an error. The source was " + source + "."
 		log.Printf("[CTL] [ERROR] %s", failure)
 		UpdateCTLScanStatus(scanID, "error", "", wildcardAnnotatedStderr(failure, configNotes), source, time.Since(startTime).String())
 		return
@@ -1306,7 +1304,7 @@ func filterCTSubdomains(names []string, domain string) []string {
 	unique := make(map[string]bool)
 	for _, name := range names {
 		sub := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "*."))
-		if sub != "" && (sub == domain || strings.HasSuffix(sub, "."+domain)) {
+		if sub != "" && hostWithinDomain(sub, domain) {
 			unique[sub] = true
 		}
 	}

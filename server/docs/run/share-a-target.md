@@ -39,7 +39,7 @@ summary: Who can see it and who can change it.
 
 ## If something goes wrong
 
-- **Teammate does not appear in the dropdown:** Confirm they accepted their invite link and have an active account under **Team admin > Users**.
+- **Teammate does not appear in the dropdown:** Confirm they accepted their invite link and have an active account under **Team and audit log > Users**.
 - **An `admin` edited a `restricted` target they were not listed on:** Admins have audited override capability; the API records `admin_override: true` in the security audit log whenever an admin exercises it.
 
 ## Related pages

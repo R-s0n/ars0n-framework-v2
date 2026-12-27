@@ -12,7 +12,7 @@ import {
 } from './ui';
 import { ALL_SERVERS_GONE, NoLongerLiveSwitch, isNoLongerLive, renderServerUrl } from './NoLongerLive';
 import { addChildScopeTarget } from '../utils/addChildTarget';
-import { formatBytes, formatCount } from '../utils/formatters';
+import { formatBytes, countOf, formatCount } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 const INTERESTING_PATH_PATTERNS = [
@@ -616,6 +616,20 @@ const PRIORITY_SEVERITY = {
   Low: 'low',
 };
 
+// A row of the report: with its score, and without the page body the score came from.
+export const scoreTargetURL = (row) => ({
+  ...row,
+  http_response: '',
+  _roi: calculateROIScore(row),
+  _hasBody: Boolean(getResponseBody(row)),
+});
+
+const loadResponseBody = async (id) => {
+  const response = await fetch(`/api/api/target-urls/${id}`);
+  if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+  return getResponseBody(await response.json());
+};
+
 const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchScopeTargets, loading = false, error = null }) => {
   const safeTargetURLs = Array.isArray(targetURLs) ? targetURLs : [];
   const [sortedTargets, setSortedTargets] = useState([]);
@@ -673,7 +687,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         const end = Math.min(i + CHUNK_SIZE, shownTargetURLs.length);
         for (let j = i; j < end; j += 1) {
           const target = shownTargetURLs[j];
-          const { score, breakdown } = calculateROIScore(target);
+          const { score, breakdown } = target._roi || calculateROIScore(target);
           const priority = getPriorityLevel(score);
           scored.push({
             ...target,
@@ -736,14 +750,15 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
     }
     setAddingUrls((prev) => new Set(prev).add(urlObj.id));
     try {
-      await addChildScopeTarget({
+      const added = await addChildScopeTarget({
         parentId,
         type: 'URL',
         value: urlObj.url,
       });
       await fetchExistingScopeTargets();
       if (fetchScopeTargets) await fetchScopeTargets();
-      showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
+      if (added) showToast(`Added ${urlObj.url} as a URL scope target`, 'success');
+      else showToast(`${urlObj.url} is already a URL scope target`, 'info');
     } catch (error) {
       showToast(`Failed to add ${urlObj.url} as scope target: ${error.message}`, 'danger');
     } finally {
@@ -830,7 +845,6 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
       render: (t) => {
         const screenshotSrc = getScreenshotSrc(t);
         const headers = parseHeaders(t.http_response_headers) || {};
-        const body = getResponseBody(t);
         const katanaCount = parseKatanaURLs(t.katana_results).length;
         const ffufCount = parseFfufEndpoints(t.ffuf_results).length;
         const techs = Array.isArray(t.technologies) ? t.technologies : [];
@@ -911,7 +925,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
           title: 'Attack surface',
           content: [
             { label: 'Crawled URLs (Katana)', value: `${formatCount(katanaCount)} URLs` },
-            { label: 'Fuzzed endpoints (ffuf)', value: `${formatCount(ffufCount)} endpoints` },
+            { label: 'Fuzzed endpoints (ffuf)', value: countOf(ffufCount, 'endpoints') },
             { label: 'Technologies', value: techs.length > 0 ? techs.join(', ') : 'None detected' },
           ],
         });
@@ -930,12 +944,13 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
           });
         }
 
-        if (body) {
+        if (t._hasBody) {
           sections.push({
             key: 'response',
             type: 'http-response',
             title: 'Response',
-            content: body,
+            loadKey: t.id,
+            load: () => loadResponseBody(t.id),
           });
         }
 
@@ -1038,7 +1053,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         </>
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(sortedTargets.length)} targets`}
+      footerMeta={footerMeta || countOf(sortedTargets.length, 'targets')}
     >
       <DataTable
         tableId="roi-report"

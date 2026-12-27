@@ -363,10 +363,14 @@ var errKeeperPasswordRequired = errors.New("Enter the password. None is stored f
 // SetKeeperCredentials stores/updates the keeper's login credentials. The password is encrypted at rest
 // with the install-local key; its plaintext is used only here and in keeperLoginSecrets, never logged,
 // never returned by a read. An empty password keeps the stored one and changes only the username; it is
-// refused when none is stored. Any change resets the failure latch and lifts a parked auto-login error.
-func SetKeeperCredentials(ctx context.Context, id, username, password string) error {
+// refused when none is stored. A nil username keeps the stored one too. Any change resets the failure latch and lifts a parked auto-login error.
+func SetKeeperCredentials(ctx context.Context, id string, username *string, password string) error {
 	if dbPool == nil {
 		return fmt.Errorf("no database connection")
+	}
+	if username != nil {
+		trimmed := strings.TrimSpace(*username)
+		username = &trimmed
 	}
 	var enc []byte
 	if strings.TrimSpace(password) == "" {
@@ -385,14 +389,14 @@ func SetKeeperCredentials(ctx context.Context, id, username, password string) er
 	}
 	_, err := dbPool.Exec(ctx, `
 		UPDATE session_keepers SET
-		  login_username = $2,
+		  login_username = COALESCE($2, login_username),
 		  login_password_enc = COALESCE($3, login_password_enc),
 		  consecutive_login_failures = 0,
 		  last_login_attempt_at = NULL,
 		  status = CASE WHEN status = 'error' THEN 'pending' ELSE status END,
 		  last_error = CASE WHEN status = 'error' THEN '' ELSE last_error END,
 		  updated_at = NOW()
-		WHERE id = $1`, id, strings.TrimSpace(username), enc)
+		WHERE id = $1`, id, username, enc)
 	return err
 }
 

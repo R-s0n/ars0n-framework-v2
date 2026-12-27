@@ -341,13 +341,13 @@ func parseSQLiDetectorReport(stdout, report string, row vectorRow) []VectorFindi
 			Tool:            "sqlidetector",
 			Kind:            "error-signature",
 			Severity:        "medium",
-			Confidence:      "unconfirmed: a database error appeared, which is a lead rather than an injection. Confirm with sqlmap or Ghauri",
+			Confidence:      "not confirmed. Check it with sqlmap or Ghauri",
 			InsertionPoint:  row.InsertionPoint,
 			Param:           strings.Join(row.Parameters, ","),
 			Payload:         injected,
 			Method:          row.Method,
 			URL:             injected,
-			Evidence:        "Response matched the DBMS error pattern " + signature,
+			Evidence:        "The page shows a database error: " + signature,
 			DetectionMethod: "error-message match",
 		})
 	}

@@ -103,4 +103,31 @@ describe('HelpPanel and failed scan How to fix it flow', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
     await waitFor(() => expect(screen.getByText('Subfinder')).toBeInTheDocument());
   });
+
+  it('goes back to This step when the operator moves to another step, and keeps its state otherwise', async () => {
+    const panel = (sectionId) => (
+      <HelpPanelProvider>
+        <Trigger />
+        <HelpPanel
+          route={{ view: 'workspace', workflow: 'wildcard', sectionId }}
+          activeWorkflowDef={WILDCARD_WORKFLOW}
+        />
+      </HelpPanelProvider>
+    );
+    const { rerender } = render(panel('subdomain-scraping'));
+    fireEvent.click(screen.getByRole('button', { name: 'How to fix it' }));
+    expect(screen.getByRole('tab', { name: 'Problems' })).toHaveAttribute('aria-selected', 'true');
+
+    rerender(panel('subdomain-scraping'));
+    expect(screen.getByRole('tab', { name: 'Problems' })).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
+    rerender(panel('brute-force'));
+    expect(screen.getByRole('tab', { name: 'This step' })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenLastCalledWith(
+        expect.stringContaining(encodeURIComponent('workflows/wildcard/brute-force'))
+      )
+    );
+  });
 });

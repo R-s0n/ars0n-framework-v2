@@ -527,6 +527,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/consolidated-network-ranges/{id}", utils.GetConsolidatedNetworkRanges).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidate-attack-surface/{scope_target_id}", utils.ConsolidateAttackSurface).Methods("POST", "OPTIONS")
 	r.HandleFunc("/investigate-fqdns/{scope_target_id}", utils.InvestigateFQDNs).Methods("POST", "OPTIONS")
+	r.HandleFunc("/investigate-fqdns/{scope_target_id}", utils.GetFQDNInvestigation).Methods("GET", "OPTIONS")
 	r.HandleFunc("/attack-surface-asset-counts/{scope_target_id}", utils.GetAttackSurfaceAssetCounts).Methods("GET", "OPTIONS")
 	r.HandleFunc("/attack-surface-assets/{scope_target_id}", utils.GetAttackSurfaceAssets).Methods("GET", "OPTIONS")
 	r.HandleFunc("/attack-surface-assets/add", utils.AddAttackSurfaceAsset).Methods("POST", "OPTIONS")
@@ -592,8 +593,10 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/api/reverse-whois-domains/{domain_id}", deleteReverseWhoisDomain).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/api/api-keys", getAPIKeys).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/api-keys", createAPIKey).Methods("POST", "OPTIONS")
+	r.HandleFunc("/api/api-keys/status", utils.GetAPIKeyStatus).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", updateAPIKey).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/api/api-keys/{id}", deleteAPIKey).Methods("DELETE", "OPTIONS")
+	r.HandleFunc("/api/api-keys/{id}/select", utils.SelectAPIKey).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/api/hackerone/test-key", utils.TestHackerOneAPIKey).Methods("POST", "OPTIONS")
 	r.HandleFunc("/api/hackerone/program", utils.GetHackerOneProgram).Methods("GET", "OPTIONS")
 	r.HandleFunc("/api/hackerone/programs", utils.ListHackerOnePrograms).Methods("GET", "OPTIONS")
@@ -1241,6 +1244,7 @@ func buildRouter() *mux.Router {
 	// handler ties up the connection until the client gives up.
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/consolidate", utils.RunConsolidation).Methods("POST", "OPTIONS")
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/status/{scan_id}", utils.GetConsolidationStatus).Methods("GET", "OPTIONS")
+	r.HandleFunc("/consolidated-endpoints/{scope_target_id}/count", utils.CountConsolidatedURLEndpoints).Methods("GET", "OPTIONS")
 	r.HandleFunc("/consolidated-endpoints/{scope_target_id}", utils.GetConsolidatedURLEndpoints).Methods("GET", "OPTIONS")
 
 	// Validate: confirm which consolidated endpoints address a distinct resource that exists.
@@ -2605,7 +2609,7 @@ func deleteReverseWhoisDomain(w http.ResponseWriter, r *http.Request) {
 
 func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT id, tool_name, api_key_name, api_key_value, created_at, updated_at
+		SELECT id, tool_name, api_key_name, api_key_value, is_selected, created_at, updated_at
 		FROM api_keys
 		ORDER BY tool_name, api_key_name
 	`)
@@ -2619,9 +2623,10 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 	var apiKeys []map[string]interface{}
 	for rows.Next() {
 		var id, toolName, apiKeyName, apiKeyValue string
+		var isSelected bool
 		var createdAt, updatedAt time.Time
 
-		err := rows.Scan(&id, &toolName, &apiKeyName, &apiKeyValue, &createdAt, &updatedAt)
+		err := rows.Scan(&id, &toolName, &apiKeyName, &apiKeyValue, &isSelected, &createdAt, &updatedAt)
 		if err != nil {
 			log.Printf("Error scanning API key row: %v", err)
 			continue
@@ -2672,6 +2677,7 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 			"tool_name":    toolName,
 			"api_key_name": apiKeyName,
 			"key_values":   keyValues,
+			"is_selected":  isSelected,
 			"created_at":   createdAt,
 			"updated_at":   updatedAt,
 		})
@@ -2741,10 +2747,10 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[DEBUG] Storing API key in database: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
-	// Try to insert the API key
+	// The first key of a tool is chosen at once, so adding a second one later does not switch the scans to it.
 	_, err = dbPool.Exec(context.Background(), `
-		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected)
+		VALUES ($1, $2::text, $3, $4, NOT EXISTS (SELECT 1 FROM api_keys WHERE tool_name = $2::text))
 	`, rowID, request.ToolName, request.KeyName, encKeyValue)
 
 	if err != nil {

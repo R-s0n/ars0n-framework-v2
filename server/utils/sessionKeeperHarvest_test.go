@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -141,17 +142,19 @@ func TestAKeepersFirstCookieReplacesThePastedOneForScans(t *testing.T) {
 	}
 }
 
-func TestOnlyTheKeeperUsernameCanBeChanged(t *testing.T) {
+func TestTheKeeperUsernameAndPasswordChangeSeparately(t *testing.T) {
+	defer SetTestMasterKEK(bytes.Repeat([]byte{1}, 32), false)()
 	ctx := triageTestDB(t)
 	target := refreshProofTarget(t, ctx, "https://app.example.test")
 	k := keeperFor(t, ctx, target, "default")
-	if err := SetKeeperCredentials(ctx, k.ID, "alice", ""); !errors.Is(err, errKeeperPasswordRequired) {
+	alice, bob := "alice", " bob "
+	if err := SetKeeperCredentials(ctx, k.ID, &alice, ""); !errors.Is(err, errKeeperPasswordRequired) {
 		t.Fatalf("without a stored password: %v", err)
 	}
 	if _, err := dbPool.Exec(ctx, `UPDATE session_keepers SET login_username = 'alice', login_password_enc = 'sealed' WHERE id = $1`, k.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetKeeperCredentials(ctx, k.ID, "bob", ""); err != nil {
+	if err := SetKeeperCredentials(ctx, k.ID, &bob, ""); err != nil {
 		t.Fatal(err)
 	}
 	var username, sealed string
@@ -160,6 +163,16 @@ func TestOnlyTheKeeperUsernameCanBeChanged(t *testing.T) {
 	}
 	if username != "bob" || sealed != "sealed" {
 		t.Fatalf("username %q, password %q", username, sealed)
+	}
+	if err := SetKeeperCredentials(ctx, k.ID, nil, "new password"); err != nil {
+		t.Fatal(err)
+	}
+	var blob []byte
+	if err := dbPool.QueryRow(ctx, `SELECT login_username, login_password_enc FROM session_keepers WHERE id = $1`, k.ID).Scan(&username, &blob); err != nil {
+		t.Fatal(err)
+	}
+	if password, err := decryptCredential(ctx, blob); err != nil || username != "bob" || password != "new password" {
+		t.Fatalf("after a new password: username %q, password %q (%v)", username, password, err)
 	}
 }
 

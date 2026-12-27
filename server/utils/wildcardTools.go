@@ -98,6 +98,21 @@ type WildcardOptionMeta struct {
 	// resolved silently: two screens disagreeing about a rate limit is worse than one screen saying
 	// which wins.
 	ShadowedBy string `json:"shadowed_by,omitempty"`
+
+	// Hidden marks an option the tool accepts and that changes nothing in a scan. A stored value stays
+	// valid, but the settings window, the docs and the assistant's reference leave the option out.
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// VisibleOptionCount is how many options a person can set.
+func (t WildcardTool) VisibleOptionCount() int {
+	n := 0
+	for _, meta := range t.Options {
+		if !meta.Hidden {
+			n++
+		}
+	}
+	return n
 }
 
 // WildcardTool is one step of the Wildcard workflow: what it is, where it runs, and what about it
@@ -278,21 +293,21 @@ func validateWildcardValue(key string, meta WildcardOptionMeta, value any) strin
 	switch meta.Kind {
 	case "bool":
 		if _, ok := value.(bool); !ok {
-			return key + " is a switch and takes true or false."
+			return key + " must be true or false."
 		}
 	case "int":
 		n, ok := numericSetting(value)
 		if !ok {
-			return key + " is a number."
+			return key + " must be a number."
 		}
 		if n != float64(int64(n)) {
-			return key + " is a whole number."
+			return key + " must be a whole number."
 		}
 		if meta.Min != nil && n < *meta.Min {
-			return fmt.Sprintf("%s must be at least %g%s. %s", key, *meta.Min, unitSuffix(meta), meta.Danger)
+			return strings.TrimSpace(fmt.Sprintf("%s must be at least %g%s. %s", key, *meta.Min, unitSuffix(meta, *meta.Min), meta.Danger))
 		}
 		if meta.Max != nil && n > *meta.Max {
-			return fmt.Sprintf("%s must be at most %g%s. %s", key, *meta.Max, unitSuffix(meta), meta.Danger)
+			return strings.TrimSpace(fmt.Sprintf("%s must be at most %g%s. %s", key, *meta.Max, unitSuffix(meta, *meta.Max), meta.Danger))
 		}
 	case "float":
 		// A fractional number. Only the Company registry uses it (a Censys requests-per-second floor
@@ -301,18 +316,18 @@ func validateWildcardValue(key string, meta WildcardOptionMeta, value any) strin
 		// like 0.5 is not silently truncated to 0, which for a pause means "no pause at all".
 		n, ok := numericSetting(value)
 		if !ok {
-			return key + " is a number."
+			return key + " must be a number."
 		}
 		if meta.Min != nil && n < *meta.Min {
-			return fmt.Sprintf("%s must be at least %g%s. %s", key, *meta.Min, unitSuffix(meta), meta.Danger)
+			return strings.TrimSpace(fmt.Sprintf("%s must be at least %g%s. %s", key, *meta.Min, unitSuffix(meta, *meta.Min), meta.Danger))
 		}
 		if meta.Max != nil && n > *meta.Max {
-			return fmt.Sprintf("%s must be at most %g%s. %s", key, *meta.Max, unitSuffix(meta), meta.Danger)
+			return strings.TrimSpace(fmt.Sprintf("%s must be at most %g%s. %s", key, *meta.Max, unitSuffix(meta, *meta.Max), meta.Danger))
 		}
 	case "enum":
 		s, ok := value.(string)
 		if !ok {
-			return key + " is one of: " + strings.Join(meta.Choices, ", ") + "."
+			return key + " must be one of: " + strings.Join(meta.Choices, ", ") + "."
 		}
 		for _, c := range meta.Choices {
 			if c == s {
@@ -323,13 +338,13 @@ func validateWildcardValue(key string, meta WildcardOptionMeta, value any) strin
 	case "list":
 		items, ok := listSetting(value)
 		if !ok {
-			return key + " is a list: either a comma separated string or an array of strings."
+			return key + " must be a list: an array of text values, or one text with commas between the values."
 		}
 		// A list that is too short to work at all. Refused rather than warned, because every case
 		// this guards produces a scan that exits 0, finds nothing, and is stored as a success.
 		if meta.MinItems != nil && float64(len(items)) < *meta.MinItems {
-			return fmt.Sprintf("%s needs at least %g entr%s. %s", key, *meta.MinItems,
-				map[bool]string{true: "y", false: "ies"}[*meta.MinItems == 1], meta.Danger)
+			return strings.TrimSpace(fmt.Sprintf("%s needs at least %g entr%s. %s", key, *meta.MinItems,
+				map[bool]string{true: "y", false: "ies"}[*meta.MinItems == 1], meta.Danger))
 		}
 		if len(meta.Choices) == 0 {
 			return ""
@@ -352,22 +367,30 @@ func validateWildcardValue(key string, meta WildcardOptionMeta, value any) strin
 			// an unrecognised name SILENTLY: subfinder ran only crtsh for `-s crtsh,notarealsource`
 			// and still exited 0, and `-es notarealsource` excluded nothing at all. A typo there is a
 			// coverage change with no symptom.
-			return key + " does not recognise " + strings.Join(bad, ", ") +
-				". A name this tool does not know is dropped silently, so the setting would not do what it says."
+			return key + " does not recognize " + strings.Join(bad, ", ") + ". Use: " + strings.Join(meta.Choices, ", ") + "."
 		}
 	case "string", "path":
 		if _, ok := value.(string); !ok {
-			return key + " is text."
+			return key + " must be text."
 		}
 	}
 	return ""
 }
 
-func unitSuffix(meta WildcardOptionMeta) string {
+// unitSuffix writes the unit after a number: "1 minute", "2 minutes", "1 request/sec".
+func unitSuffix(meta WildcardOptionMeta, n float64) string {
 	if meta.Unit == "" {
 		return ""
 	}
-	return " " + meta.Unit
+	unit := meta.Unit
+	if n == 1 {
+		word, rest, split := strings.Cut(unit, "/")
+		unit = strings.TrimSuffix(word, "s")
+		if split {
+			unit += "/" + rest
+		}
+	}
+	return " " + unit
 }
 
 func numericSetting(value any) (float64, bool) {
@@ -472,11 +495,11 @@ func BuildWildcardArgs(tool WildcardTool, settings map[string]any) ([]string, []
 	for _, key := range keys {
 		meta, known := tool.Options[key]
 		if !known {
-			warnings = append(warnings, "Nothing reads "+key+"; it was not put on the command line.")
+			warnings = append(warnings, key+" is not a setting of this tool and was left out.")
 			continue
 		}
 		if why, ok := inert[key]; ok {
-			warnings = append(warnings, why+" It was not put on the command line.")
+			warnings = append(warnings, why+" It was left out.")
 			continue
 		}
 		if meta.Flag == "" {

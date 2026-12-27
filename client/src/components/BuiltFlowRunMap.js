@@ -156,7 +156,7 @@ function Connector({ entry, backwards }) {
         <span
           className="badge"
           style={{ backgroundColor: color, color: 'var(--flow-canvas-deep)', fontSize: 'var(--font-size-12)' }}
-          title={spec ? spec.hint : 'The runner recorded an action this view does not know. It is printed as it came.'}
+          title={spec ? spec.hint : 'This view does not know this action, so it is shown as recorded.'}
         >
           <i className={`bi ${spec ? spec.icon : 'bi-question-circle'} me-1`} />
           {word}
@@ -440,7 +440,7 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
           <span
             className="badge bg-dark border border-secondary text-white-50"
             style={{ fontSize: 'var(--font-size-12)' }}
-            title="The runner's own count of step executions. It differs from the number of cards only if part of the trace was not recorded."
+            title="How many steps were run. It differs from the number of cards only if part of the run was not recorded."
           >
             {execCount} executions
           </span>
@@ -459,7 +459,7 @@ const BuiltFlowRunMap = ({ run, steps, stale, selectedStepId, onSelect }) => {
         >
           <i className="bi bi-clock-history me-1" />
           This map is from that run and a step has been edited since. It is a true record of what was
-          sent then, and it is NOT what would be sent now. Run the flow again to make it current.
+          sent then, and not what would be sent now. Run the flow again to make it current.
         </div>
       )}
 

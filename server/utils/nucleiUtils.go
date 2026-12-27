@@ -270,9 +270,7 @@ func composeNucleiWildcardArgs(tool WildcardTool, settings map[string]any, args 
 		if explicit, set := settings["systemChrome"].(bool); !set || explicit {
 			if wildcardFlagIndex(out, nucleiWildcardBaseArity, "-sc") < 0 {
 				out = append(out, "-sc")
-				notes = append(notes, "-sc was added alongside -headless. Measured on this exact container: "+
-					"headless without it downloads ~150MB of Chromium at scan time even though Chrome is already "+
-					"installed at /usr/bin/google-chrome. Set systemChrome to false to suppress this.")
+				notes = append(notes, "Browser templates use the Chrome that is already installed. Turn off the system Chrome setting to download another one.")
 			}
 		}
 	}
@@ -584,7 +582,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	dockerArgs := []string{"exec", "-i", "ars0n-framework-v2-nuclei-1", "nuclei"}
 	dockerArgs = withTargetHTTPArgs(ctx, append(dockerArgs, args...))
 
-	nucleiCommand = "docker " + strings.Join(dockerArgs, " ")
+	nucleiCommand = "docker " + MaskedCommand(dockerArgs)
 	log.Printf("[INFO] Executing Nuclei command: %s", nucleiCommand)
 	if len(templateNotes) > 0 {
 		nucleiCommand += "\n# " + strings.Join(templateNotes, "\n# ")

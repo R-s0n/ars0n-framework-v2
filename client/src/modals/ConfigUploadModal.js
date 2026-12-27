@@ -7,6 +7,7 @@ import {
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
+import { importScopeTargets } from '../utils/addChildTarget';
 import { formatBytes, formatCount } from '../utils/formatters';
 import { COMMON_TLDS, parseBurpScope, parseHackerOneCsv } from '../utils/scopeImport';
 
@@ -151,46 +152,12 @@ export default function ConfigUploadModal({
     setUploadResult(null);
 
     try {
-      let successCount = 0;
-      let failCount = 0;
-      let existingCount = 0;
-      const errors = [];
-
-      for (const target of targetsToImport) {
-        try {
-          const { id, original, ...payload } = target;
-          // eslint-disable-next-line no-await-in-loop
-          const response = await fetch('/api/scopetarget/add', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (response.ok) {
-            successCount += 1;
-          } else if (response.status === 409) {
-            existingCount += 1;
-          } else {
-            failCount += 1;
-            // eslint-disable-next-line no-await-in-loop
-            errors.push(`${target.scope_target}: ${(await response.text()) || response.status}`);
-          }
-        } catch (err) {
-          failCount += 1;
-          errors.push(`${target.scope_target}: ${err.message}`);
-        }
-      }
-
-      setUploadResult({
-        total: targetsToImport.length,
-        success: successCount,
-        existing: existingCount,
-        failed: failCount,
-        errors: errors.slice(0, 5),
-      });
+      const result = await importScopeTargets(targetsToImport.map(({ id, original, ...payload }) => payload));
+      setUploadResult(result);
       setStep(1);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      onSuccess?.({ imported_targets: successCount });
+      onSuccess?.({ imported_targets: result.success });
     } catch (err) {
       setError(`Import failed: ${err.message}`);
     } finally {
@@ -295,7 +262,8 @@ export default function ConfigUploadModal({
           <Callout tone={uploadResult.failed > 0 ? 'warning' : 'success'} compact>
             <strong>Import complete.</strong> Imported {uploadResult.success} of {uploadResult.total}{' '}
             targets.
-            {uploadResult.existing > 0 && ` Already added: ${uploadResult.existing}.`}
+            {uploadResult.alreadyAdded > 0
+              && ` ${formatCount(uploadResult.alreadyAdded)} ${uploadResult.alreadyAdded === 1 ? 'was' : 'were'} already in your target list.`}
             {uploadResult.errors.length > 0 && (
               <ul className="af-drawer-md-list mt-1 mb-0">
                 {uploadResult.errors.map((e, idx) => (

@@ -7,6 +7,7 @@ import {
   ErrorBanner,
   LoadingState,
   RunHistorySheet,
+  OlderRunNote,
   StatusPill,
   Tabs,
   standardRowActions,
@@ -90,7 +91,7 @@ export const MetabigorCompanyResultsModal = ({
   const leadParts = [];
   if (metabigorCompanyResults?.company_name) leadParts.push(metabigorCompanyResults.company_name);
   if (metabigorCompanyResults?.created_at) {
-    leadParts.push(`completed ${formatTimestamp(metabigorCompanyResults.created_at)}`);
+    leadParts.push(`started ${formatTimestamp(metabigorCompanyResults.created_at)}`);
   }
 
   const tabs = useMemo(
@@ -129,6 +130,7 @@ export const MetabigorCompanyResultsModal = ({
         ) : null
       }
     >
+      <OlderRunNote run={metabigorCompanyResults} />
       {metabigorCompanyResults && (
         <div className="af-metric-grid mb-3">
           <div className="af-metric-cell">

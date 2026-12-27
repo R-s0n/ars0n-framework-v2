@@ -1,31 +1,12 @@
-import { targetFetch } from './scanPolling';
+import { readReason, targetFetch } from './scanPolling';
+
+// Throws with the server's own reason, so the page can show it.
 const consolidateAttackSurface = async (activeTarget) => {
-    if (!activeTarget || !activeTarget.id) {
-        console.error('No active target available');
-        return null;
+    const response = await targetFetch(`/api/consolidate-attack-surface/${activeTarget.id}`, { method: 'POST' });
+    if (!response.ok) {
+        throw new Error(await readReason(response) || `The server answered ${response.status}.`);
     }
-
-    try {
-        const response = await targetFetch(
-            `/api/consolidate-attack-surface/${activeTarget.id}`,
-            {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-            }
-        );
-
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const data = await response.json();
-        return data;
-    } catch (error) {
-        console.error('Error consolidating attack surface:', error);
-        return null;
-    }
+    return response.json();
 };
 
-export default consolidateAttackSurface; 
+export default consolidateAttackSurface;

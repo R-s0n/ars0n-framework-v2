@@ -336,8 +336,7 @@ func ExecuteAndParseShuffleDNSScan(scanID, domain string) {
 
 	if _, ok := shuffleSettings["concurrency"]; ok {
 		configNotes = append(configNotes, fmt.Sprintf(
-			"concurrency (per-target Wildcard setting) took precedence over user_settings.shuffledns_rate_limit, "+
-				"which is %d. Note that -t is in-flight concurrency, not queries per second.", rateLimit))
+			"This target's own concurrency was used instead of the limit of %d from Settings.", rateLimit))
 	}
 	for _, note := range configNotes {
 		log.Printf("[WARN] [ShuffleDNS config] %s", note)
@@ -698,8 +697,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 			excludeFile := filepath.Join(tempDir, "cewl-exclude.txt")
 			containerExclude := "/tmp/cewl-exclude-" + scanID + ".txt"
 			if err := os.WriteFile(excludeFile, []byte(strings.Join(paths, "\n")+"\n"), 0644); err != nil {
-				configNotes = append(configNotes, "excludePaths was NOT applied: the exclusion file could not be "+
-					"written on the host ("+err.Error()+"), so the crawl ran without it.")
+				configNotes = append(configNotes, "The paths to leave out could not be saved ("+err.Error()+"), so they were crawled too.")
 			} else {
 				cpCtx, cpCancel := scanHousekeepingCtx(ctx)
 				copyExclude := exec.CommandContext(cpCtx, "docker", "cp", excludeFile,
@@ -707,8 +705,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 				cpErr := copyExclude.Run()
 				cpCancel()
 				if cpErr != nil {
-					configNotes = append(configNotes, "excludePaths was NOT applied: the exclusion file could not "+
-						"be copied into the CeWL container ("+cpErr.Error()+"), so the crawl ran without it.")
+					configNotes = append(configNotes, "The paths to leave out could not be passed to CeWL ("+cpErr.Error()+"), so they were crawled too.")
 				} else {
 					excludeArgs = []string{"--exclude", containerExclude}
 					log.Printf("[DEBUG] CeWL exclusion list written with %d paths", len(paths))
@@ -891,9 +888,7 @@ func ExecuteAndParseCeWLScan(scanID, domain string) {
 			trimmed[k] = v
 		}
 		cewlShuffleSettings = trimmed
-		shuffleNotes = append(shuffleNotes, "The stored shuffledns wordlist was NOT applied to this run: "+
-			"this invocation brute forces the wordlist CeWL just generated (/tmp/wordlist.txt), which is "+
-			"what the CeWL step exists to produce. It applies to the standalone ShuffleDNS scan instead.")
+		shuffleNotes = append(shuffleNotes, "This run tries the words that CeWL collected, so the word list from the ShuffleDNS settings was not used.")
 	}
 
 	baseShuffleArgv := []string{

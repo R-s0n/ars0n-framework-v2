@@ -10,138 +10,146 @@ import (
 // target: a request the operator marked as an upload, a token the framework found, and a GET vector.
 
 var uploadBypassOptions = map[string]VectorOptionMeta{
-	"endpoints": {Kind: "csv", Group: "Targets", Label: "Requests that upload a file (pick them below)"},
+	"endpoints": {Kind: "csv", Group: "Targets", Label: "Requests that upload a file", Help: "Choose requests that already upload a file without an error. The scan changes them."},
 
 	// Required by the tool. Without a way to tell an accepted upload from a rejected one it cannot
 	// decide anything, and it refuses to start rather than guessing.
-	"extension":  {Kind: "string", Group: "Upload", Label: "Forbidden extension to try", Flag: "-E", Placeholder: "php"},
-	"allowed":    {Kind: "string", Group: "Upload", Label: "Allowed extension (auto-detected if empty)", Flag: "-A", Placeholder: "jpeg"},
-	"success":    {Kind: "string", Group: "Upload", Label: "Message shown on a successful upload", Flag: "-s"},
-	"failure":    {Kind: "string", Group: "Upload", Label: "Message shown on a rejected upload", Flag: "-f"},
-	"statusCode": {Kind: "int", Group: "Upload", Label: "Status code meaning success", Flag: "-S"},
-	"uploadDir":  {Kind: "string", Group: "Upload", Label: "Where uploads land, if known", Flag: "-D", Placeholder: "/uploads"},
+	"extension":  {Kind: "string", Group: "Upload", Label: "Extension to get past the filter", Flag: "-E", Placeholder: "php", Help: "A file type that the target should refuse. The scan does not run without it."},
+	"allowed":    {Kind: "string", Group: "Upload", Label: "Extension the target accepts", Flag: "-A", Placeholder: "found automatically"},
+	"success":    {Kind: "string", Group: "Upload", Label: "Text on the page after an accepted upload", Flag: "-s", Help: "Set this, the text for a refused upload, or the status code. Only one of the three is used."},
+	"failure":    {Kind: "string", Group: "Upload", Label: "Text on the page after a refused upload", Flag: "-f"},
+	"statusCode": {Kind: "int", Group: "Upload", Label: "Status code of an accepted upload", Flag: "-S"},
+	"uploadDir":  {Kind: "string", Group: "Upload", Label: "Folder of the uploaded files", Flag: "-D", Placeholder: "/uploads", Help: "Set it if you know where the target stores uploads."},
 
-	"detect":      {Kind: "bool", Group: "Mode", Label: "Upload harmless sample files"},
-	"exploit":     {Kind: "bool", Group: "Mode", Label: "Upload WEB SHELLS (leaves code on the target)"},
-	"antiMalware": {Kind: "bool", Group: "Mode", Label: "Upload the EICAR anti-malware test file"},
+	"detect": {Kind: "bool", Group: "Mode", Label: "Upload harmless files", Placeholder: "on",
+		Help: "Used unless you choose one of the other two."},
+	"exploit": {Kind: "bool", Group: "Mode", Label: "Upload web shells", Placeholder: "off",
+		Help: "Leaves code on the target that anyone who finds it can run. Turn it on only if you have permission, and remove the files afterwards."},
+	"antiMalware": {Kind: "bool", Group: "Mode", Label: "Upload the EICAR test file", Placeholder: "off",
+		Help: "A harmless file that virus scanners react to, so the target may notice it."},
 
-	"includeOnly": {Kind: "string", Group: "Modules", Label: "Only these modules", Flag: "-i"},
-	"exclude":     {Kind: "string", Group: "Modules", Label: "Exclude these modules", Flag: "-x"},
+	"includeOnly": {Kind: "string", Group: "Modules", Label: "Use only these modules", Flag: "-i", Placeholder: "all"},
+	"exclude":     {Kind: "string", Group: "Modules", Label: "Leave out these modules", Flag: "-x", Placeholder: "none"},
 
-	"base64":         {Kind: "bool", Group: "Request", Label: "Base64 encode the file data", Flag: "--base64"},
+	"base64":         {Kind: "bool", Group: "Request", Label: "Send the file as Base64", Flag: "--base64", Placeholder: "off"},
 	"allowRedirects": {Kind: "bool", Group: "Request", Label: "Follow redirects", Flag: "--allow_redirects"},
-	"put":            {Kind: "bool", Group: "Request", Label: "Use PUT instead of POST", Flag: "-P"},
-	"patch":          {Kind: "bool", Group: "Request", Label: "Use PATCH instead of POST", Flag: "-Pa"},
-	"continueAll":    {Kind: "bool", Group: "Request", Label: "Keep testing after the first success", Flag: "-c"},
-	"timeout":        {Kind: "int", Group: "Request", Label: "Timeout (s)", Flag: "-t", Placeholder: "8"},
-	"rateLimit":      {Kind: "int", Group: "Request", Label: "Delay between requests (ms)", Flag: "-rl"},
-	"insecure":       {Kind: "bool", Group: "Request", Label: "Skip TLS verification", Flag: "-k"},
-	"proxy":          {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-p"},
+	"put":            {Kind: "bool", Group: "Request", Label: "Use PUT", Flag: "-P", Placeholder: "off"},
+	"patch":          {Kind: "bool", Group: "Request", Label: "Use PATCH", Flag: "-Pa", Placeholder: "off"},
+	"continueAll":    {Kind: "bool", Group: "Request", Label: "Continue after the first success", Flag: "-c", Placeholder: "off"},
+	"timeout":        {Kind: "int", Group: "Request", Label: "Request timeout", Flag: "-t", Placeholder: "8 seconds"},
+	"rateLimit":      {Kind: "int", Group: "Request", Label: "Pause between requests", Flag: "-rl", Help: "In milliseconds."},
+	"insecure":       {Kind: "bool", Group: "Request", Label: "Accept invalid certificates", Flag: "-k", Placeholder: "off"},
+	"proxy": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-p", Placeholder: "http://127.0.0.1:8080",
+		Help: "Use an address the Upload_Bypass container can reach."},
 }
 
 var uploadBypassOwned = map[string]string{
-	"-r":             "The request comes from the one you marked as an upload.",
-	"--request_file": "The request comes from the one you marked as an upload.",
-	"-o":             "The report path is per scan, and is how findings are read back.",
-	"--output":       "The report path is per scan, and is how findings are read back.",
-	"-u":             "Updating the tool mid-scan would change what is being run.",
-	"--update":       "Updating the tool mid-scan would change what is being run.",
-	"--burp_http":    "Points the scan at a proxy on localhost, which does not exist in this container.",
-	"--burp_https":   "Points the scan at a proxy on localhost, which does not exist in this container.",
-	"-l":             "Lists modules and scans nothing.",
-	"--list":         "Lists modules and scans nothing.",
-	"--resume":       "Each scan here is its own run.",
-	"-U":             "Prints usage instructions.",
-	"--usage":        "Prints usage instructions.",
+	"-r":             "Taken from the upload request you chose.",
+	"--request_file": "Taken from the upload request you chose.",
+	"-o":             "Each scan gets its own report file.",
+	"--output":       "Each scan gets its own report file.",
+	"-u":             "Upload_Bypass is updated together with the app.",
+	"--update":       "Upload_Bypass is updated together with the app.",
+	"--burp_http":    "Use the proxy setting instead.",
+	"--burp_https":   "Use the proxy setting instead.",
+	"-l":             "Only lists the modules.",
+	"--list":         "Only lists the modules.",
+	"--resume":       "Each scan starts fresh.",
+	"-U":             "Only prints help.",
+	"--usage":        "Only prints help.",
 }
 
 var jwtToolOptions = map[string]VectorOptionMeta{
 	// Every one of these needs a target URL. Measured: with a mode selected and no -t, jwt_tool prints
 	// "No target secified (-t), cannot scan offline." and does nothing at all.
-	"playbook":     {Kind: "bool", Group: "Scan", Label: "Playbook audit (-M pb, needs a target URL)"},
-	"errorFuzz":    {Kind: "bool", Group: "Scan", Label: "Fuzz existing claims for errors (-M er, needs a target URL)"},
-	"commonClaims": {Kind: "bool", Group: "Scan", Label: "Fuzz common claims (-M cc, needs a target URL)"},
-	"allTests":     {Kind: "bool", Group: "Scan", Label: "All tests (-M at, needs a target URL)"},
+	"playbook":     {Kind: "bool", Group: "Scan", Label: "Standard checks", Help: "Tries the known attacks on the token. Needs \"URL that accepts the token\"."},
+	"errorFuzz":    {Kind: "bool", Group: "Scan", Label: "Look for errors", Help: "Puts unusual values in the claims of the token. Needs \"URL that accepts the token\"."},
+	"commonClaims": {Kind: "bool", Group: "Scan", Label: "Try common claims", Help: "Adds claims that other applications use, such as admin. Needs \"URL that accepts the token\"."},
+	"allTests":     {Kind: "bool", Group: "Scan", Label: "All checks", Help: "Runs every check, which sends many requests. Needs \"URL that accepts the token\"."},
 
-	"algNone":       {Kind: "bool", Group: "Exploits", Label: "alg:none"},
-	"nullSignature": {Kind: "bool", Group: "Exploits", Label: "Null signature"},
-	"blankPassword": {Kind: "bool", Group: "Exploits", Label: "Blank password accepted"},
-	"psychic":       {Kind: "bool", Group: "Exploits", Label: "Psychic signature (ECDSA)"},
-	"injectJWKS":    {Kind: "bool", Group: "Exploits", Label: "Inject inline JWKS"},
-	"spoofJWKS":     {Kind: "bool", Group: "Exploits", Label: "Spoof JWKS (needs a JWKS URL)"},
-	"jwksURL":       {Kind: "string", Group: "Exploits", Label: "JWKS URL you control", Flag: "-ju"},
-	"keyConfusion":  {Kind: "bool", Group: "Exploits", Label: "Key confusion (needs a public key)"},
-	"publicKey":     {Kind: "path", Group: "Exploits", Label: "Public key for key confusion", Flag: "-pk"},
+	"algNone":       {Kind: "bool", Group: "Exploits", Label: "No signature (alg: none)"},
+	"nullSignature": {Kind: "bool", Group: "Exploits", Label: "Empty signature"},
+	"blankPassword": {Kind: "bool", Group: "Exploits", Label: "Empty password"},
+	"psychic":       {Kind: "bool", Group: "Exploits", Label: "Zero signature for ECDSA", Help: "Works against some old Java versions."},
+	"injectJWKS":    {Kind: "bool", Group: "Exploits", Label: "Own key inside the token"},
+	"spoofJWKS":     {Kind: "bool", Group: "Exploits", Label: "Own key from a URL", Help: "Set \"URL of your key set\" too."},
+	"jwksURL":       {Kind: "string", Group: "Exploits", Label: "URL of your key set", Flag: "-ju", Help: "A JWKS file on a server you control."},
+	"keyConfusion":  {Kind: "bool", Group: "Exploits", Label: "Key confusion", Help: "Signs the token with the public key of the server. Set \"Public key\" too."},
+	"publicKey":     {Kind: "path", Group: "Exploits", Label: "Public key", Flag: "-pk", Help: "A file inside the jwt_tool container."},
 
-	"privateKey": {Kind: "path", Group: "Exploits", Label: "Private key for asymmetric signing", Flag: "-pr"},
-	"jwksFile":   {Kind: "path", Group: "Exploits", Label: "JWKS file for asymmetric crypto", Flag: "-jw"},
-	"verify":     {Kind: "bool", Group: "Exploits", Label: "Verify the RSA signature against the public key", Flag: "-V"},
+	"privateKey": {Kind: "path", Group: "Exploits", Label: "Private key", Flag: "-pr", Help: "A file inside the jwt_tool container."},
+	"jwksFile":   {Kind: "path", Group: "Exploits", Label: "Key set file", Flag: "-jw", Help: "A JWKS file inside the jwt_tool container."},
+	"verify":     {Kind: "bool", Group: "Exploits", Label: "Check the RSA signature", Flag: "-V", Help: "Uses the public key."},
 
 	// -C is an argparse error without one of these three, so the composer refuses rather than letting
 	// jwt_tool print its usage and exit having touched nothing.
-	"crack":      {Kind: "bool", Group: "Crack", Label: "Crack the HMAC secret (needs a wordlist, password or key file)", Flag: "-C"},
-	"dictionary": {Kind: "path", Group: "Crack", Label: "Wordlist", Flag: "-d"},
-	"password":   {Kind: "string", Group: "Crack", Label: "Single password to try", Flag: "-p"},
-	"keyfile":    {Kind: "path", Group: "Crack", Label: "Key file (for kid attacks)", Flag: "-kf"},
+	"crack":      {Kind: "bool", Group: "Crack", Label: "Guess the secret", Flag: "-C", Help: "Works for HMAC tokens. Set a word list, a password or a key file too. Nothing is sent to the target."},
+	"dictionary": {Kind: "path", Group: "Crack", Label: "Word list", Flag: "-d", Help: "A file inside the jwt_tool container."},
+	"password":   {Kind: "string", Group: "Crack", Label: "Password to try", Flag: "-p"},
+	"keyfile":    {Kind: "path", Group: "Crack", Label: "Key file", Flag: "-kf", Help: "A file inside the jwt_tool container."},
 
-	"targetURL":   {Kind: "string", Group: "Request", Label: "Send forged tokens here", Flag: "-t"},
-	"canaryValue": {Kind: "string", Group: "Request", Label: "Text that appears ONLY when a token is accepted", Flag: "-cv"},
-	"headers":     {Kind: "string", Group: "Request", Label: "Header", Flag: "-rh", Repeatable: true},
-	"cookies":     {Kind: "string", Group: "Request", Label: "Cookies", Flag: "-rc"},
-	"postData":    {Kind: "string", Group: "Request", Label: "POST data to send with the forged request", Flag: "-pd"},
-	"rate":        {Kind: "int", Group: "Request", Label: "Max requests per minute", Flag: "-rt"},
-	"noRedirect":  {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "-nr"},
+	"targetURL": {Kind: "string", Group: "Request", Label: "URL that accepts the token", Flag: "-t", Placeholder: "https://example.com/account",
+		Help: "Changed tokens are sent here. Without it, the scan only shows what the token contains."},
+	"canaryValue": {Kind: "string", Group: "Request", Label: "Text that shows the token was accepted", Flag: "-cv", Help: "Text that is on the page only for a logged-in user. Without it, a result only means that the page answered."},
+	"headers":     {Kind: "string", Group: "Request", Label: "Headers", Flag: "-rh", Repeatable: true, Placeholder: "Name: value"},
+	"cookies":     {Kind: "string", Group: "Request", Label: "Cookies", Flag: "-rc", Placeholder: "name=value"},
+	"postData":    {Kind: "string", Group: "Request", Label: "Body of the request", Flag: "-pd", Help: "If you set it, the token is sent with POST."},
+	"rate":        {Kind: "int", Group: "Request", Label: "Requests per minute", Flag: "-rt", Placeholder: "no limit"},
+	"noRedirect":  {Kind: "bool", Group: "Request", Label: "Do not follow redirects", Flag: "-nr", Placeholder: "off"},
 }
 
 var jwtToolOwned = map[string]string{
 	// Measured: the config jwt_tool generates on first run points at a proxy on 127.0.0.1:8080, so
 	// every request-sending run died with "[ERROR] ProxyError - check proxy is up" having tested
 	// nothing. -np is the only control it offers, and it is always on.
-	"-np":            "Always set. jwt_tool's own config sends every request through a proxy on 127.0.0.1:8080 that does not exist here, and this is the only way to disable it.",
-	"--noproxy":      "Always set. jwt_tool's own config sends every request through a proxy on 127.0.0.1:8080 that does not exist here, and this is the only way to disable it.",
-	"-i":             "This means 'use HTTP for the passed request', not 'skip TLS checks'. The scheme comes from the target URL instead.",
-	"--insecure":     "This means 'use HTTP for the passed request', not 'skip TLS checks'. The scheme comes from the target URL instead.",
-	"-r":             "The token is passed directly; there is no saved request to base one on.",
-	"--request":      "The token is passed directly; there is no saved request to base one on.",
-	"-Q":             "Queries an entry in jwt_tool's own log and scans nothing.",
-	"--query":        "Queries an entry in jwt_tool's own log and scans nothing.",
-	"-T":             "Tamper mode is INTERACTIVE: it prompts for each claim and would hang a scan forever.",
-	"--tamper":       "Tamper mode is INTERACTIVE: it prompts for each claim and would hang a scan forever.",
-	"-I":             "Claim injection is interactive in the same way.",
-	"--injectclaims": "Claim injection is interactive in the same way.",
-	"-M":             "Built from the individual scan switches.",
-	"--mode":         "Built from the individual scan switches.",
-	"-X":             "Built from the individual exploit switches.",
-	"--exploit":      "Built from the individual exploit switches.",
-	"-S":             "Signing is chosen by the exploit rather than set separately.",
-	"--sign":         "Signing is chosen by the exploit rather than set separately.",
-	"-b":             "Bare output drops the explanation the findings are read from.",
-	"--bare":         "Bare output drops the explanation the findings are read from.",
+	"-np":            "Always on.",
+	"--noproxy":      "Always on.",
+	"-i":             "Taken from the URL.",
+	"--insecure":     "Taken from the URL.",
+	"-r":             "The framework passes the token itself.",
+	"--request":      "The framework passes the token itself.",
+	"-Q":             "Only reads the log of jwt_tool.",
+	"--query":        "Only reads the log of jwt_tool.",
+	"-T":             "Asks questions while it runs, which a scan cannot answer.",
+	"--tamper":       "Asks questions while it runs, which a scan cannot answer.",
+	"-I":             "Asks questions while it runs, which a scan cannot answer.",
+	"--injectclaims": "Asks questions while it runs, which a scan cannot answer.",
+	"-M":             "Use the scan switches instead.",
+	"--mode":         "Use the scan switches instead.",
+	"-X":             "Use the attack switches instead.",
+	"--exploit":      "Use the attack switches instead.",
+	"-S":             "Each attack chooses its own signature.",
+	"--sign":         "Each attack chooses its own signature.",
+	"-b":             "Would hide the explanation of the findings.",
+	"--bare":         "Would hide the explanation of the findings.",
 }
 
 var pphackOptions = map[string]VectorOptionMeta{
-	"concurrency": {Kind: "int", Group: "Scan", Label: "Concurrency", Flag: "-c", Placeholder: "50"},
-	"timeout":     {Kind: "int", Group: "Scan", Label: "Timeout (s)", Flag: "-t", Placeholder: "20"},
-	"rateLimit":   {Kind: "int", Group: "Scan", Label: "Rate limit (per second)", Flag: "-rl"},
-	"payload":     {Kind: "string", Group: "Scan", Label: "Custom payload", Flag: "-p"},
-	"javascript":  {Kind: "string", Group: "Scan", Label: "Custom JavaScript to run", Flag: "-js"},
-	"exploit":     {Kind: "bool", Group: "Scan", Label: "Automatic exploitation", Flag: "-e"},
-	"userAgent":   {Kind: "string", Group: "Request", Label: "User-Agent", Flag: "-ua"},
-	"headers":     {Kind: "string", Group: "Request", Label: "Header", Flag: "-H", Repeatable: true},
-	"proxy":       {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-px"},
-	"verbose":     {Kind: "bool", Group: "Scan", Label: "Verbose", Flag: "-v"},
+	"concurrency": {Kind: "int", Group: "Scan", Label: "Pages at the same time", Flag: "-c", Placeholder: "50"},
+	"timeout":     {Kind: "int", Group: "Scan", Label: "Request timeout", Flag: "-t", Placeholder: "20 seconds"},
+	"rateLimit":   {Kind: "int", Group: "Scan", Label: "Requests per second", Flag: "-rl", Placeholder: "no limit"},
+	"payload":     {Kind: "string", Group: "Scan", Label: "Own payload", Flag: "-p", Placeholder: "the built-in one"},
+	"javascript":  {Kind: "string", Group: "Scan", Label: "Own JavaScript to run", Flag: "-js"},
+	"exploit": {Kind: "bool", Group: "Scan", Label: "Try to use each finding", Flag: "-e", Placeholder: "off",
+		Help: "Also runs a harmless script on the page to prove what the finding allows."},
+	"userAgent": {Kind: "string", Group: "Request", Label: "User agent", Flag: "-ua", Placeholder: "random"},
+	"headers": {Kind: "string", Group: "Request", Label: "Headers", Flag: "-H", Repeatable: true, Placeholder: "Name: value",
+		Help: "Sent with every request."},
+	"proxy": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "-px", Placeholder: "http://127.0.0.1:8080",
+		Help: "Use an address the pphack container can reach."},
+	"verbose": {Kind: "bool", Group: "Scan", Label: "Detailed output", Flag: "-v"},
 }
 
 var pphackOwned = map[string]string{
-	"-u":      "The URL comes from the GET attack vector being tested.",
-	"-url":    "The URL comes from the GET attack vector being tested.",
-	"-l":      "One vector per run, so a finding can be attributed to it.",
-	"-list":   "One vector per run, so a finding can be attributed to it.",
-	"-j":      "Findings are read from the JSON output, so the format is fixed.",
-	"-json":   "Findings are read from the JSON output, so the format is fixed.",
-	"-s":      "Silent mode drops the lines the findings are read from.",
-	"-silent": "Silent mode drops the lines the findings are read from.",
-	"-o":      "Output goes to the per-scan report path.",
+	"-u":      "Taken from the attack vector.",
+	"-url":    "Taken from the attack vector.",
+	"-l":      "Each run tests one attack vector.",
+	"-list":   "Each run tests one attack vector.",
+	"-j":      "The framework reads this format.",
+	"-json":   "The framework reads this format.",
+	"-s":      "Would hide the findings.",
+	"-silent": "Would hide the findings.",
+	"-o":      "Each scan gets its own report file.",
 }
 
 func init() {
@@ -155,17 +163,13 @@ func init() {
 			Options: uploadBypassOptions, OwnedFlags: uploadBypassOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
 			RowSource:       uploadRequestRowSource,
+			Needs:           "a captured request that uploads a file, picked on its Targets tab",
 			ScanUnit:        "request",
 			UsesReportFile:  true,
 			Compose:         ComposeUploadBypass,
 			Parse:           parseUploadBypassOutput,
 			Timeout:         30 * time.Minute,
-			Limitation: "Upload_Bypass works from a request that ALREADY uploads a file successfully: " +
-				"every one of its techniques is a mutation of a working upload, so pick a request you " +
-				"know succeeds. It also cannot decide anything without being told how success looks, " +
-				"so give it a success message, a failure message or a status code. Uploading web " +
-				"shells is off unless you turn it on, because that leaves executable code on someone " +
-				"else's server.",
+			Limitation:      "Upload_Bypass changes a request that already uploads a file, to get a forbidden file type past the filter. It needs the extension to try and a way to see if an upload was accepted.",
 		},
 		VectorTool{
 			Key: "jwt-tool", Name: "jwt_tool", Category: "misc",
@@ -174,18 +178,13 @@ func init() {
 			Options: jwtToolOptions, OwnedFlags: jwtToolOwned,
 			InsertionPoints: VectorHTTPInsertionPoints,
 			RowSource:       jwtRowSource,
+			Needs:           "a JSON Web Token in the captured traffic",
 			ScanUnit:        "token",
 			Compose:         ComposeJWTTool,
 			Parse:           parseJWTToolOutput,
 			Incomplete:      jwtToolIncomplete,
 			Timeout:         30 * time.Minute,
-			Limitation: "The tokens are found automatically wherever this target's captured traffic " +
-				"carries one, and deduplicated by token: the same token on forty endpoints is one " +
-				"thing to attack. Reading a token proves nothing on its own, so the checks that " +
-				"MATTER need somewhere to send the forged token: set a target URL and a canary value, " +
-				"or jwt_tool can only tell you what the token says rather than whether the server " +
-				"accepts a forgery. Its tamper and claim-injection modes are interactive and are not " +
-				"available here.",
+			Limitation:      "The tokens come from the recorded traffic of this target, each one once. Set a URL and a text that only a logged-in user sees, so the scan can prove that a changed token is accepted.",
 		},
 		VectorTool{
 			Key: "pphack", Name: "pphack", Category: "misc",
@@ -196,6 +195,7 @@ func init() {
 			// vector is a request spent on something that cannot fire.
 			InsertionPoints: []string{"query", "path"},
 			RowSource:       getVectorRowSource,
+			Needs:           "an attack vector on a GET request",
 			DedupeKey:       func(v VectorInput) string { return v.TargetURL() },
 			ScanUnit:        "URL",
 			Compose:         ComposePphack,
@@ -209,11 +209,7 @@ func init() {
 			AttemptsWhenEmpty: 4,
 			SkipReason:        pphackSkipReason,
 			Timeout:           20 * time.Minute,
-			Limitation: "pphack loads the page in headless Chrome and watches whether the page's own " +
-				"JavaScript merges attacker input into Object.prototype. That is why it only takes GET " +
-				"vectors: the payload travels in the URL, and a POST body never reaches the sink. It " +
-				"finds CLIENT-side pollution only; server-side prototype pollution is a different bug " +
-				"with different tooling.",
+			Limitation:        "pphack opens GET vectors in a browser and looks for prototype pollution in the scripts of the page. It does not find prototype pollution on the server.",
 		},
 	)
 	VectorCategories = append(VectorCategories, struct {

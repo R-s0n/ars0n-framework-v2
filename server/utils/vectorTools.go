@@ -41,6 +41,9 @@ type VectorOptionMeta struct {
 	// Repeatable options are passed once per value rather than comma joined. dalfox's -H and sqlmap's
 	// --tamper differ here, and comma joining a header produces one header whose value has a comma.
 	Repeatable bool `json:"repeatable,omitempty"`
+	// Hidden options are left out of the settings window: they only stop the tool or change output
+	// nobody reads. A stored value still applies.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // VectorFinding is one result, normalised across tools that agree on nothing.
@@ -206,11 +209,9 @@ type VectorTool struct {
 	// Timeout bounds one run. Zero means the default.
 	Timeout time.Duration `json:"-"`
 
-	// TimeoutIsNormal marks a tool that does not exit on its own. CacheBoom's deception mode blocks
-	// forever on task_queue.join(), because its workers return on the found flag without calling
-	// task_done() for the items still queued: it finds the bug, prints it, and never terminates.
-	// Killing it is the expected end of a successful run, not an error to report.
-	TimeoutIsNormal bool `json:"-"`
+	// Needs says what a target must have before this tool finds anything to scan, for a tool with its
+	// own RowSource that the operator does not fill in by hand.
+	Needs string `json:"needs,omitempty"`
 }
 
 // VectorInsertionPoints is every insertion point an attack vector can carry. Kept here so an

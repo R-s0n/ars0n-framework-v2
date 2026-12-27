@@ -107,45 +107,30 @@ var vectorCanaries = map[string]CanarySpec{
 	// Verified: dalfox 3.2.1 reports one finding, type V, detection_method dom-verification.
 	"dalfox": {
 		Path: "/xss", Param: "q", Method: "GET", InsertionPoint: "query",
-		Why: "dalfox found no XSS on a page that reflects the parameter unencoded into both an HTML " +
-			"position and a JavaScript string. It cannot have been testing anything, so its clean " +
-			"result on the real target means nothing. Check the settings for an option it rejected " +
-			"or silently ignored, and check that the session is still live.",
+		Why: "Check the settings of Dalfox and that the session still works.",
 	},
 	"xssfuzz": {
 		Path: "/xss", Param: "q", Method: "GET", InsertionPoint: "query",
-		Why: "xssFuzz found no reflection on a page that echoes the parameter back verbatim. Since it " +
-			"does a plain substring match, a miss here means no request was sent or no response was " +
-			"read, not that the payload was neutralised.",
+		Why: "It probably sent no request. Check its settings and read the output of the scan.",
 	},
 	// Boolean, error and time differentials all present. Verified by hand against the oracle:
 	// AND 1=1 shows the row, AND 1=2 hides it, an odd quote returns 500 with a PSQLException, and an
 	// injected sleep really sleeps.
 	"sqlmap": {
 		Path: "/sqli", Param: "id", Method: "GET", InsertionPoint: "query",
-		Why: "sqlmap found no injection on a parameter that is concatenated into a query and returns a " +
-			"boolean differential, a database error page and a controllable delay. A miss here means " +
-			"the run did not happen: check for a rejected option, and confirm the session cache was " +
-			"flushed.",
+		Why: "It probably sent no request. Check its settings and read the output of the scan.",
 	},
 	"ghauri": {
 		Path: "/sqli", Param: "id", Method: "GET", InsertionPoint: "query",
-		Why: "ghauri found no injection on a parameter with a boolean differential, an error page and " +
-			"a controllable delay. This is the exact shape of the defect that filed 53 vectors clean " +
-			"in forty seconds: a rejected --delay value, or a per-host session cache returning an old " +
-			"verdict without sending a request.",
+		Why: "It probably did not accept one of its settings. Check them and read the output of the scan.",
 	},
 	"sqlidetector": {
 		Path: "/sqli", Param: "id", Method: "GET", InsertionPoint: "query",
-		Why: "SQLiDetector matched no error signature on a parameter that returns a verbatim " +
-			"PSQLException on an unbalanced quote. Since signature matching is all it does, a miss " +
-			"here means it sent nothing or read nothing.",
+		Why: "It probably sent no request. Check its settings and read the output of the scan.",
 	},
 	"nuclei-dast": {
 		Path: "/redirect", Param: "next", Method: "GET", InsertionPoint: "query",
-		Why: "nuclei found no open redirect on an endpoint that sends the caller anywhere it is told " +
-			"with no validation. Either the templates did not run or the matcher is not doing what it " +
-			"appears to: this is the same section where a matcher once produced 53 fabricated findings.",
+		Why: "The templates probably did not run. Check the selected tests and read the output of the scan.",
 	},
 	// REcollapse is a DETECTOR now, so it needs a control like any other. It had none while it was a
 	// payload generator, which was defensible then and is not any more: it is the tool that actually
@@ -158,29 +143,18 @@ var vectorCanaries = map[string]CanarySpec{
 	// here.
 	"recollapse": {
 		Path: "/redirect", Param: "next", Method: "GET", InsertionPoint: "query",
-		Why: "the framework's own SSRF probe found no redirect on an endpoint that sends the caller " +
-			"anywhere it is told with no validation. That is the whole send-and-match path failing, not " +
-			"just recollapse: check that the Listening Webhook URL is a real absolute URL, since the " +
-			"open redirect match is what compares the Location header against its host.",
-		ProvesOnly: "This control exercises the OPEN-REDIRECT send-and-match path only: a payload was " +
-			"generated, placed in the parameter, sent, the 30x was not followed, and the Location host " +
-			"was matched against the webhook. It does NOT exercise the response-body signals " +
-			"(server-side file read, cloud metadata, internal-service banner) or the out-of-band webhook " +
-			"path, because the canary oracle serves no server-side-fetch endpoint. A clean result on those " +
-			"signals is UNPROVEN by any positive control.",
+		Why: "Check that the webhook URL is a complete address, starting with https://.",
+		ProvesOnly: "The self test covers open redirects only, not requests the server makes " +
+			"without showing the result.",
 	},
 	"lfimap": {
 		Path: "/lfi", Param: "file", Method: "GET", InsertionPoint: "query",
-		Why: "LFImap found no inclusion on a parameter that returns a passwd-shaped document for a " +
-			"traversal payload. A miss here usually means the target URL was assembled wrongly and the " +
-			"payloads went somewhere else, which is a defect that has affected every section sharing " +
-			"that code path.",
+		Why: "The payloads probably did not reach the page. Read the output of the scan.",
 	},
 	"lfihunt": {
 		Path: "/lfi", Param: "file", Method: "GET", InsertionPoint: "query",
-		Why: "LFIHunt found no path traversal on a page that returns a password file for a traversal " +
-			"path. It is not testing what it is given, so its clean results mean nothing. Open the " +
-			"stored output to see where it stopped.",
+		Why: "The test page returns a password file for a traversal path. Read the output of the scan " +
+			"to see where LFIHunt stopped.",
 	},
 	// PARAMETER NAME "cmd", NOT "host". The control was declared against /cmdi?host= and did not fire
 	// on the first full run. Measured, commix 4.2.dev76, controller.py line 314:
@@ -201,9 +175,7 @@ var vectorCanaries = map[string]CanarySpec{
 	// oracle. With it, commix reports the parameter injectable via the classic technique.
 	"commix": {
 		Path: "/cmdi", Param: "cmd", Method: "GET", InsertionPoint: "query",
-		Why: "Commix found no injection on a parameter that honours a shell separator followed by " +
-			"sleep or echo. A miss here means no request was sent, or a cached verdict was returned " +
-			"from a previous run without one.",
+		Why: "It probably sent no request. Check its settings and read the output of the scan.",
 	},
 	// domdig drives a real Chromium, so its control has to be something a browser can EXECUTE rather
 	// than something that merely appears in the response text. The oracle's /xss reflects into an HTML
@@ -232,38 +204,25 @@ var vectorCanaries = map[string]CanarySpec{
 	// 420 vectors and none of them is a fragment.
 	"domdig": {
 		Path: "/xss", Param: "q", Method: "GET", InsertionPoint: "query",
-		Why: "domdig found no XSS on a page that reflects the parameter unencoded into an HTML element " +
-			"position, which is exactly where its own img-onerror and script-tag payloads fire in a " +
-			"browser. domdig launches Chromium per vector, and its usual failure is a crash before any " +
-			"payload is sent, which exits 0 and reads as clean. Open the stored trace for this run: if " +
-			"it ends in a browser or protocol error rather than a report, no vector was tested.",
+		Why: "Its browser probably crashed. Read the output of the scan.",
 	},
 	// Emulated FreeMarker at /ssti. Verified: SSTImap reports "Engine: Freemarker, Technique: rendered"
 	// against ?tpl=.
 	"sstimap": {
 		Path: "/ssti", Param: "tpl", Method: "GET", InsertionPoint: "query",
-		Why: "SSTImap identified no engine on a parameter whose value is rendered as a template: " +
-			"${(1+2)?c} comes back as 3. Its detection is a string comparison against its own rendered " +
-			"probe, so a miss here means no request was sent or no response was read, not that the " +
-			"target sanitised anything.",
+		Why: "It probably sent no request. Check its settings and read the output of the scan.",
 	},
 	// Same endpoint, different mechanism: TInjA fingerprints by sending four polyglots and classifying
 	// each response as unmodified, modified or error. Verified: TInjA 1.2.0 reports "Freemarker was
 	// identified (certainty: Very High)" and one suspected template injection.
 	"tinja": {
 		Path: "/ssti", Param: "tpl", Method: "GET", InsertionPoint: "query",
-		Why: "TInjA identified no engine on a parameter that renders ${7*7} as 49 and returns a " +
-			"FreeMarker parse error for a malformed interpolation. Its whole method is comparing the " +
-			"reaction to four polyglots, so a miss means the polyglots did not arrive: check the trace " +
-			"for a rejected flag, and check that --reportpath still ends in a slash, because TInjA " +
-			"treats it as a prefix and a path without one produces a report file nothing ever reads.",
+		Why: "It probably sent no request. Check its settings and read the output of the scan.",
 	},
 	"pphack": {
 		Path: "/pp/client", Param: "q", Method: "GET", InsertionPoint: "query",
-		Why: "pphack found nothing on a page whose own script writes every query parameter into an " +
-			"object, which is exactly what it looks for. The usual reason is that its browser did not " +
-			"start. Read the output of this run, and check the settings for a custom payload or " +
-			"custom JavaScript that no longer fits.",
+		Why: "Its browser probably did not start. Read the output of the scan, and check its settings " +
+			"for a custom payload or custom JavaScript that no longer fits.",
 	},
 }
 
@@ -358,11 +317,9 @@ type CanaryOutcome struct {
 // modal shows above the findings. It has to say what happened, what it means, and what to do, in that
 // order, because it is read by someone who has just been told their scan does not count.
 func canaryFailureMessage(toolKey string, spec CanarySpec, targetVectors int) string {
-	return "THIS SCAN IS UNVERIFIED, NOT CLEAN. Before testing the target, " + toolKey +
-		" was run against a control this framework knows is vulnerable, at " +
-		"http://" + canaryHost() + spec.Path + ", and it found nothing there. " + spec.Why +
-		" Until that control passes, the " + strconv.Itoa(targetVectors) +
-		" result(s) from this run prove nothing about the target and should not be read as clean."
+	return "This scan is unverified. " + toolKey + " first ran against a test page that is known to be " +
+		"vulnerable (http://" + canaryHost() + spec.Path + ") and found nothing there. " + spec.Why +
+		" Do not trust the " + strconv.Itoa(targetVectors) + " results of this scan until the self test passes."
 }
 
 // evaluateCanary decides whether the control passed. Kept separate from the run so the decision is
@@ -373,7 +330,7 @@ func evaluateCanary(spec CanarySpec, defined bool, findings int, runErr error) C
 	}
 	if runErr != nil {
 		return CanaryOutcome{Ran: true, Passed: false,
-			Detail: "the control run itself failed: " + runErr.Error()}
+			Detail: "the self test failed: " + runErr.Error()}
 	}
 	if findings > 0 {
 		return CanaryOutcome{Ran: true, Passed: true}
@@ -701,12 +658,10 @@ func canaryPassReason(toolKey string, outcome CanaryOutcome) string {
 		caveat = " " + strings.TrimSpace(spec.ProvesOnly)
 	}
 	if !outcome.Reused {
-		return "Positive control PASSED: " + toolKey + " found the known vulnerability on the canary " +
-			"oracle, so this run was genuinely testing something." + caveat
+		return "Self test passed: " + toolKey + " found the known problem on the test page." + caveat
 	}
-	return "Positive control PASSED " + canaryAgeLabel(outcome.Age) + " ago and was REUSED, not re-run: " +
-		toolKey + " proved itself on the canary oracle under these exact settings in this same " +
-		"container instance, the oracle still serves the control endpoint, and nothing has changed since." +
+	return "Self test passed " + canaryAgeLabel(outcome.Age) + " ago with the same settings: " +
+		toolKey + " found the known problem on the test page." +
 		caveat
 }
 

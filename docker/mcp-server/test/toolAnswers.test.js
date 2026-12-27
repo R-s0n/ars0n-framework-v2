@@ -467,3 +467,33 @@ test('every tool answers "Target not found" for an id that names no target', asy
   }
   assert.ok(checked > 110, `${checked} tools were checked`);
 });
+
+// --- attack tools ------------------------------------------------------------------------------
+
+test('a start the API turns down says what is missing or which run to follow', async () => {
+  const scanPath = (tool) => `/xss/${target.target_id}/${tool}/scan`;
+  const refuse = (tool, status, body) => {
+    api[`POST ${scanPath(tool)}`] = new Error(`API POST ${scanPath(tool)} failed (${status}): ${JSON.stringify(body)}\n`);
+  };
+  api[`POST ${scanPath('dalfox')}`] = { scan_id: 'new', status: 'running' };
+  refuse('domdig', 409, { error: 'scan_running', message: 'domdig is already running.', scan_id: 'old' });
+  refuse('xssfuzz', 400, { error: 'nothing_to_test', message: 'It needs a query parameter.' });
+
+  const all = await vector.manageXSS({ ...target, action: 'run', tools: ['dalfox', 'domdig', 'xssfuzz'] });
+  assert.equal(all.results.dalfox.scan_id, 'new');
+  assert.equal(all.results.domdig.already_running, 'old');
+  assert.equal(all.results.xssfuzz.skipped, 'It needs a query parameter.');
+  assert.deepEqual(all.not_started, ['xssfuzz'], 'a tool that is already running did start');
+
+  const one = await vector.manageXSS({ ...target, action: 'run', tool: 'domdig' });
+  assert.deepEqual([one.started, one.already_running], [false, 'old']);
+  refuse('domdig', 500, { error: 'other', message: 'broken' });
+  await assert.rejects(vector.manageXSS({ ...target, action: 'run', tool: 'domdig' }), /failed \(500\)/);
+});
+
+test('a run that tested nothing is not described as clean', () => {
+  const { shapeResults } = require('../src/utils/vectorResults');
+  const scan = { id: 's', status: 'completed', verdict: 'nothing_tested', verdict_reason: 'Every vector is out of scope.' };
+  const out = shapeResults({ scan, findings: [], skipped: [{ reason: 'Out of scope' }] }, {}, 'lfimap');
+  assert.match(out.note, /tested nothing.*not a clean result\. Every vector is out of scope\./);
+});

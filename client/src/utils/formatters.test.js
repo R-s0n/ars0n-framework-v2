@@ -2,6 +2,7 @@ import { describe, test, expect } from 'vitest';
 import {
   SCAN_STATUS,
   STATUS_WORDS,
+  countOf,
   formatCount,
   formatCompact,
   formatOf,
@@ -251,6 +252,15 @@ describe('UI Formatters', () => {
     expect(cell('-')).toBe('-');
     expect(cell('a=b')).toBe('a=b');
     expect(buildCsv([{ key: 'v', label: '=V' }], [])).toBe("'=V");
+  });
+
+  test('one of something reads in the singular', () => {
+    expect(countOf(1, 'live web servers')).toBe('1 live web server');
+    expect(countOf(1, 'servers profiled')).toBe('1 server profiled');
+    expect(countOf(1, 'entries')).toBe('1 entry');
+    expect(countOf(1, 'cookies')).toBe('1 cookie');
+    expect(countOf(0, 'findings')).toBe('0 findings');
+    expect(countOf(1204, 'endpoints')).toBe('1,204 endpoints');
   });
 
   test('buildCsv quotes values containing commas or quotes', () => {

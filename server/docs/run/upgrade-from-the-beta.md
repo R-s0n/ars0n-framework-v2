@@ -45,8 +45,8 @@ docker logs ars0n-framework-v2-api-1 2>&1 | grep -i bootstrap
 ```
 
 3. Open `http://localhost/setup`, paste the bootstrap token, and create your initial `admin` account.
-4. Reload the updated `extension/` folder at `chrome://extensions` and pair it once from **Account & Security > Extension Pairing**. See [Install and pair the browser extension](../guides/install-and-pair-the-browser-extension.md).
-5. Mint a scoped `ars0n_mcp_...` token under **Account & Security** if you connect Claude Code or another AI assistant.
+4. Reload the updated `extension/` folder at `chrome://extensions` and pair it once from **Account security > Tokens**. See [Install and pair the browser extension](../guides/install-and-pair-the-browser-extension.md).
+5. Mint a scoped `ars0n_mcp_...` token under **Account security** if you connect Claude Code or another AI assistant.
 
 ## Check that it worked
 

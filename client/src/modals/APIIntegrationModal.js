@@ -8,7 +8,8 @@ import {
   PickerTable,
   SegmentedControl,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { importScopeTargets } from '../utils/addChildTarget';
+import { countOf, formatCount } from '../utils/formatters';
 import { targetFromAsset } from '../utils/scopeImport';
 
 function extractScopeTargets(programData, includedData = []) {
@@ -314,42 +315,12 @@ export default function APIIntegrationModal({
     setSearchError('');
     setImportResult(null);
     try {
-      let successCount = 0;
-      let failCount = 0;
-      let existingCount = 0;
-      const errors = [];
-      for (const target of targetsToImport) {
-        try {
-          const { id, ...payload } = target;
-          // eslint-disable-next-line no-await-in-loop
-          const response = await fetch('/api/scopetarget/add', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (response.ok) successCount += 1;
-          else if (response.status === 409) existingCount += 1;
-          else {
-            failCount += 1;
-            // eslint-disable-next-line no-await-in-loop
-            errors.push(`${target.scope_target}: ${(await response.text()) || response.status}`);
-          }
-        } catch (err) {
-          failCount += 1;
-          errors.push(`${target.scope_target}: ${err.message}`);
-        }
-      }
-      setImportResult({
-        total: targetsToImport.length,
-        success: successCount,
-        existing: existingCount,
-        failed: failCount,
-        errors: errors.slice(0, 5),
-      });
+      const result = await importScopeTargets(targetsToImport.map(({ id, ...payload }) => payload));
+      setImportResult(result);
       setStep(1);
       setParsedTargets([]);
       setSelectedTargets(new Set());
-      onSuccess?.({ imported_targets: successCount });
+      onSuccess?.({ imported_targets: result.success });
     } catch (err) {
       setSearchError(`Import failed: ${err.message}`);
     } finally {
@@ -477,7 +448,7 @@ export default function APIIntegrationModal({
     step === 2
       ? `${formatCount(selectedTargets.size)} selected`
       : searchMode === 'browse' && selectedPrograms.size > 0
-        ? `${formatCount(selectedPrograms.size)} programs selected`
+        ? countOf(selectedPrograms.size, 'programs selected')
         : 'HackerOne API';
 
   return (
@@ -549,7 +520,8 @@ export default function APIIntegrationModal({
           <Callout tone={importResult.failed > 0 ? 'warning' : 'success'} compact>
             <strong>Import complete.</strong> Imported {importResult.success} of {importResult.total}{' '}
             targets.
-            {importResult.existing > 0 && ` Already added: ${importResult.existing}.`}
+            {importResult.alreadyAdded > 0
+              && ` ${formatCount(importResult.alreadyAdded)} ${importResult.alreadyAdded === 1 ? 'was' : 'were'} already in your target list.`}
             {importResult.errors.length > 0 && (
               <ul className="af-drawer-md-list mt-1 mb-0">
                 {importResult.errors.map((e, idx) => (

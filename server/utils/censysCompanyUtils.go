@@ -93,46 +93,13 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 		return
 	}
 
-	var keyRowID, rawKeyValue string
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT id, api_key_value
-		FROM api_keys 
-		WHERE tool_name = 'Censys' 
-		ORDER BY created_at DESC 
-		LIMIT 1
-	`).Scan(&keyRowID, &rawKeyValue)
+	key, err := loadToolAPIKey(ctx, "Censys")
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			log.Printf("[CENSYS-COMPANY] [ERROR] No Censys API credentials found in database")
-			UpdateCensysCompanyScanStatus(scanID, "error", "", "No Censys API credentials found. Please configure your API credentials in the settings.", "", time.Since(startTime).String())
-		} else {
-			log.Printf("[CENSYS-COMPANY] [ERROR] Failed to get Censys API credentials: %v", err)
-			UpdateCensysCompanyScanStatus(scanID, "error", "", fmt.Sprintf("Failed to get Censys API credentials: %v", err), "", time.Since(startTime).String())
-		}
+		log.Printf("[CENSYS-COMPANY] [ERROR] %v", err)
+		UpdateCensysCompanyScanStatus(scanID, "error", "", err.Error(), "", time.Since(startTime).String())
 		return
 	}
-	decKeyValue, derr := DecryptSecretString("api_keys", keyRowID, "api_key_value", rawKeyValue)
-	if derr != nil {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to decrypt Censys API credentials: %v", derr)
-		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to decrypt Censys API credentials.", "", time.Since(startTime).String())
-		return
-	}
-	var creds struct {
-		AppID     string `json:"app_id"`
-		AppSecret string `json:"app_secret"`
-	}
-	if jerr := json.Unmarshal([]byte(decKeyValue), &creds); jerr != nil {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Failed to parse Censys API credentials JSON: %v", jerr)
-		UpdateCensysCompanyScanStatus(scanID, "error", "", "Failed to parse Censys API credentials JSON.", "", time.Since(startTime).String())
-		return
-	}
-	apiID, apiSecret := creds.AppID, creds.AppSecret
-
-	if apiID == "" || apiSecret == "" {
-		log.Printf("[CENSYS-COMPANY] [ERROR] Censys API credentials are empty")
-		UpdateCensysCompanyScanStatus(scanID, "error", "", "Censys API credentials are empty. Please configure your API credentials in the settings.", "", time.Since(startTime).String())
-		return
-	}
+	apiID, apiSecret := key.AppID, key.AppSecret
 
 	log.Printf("[CENSYS-COMPANY] [INFO] Successfully retrieved Censys API credentials")
 
@@ -312,17 +279,14 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 	// stored with a healthy-looking total beside a list of 100, and nothing said so.
 	if total > 0 && len(uniqueDomains) > 0 && pagesFetched*plan.PerPage < total {
 		notes = append(notes, fmt.Sprintf(
-			"TRUNCATED: Censys reports %d matching certificates and this scan read %d page(s) of %d. The "+
-				"stored domain list is not the whole answer. Each further page is a billable query.",
+			"Censys has %d matching certificates. This scan read %d pages with up to %d each. Raise the number of pages to see the rest.",
 			total, pagesFetched, plan.PerPage))
 	}
 	// THE SUSPECTED SILENT-ZERO, MADE VISIBLE. A large total beside an empty domain list is the exact
 	// tell that hits[].parsed.names is the wrong path and the live shape is a TOP-LEVEL names array.
 	if total > 0 && len(uniqueDomains) == 0 {
 		notes = append(notes, fmt.Sprintf(
-			"Censys reports %d matching certificates and ZERO names were extracted. That combination is the "+
-				"documented tell that namesFieldPath is wrong: the v2 certificates index may expose a hit's "+
-				"DNS names as a TOP-LEVEL names array rather than under parsed. Try namesFieldPath=both.", total))
+			"Censys has %d matching certificates, but none of the names in them could be used.", total))
 	}
 
 	result := map[string]interface{}{
@@ -345,8 +309,7 @@ func ExecuteCensysCompanyScan(scanID, companyName string) {
 	// meta.total is non-zero is not a clean result, it is a parser mismatch, and it should not be
 	// possible to store it as a success.
 	if plan.FailOnZeroDomains && len(uniqueDomains) == 0 {
-		errorMsg := fmt.Sprintf("Censys returned %d matching certificates and zero usable names. "+
-			"failOnZeroDomains is on, so this is recorded as an error rather than as a clean result.", total)
+		errorMsg := fmt.Sprintf("Censys has %d matching certificates, but none of the names in them could be used.", total)
 		UpdateCensysCompanyScanStatus(scanID, "error", string(resultJSON), errorMsg, command(), time.Since(startTime).String())
 		return
 	}
