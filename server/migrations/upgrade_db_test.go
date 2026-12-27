@@ -97,7 +97,11 @@ CREATE TABLE consolidated_url_endpoints (id UUID PRIMARY KEY DEFAULT gen_random_
 	status_codes JSONB DEFAULT '[]', headers JSONB DEFAULT '{}', response_headers JSONB DEFAULT '{}',
 	request_count INTEGER DEFAULT 1, first_seen TIMESTAMP DEFAULT NOW(), last_seen TIMESTAMP DEFAULT NOW(),
 	sources TEXT[] DEFAULT '{}', created_at TIMESTAMP DEFAULT NOW(), UNIQUE(scope_target_id, url, method));
+CREATE TABLE ai_api_keys (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), provider VARCHAR(100) NOT NULL,
+	api_key_name VARCHAR(200) NOT NULL, key_values JSONB NOT NULL, created_at TIMESTAMP DEFAULT NOW(),
+	updated_at TIMESTAMP DEFAULT NOW(), UNIQUE(provider, api_key_name));
 
+INSERT INTO ai_api_keys (provider, api_key_name, key_values) VALUES ('OpenAI', 'old', '{"api_key": "sk-old"}');
 INSERT INTO scope_targets (id, type, mode, scope_target) VALUES
 	('00000000-0000-0000-0000-0000000000a1', 'Wildcard', 'Passive', '*.Shop.Example.com'),
 	('00000000-0000-0000-0000-0000000000a2', 'Wildcard', 'Passive', '*.Api.Example.com'),
@@ -151,6 +155,7 @@ func TestUpgradeFromTheOldPublicVersion(t *testing.T) {
 		{"code of threat 1100", `SELECT max(threat_code) FROM threat_model WHERE length(threat_code) = 5`, "S1100"},
 		{"parameter results", `SELECT count(*)::text FROM parameter_enumeration_results`, "1"},
 		{"endpoints", `SELECT count(*)::text FROM consolidated_url_endpoints`, "2"},
+		{"the value of an AI key", `SELECT key_values::jsonb->>'api_key' FROM ai_api_keys`, "sk-old"},
 		{"target names", `SELECT string_agg(scope_target, ' ' ORDER BY id) FROM scope_targets`,
 			"*.shop.example.com *.Api.Example.com *.api.example.com https://Example.com/Case"},
 	} {

@@ -85,8 +85,8 @@ func killFfufForRun(runID string) bool {
 // fuzzRunCancelled reports whether the operator has asked this run to stop. Read between steps.
 func fuzzRunCancelled(ctx context.Context, runID string) bool {
 	var cancelled bool
-	if err := dbPool.QueryRow(ctx,
-		`SELECT cancel_requested FROM fuzz_runs WHERE id = $1`, runID).Scan(&cancelled); err != nil {
+	if err := readRunValue(ctx,
+		`SELECT cancel_requested FROM fuzz_runs WHERE id = $1`, runID, &cancelled); err != nil {
 		return false
 	}
 	return cancelled

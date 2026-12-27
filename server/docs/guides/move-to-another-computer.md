@@ -68,12 +68,12 @@ docker compose up -d
 ## Check that it worked
 
 1. Run `node scripts/doctor.mjs` on the new computer and verify zero failures.
-2. Sign in with your account and verify your targets, notes, custom workflows, and **Settings > API keys** open cleanly without decryption warnings.
+2. Sign in with your account and verify your targets, notes, custom workflows, and **Settings > API keys** open, and that no notice says that saved secrets cannot be read.
 3. If your server hostname changed, re-register WebAuthn passkeys and re-pair the Chrome extension with the new URL.
 
 ## If something goes wrong
 
-- **Saved API keys or TOTP codes cannot decrypt on the new computer:** Confirm the Master KEK matches the old install byte for byte and restart `api`.
+- **Saved API keys or TOTP codes cannot decrypt on the new computer:** Put the Master KEK of the old install in `.env` as `ARS0N_MASTER_KEY` and run `docker compose up -d`. See [How secrets are stored](../security/how-secrets-are-stored.md).
 - **Old `session-keeper` cookies expired:** Re-record active logins with the browser extension if needed.
 
 ## Related pages

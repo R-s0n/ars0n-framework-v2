@@ -1227,7 +1227,7 @@ func GetScanRunState(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(cerr, pgx.ErrNoRows) && user.IsAdmin() {
 				allowed = true
 			} else {
-				WriteError(w, http.StatusForbidden, "target_access_denied", "Cannot verify access to scope target")
+				WriteTargetLookupFailed(w, cerr)
 				return
 			}
 		}
