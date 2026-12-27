@@ -183,7 +183,7 @@ func parseJWTToolOutput(stdout, report string, row vectorRow) []VectorFinding {
 					", which only a logged-in user should see.",
 				InsertionPoint:  row.InsertionPoint,
 				Method:          row.Method,
-				URL:             row.EvidenceURL,
+				URL:             firstNonEmpty(row.SentTo, row.EvidenceURL),
 				Payload:         attack,
 				Evidence:        attack + " was accepted (HTTP " + code + ", the answer contains " + canary + ")",
 				DetectionMethod: "jwt_tool",
