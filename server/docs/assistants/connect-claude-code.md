@@ -54,8 +54,8 @@ claude mcp add --transport http ars0n-framework "http://127.0.0.1:3001/mcp?tools
 ```
 
 - **`core`:** 64,000 characters. Targets, scans, results, goals, notes, the knowledge base and these docs.
-- **`wildcard`:** 80,000 characters.
-- **`company`:** 97,000 characters.
+- **`wildcard`:** 77,000 characters.
+- **`company`:** 92,000 characters.
 - **`url`:** 355,000 characters.
 - **`all`:** Everything. This is the default.
 
