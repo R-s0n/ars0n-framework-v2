@@ -339,7 +339,7 @@ func TestACustomPayloadIsSentExactlyAsTyped(t *testing.T) {
 		t.Errorf("without a marker: %v\n%s", states, reasons)
 	}
 	if states, reasons := run("prefix"); states["GET /open"].Kind() == triage.StateKindPositive ||
-		!strings.Contains(reasons, "Set the marker to none") {
+		!strings.Contains(reasons, "Set the test text to none") {
 		t.Errorf("with a marker the row has to say the payload was changed: %v\n%s", states, reasons)
 	}
 }

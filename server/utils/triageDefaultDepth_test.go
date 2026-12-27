@@ -192,7 +192,7 @@ func TestTheDefaultDepthConfirmsPlainXSSAndSQLInjection(t *testing.T) {
 func TestEveryClassConcludesAtTheDefaultDepthOrNamesTheOneItNeeds(t *testing.T) {
 	ctx := triageTestDB(t)
 	srv := plainBugServer(t)
-	const needsFull = "Set the depth of this class to full to send them"
+	const needsFull = "Set the depth of this attack class to Full to send them"
 	for _, tc := range []struct {
 		class triage.ClassID
 		path  string
@@ -203,13 +203,13 @@ func TestEveryClassConcludesAtTheDefaultDepthOrNamesTheOneItNeeds(t *testing.T) 
 		{triage.ClassSSTI, "/template", "", triage.StateFinding, ""},
 		{triage.ClassSSTI, "/template", triage.TierFull, triage.StateFinding, ""},
 		{triage.ClassSSTI, "/escaped", "", triage.StateCannotDetermine, needsFull},
-		{triage.ClassSSTI, "/escaped", triage.TierFull, triage.StateCannotDetermine, "Raise Probes per slot"},
+		{triage.ClassSSTI, "/escaped", triage.TierFull, triage.StateCannotDetermine, `Raise "Requests per input"`},
 		{triage.ClassELI, "/expression", "", triage.StateFinding, ""},
 		{triage.ClassELI, "/escaped", "", triage.StateClean, "Not tried at this depth: #{...}"},
 		{triage.ClassCMDI, "/ping", "", triage.StateFinding, "CMDI-CF1 reproduced it"},
 		{triage.ClassCMDI, "/escaped", "", triage.StateCannotDetermine, needsFull},
 		{triage.ClassNoSQL, "/find", "", triage.StateFinding, ""},
-		{triage.ClassNoSQL, "/escaped", "", triage.StateCannotDetermine, "set the depth of this class to full to send it"},
+		{triage.ClassNoSQL, "/escaped", "", triage.StateCannotDetermine, "set the depth of this attack class to Full to send it"},
 		{triage.ClassTraversal, "/file", "", triage.StateFinding, ""},
 		{triage.ClassTraversal, "/escaped", "", triage.StateClean, ""},
 		{triage.ClassLFI, "/file", "", triage.StateFinding, ""},
@@ -283,7 +283,7 @@ func TestAProbeAboveTheDepthSaysHowToSendIt(t *testing.T) {
 			t.Errorf("%s is reported as skipped more than once", skip.ProbeID)
 		}
 		if strings.HasPrefix(string(skip.ProbeID), "SQL-D") &&
-			!strings.Contains(skip.Reason, "not sent at depth reduced; set the depth of this class to full") {
+			!strings.Contains(skip.Reason, "not sent at depth Quick; set the depth of this attack class to Full") {
 			t.Errorf("%s: %q", skip.ProbeID, skip.Reason)
 		}
 	}
