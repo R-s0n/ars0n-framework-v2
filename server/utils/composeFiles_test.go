@@ -90,3 +90,29 @@ func TestEveryServiceHasAnInitProcessAndALogLimit(t *testing.T) {
 		}
 	}
 }
+
+// The settings tell a person to put a file in the wordlists folder. A tool without that folder never
+// finds the file.
+func TestEveryToolWithAFileOptionHasTheWordlistsFolder(t *testing.T) {
+	services, _ := composeServices(t, "docker-compose.yml")
+	checked := 0
+	for _, tool := range VectorTools() {
+		for key, option := range tool.Options {
+			if option.Kind != "path" || !strings.Contains(option.Help+option.Placeholder, "/app/wordlists") {
+				continue
+			}
+			checked++
+			found := false
+			for _, text := range services {
+				found = found || strings.Contains(text, "container_name: "+tool.Container+"\n") &&
+					strings.Contains(text, "\n      - ./wordlists:/app/wordlists:ro\n")
+			}
+			if !found {
+				t.Errorf("%s has the file option %s. Add \"./wordlists:/app/wordlists:ro\" to the volumes of its service.", tool.Key, key)
+			}
+		}
+	}
+	if checked < 10 {
+		t.Fatalf("read only %d file options", checked)
+	}
+}
