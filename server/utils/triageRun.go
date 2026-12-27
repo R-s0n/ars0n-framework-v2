@@ -872,7 +872,9 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 	for _, v := range vectors {
 		byID[v.ID] = v
 		in := v.toInput()
-		composed := in.TargetURL()
+		// Left templated when no real value was observed, because triage refuses such a vector by
+		// name rather than sending a canary as part of the route.
+		composed := in.targetURLOn(in.observedBaseURL())
 		ctype, _ := triageRequestContentTypeAndBody([]byte(v.RawRequest))
 		rows = append(rows, triageVectorRow{
 			ID:             v.ID,
