@@ -83,7 +83,7 @@ export const retryDelay = (failures) => Math.min(FIRST_RETRY_MS * 2 ** (failures
 export const isRefusal = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 // The server's own sentence, from a JSON or a plain text answer. A proxy answers with a page, which says nothing.
-const readReason = async (response) => {
+export const readReason = async (response) => {
   const text = String((await Promise.resolve(response.text?.()).catch(() => '')) || '').trim();
   try {
     const body = JSON.parse(text);

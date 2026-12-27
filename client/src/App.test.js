@@ -366,6 +366,50 @@ describe('App', () => {
     await waitFor(() => expect(card).toHaveTextContent(/(2Cloud domains|Cloud domains2)/));
   });
 
+  test('an Auto scan the server refuses shows the reason', async () => {
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/overview', {
+      'POST /api/api/auto-scan/session/start': {
+        status: 409,
+        body: { error: 'auto_scan_already_running', message: 'Auto scan is already running on this target.' },
+      },
+    });
+    await click(screen.getAllByRole('button', { name: 'Auto scan' })[0]);
+    expect((await screen.findAllByText('Auto scan is already running on this target.')).length).toBeGreaterThan(0);
+  });
+
+  test('Cancel Wildfire stops the scan of its own target when another one is open, and leaving the tab warns', async () => {
+    const W1 = wildcard('w-1', '*.one.example', true);
+    const W2 = wildcard('w-2', '*.two.example');
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    await renderApp([W1, W2, B], '#/global-scans', {
+      'POST /api/api/auto-scan/session/start': { session_id: 's-1' },
+      'GET /api/api/auto-scan/sessions': [{ id: 's-1', status: 'running', scope_target_id: 'w-1' }],
+      'GET /api/api/auto-scan-state/w-1': { current_step: 'amass' },
+      'POST /api/api/auto-scan/session/s-1/cancel': { success: true },
+    });
+    expect(leave()).toBe(false);
+    await click(await screen.findByRole('button', { name: /^Start Wildfire/ }));
+    await waitFor(() => expect(writes).toContainEqual(expect.objectContaining({
+      path: '/api/api/auto-scan/session/start', body: expect.objectContaining({ scope_target_id: 'w-1' }),
+    })), { timeout: 6000 });
+    expect(leave()).toBe(true);
+
+    await act(async () => { window.location.hash = '#/url/overview?t=t-b'; });
+    await waitFor(() => expect(targetBar()).toHaveAccessibleName(/b\.example/));
+    await act(async () => { window.location.hash = '#/global-scans'; });
+    await click(await screen.findByRole('button', { name: 'Cancel Wildfire' }));
+    const dialog = await screen.findByRole('dialog');
+    await click(within(dialog).getByRole('button', { name: 'Cancel Wildfire' }));
+    await waitFor(() => expect(writes.map((w) => w.path)).toContain('/api/api/auto-scan/session/s-1/cancel'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel Wildfire' })).toBeNull(), { timeout: 6000 });
+    expect(leave()).toBe(false);
+    expect(writes.filter((w) => w.path.endsWith('/session/start'))).toHaveLength(1);
+  }, 20000);
+
   test('Send to URL populator fills in one URL per line', async () => {
     const scan = {
       scan_id: 'h-1',

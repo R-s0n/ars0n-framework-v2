@@ -25,8 +25,6 @@ const DEFAULT_CONFIG = {
   maxLiveWebServers: 500,
 };
 
-const TEN_MINUTES_MS = 10 * 60 * 1000;
-
 function parseTimeMs(value) {
   if (!value) return null;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -41,6 +39,15 @@ function normalizeStep(step) {
 function isLiveStep(step) {
   const s = normalizeStep(step);
   return Boolean(s && s !== AUTO_SCAN_STEPS.IDLE && s !== AUTO_SCAN_STEPS.COMPLETED);
+}
+
+// 'idle' for a session the server has not closed yet: the run state decides whether it is live.
+function endStatusOf(session) {
+  const raw = String(session?.status || '').toLowerCase();
+  if (!raw || raw === 'running' || raw === 'pending' || raw === 'paused') return 'idle';
+  if (raw === 'completed' || raw === 'success') return 'completed';
+  if (raw === 'cancelled' || raw === 'canceled') return 'cancelled';
+  return 'failed';
 }
 
 /**
@@ -72,7 +79,10 @@ export function useAutoScanState({
   const [session, setSession] = useState(null);
   const [showConfigModal, setShowConfigModal] = useState(false);
 
-  const prevLiveRef = useRef(false);
+  const prevStepRef = useRef(null);
+  const openTargetRef = useRef(targetId);
+  const sessionRef = useRef(null);
+  const closingPollsRef = useRef(0);
   const pauseTimeoutRef = useRef(null);
   const resumeTimeoutRef = useRef(null);
 
@@ -102,6 +112,8 @@ export function useAutoScanState({
       const data = await response.json();
       const list = Array.isArray(data) ? data : data?.sessions || [];
       const newest = list[0] || null;
+      if (openTargetRef.current !== id) return null;
+      sessionRef.current = newest;
       setSession(newest);
       return newest;
     } catch {
@@ -116,7 +128,10 @@ export function useAutoScanState({
     setResuming(false);
     setCancellingLocal(false);
     setSession(null);
-    prevLiveRef.current = false;
+    openTargetRef.current = targetId;
+    sessionRef.current = null;
+    prevStepRef.current = null;
+    closingPollsRef.current = 0;
     if (pauseTimeoutRef.current) clearTimeout(pauseTimeoutRef.current);
     if (resumeTimeoutRef.current) clearTimeout(resumeTimeoutRef.current);
 
@@ -162,12 +177,18 @@ export function useAutoScanState({
           setCancellingLocal(false);
         }
 
-        if (nowLive !== prevLiveRef.current) {
-          prevLiveRef.current = nowLive;
+        const prevStep = prevStepRef.current;
+        prevStepRef.current = nextStep;
+        if (nextStep !== prevStep && (nowLive || prevStep !== null)) {
+          // Every step writes results, so the cards are read again at each one. On the first answer
+          // for a target they have just been loaded.
           fetchLatestSession(targetId);
-          if (!nowLive && typeof onRefreshTargetData === 'function') {
-            onRefreshTargetData();
-          }
+          if (prevStep !== null) onRefreshTargetData?.();
+          closingPollsRef.current = nowLive ? 0 : 5;
+        } else if (closingPollsRef.current > 0 && endStatusOf(sessionRef.current) === 'idle') {
+          // The server ends the run a moment before it closes the session.
+          closingPollsRef.current -= 1;
+          fetchLatestSession(targetId);
         }
       } catch {
         // Keep last known state on transient poll failure.
@@ -199,7 +220,12 @@ export function useAutoScanState({
   const endedAt = parseTimeMs(session?.ended_at);
 
   const liveStep = isLiveStep(serverState.currentStep);
-  const progressConfig = (liveStep && session?.config_snapshot) || savedConfig;
+  // A completed session without any recorded step is from before steps were recorded.
+  const showsLastRun = !liveStep
+    && serverState.currentStep === AUTO_SCAN_STEPS.COMPLETED
+    && Array.isArray(session?.steps_run)
+    && (session.steps_run.length > 0 || endStatusOf(session) !== 'completed');
+  const progressConfig = ((liveStep || showsLastRun) && session?.config_snapshot) || savedConfig;
   let status = 'idle';
   if (liveStep) {
     if (serverState.isCancelled || cancellingLocal) {
@@ -210,13 +236,7 @@ export function useAutoScanState({
       status = pausing ? 'pausing' : 'running';
     }
   } else if (session) {
-    const raw = String(session.status || '').toLowerCase();
-    const recentlyEnded = endedAt ? Date.now() - endedAt <= TEN_MINUTES_MS : false;
-    if (recentlyEnded) {
-      if (raw === 'cancelled' || raw === 'canceled') status = 'cancelled';
-      else if (raw === 'failed' || raw === 'error') status = 'failed';
-      else if (raw === 'completed' || raw === 'success') status = 'completed';
-    }
+    status = endStatusOf(session);
   }
 
   const subCount = Array.isArray(consolidatedSubdomains) ? consolidatedSubdomains.length : 0;
@@ -238,12 +258,13 @@ export function useAutoScanState({
       computeAutoScanProgress({
         config: progressConfig,
         currentStep: serverState.currentStep,
-        stepsRun: Array.isArray(session?.steps_run) ? session.steps_run : [],
+        session: liveStep || showsLastRun ? session : null,
+        finished: showsLastRun,
         stepStatus: stepStatus || {},
         turnedOff,
         workflow,
       }),
-    [progressConfig, serverState.currentStep, session?.steps_run, stepStatus, turnedOff, workflow]
+    [progressConfig, serverState.currentStep, session, liveStep, showsLastRun, stepStatus, turnedOff, workflow]
   );
 
   const start = useCallback(async () => {

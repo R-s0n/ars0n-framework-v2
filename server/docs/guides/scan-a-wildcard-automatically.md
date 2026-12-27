@@ -30,12 +30,13 @@ Ars0n Framework gives you three levels of Wildcard automation:
 2. Check the Wildcard targets you want to scan.
 3. Review the configured subdomain and live-server limits. Any target whose discovered counts exceed your configured caps is skipped automatically so huge scopes do not stall the queue.
 4. Click **Start Wildfire**. Click **Cancel** at any time to stop the queue cleanly.
+5. Keep the tab open until the queue finishes. Closing or reloading it drops the targets that are still waiting.
 
 ### 3. Slowburn (continuous HackerOne discovery)
 
 1. Click **Global scans** in the top bar and select the **Slowburn** preset.
 2. Verify your HackerOne API key (and choose whether to restrict to bounty-paying programs only).
-3. Click **Start Slowburn**. Slowburn pulls authorized wildcard targets from HackerOne and runs Auto scan continuously until you click **Cancel**.
+3. Click **Start Slowburn**. Slowburn pulls authorized wildcard targets from HackerOne and runs Auto scan continuously until you click **Cancel**. Keep the tab open while it runs.
 
 ## Check that it worked
 

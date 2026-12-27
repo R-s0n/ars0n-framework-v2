@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import OverviewPane from './OverviewPane';
 import AutoScanPanel from './AutoScanPanel';
+import { computeAutoScanProgress } from '../../utils/autoScanProgress';
 import { WORKFLOWS, validateSections, toolsCellText } from '../sections';
 import { WorkspaceContext } from '../WorkspaceContext';
 import { createScanStore } from '../../scan/scanStore';
@@ -61,6 +62,24 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     expect(within(moreList).getByText('DNS records')).toBeInTheDocument();
     expect(within(moreList).getByRole('link', { name: 'Full attack surface' })).toBeInTheDocument();
     expect(within(moreList).getByRole('link', { name: 'Cloud assets (DNS)' })).toBeInTheDocument();
+  });
+
+  it('AutoScanPanel names a failed step, its reason and the tools that are switched off', () => {
+    const progress = computeAutoScanProgress({
+      currentStep: 'consolidate',
+      turnedOff: new Map([['gau', true]]),
+      session: { steps_run: ['amass', 'sublist3r'], failed_steps: { amass: 'The scan timed out.' } },
+    });
+    render(
+      <WorkspaceContext.Provider value={{ autoScan: { status: 'running', isLive: true, ...progress } }}>
+        <AutoScanPanel />
+      </WorkspaceContext.Provider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show the steps of Active enumeration' }));
+    expect(screen.getByText('0 of 1 done \u00b7 1 failed')).toBeInTheDocument();
+    expect(screen.getByText('Failed: The scan timed out.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show the steps of Subdomain scraping' }));
+    expect(screen.getByText('Skipped: turned off')).toBeInTheDocument();
   });
 
   it('rejects a 7th pinned KPI tile in validateSections', () => {
