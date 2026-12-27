@@ -4,6 +4,8 @@ import { targetTypeById } from '../data/targetTypes';
 import { formatCount, formatElapsedClock } from '../utils/formatters';
 import TargetSwitcher from './TargetSwitcher';
 
+const TEN_MINUTES_MS = 10 * 60 * 1000;
+
 function formatShortElapsed(ms) {
   if (!ms || ms < 0) return '0s';
   const totalSec = Math.floor(ms / 1000);
@@ -119,7 +121,10 @@ export default function TargetBar({
       ? Math.max(0, autoScan.endedAt - autoScan.startedAt)
       : null;
 
-  const showAutoStrip = hasAutoScan && autoStatus !== 'idle';
+  // The bar shows the end of a run for ten minutes. The Overview keeps showing it.
+  const hasEnded = autoStatus === 'completed' || autoStatus === 'cancelled' || autoStatus === 'failed';
+  const showAutoStrip = hasAutoScan && autoStatus !== 'idle'
+    && (!hasEnded || (Boolean(autoScan?.endedAt) && nowMs - autoScan.endedAt <= TEN_MINUTES_MS));
 
   return (
     <div className="af-targetbar" aria-label="Scope target">

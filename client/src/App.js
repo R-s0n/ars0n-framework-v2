@@ -98,7 +98,8 @@ import initiateNucleiScreenshotScan from './utils/initiateNucleiScreenshotScan';
 import monitorNucleiScreenshotScanStatus from './utils/monitorNucleiScreenshotScanStatus';
 import initiateMetaDataScan, { initiateCompanyMetaDataScan, cancelMetaDataScan } from './utils/initiateMetaDataScan';
 import monitorMetaDataScanStatus, { monitorCompanyMetaDataScanStatus } from './utils/monitorMetaDataScanStatus';
-import { AUTO_SCAN_STEPS } from './utils/autoScanConstants';
+import { AUTO_SCAN_STEPS, AUTO_SCAN_STEP_CONFIG_KEY } from './utils/autoScanConstants';
+import { cancelAutoScanOf, startAutoScanSession } from './utils/autoScanSessions';
 import monitorAmassIntelScanStatus from './utils/monitorAmassIntelScanStatus';
 import initiateAmassIntelScan from './utils/initiateAmassIntelScan';
 import initiateCTLCompanyScan from './utils/initiateCTLCompanyScan';
@@ -796,17 +797,30 @@ function App() {
   const [, setWildfireCancelled] = useState(false);
   const [wildfireProgress, setWildfireProgress] = useState(null);
   const wildfireCancelledRef = useRef(false);
+  // The target the queue is scanning now, which is not always the open one.
+  const wildfireTargetRef = useRef(null);
 
   // Slowburn state
   const [isSlowburnRunning, setIsSlowburnRunning] = useState(false);
   const [slowburnProgress, setSlowburnProgress] = useState(null);
   const slowburnCancelledRef = useRef(false);
+  const slowburnTargetRef = useRef(null);
+
+  // Both queues run in this tab, so closing it drops the targets that are still waiting.
+  useEffect(() => {
+    if (!isWildfireRunning && !isSlowburnRunning) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isWildfireRunning, isSlowburnRunning]);
+
   const activeTargetRef = useRef(null);
   const scopeTargetsRef = useRef([]);
-  const httpxScanConfigRef = useRef(null);
   activeTargetRef.current = activeTarget;
   scopeTargetsRef.current = scopeTargets;
-  httpxScanConfigRef.current = httpxScanConfig;
 
   const [ctlCompanyScans, setCTLCompanyScans] = useState([]);
   const [mostRecentCTLCompanyScanStatus, setMostRecentCTLCompanyScanStatus] = useState(null);
@@ -2578,16 +2592,11 @@ function App() {
   const handleOpenAmassIntelHistoryModal = () => setShowAmassIntelHistoryModal(true);
   const handleCloseAmassIntelHistoryModal = () => setShowAmassIntelHistoryModal(false);
 
-  const startAutoScan = async () => {
-    const currentTarget = activeTargetRef.current;
-    const currentHttpxConfig = httpxScanConfigRef.current;
-
-    if (!currentTarget) {
-      console.error('[AutoScan] No active target');
-      return;
-    }
-
-    console.log(`[AutoScan] Starting Auto Scan for target: ${currentTarget.scope_target}`);
+  // Wildfire and Slowburn name their own target, because another one can be open by then. A refusal is
+  // thrown with the reason of the server, for the caller to show.
+  const startAutoScan = async (currentTarget = activeTargetRef.current) => {
+    if (!currentTarget) return null;
+    if (activeTargetRef.current?.id !== currentTarget.id) return startAutoScanSession(currentTarget.id);
 
     setAutoScanCurrentStep(AUTO_SCAN_STEPS.IDLE);
     setIsAutoScanning(false);
@@ -2612,40 +2621,33 @@ function App() {
 
     await new Promise(resolve => setTimeout(resolve, 100));
 
+    // The server sequences the run; the browser only watches it through useAutoScanState, which also
+    // picks up a run this tab never started.
+    return startAutoScanSession(currentTarget.id);
+  };
+
+  const cancelQueuedAutoScan = async (queueName, target) => {
+    if (!target) return;
     try {
-      const response = await fetch(
-        `/api/api/auto-scan-config`
-      );
-      if (!response.ok) {
-        throw new Error('Failed to fetch auto scan config');
-      }
-      const config = await response.json();
-      console.log('[AutoScan] Config received from backend:', config);
-      const sessionResp = await fetch(
-        `/api/api/auto-scan/session/start`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            scope_target_id: currentTarget.id,
-            config_snapshot: config
-          })
-        }
-      );
-      if (!sessionResp.ok) throw new Error('Failed to create auto scan session');
-      const sessionData = await sessionResp.json();
-      console.error(sessionData)
-      if (activeTargetRef.current?.id !== currentTarget.id) return;
-      setAutoScanSessionId(sessionData.session_id);
-
-      setIsAutoScanning(true);
-
-      // The server sequences the run now; the browser only watches. The in-page loop that used to live here
-      // is why a refresh killed the scan. autoScanStatePoll below picks the run up from server state,
-      // including a run this tab never started.
+      await cancelAutoScanOf(target.id);
     } catch (error) {
-      console.error('[AutoScan] Error fetching config or starting scan:', error);
+      pushGlobalToast({
+        title: `${queueName} stopped, but Auto scan may still be running`,
+        message: `${error.message} Open ${target.scope_target} and cancel Auto scan there.`,
+        variant: 'danger',
+      });
     }
+  };
+
+  // Starts the next target of a queue. A target that is already being scanned counts as started.
+  const startQueuedAutoScan = async (queueName, target, isCancelled) => {
+    try {
+      await startAutoScan(target);
+    } catch (error) {
+      if (error.status !== 409) throw error;
+    }
+    // A cancel can arrive while the server is still answering, when there was no session to stop yet.
+    if (isCancelled()) await cancelQueuedAutoScan(queueName, target);
   };
 
   const waitForAutoScanCompletion = async (targetId) => {
@@ -2739,6 +2741,7 @@ function App() {
     setIsWildfireRunning(true);
     setWildfireCancelled(false);
     wildfireCancelledRef.current = false;
+    wildfireTargetRef.current = null;
     navigate('#/global-scans');
 
     const wildfireStartedAt = Date.now();
@@ -2773,12 +2776,28 @@ function App() {
 
       if (wildfireCancelledRef.current) break;
 
-      await startAutoScan();
+      wildfireTargetRef.current = target;
+      try {
+        await startQueuedAutoScan('Wildfire', target, () => wildfireCancelledRef.current);
+      } catch (error) {
+        wildfireTargetRef.current = null;
+        pushGlobalToast({
+          title: `Auto scan didn't start on ${target.scope_target}`,
+          message: error.message,
+          variant: 'danger',
+        });
+        setWildfireProgress(prev => prev ? {
+          ...prev,
+          startFailed: { ...(prev.startFailed || {}), [target.id]: true }
+        } : null);
+        continue;
+      }
       await new Promise(resolve => setTimeout(resolve, 3000));
 
       if (wildfireCancelledRef.current) break;
 
       const result = await waitForAutoScanCompletion(target.id);
+      wildfireTargetRef.current = null;
       console.log(`[Wildfire] Target ${target.scope_target} finished with result: ${result}`);
 
       if (result === 'limit_skipped') {
@@ -2806,21 +2825,7 @@ function App() {
     wildfireCancelledRef.current = true;
     setWildfireCancelled(true);
 
-    if (activeTarget && isAutoScanning) {
-      try {
-        await fetch(`/api/api/auto-scan-state/${activeTarget.id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            current_step: autoScanCurrentStep,
-            is_paused: false,
-            is_cancelled: true
-          })
-        });
-      } catch (err) {
-        console.error('[Wildfire] Error cancelling current auto scan:', err);
-      }
-    }
+    await cancelQueuedAutoScan('Wildfire', wildfireTargetRef.current);
   };
 
   const addSlowburnLog = (progressSetter, message, type = 'info') => {
@@ -2835,6 +2840,7 @@ function App() {
     const { apiKey, bountyOnly } = config;
     setIsSlowburnRunning(true);
     slowburnCancelledRef.current = false;
+    slowburnTargetRef.current = null;
     navigate('#/global-scans');
 
     setSlowburnProgress({
@@ -3002,13 +3008,15 @@ function App() {
 
             // Start auto scan
             addSlowburnLog(setSlowburnProgress, `Starting Auto Scan for ${domain}...`, 'info');
-            await startAutoScan();
+            slowburnTargetRef.current = matchedTarget;
+            await startQueuedAutoScan('Slowburn', matchedTarget, () => slowburnCancelledRef.current);
             await new Promise(r => setTimeout(r, 3000));
 
             if (slowburnCancelledRef.current) break;
 
             // Wait for completion
             const result = await waitForSlowburnScanCompletion(matchedTarget.id);
+            slowburnTargetRef.current = null;
             if (result === 'limit_skipped') {
               addSlowburnLog(setSlowburnProgress, `${domain} - limit reached, skipping to next target`, 'info');
             } else {
@@ -3167,21 +3175,7 @@ function App() {
     slowburnCancelledRef.current = true;
     addSlowburnLog(setSlowburnProgress, 'Cancelling Slowburn scan...', 'info');
 
-    if (activeTarget && isAutoScanning) {
-      try {
-        await fetch(`/api/api/auto-scan-state/${activeTarget.id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            current_step: autoScanCurrentStep,
-            is_paused: false,
-            is_cancelled: true
-          })
-        });
-      } catch (err) {
-        console.error('[Slowburn] Error cancelling current auto scan:', err);
-      }
-    }
+    await cancelQueuedAutoScan('Slowburn', slowburnTargetRef.current);
   };
 
   const startHttpxScan = () => {
@@ -4360,26 +4354,12 @@ function App() {
             status: session.status || "running",
             final_consolidated_subdomains: session.final_consolidated_subdomains || 0,
             final_live_web_servers: session.final_live_web_servers || 0,
-            config: {
-              amass: config.amass !== false,
-              sublist3r: config.sublist3r !== false,
-              assetfinder: config.assetfinder !== false,
-              gau: config.gau !== false,
-              ctl: config.ctl !== false,
-              subfinder: config.subfinder !== false,
-              consolidate_round1: config.consolidate_httpx_round1 !== false,
-              httpx_round1: config.consolidate_httpx_round1 !== false,
-              shuffledns: config.shuffledns !== false,
-              cewl: config.cewl !== false,
-              consolidate_round2: config.consolidate_httpx_round2 !== false,
-              httpx_round2: config.consolidate_httpx_round2 !== false,
-              gospider: config.gospider !== false,
-              subdomainizer: config.subdomainizer !== false,
-              consolidate_round3: config.consolidate_httpx_round3 !== false,
-              httpx_round3: config.consolidate_httpx_round3 !== false,
-              metadata: (config.metadata !== false) || (config.nuclei_screenshot !== false),
-              nuclei_screenshot: (config.metadata !== false) || (config.nuclei_screenshot !== false)
-            }
+            config: Object.fromEntries(
+              Object.values(AUTO_SCAN_STEP_CONFIG_KEY).map((key) => [key, config[key] !== false])
+            ),
+            steps_run: session.steps_run,
+            skipped_steps: session.skipped_steps,
+            failed_steps: session.failed_steps,
           };
         }) : [];
         

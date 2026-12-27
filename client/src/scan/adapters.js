@@ -682,6 +682,8 @@ export function fromAutoScan({ targetId, autoScan = null }) {
     status = 'completed';
   } else if (autoScan.status === 'cancelled') {
     status = 'cancelled';
+  } else if (autoScan.status === 'failed') {
+    status = 'failed';
   }
 
   const prog = autoScan.progress || null;
