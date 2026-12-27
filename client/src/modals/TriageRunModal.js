@@ -179,7 +179,7 @@ export const blockingReasons = (coverage) => {
     add(
       'pairs_with_no_verdict',
       `${num(c.PairsWithNoVerdict)} eligible pairs produced no verdict row at all.`,
-      'These pairs have NOTHING in the table below to represent them. A crash, a cancellation or a '
+      'These pairs have no row in the table below. A crash, a cancellation or a '
       + 'budget cut leaves the pair silent, and silence has been read as clean here before.'
     );
   }
@@ -391,7 +391,7 @@ export const renewalReading = (record) => {
       kind: 'off',
       tone: UNKNOWN,
       loud: false,
-      title: 'Session renewal: this run did NOT renew its session',
+      title: 'Session renewal: this run did not renew its session',
     };
   }
   if (!countsKnown) {

@@ -938,7 +938,7 @@ test('a renewal the gate has revoked is sent as off rather than wedging every sa
 
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
-  expect(screen.getByText(/no longer permitted, so it is shown off/)).toBeInTheDocument();
+  expect(screen.getByText(/no longer allowed, so it is shown off/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByText('Save'));
   await waitFor(() => expect(sent).not.toBeNull());
@@ -987,7 +987,7 @@ test('the proof sentence is the server answer, and says plainly when nothing was
     code: 'mint_out_of_scope',
     detail: 'The linked auth flow would send to sso.vendor.test, which is outside this engagement.',
   });
-  expect(refused).toContain('NOTHING WAS SENT.');
+  expect(refused).toContain('Nothing was sent.');
   expect(refused).toContain('sso.vendor.test');
 
   const proven = renewalProofSentence({
@@ -1141,7 +1141,7 @@ test('FAILFIRST D2: an attempt that changed the credential without lifting the g
   const panel = document.querySelector('[data-testid="refresh-proof-tok-1"]');
   expect(panel.getAttribute('data-proof-code')).toBe('not_proven');
   // The screen must not leave the operator to work out that nothing changed.
-  expect(panel.textContent).toMatch(/NO PROOF WAS RECORDED/);
+  expect(panel.textContent).toMatch(/could not be proven to work/);
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
 });
 
@@ -1166,8 +1166,8 @@ test('a refresh that was performed and not proven does not open with the words o
     detail: 'A DIFFERENT credential came back (aaaa1111 became bbbb2222), but the target did not honour it.',
   });
   expect(notProven.startsWith('A refresh was performed.')).toBe(false);
-  expect(notProven).toContain('NO PROOF WAS RECORDED');
-  expect(notProven).toContain('automatic renewal is still refused');
+  expect(notProven).toContain('could not be proven to work');
+  expect(notProven).toContain('automatic renewal stays off');
   // The server's own detail is still there, verbatim and unedited.
   expect(notProven).toContain('did not honour it');
 });

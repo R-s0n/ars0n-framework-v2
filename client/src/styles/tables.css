@@ -1852,18 +1852,6 @@
   border-left: 2px solid var(--border-subtle);
 }
 
-.af-option-field.is-measured {
-  border-left-color: var(--success-icon);
-}
-
-.af-option-field.is-runner {
-  border-left-color: var(--info-icon);
-}
-
-.af-option-field.is-unverified {
-  border-left-color: var(--warning-icon);
-}
-
 .af-option-field.is-inert {
   opacity: 0.55;
 }
