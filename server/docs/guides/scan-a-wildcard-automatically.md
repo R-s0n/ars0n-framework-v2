@@ -17,8 +17,8 @@ Ars0n Framework gives you three levels of Wildcard automation:
 ### 1. Single-target Auto scan
 
 1. Select a Wildcard target (`*.northwind.example`) in the target switcher.
-2. Open **Auto scan** settings in the Wildcard workspace header to choose which stages run (Active enumeration, Subdomain scraping, Consolidate and probe rounds 1 to 3, Brute force, JavaScript discovery, Metadata/Screenshots, and Nuclei) plus safety caps for maximum subdomains and live web servers.
-3. Click **Start Auto scan**.
+2. Click **Configure** next to **Auto scan** in the Wildcard workspace header to choose which stages run (Active enumeration, Subdomain scraping, Consolidate and probe rounds 1 to 3, Brute force, JavaScript discovery, Metadata/Screenshots, and Nuclei) plus safety caps for maximum subdomains and live web servers.
+3. Click **Auto scan**.
 4. You can safely switch to another target in the target switcher while Auto scan runs; the server tracks each target's run state independently, and the **Activity** drawer shows live progress.
 
 > [!NOTE]

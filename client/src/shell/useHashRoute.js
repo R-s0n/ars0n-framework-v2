@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { askBeforeLeaving } from '../components/ui/useUnsavedGuard';
 import { getSection, WORKFLOWS } from '../workspace/sections';
 
 const WORKFLOW_KEYS = new Set(Object.keys(WORKFLOWS));
@@ -143,6 +144,9 @@ export function useHashRoute() {
   const lastWorkspaceHash = useRef('#/');
   const navReasonRef = useRef('initial');
 
+  // The page on screen. The address runs ahead of it while a question about typed work is open.
+  const shownHash = useRef(window.location.hash);
+
   const syncFromLocation = useCallback((reason = 'hashchange') => {
     const parsed = parseHashRoute(window.location.hash);
     if (parsed.view === 'workspace' && parsed.workflow) {
@@ -151,12 +155,20 @@ export function useHashRoute() {
       }
     }
     navReasonRef.current = reason;
+    shownHash.current = window.location.hash;
     setRoute(parsed);
   }, []);
 
   useEffect(() => {
     syncFromLocation('initial');
-    const onHash = () => syncFromLocation('hashchange');
+    const onHash = () => askBeforeLeaving(
+      () => syncFromLocation('hashchange'),
+      () => {
+        if (window.location.hash !== shownHash.current) {
+          window.history.pushState(null, '', shownHash.current || '#/');
+        }
+      }
+    );
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, [syncFromLocation]);

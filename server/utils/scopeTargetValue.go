@@ -93,5 +93,23 @@ func normalizeURLTarget(value string) (string, error) {
 	} else if strings.HasSuffix(parsed.Host, ":") {
 		return "", invalid
 	}
-	return value, nil
+	// The tools read the host from this text, which needs the scheme. The path stays letter for letter.
+	path := withScheme[strings.Index(withScheme, "://")+3:]
+	if i := strings.IndexAny(path, "/?#"); i >= 0 {
+		path = path[i:]
+	} else {
+		path = ""
+	}
+	return parsed.Scheme + "://" + withoutDefaultPort(parsed.Scheme, strings.ToLower(parsed.Host)) + path, nil
+}
+
+// withoutDefaultPort drops the port that a scheme uses anyway, so that one site has one address.
+func withoutDefaultPort(scheme, host string) string {
+	switch scheme {
+	case "https":
+		return strings.TrimSuffix(host, ":443")
+	case "http":
+		return strings.TrimSuffix(host, ":80")
+	}
+	return host
 }

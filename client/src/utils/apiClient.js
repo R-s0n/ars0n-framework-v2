@@ -61,18 +61,26 @@ export const apiGet = (url, options = {}) => apiFetch(url, { ...options, method:
 export const apiPost = (url, body, options = {}) => apiFetch(url, { ...options, method: 'POST', body });
 export const apiDelete = (url, options = {}) => apiFetch(url, { ...options, method: 'DELETE' });
 
+const startErrorListeners = new Set();
+
+/** Calls listener(toolKey, error, targetId) for every refused start. Returns the unsubscribe function. */
+export function onScanStartError(listener) {
+  startErrorListeners.add(listener);
+  return () => startErrorListeners.delete(listener);
+}
+
 /**
- * Surfaces scan initiation / API errors consistently via the global toast stack.
- * Resolves tool keys through TOOL_NAMES so display names stay canonical (BUILD-SPEC 2.13).
+ * Surfaces scan initiation / API errors consistently via the global toast stack, and tells the card of the
+ * tool. Resolves tool keys through TOOL_NAMES so display names stay canonical (BUILD-SPEC 2.13).
  */
-export function notifyScanError(toolKeyOrName, error) {
-  const display = TOOL_NAMES[toolKeyOrName]?.name || toolKeyOrName || 'Scan';
+export function notifyScanError(toolKey, error, targetId = null) {
+  startErrorListeners.forEach((listener) => listener(toolKey, error, targetId));
+  const display = TOOL_NAMES[toolKey]?.name || toolKey || 'Scan';
   const raw = error?.message || String(error || 'Unknown error');
   const clean = raw.length > 220 ? `${raw.slice(0, 217)}...` : raw;
   showToast({
     title: `${display} didn't start`,
     message: clean,
     variant: 'danger',
-    duration: 0,
   });
 }

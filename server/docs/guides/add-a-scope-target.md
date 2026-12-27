@@ -20,13 +20,13 @@ summary: A company, a wildcard or a single URL.
    Cards marked **Under construction** are planned future target types and cannot be created yet.
 3. Optional: choose a custom workflow in the **Workflow** dropdown if you have created one for that target type. Leave the default built-in workflow if you are not sure.
 4. Choose target visibility:
-   - Leave **Restrict visibility** unchecked for a `workspace` target (visible to signed-in users on the instance).
-   - Check **Restrict visibility** for a `restricted` target (visible only to you, people you explicitly add, and admins).
-5. Click **Add target**.
+   - Leave **Restrict this target to me, invited collaborators and admins** unchecked for a `workspace` target (visible to signed-in users on the instance).
+   - Check it for a `restricted` target (visible only to you, people you explicitly add, and admins).
+5. Click **Add scope target**.
 
 ## Check that it worked
 
-- The new target becomes active immediately and its name appears in the target switcher dropdown.
+- The new target opens immediately and its name appears in the target switcher dropdown.
 - The left rail updates to show the steps for that target's workflow (Company, Wildcard, or URL), and the browser address includes `?t=<target-id>`.
 - If the same target already exists, the dialog flags the duplicate so you can switch to it instead of creating a second copy.
 

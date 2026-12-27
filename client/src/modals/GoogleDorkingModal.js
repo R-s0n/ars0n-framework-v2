@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout, MasterDetail, PanelHead } from '../components/ui';
+import { usePastedDomains } from '../utils/addCompanyDomains';
 
 const LEGAL_FORM = /^(inc|incorporated|llc|llp|ltd|limited|corp|corporation|co|plc|gmbh|ag|sa|srl|sarl|bv|nv|ab|pty)$/;
 
@@ -27,7 +28,7 @@ export default function GoogleDorkingModal({
   onClearError,
 }) {
   const closeFn = onHide || handleClose;
-  const [newDomain, setNewDomain] = useState('');
+  const pasted = usePastedDomains(onDomainAdd);
   const [selectedPatternKey, setSelectedPatternKey] = useState(null);
   const [iframeError, setIframeError] = useState(false);
   const [patternFilter, setPatternFilter] = useState('');
@@ -364,16 +365,8 @@ export default function GoogleDorkingModal({
     window.open(`https://www.google.com/search?q=${encodeURIComponent(query)}`, '_blank', 'noopener,noreferrer');
   };
 
-  const handleAddDomain = (e) => {
-    e?.preventDefault();
-    if (newDomain.trim()) {
-      onDomainAdd?.(newDomain.trim());
-      setNewDomain('');
-    }
-  };
-
   const handleDomainInputChange = (e) => {
-    setNewDomain(e.target.value);
+    pasted.setText(e.target.value);
     if (error && onClearError) {
       onClearError();
     }
@@ -387,6 +380,8 @@ export default function GoogleDorkingModal({
       surface="workspace"
       bodyFlush
       title="Google dorking"
+      dirty={pasted.text.trim() !== ''}
+      onDiscardFromGuard={() => pasted.setText('')}
       lead={companyName || 'Discover company root domains with search patterns'}
       headerActions={
         selectedPattern ? (
@@ -500,8 +495,8 @@ export default function GoogleDorkingModal({
                 </div>
               )}
 
-              <form className="af-a5-card" onSubmit={handleAddDomain}>
-                <strong className="af-a5-card-title">Add discovered domain</strong>
+              <form className="af-a5-card" onSubmit={pasted.submit}>
+                <strong className="af-a5-card-title">Add discovered domains</strong>
                 {error && (
                   <Callout tone="danger" compact>
                     {error}
@@ -510,18 +505,18 @@ export default function GoogleDorkingModal({
                 <div className="af-a5-inline">
                   <Form.Control
                     type="text"
-                    placeholder="example.com"
-                    aria-label="Discovered domain"
-                    value={newDomain}
+                    placeholder="example.com, example.net"
+                    aria-label="Discovered domains"
+                    value={pasted.text}
                     onChange={handleDomainInputChange}
                     style={{ maxWidth: '28rem' }}
                   />
-                  <Button tier="primary" size="md" type="submit" disabled={!newDomain.trim()}>
-                    Add domain
+                  <Button tier="primary" size="md" type="submit" busy={pasted.adding} busyLabel="Adding…" disabled={!pasted.text.trim()}>
+                    Add domains
                   </Button>
                 </div>
                 <span className="af-a5-hint">
-                  Domains saved here appear under Google dorking results and company root domains.
+                  Paste one or more domains or web addresses. Domains saved here appear under Google dorking results and company root domains.
                 </span>
               </form>
             </div>

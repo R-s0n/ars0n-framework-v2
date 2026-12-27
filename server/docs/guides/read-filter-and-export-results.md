@@ -26,7 +26,7 @@ summary: Tables, filters, copies and files.
 
 - **Copy:** Use row copy buttons or bulk **Copy URLs / domains** actions to put clean newline-separated values onto your clipboard.
 - **Send to Burp:** From live server and endpoint tables, send selected URLs straight to the **Tools** page (**URL populator**) to load them into your local Burp Suite site map. See [Send URLs or an API file to Burp](./send-urls-or-an-api-file-to-burp.md).
-- **Promote to child workflow:** In Company and Wildcard consolidation/decision steps, promote selected domains or live servers into child Wildcard or URL targets.
+- **Add as scope target:** In the lists of live servers, open the menu of a row and click this to make the server its own URL target.
 
 ### 4. Export to CSV or `.rs0n`
 

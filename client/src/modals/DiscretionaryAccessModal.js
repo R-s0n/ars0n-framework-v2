@@ -10,6 +10,7 @@ import {
   MasterDetail,
   PanelHead,
 } from '../components/ui';
+import { stableSerialize } from '../components/ui/useConfigDraft';
 import { formatCount, matchesQuery } from '../utils/formatters';
 
 function byRankDesc(levels) {
@@ -68,7 +69,6 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
       setSelectedObjectId((prev) =>
         prev && list.some((o) => o.id === prev) ? prev : (list[0] ? list[0].id : null)
       );
-      setDrafts({});
     } catch (e) {
       setError(`Could not load discretionary objects: ${e.message}`);
       setObjects([]);
@@ -119,7 +119,7 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
   const createObject = async (e) => {
     if (e) e.preventDefault();
     const name = newObjectName.trim();
-    if (!name || !scopeTargetId) return;
+    if (!name || !scopeTargetId) return false;
     setBusy(true);
     setError('');
     try {
@@ -133,8 +133,10 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
       setNewObjectName('');
       await fetchObjects();
       if (created && created.id) setSelectedObjectId(created.id);
+      return true;
     } catch (e2) {
       setError(e2.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -215,8 +217,10 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
         return copy;
       });
       await fetchObjects();
+      return true;
     } catch (e) {
       setError(e.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -237,7 +241,7 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
 
   const createLevel = async () => {
     const name = newLevel.name.trim();
-    if (!name || !selectedObject) return;
+    if (!name || !selectedObject) return false;
     const parsed = parseInt(newLevel.rank, 10);
     const highest = levels.reduce((m, l) => Math.max(m, Number.isFinite(l.rank) ? l.rank : 0), -1);
     const rank = Number.isFinite(parsed) ? parsed : highest + 1;
@@ -259,8 +263,10 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
       setNewLevel({ name: '', rank: '', description: '' });
       await fetchObjects();
       setNotice(`Added ${name} at rank ${rank}, granting up to itself.`);
+      return true;
     } catch (e) {
       setError(e.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -334,6 +340,25 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
     return objects.filter((o) => matchesQuery(`${o.name || ''} ${o.description || ''}`, q));
   }, [objects, searchQuery]);
 
+  const changedLevels = objects
+    .flatMap((o) => (Array.isArray(o.levels) ? o.levels : []))
+    .filter((level) => drafts[level.id] && stableSerialize(draftFor(level)) !== stableSerialize({
+      name: level.name,
+      rank: String(Number.isFinite(level.rank) ? level.rank : 0),
+      description: level.description || '',
+    }));
+  const newLevelTyped = Object.values(newLevel).some((v) => v.trim() !== '');
+  // Leaving a level's field saves it, so while that runs there is nothing left to ask about.
+  const dirty = (changedLevels.length > 0 && !busy) || newLevelTyped || newObjectName.trim() !== '';
+  const saveTyped = async () => {
+    for (const level of changedLevels) {
+      // eslint-disable-next-line no-await-in-loop
+      if (!await updateLevel(level)) return false;
+    }
+    if (newLevelTyped && !await createLevel()) return false;
+    return newObjectName.trim() === '' || createObject();
+  };
+
   const footerMeta = `${formatCount(objects.length)} ${objects.length === 1 ? 'object' : 'objects'}`;
 
   return (
@@ -356,6 +381,9 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
       }
       closeInFooter
       footerMeta={footerMeta}
+      dirty={dirty}
+      onSaveFromGuard={saveTyped}
+      guardBlockedReason={newLevelTyped && !newLevel.name.trim() ? 'Give the new level a name to save it.' : null}
     >
       {!scopeTargetId ? (
         <div className="af-md-empty-wrap">
@@ -438,7 +466,7 @@ export default function DiscretionaryAccessModal({ show, handleClose, onHide, sc
                         onBlur={commitObjectRename}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') { e.preventDefault(); commitObjectRename(); }
-                          if (e.key === 'Escape') setRenaming(false);
+                          if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false); }
                         }}
                       />
                     ) : (

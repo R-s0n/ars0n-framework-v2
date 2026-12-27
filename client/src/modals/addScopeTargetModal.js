@@ -150,6 +150,7 @@ export default function AddScopeTargetModal({
   };
   const practiceSite = PRACTICE_TARGETS.find((p) => p.type === selectedTypeId && p.target === String(selections.inputText || '').trim());
 
+  const typed = String(selections.inputText || '').trim() !== '' && !practiceSite;
   const isRestricted = selections.visibility === 'restricted';
   const combinedBannerError = duplicateError || errorMessage;
 
@@ -162,7 +163,8 @@ export default function AddScopeTargetModal({
       centered
       title="Add scope target"
       lead="Choose a target type and enter the scope as written in the program."
-      footerActions={
+      dirty={typed}
+      footerActions={({ requestClose }) => (
         <>
           <Button
             tier="primary"
@@ -174,11 +176,11 @@ export default function AddScopeTargetModal({
           >
             Add scope target
           </Button>
-          <Button tier="link" size="lg" disabled={submitting} onClick={closeFn}>
+          <Button tier="link" size="lg" disabled={submitting} onClick={requestClose}>
             Cancel
           </Button>
         </>
-      }
+      )}
     >
       <Form className="af-form-stack" onSubmit={handleSubmit}>
         <div className="af-typerow">
@@ -284,7 +286,7 @@ export default function AddScopeTargetModal({
             <div id="af-practice-list" className="af-practice-list">
               <p className="af-a5-hint">
                 The owners of these sites invite you to scan them.{' '}
-                <a href={PRACTICE_TARGETS_DOC} className="af-inline-link" onClick={closeFn}>Read their rules</a>
+                <a href={PRACTICE_TARGETS_DOC} className="af-inline-link" onClick={() => !typed && closeFn?.()}>Read their rules</a>
               </p>
               <ul>
                 {PRACTICE_TARGETS.map((site) => (

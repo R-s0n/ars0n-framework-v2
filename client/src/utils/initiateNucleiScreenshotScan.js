@@ -42,7 +42,7 @@ const initiateNucleiScreenshotScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Nuclei Screenshot scan', error);
+    notifyScanError('nuclei-screenshot', error, activeTarget?.id);
     console.error('Error starting Nuclei screenshot scan:', error);
     setIsNucleiScreenshotScanning(false);
     return false;
