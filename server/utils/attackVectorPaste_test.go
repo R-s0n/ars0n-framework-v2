@@ -116,6 +116,34 @@ func TestAPastedRequestTakesItsSchemeFromWhatIsKnown(t *testing.T) {
 	}
 }
 
+// Vectors added by hand before their address was stored are scanned with the values they were pasted with.
+func TestAStoredRequestStillGivesTheRealValues(t *testing.T) {
+	ctx, target := vectorStoreTarget(t, "http://shop.lab.test")
+	for path, raw := range map[string]string{
+		"/items": "GET /items?id=5&sort=up HTTP/1.1\r\nHost: shop.lab.test:8080\r\n\r\n",
+		"/other": "",
+	} {
+		if _, err := dbPool.Exec(ctx, `INSERT INTO attack_vectors (scope_target_id, vector_key, method, scheme,
+			domain, port, path, insertion_point, parameters, raw_request)
+			VALUES ($1,$2,'GET','http','shop.lab.test',8080,$2,'query','{id}',NULLIF($3,''))`,
+			target, path, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := loadVectorRows(ctx, target)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(len(rows), err)
+	}
+	for i, want := range []string{"http://shop.lab.test:8080/items?id=5&sort=up", "http://shop.lab.test:8080/other?id=rs0n"} {
+		if got := rows[i].toInput().TargetURL(); got != want {
+			t.Errorf("the scan would test %s, want %s", got, want)
+		}
+		if rows[i].EvidenceURL == "" {
+			t.Errorf("findings on %s would have no address", rows[i].Path)
+		}
+	}
+}
+
 func TestPastingARequestAgainReplacesTheStoredOne(t *testing.T) {
 	ctx, target := vectorStoreTarget(t, "https://shop.lab.test")
 	request := func(value string) attackVectorRequest {

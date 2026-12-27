@@ -77,7 +77,7 @@ var smugglexOptions = map[string]VectorOptionMeta{
 	"exploitCapture":   {Kind: "bool", Group: "Exploitation", Label: "Read the answer to a hidden request", Help: "On a live site this can be the answer to another visitor, and it is stored in the results. Turn it on only if you have permission."},
 	"exploitReveal":    {Kind: "bool", Group: "Exploitation", Label: "Show a hidden request", Help: "Makes the target show the hidden request in a page that repeats its input."},
 	"exploitPorts":     {Kind: "string", Group: "Exploitation", Label: "Internal ports", Flag: "--exploit-ports", Placeholder: "22,80,443,8080,3306"},
-	"exploitWordlist":  {Kind: "path", Group: "Exploitation", Label: "List of paths", Flag: "--exploit-wordlist", Help: "A file inside the smugglex container."},
+	"exploitWordlist":  {Kind: "path", Group: "Exploitation", Label: "List of paths", Flag: "--exploit-wordlist", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
 	"revealEndpoint":   {Kind: "string", Group: "Exploitation", Label: "Page that repeats its input", Flag: "--reveal-endpoint", Placeholder: "the scanned path"},
 	"revealParam":      {Kind: "string", Group: "Exploitation", Label: "Parameter that is repeated", Flag: "--reveal-param", Placeholder: "q"},
 	"smuggleRequest":   {Kind: "string", Group: "Exploitation", Label: "Hidden request", Flag: "--smuggle-request", Placeholder: "GET /admin HTTP/1.1"},
@@ -86,7 +86,7 @@ var smugglexOptions = map[string]VectorOptionMeta{
 	// certificate is simply broken, is otherwise unscannable: without these the TLS handshake fails
 	// and every check errors.
 	"insecure": {Kind: "bool", Group: "TLS", Label: "Accept invalid certificates", Flag: "-k", Placeholder: "off"},
-	"cacert":   {Kind: "path", Group: "TLS", Label: "Own CA certificate", Flag: "--cacert", Help: "A PEM file inside the smugglex container."},
+	"cacert":   {Kind: "path", Group: "TLS", Label: "Own CA certificate", Flag: "--cacert", Placeholder: "/app/wordlists/...", Help: "A PEM file. " + wordlistFolderHelp},
 
 	"verbose": {Kind: "bool", Group: "Output", Label: "Detailed output", Flag: "-V"},
 }
