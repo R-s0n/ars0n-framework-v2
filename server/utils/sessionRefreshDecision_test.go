@@ -2,12 +2,15 @@ package utils
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gorilla/mux"
 )
 
 // visitorCookieApp gives every visitor a session cookie, as most web frameworks do, and signs that
@@ -182,19 +185,19 @@ func TestLoginFailureLooksOnlyAtTheLoginAndTheLastStep(t *testing.T) {
 	login := AuthFlowStep{StepOrder: 1, RawRequest: "POST /login HTTP/1.1\r\nHost: a.test\r\n\r\nusername=a&password=b", ResponseStatus: status(302)}
 	missing := AuthFlowStep{StepOrder: 2, RawRequest: "GET /favicon.ico HTTP/1.1\r\nHost: a.test\r\n\r\n", ResponseStatus: status(404)}
 	telemetry := AuthFlowStep{StepOrder: 3, RawRequest: "POST /events HTTP/1.1\r\nHost: a.test\r\n\r\nn=1", ResponseStatus: status(400)}
-	if got := loginFailureIn([]AuthFlowStep{login, missing, telemetry}); got != "" {
+	if _, got := loginFailureIn([]AuthFlowStep{login, missing, telemetry}); got != "" {
 		t.Errorf("a harmless failure after the login was taken for a failed login: %s", got)
 	}
 
 	// A second factor is the login step that counts.
 	code := AuthFlowStep{StepOrder: 2, RawRequest: "POST /login/code HTTP/1.1\r\nHost: a.test\r\n\r\n{\"otp\":\"123456\"}", ResponseStatus: status(403)}
-	if got := loginFailureIn([]AuthFlowStep{login, code, missing}); !strings.Contains(got, "Step 2 (POST /login/code) answered 403") {
+	if _, got := loginFailureIn([]AuthFlowStep{login, code, missing}); !strings.Contains(got, "Step 2 (POST /login/code) answered 403") {
 		t.Errorf("got %q", got)
 	}
 
 	unsent := login
 	unsent.ResponseStatus, unsent.Error = nil, "no value for {{af:csrf}}"
-	if got := loginFailureIn([]AuthFlowStep{unsent}); !strings.Contains(got, "could not be sent") {
+	if _, got := loginFailureIn([]AuthFlowStep{unsent}); !strings.Contains(got, "could not be sent") {
 		t.Errorf("got %q", got)
 	}
 }
@@ -294,5 +297,103 @@ func TestRecaptureReadsARecordedLogin(t *testing.T) {
 	record(3, "https://app.example.test/me", `{"cookie":"sid=newer"}`, `[]`)
 	if got, _ := freshestCapturedCookieHeader(target, "app.example.test", ""); got != "sid=newer" {
 		t.Fatalf("the newest request should win, got %q", got)
+	}
+}
+
+// A session that lives four minutes used to die, because the next refresh waited 15 minutes after a good one.
+func TestAutoRefreshFollowsAShortLifetime(t *testing.T) {
+	ctx := triageTestDB(t)
+	logins, status := 0, 200
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie("sid")
+		switch {
+		case r.URL.Path == "/login" && status == 200:
+			logins++
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: fmt.Sprintf("signed-in-%d", logins), Path: "/", MaxAge: 240})
+		case r.URL.Path == "/login":
+			logins++
+			w.WriteHeader(status)
+		case err != nil || !strings.HasPrefix(c.Value, "signed-in-"):
+			w.WriteHeader(401)
+		default:
+			io.WriteString(w, "account page")
+		}
+	}))
+	defer app.Close()
+	host := "\r\nHost: " + strings.TrimPrefix(app.URL, "http://") + "\r\n"
+	target := refreshProofTarget(t, ctx, app.URL)
+	flowID := refreshProofFlow(t, ctx, target, app.URL, "login", []string{
+		"POST /login HTTP/1.1" + host + "Content-Length: 14\r\n\r\npassword=right", "GET /me HTTP/1.1" + host + "\r\n"})
+	tokenID := refreshProofToken(t, ctx, target, flowID, "signed-in-0")
+	// Three of the four minutes are over.
+	threeMinutesLater := func() {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, `UPDATE session_tokens SET auto_refresh = TRUE,
+			last_refreshed_at = NOW() - interval '3 minutes', expires_at = NOW() + interval '1 minute' WHERE id = $1`, tokenID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for round := 1; round <= 2; round++ {
+		threeMinutesLater()
+		runDueAutoRefreshes()
+		if want, got := fmt.Sprintf("signed-in-%d", round), refreshProofStoredValue(t, ctx, tokenID); got != want {
+			t.Fatalf("round %d stored %q, want %q", round, got, want)
+		}
+		runDueAutoRefreshes()
+		if logins != round {
+			t.Fatalf("a session that was just renewed was renewed again: %d logins", logins)
+		}
+	}
+	// A failure still waits.
+	status = 500
+	for i := 0; i < 2; i++ {
+		threeMinutesLater()
+		runDueAutoRefreshes()
+	}
+	if logins != 3 {
+		t.Errorf("%d logins, want one failed one after the two good ones", logins)
+	}
+}
+
+// The person has to see which step did what, and which session the login gave out.
+func TestAReplayNamesTheSessionItProduced(t *testing.T) {
+	ctx := triageTestDB(t)
+	replay := func(password string) []AuthFlowStep {
+		t.Helper()
+		app := newVisitorCookieApp(t)
+		token, err := loadSessionToken(app.token(t, ctx, password, "/me"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		ReplayAuthFlow(w, mux.SetURLVars(httptest.NewRequest("POST", "/", nil), map[string]string{"flow_id": token.AuthFlowID}))
+		var steps []AuthFlowStep
+		if err := json.Unmarshal(w.Body.Bytes(), &steps); err != nil || len(steps) != 3 {
+			t.Fatalf("%d %v %s", w.Code, err, w.Body.String())
+		}
+		return steps
+	}
+
+	steps := replay("right")
+	if got := steps[1].Issued; len(got) != 1 || got[0].Name != "sid" || got[0].Value != "signed-in-2" ||
+		got[0].Role != tokenRoleCredential || got[0].Host != "127.0.0.1" || got[0].Header != "Set-Cookie: sid=signed-in-2; Path=/" {
+		t.Errorf("the login step handed out %+v", got)
+	}
+	for i, s := range steps {
+		if s.LoginProblem != "" {
+			t.Errorf("step %d of a good login says %q", i+1, s.LoginProblem)
+		}
+	}
+	steps = replay("wrong")
+	if steps[1].LoginProblem == "" || len(steps[1].Issued) != 0 {
+		t.Errorf("a refused login says %q and handed out %+v", steps[1].LoginProblem, steps[1].Issued)
+	}
+
+	bearer := issuedCredentials(AuthFlowStep{RawRequest: "POST /token HTTP/1.1\r\nHost: api.example.com\r\n\r\n",
+		ResponseHeaders: map[string][]string{"Set-Cookie": {"csrftoken=c1; Path=/", "old=; Max-Age=0"}},
+		ResponseBody:    `{"access_token":"abc123","token_type":"Bearer","expires_in":600}`}, "")
+	if len(bearer) != 2 || bearer[0].Role != tokenRoleCompanion || bearer[1].Value != "abc123" ||
+		bearer[1].Header != "Authorization: Bearer abc123" || bearer[1].ExpiresAt == nil || bearer[0].Host != "api.example.com" || bearer[1].Host != "" {
+		t.Errorf("a token answer handed out %+v", bearer)
 	}
 }
