@@ -175,4 +175,35 @@ describe('SettingsModal (4-A9)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByRole('button', { name: saveLabel })).toBeEnabled());
   });
+
+  it('says why a custom header was refused', async () => {
+    const base = buildFetchMock();
+    window.fetch = vi.fn(async (input, init) => (init?.method === 'POST'
+      ? jsonResponse({ error: 'invalid_custom_header', message: 'The custom header needs a name, a colon and a value on one line.' }, 400)
+      : base(input, init)));
+    render(
+      <AuthProvider>
+        <SettingsModal show handleClose={() => {}} initialTab="custom-http" />
+      </AuthProvider>
+    );
+    fireEvent.change(await screen.findByLabelText('Custom header'), { target: { value: 'nope' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save custom HTTP' }));
+    expect(await screen.findByText(/needs a name, a colon and a value/)).toBeInTheDocument();
+  });
+
+  it('shows a saved webhook key only for the provider it was saved for', async () => {
+    const base = buildFetchMock();
+    window.fetch = vi.fn(async (input, init) => (String(input).endsWith('/api/oob-webhook')
+      ? jsonResponse({ settings: { provider: 'rs0n_io', has_api_key: true, api_key_preview: 'rsk_...42ab', results_url: 'https://api.example.com' } })
+      : base(input, init)));
+    render(
+      <AuthProvider>
+        <SettingsModal show handleClose={() => {}} initialTab="oob-webhook" />
+      </AuthProvider>
+    );
+    expect(await screen.findByText(/Saved: rsk_...42ab/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Webhook.site', { selector: 'button, button *, label, label *' }));
+    expect(screen.queryByText(/Saved:/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear saved secret' })).toBeNull();
+  });
 });
