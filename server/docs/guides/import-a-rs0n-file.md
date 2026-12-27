@@ -17,15 +17,15 @@ summary: Old and new files, and what happens to duplicates.
 
 ### Option A: Upload a `.rs0n` file from your computer
 
-1. Click **Settings** in the top bar, open the **Data** tab, and click **Import data** (or **Import Scan Data**).
+1. Click **Settings** in the top bar, open the **Data** tab, and click **Import database**.
 2. Keep **Upload file** selected and choose (or drag and drop) your `.rs0n` file.
-3. Click **Import** and wait for the upload progress bar and database merge summary to complete.
+3. Click **Import database** and wait for the upload progress bar and database merge summary to complete.
 
 ### Option B: Import directly from an HTTP/HTTPS URL
 
-1. Open **Import data** and switch to **Import from URL**.
+1. Open **Import database** in the same way and switch to **Import from URL**.
 2. Paste the raw `https://` URL to a `.rs0n` archive (for example from GitHub Releases or the scan data repository).
-3. Click **Import**. The server validates the URL against SSRF rules (blocking loopback, private IPs, and cloud metadata) and gzip size guards before importing.
+3. Click **Import database**. The server validates the URL against SSRF rules (blocking loopback, private IPs, and cloud metadata) and gzip size guards before importing.
 
 ### How old files, parent links, duplicates, and redacted secrets behave
 

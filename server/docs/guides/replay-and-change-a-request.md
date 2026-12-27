@@ -11,10 +11,10 @@ You need a URL scope target with at least one captured HTTP request from a manua
 ## Steps
 
 1. Open your URL target in the workspace and go to [HTTP request flows](../workflows/url/request-flows.md).
-2. Open the repeater and pick a captured request or scanner finding to load its raw HTTP bytes.
+2. Click **Replay requests** and pick a captured request or scanner finding to load its raw HTTP bytes.
 3. Edit headers, query parameters, path segments, or body fields directly in the request editor. Each edit saves as a new version while preserving the original capture unchanged.
-4. Confirm scope rules and active session credentials, then press **Send** to replay the modified request against the target.
-5. Compare status codes, headers, and response diffs against the original version.
+4. Confirm scope rules and active session credentials, then press **Replay** to send the modified request to the target.
+5. Compare the status code, headers, and body with the response of the original version. Each version keeps its last response, so you can switch between the two.
 
 ## Check that it worked
 

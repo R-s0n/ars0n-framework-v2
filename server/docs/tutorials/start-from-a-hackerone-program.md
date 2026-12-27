@@ -26,7 +26,7 @@ You will pull a HackerOne program's structured scope into Ars0n Framework v2, cr
 5. Open the target switcher and pick where to start:
    - **Pick a Wildcard first** when the program has a wide wildcard scope and you want to discover lesser-tested subdomains (staging, internal tools, secondary APIs).
    - **Pick a specific URL first** when the program focuses on one main SaaS application where business logic and access control bugs pay highest.
-6. Before launching crawlers or active scans on a URL target, open **Starting point > Manual Crawl > Scope rules** and confirm the exclusions block any forbidden hosts or destructive paths.
+6. Before launching crawlers or active scans on a URL target, open **Starting point**, click **Results** on **Manual crawling**, open **Scope rules** and confirm the exclusions block any forbidden hosts or destructive paths.
 
 ## Check your result
 
