@@ -222,10 +222,6 @@ type ParamTargetSelection struct {
 	Capped    bool           `json:"capped,omitempty"`
 	Scope     string         `json:"scope"`
 	Predicate string         `json:"predicate"`
-
-	// StayOnHost is set when the operator wrote scope rules. A tool that follows redirects cannot
-	// check where one leads, so with rules in force it must not follow any.
-	StayOnHost bool `json:"-"`
 }
 
 // Verbs with no parameter surface of their own. OPTIONS answers a CORS preflight and HEAD returns no
@@ -249,9 +245,8 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 	where += "\n  AND " + scope.InScopeHostSQL(InvestigationHostExpr)
 
 	sel := ParamTargetSelection{
-		ByMethod:   map[string]int{},
-		Scope:      scope.Describe(),
-		StayOnHost: scope.HasAuthoredRules(),
+		ByMethod: map[string]int{},
+		Scope:    scope.Describe(),
 		Predicate: "valid endpoints from Consolidate and Investigate" +
 			map[bool]string{true: "", false: ", excluding scripts"}[opts.IncludeScripts],
 	}
@@ -563,6 +558,17 @@ func TotalGroupWork(groups []VerbGroup) int {
 	}
 	return n
 }
+
+// ParamTypedHeaders is what a pass on host sends of the headers typed into the tool's settings, and a
+// sentence for the operator when that is nothing.
+func ParamTypedHeaders(scopeTargetID, host string, typed []map[string]string) ([]map[string]string, string) {
+	if len(typed) == 0 || TypedCredentialsGoTo(scopeTargetHost(scopeTargetID), host) {
+		return typed, ""
+	}
+	return nil, sentence(typedCredentialsNote(host))
+}
+
+func sentence(s string) string { return strings.ToUpper(s[:1]) + s[1:] + "." }
 
 // ParamAuthHeaders overlays the framework's stored credentials for one host onto the headers configured
 // for a parameter-enumeration tool.

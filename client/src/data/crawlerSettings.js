@@ -39,7 +39,6 @@ export const CRAWLER_SETTINGS = Object.freeze({
     { group: 'Sources', key: 'otherSource', label: 'Third-party sources (-a)', type: 'bool', defaultValue: true, help: 'Includes URLs from third-party archives.' },
     { group: 'Sources', key: 'includeSubs', label: 'Include subdomains from third parties', type: 'bool', defaultValue: false, help: 'Keeps subdomains returned by third-party sources.' },
     { group: 'Sources', key: 'includeOtherSource', label: 'Crawl third-party URLs too (-r)', type: 'bool', defaultValue: false, help: 'Actively crawls URLs returned from archives.' },
-    { group: 'Sources', key: 'noRedirect', label: 'Disable redirects', type: 'bool', defaultValue: true, help: 'Stops GoSpider from automatically following redirects.' },
     { group: 'Scope', key: 'blacklist', label: 'Blacklist regex', type: 'text', defaultValue: '', help: 'Regex of URLs to skip.' },
     { group: 'Scope', key: 'whitelist', label: 'Whitelist regex', type: 'text', defaultValue: '', help: 'Regex of URLs to keep.' },
     { group: 'Scope', key: 'whitelistDomain', label: 'Whitelist domain', type: 'text', defaultValue: '', help: 'Restrict crawling to one domain.' },
