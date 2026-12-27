@@ -164,17 +164,14 @@ func FuzzRequestTargetErrors(raw string) []string {
 	fields := strings.Fields(strings.TrimRight(line, "\r"))
 	switch {
 	case len(fields) < 2:
-		errs = append(errs, "The first line is not a request line, so there is no method and no path "+
-			"to send. It should look like: GET /path HTTP/1.1")
+		errs = append(errs, "The first line must be a request line, such as: GET /path HTTP/1.1")
 	case strings.Contains(fields[1], "://"):
 		errs = append(errs, fmt.Sprintf(
-			"The request line names an absolute URL (%s). ffuf sends to THAT host and ignores the Host "+
-				"header, so the scope check would be validating one host while the requests went to "+
-				"another. Write the path only, and put the destination in the Host header.", fields[1]))
+			"The request line contains an absolute URL (%s). Write only the path there and put the host "+
+				"in the Host header.", fields[1]))
 	case !strings.HasPrefix(fields[1], "/"):
 		errs = append(errs, fmt.Sprintf(
-			"The request target %q does not begin with /, so it would be appended to the hostname "+
-				"rather than requested as a path.", fields[1]))
+			"The path %q does not begin with /. Add it.", fields[1]))
 	}
 
 	hosts := 0
@@ -190,8 +187,7 @@ func FuzzRequestTargetErrors(raw string) []string {
 	}
 	if hosts > 1 {
 		errs = append(errs, fmt.Sprintf(
-			"There are %d Host headers. The scope check reads the first and ffuf connects to the last, "+
-				"so the request would go somewhere that was never checked. Keep exactly one.", hosts))
+			"There are %d Host headers. Keep exactly one.", hosts))
 	}
 	return errs
 }
@@ -204,33 +200,27 @@ func FuzzRequestTargetErrors(raw string) []string {
 func unsupportedFuzzOptionErrors(opts map[string]any) []string {
 	var errs []string
 	if v, ok := opts["extensions"].(string); ok && strings.TrimSpace(v) != "" {
-		errs = append(errs, "extensions is set, but ffuf applies -e to its own FUZZ keyword and this "+
-			"step's positions are named FUZZP01 upward, so the extensions would be dropped and the step "+
-			"would send a fraction of the requests you asked for. Put the variants in the wordlist as "+
-			"separate entries, for example main.js and main.js.map.")
+		errs = append(errs, "\"Extensions\" is not available here. Add the variants to the word list, for "+
+			"example main.js and main.js.map.")
 	}
 	if v, ok := opts["recursion"].(bool); ok && v {
-		errs = append(errs, "recursion is set, but ffuf requires the URL to end with its FUZZ keyword "+
-			"for recursion and this step sends a raw request file, so ffuf refuses and exits 0. Add a "+
-			"second step against the directory you want to descend into.")
+		errs = append(errs, "\"Recursion\" is not available here. Add another step for the folder you want to "+
+			"search.")
 	}
 	if s, ok := opts["recursionStrategy"].(string); ok && strings.TrimSpace(s) != "" {
-		errs = append(errs, "recursionStrategy is set, but it only has meaning together with recursion, "+
-			"which this composer cannot run.")
+		errs = append(errs, "\"Recursion strategy\" is not available here. Add another step for the folder you "+
+			"want to search.")
 	}
 	if v, ok := opts["dirsearchMode"].(bool); ok && v {
-		errs = append(errs, "dirsearchMode is set, but ffuf's -D only has meaning together with -e, "+
-			"which this composer cannot use: extensions apply to ffuf's own FUZZ keyword and these "+
-			"positions are named FUZZP01 upward.")
+		errs = append(errs, "\"DirSearch mode\" is not available here. Add the variants to the word list.")
 	}
 	// -input-cmd REPLACES the wordlists. A step that set it would run with none of the wordlists
 	// configured on its positions and a request count taken from -input-num, while the preview, the
 	// estimate and the position list all still described the wordlists.
 	for _, key := range []string{"inputCmd", "inputNum", "inputShell"} {
 		if v, present := opts[key]; present && v != nil && v != "" && v != false {
-			errs = append(errs, key+" is set, but ffuf's -input-cmd overrides -w entirely, so this "+
-				"step's positions and their wordlists would silently not be used and its request count "+
-				"would come from somewhere the preview cannot see.")
+			errs = append(errs, "\""+FuzzOptionMetas[key].Label+"\" is not available here. Use a word list for "+
+				"each position.")
 			break
 		}
 	}
@@ -355,14 +345,13 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	for tok := range found {
 		if _, ok := declared[tok]; !ok {
 			out.Errors = append(out.Errors, fmt.Sprintf(
-				"%s appears in the request but has no payload configured. ffuf would send it as "+
-					"literal text rather than failing, so the scan would look like it ran.", tok))
+				"%s is in the request but has no word list. Choose one or remove it from the request.", tok))
 		}
 	}
 	for tok := range declared {
 		if !found[tok] {
 			out.Warnings = append(out.Warnings, fmt.Sprintf(
-				"%s is configured but no longer appears in the request, so it does nothing.", tok))
+				"%s is no longer in the request, so its word list is not used.", tok))
 		}
 	}
 
@@ -416,25 +405,24 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	out.Errors = append(out.Errors, credErrs...)
 	out.Warnings = append(out.Warnings, credWarnings...)
 	if out.Host == "" {
-		out.Errors = append(out.Errors, "The request has no Host header, so there is nothing to send it to.")
+		out.Errors = append(out.Errors, "The request has no Host header. Add one.")
 	} else if scope != nil && !scope.AllowsURL(fuzzRequestURL(raw, step.Scheme)) {
 		out.Errors = append(out.Errors, fmt.Sprintf(
-			"%s is outside this scope target (%s). The Host line decides where the request actually "+
-				"goes, so this is checked against the rendered bytes rather than the saved form.",
+			"%s is outside the scope of this target (%s). Change the Host header or the scope rules.",
 			out.Host, scope.Describe()))
 	}
 
 	if v, ok := step.Options["followRedirects"].(bool); ok && v && scope.HasAuthoredRules() {
 		step.Options = effectiveFuzzOptions(step.Options, map[string]any{"followRedirects": false})
-		out.Warnings = append(out.Warnings, "Redirects are not followed on this target, because ffuf "+
-			"cannot check where one leads against your scope rules.")
+		out.Warnings = append(out.Warnings, "Redirects are not followed, because this target has "+
+			"scope rules and ffuf cannot check them.")
 	}
 
 	// --- wordlists ------------------------------------------------------------------------------
 	for _, p := range active {
 		if strings.TrimSpace(p.Wordlist) == "" {
 			out.Errors = append(out.Errors, fmt.Sprintf(
-				"%s has no wordlist bound.", p.Token))
+				"%s has no word list. Choose one.", p.Token))
 			continue
 		}
 		path, err := resolveWordlist(p.Wordlist, "")
@@ -445,7 +433,7 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 		n, err := wordlistLength(ctx, path)
 		if err != nil {
 			out.Warnings = append(out.Warnings, fmt.Sprintf(
-				"%s: could not count %s, so the request estimate excludes it.", p.Token, path))
+				"%s: the words in %s could not be counted, so the number of requests is too low.", p.Token, path))
 		}
 		wordlists = append(wordlists, struct {
 			keyword string
@@ -464,8 +452,8 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 			distinct[w.path] = true
 		}
 		if len(distinct) > 1 {
-			out.Errors = append(out.Errors, "Sniper takes exactly one wordlist, and this step binds "+
-				strconv.Itoa(len(distinct))+". Bind every position to the same list, or use clusterbomb.")
+			out.Errors = append(out.Errors, "Sniper needs the same word list for every position, and this step "+
+				"uses "+strconv.Itoa(len(distinct))+". Choose one list for all, or use clusterbomb.")
 		}
 	case "pitchfork":
 		// ffuf WRAPS a short list modulo rather than stopping, so unequal lengths silently produce
@@ -477,10 +465,8 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 			}
 		}
 		if len(lengths) > 1 {
-			out.Errors = append(out.Errors, "Pitchfork pairs lists by index, but these lists are "+
-				"different lengths and ffuf recycles the shorter one from the start rather than "+
-				"stopping. Every pairing after the shortest list runs out would be invented. Use "+
-				"equal length lists, or clusterbomb.")
+			out.Errors = append(out.Errors, "Pitchfork needs word lists of the same length. Use lists with "+
+				"the same number of words, or clusterbomb.")
 		}
 	}
 
@@ -488,8 +474,7 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	if out.Estimate > fuzzRequestCeiling {
 		out.Acknowledge = true
 		out.Warnings = append(out.Warnings, fmt.Sprintf(
-			"This step is %s requests. clusterbomb multiplies every list together, so positions are "+
-				"expensive in a way that is easy to miss.", formatCount(out.Estimate)))
+			"This step sends %s requests. Use shorter word lists or fewer positions to send less.", formatCount(out.Estimate)))
 	}
 
 	// --- argv ------------------------------------------------------------------------------------
@@ -532,8 +517,8 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	// position type produces trustworthy results.
 	if hasHeaderNamePosition(active) {
 		args = append(args, "-t", "1")
-		out.Warnings = append(out.Warnings, "A header NAME is being fuzzed, so this step runs at one "+
-			"thread. Above that, ffuf intermittently sends the marker itself instead of the payload.")
+		out.Warnings = append(out.Warnings, "This step sends one request at a time, because "+
+			"it changes the name of a header.")
 	}
 
 	// ignoreBody makes ffuf skip downloading the response content, so every measurement taken FROM the
@@ -545,15 +530,14 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 		var broken []string
 		for _, k := range []string{"matchSize", "matchWords", "filterSize", "filterWords"} {
 			if s, ok := step.Options[k].(string); ok && strings.TrimSpace(s) != "" {
-				broken = append(broken, k)
+				broken = append(broken, fuzzOptionName(k))
 			}
 		}
 		sort.Strings(broken)
-		msg := "ignoreBody is on, so ffuf does not download response bodies. Response sizes and word " +
-			"counts will be reported as zero, the noise guard has nothing to group on, and captured " +
-			"evidence will carry no response body."
+		msg := "\"Do not download the body\" is on, so response sizes and word counts are 0 and no "+
+			"response is stored."
 		if len(broken) > 0 {
-			msg += " " + strings.Join(broken, " and ") + " read the body and will match nothing."
+			msg += " These settings have no effect with it: " + strings.Join(broken, ", ") + "."
 		}
 		out.Warnings = append(out.Warnings, msg)
 	}
@@ -632,61 +616,56 @@ func formatCount(n int64) string {
 // {"match_status": "200"} or {"mc": "200"} saves cleanly, changes nothing, and reports success. A
 // caller that can see the list can be told which of its keys did nothing.
 var FuzzOptionKeys = map[string]string{
-	"threads":          "-t, concurrent requests. ffuf's own default is 40, which is a lot for a target you are pacing.",
-	"rate":             "-rate, requests per second across all threads. 0 means unlimited.",
-	"timeout":          "-timeout, per-request timeout in seconds.",
-	"delay":            "-p, delay between requests, e.g. \"0.1\" or a range \"0.1-2.0\".",
-	"matchStatus":      "-mc, status codes that count as a finding. WITH NOTHING SET ffuf 2.2.1 installs 200-299,301,302,307,401,403,405,500, which includes 401 and 403, so an endpoint behind auth reports one finding per word. \"all\" matches everything and leaves the filtering to the filters. TRAP: setting any OTHER matcher (matchSize, matchWords, matchLines, matchRegexp) and leaving matchStatus unset makes ffuf drop that default status matcher entirely, so set matchStatus explicitly whenever you set another matcher.",
-	"matchSize":        "-ms, response sizes that count as a finding.",
-	"matchWords":       "-mw, response word counts that count as a finding.",
-	"matchLines":       "-ml, response line counts that count as a finding.",
-	"matchRegexp":      "-mr, regexp the response must match.",
-	"matcherMode":      "-mmode, how multiple matchers combine: and, or.",
-	"filterStatus":     "-fc, status codes to discard. This is the flag that removes an auth wall or a WAF's uniform answer.",
-	"filterSize":       "-fs, response sizes to discard. The right tool for a soft-404 that returns 200 with one constant body.",
-	"filterWords":      "-fw, response word counts to discard.",
-	"filterLines":      "-fl, response line counts to discard.",
-	"filterRegexp":     "-fr, regexp whose match discards a response.",
-	"filterMode":       "-fmode, how multiple filters combine. THE DEFAULT IS or, so filterStatus 403 together with filterSize 33 discards every 403 of any size AND every 33-byte response of any status. Set \"and\" when the thing you mean to exclude is one status-and-size signature rather than either half of it.",
-	"autocalibration":  "-ac, let ffuf measure the target's not-found response and filter it. PREFER AN EXPLICIT FILTER. Measured against ffuf 2.2.1 on a controlled target with six real files: without -ac all six were reported; with -ac one was silently filtered out (.env), and with -ac plus -ack naming this composer's keyword a different one was (api/v1/users). Autocalibration derives a filter from probe responses nobody sees, and on a step whose positions are named FUZZP01 rather than ffuf's default FUZZ it has nothing to substitute into unless -ack is sent, which the framework now sends for you. It also writes its probe string into the first result's input map. A filterStatus, filterSize or filterWords taken from a previous run is a number you can read, check and disagree with.",
-	"followRedirects":  "-r, follow redirects.",
-	"extensions":       "NOT SUPPORTED HERE, and setting it is refused rather than ignored. ffuf applies -e to its FUZZ keyword only, and this composer names positions FUZZP01 upward, so measured against ffuf 2.2.1 the extensions were silently dropped and three words produced three requests instead of nine. Put the variants in the wordlist itself, e.g. main.js and main.js.map as separate entries.",
-	"recursion":        "NOT SUPPORTED HERE, and setting it is refused rather than ignored. ffuf requires \"the URL (-u) must end with FUZZ keyword\" for recursion and this composer sends a raw request file, so ffuf prints that error and exits 0. Add a second step against the directory you found instead.",
-	"recursionDepth":   "NOT SUPPORTED HERE, see recursion.",
-	"maxTime":          "-maxtime, seconds after which the whole step stops, whatever is left. The only hard bound on what a step can cost.",
-	"ignoreComments":   "-ic, skip lines starting with # in the wordlist instead of requesting them.",
-	"captureEvidence":  "Framework-side, not an ffuf flag, and ON by default. Records the request and response bytes for every matched result using ffuf's -od, so a finding can be read and replayed instead of being four numbers. ffuf writes one file per MATCH, not per request, and the capture is deleted with the run directory once it has been stored. Set false to skip it.",
-	"useSessionTokens": "Framework-side, not an ffuf flag, and OFF by default. Replaces credential headers the request ALREADY carries with the current values from the Session Manager, so a step stops replaying the token frozen into it when it was seeded. Off by default because a fuzz step is text you wrote and silently rewriting it would break the rule that the preview is what goes on the wire; with it on, the preview shows the substitution too.",
-	"noiseGuard":       "Framework-side, not an ffuf flag. Defaults on: when one response signature accounts for most of a step's results, those rows are reported as the endpoint's baseline instead of being stored as findings. Set false when the uniform response IS the subject.",
-
-	"maxTimeJob":  "-maxtime-job, seconds after which the current JOB stops rather than the whole process. With one job per step this behaves much like maxTime; it differs once ffuf queues jobs of its own.",
-	"proxyURL":    "-x, send every request through this proxy. HTTP or SOCKS5, e.g. http://127.0.0.1:8080 or socks5://127.0.0.1:1080. The usual reason to set it is to watch a step in Burp or Caido while it runs.",
-	"replayProxy": "-replay-proxy, send only the requests that MATCHED through this proxy, once, after the fact. This is the one to use on a large step: the whole run does not go through your proxy, only the handful of results worth looking at, which arrive in the proxy history ready to replay by hand.",
-	"clientCert":  "-cc, client certificate for mutual TLS. Needs clientKey set as well or ffuf ignores it. The path is inside the ffuf container.",
-	"clientKey":   "-ck, client key for mutual TLS. Needs clientCert set as well. The path is inside the ffuf container.",
-	"http2":       "-http2, speak HTTP/2. Worth trying when a target's HTTP/1.1 behaviour differs, and required by some hosts that reject 1.1 outright.",
-	"sni":         "-sni, the TLS server name to present, when it needs to differ from the Host header. Useful against a host that serves different certificates or different applications by SNI. It does not accept a fuzz position.",
-	"rawURI":      "-raw, do not URI-encode the request. ffuf percent-encodes payloads that land in the URL, so a wordlist entry with a space goes out as %20; with this on it goes out as typed. Set it when the encoding is what you are testing, and leave it off otherwise, because a raw payload can produce a request the server rejects before it reaches the application.",
-	"ignoreBody":  "-ignore-body, do not download the response body. It makes a step much faster and much cheaper on bandwidth, and it BREAKS everything that reads the body: response size and word counts collapse, so size and word matchers, size and word filters, the noise guard and the captured evidence all stop meaning anything. Only useful when status alone decides a finding.",
-	"matchTime":   "-mt, match on time to first byte in milliseconds, as a comparison: \">100\" or \"<100\". A blind injection that makes the server pause is invisible to every other matcher.",
-	"filterTime":  "-ft, discard by time to first byte, same \">100\" or \"<100\" syntax. The way to drop responses that only differ by being slow.",
-
-	"autocalibrationPerHost":  "-ach, calibrate separately for each host rather than once for the run. Only matters when a step spans more than one host.",
-	"autocalibrationStrategy": "-acs, named auto-calibration strategy. Implies -ac. Takes one value or a list.",
-	"autocalibrationString":   "-acc, the probe string auto-calibration sends instead of ffuf's own. Implies -ac. Takes one value or a list.",
-
-	"stopOnAll":    "-sa, abort the whole step at the first error of any kind. Implies stopOnErrors and stopOn403. Against anything behind a WAF this ends the scan in seconds with nothing to show, which is why it is off by default.",
-	"stopOnErrors": "-se, abort on the first spurious error. Reasonable on a target you know is healthy; on a flaky one it turns a transient failure into a step that covered almost nothing.",
-	"stopOn403":    "-sf, abort once more than 95% of responses are 403. The polite reading of \"you have been blocked\", and the one worth having on when you are not sure the target tolerates the rate.",
-
-	"scrapers":    "-scrapers, which scraper groups run. ffuf's scrapers pull extra detail out of matched responses into the report. Default is all.",
-	"scraperFile": "-scraperfile, a custom scraper definition file. The path is inside the ffuf container.",
-
-	"recursionStrategy": "NOT SUPPORTED HERE, and setting it is refused rather than ignored. It only has meaning with recursion, which this composer cannot run: ffuf requires the URL to end in its FUZZ keyword and this step sends a raw request file.",
-	"dirsearchMode":     "NOT SUPPORTED HERE, and setting it is refused rather than ignored. -D only has meaning together with -e, which this composer cannot use because ffuf applies extensions to its own FUZZ keyword and these positions are named FUZZP01 upward.",
-	"inputCmd":          "NOT SUPPORTED HERE, and setting it is refused rather than ignored. -input-cmd OVERRIDES -w, so the wordlists configured on this step's positions would silently not be used and the request count would come from input-num instead.",
-	"inputNum":          "NOT SUPPORTED HERE, see inputCmd.",
-	"inputShell":        "NOT SUPPORTED HERE, see inputCmd.",
+	"threads": "Requests sent at the same time. Lower it for a fragile target.",
+	"rate": "The most requests per second, for all threads together. 0 means no limit.",
+	"timeout": "How long to wait for each answer, in seconds.",
+	"delay": "Pause between requests in seconds. A range such as 0.1-2.0 picks a random pause.",
+	"matchStatus": "Status codes that count as a result. If you leave it empty, ffuf uses 200-299, 301, 302, 307, 401, 403, 405 and 500. If you set another matcher, set this too, because ffuf then drops its default list. \"all\" accepts every status.",
+	"matchSize": "Response sizes in bytes that count as a result.",
+	"matchWords": "Numbers of words in the response that count as a result.",
+	"matchLines": "Numbers of lines in the response that count as a result.",
+	"matchRegexp": "Text or pattern that the response must contain.",
+	"matcherMode": "How several matchers work together. \"or\" needs one of them, \"and\" needs all of them.",
+	"filterStatus": "Leaves out responses with these status codes, such as the 403 of a login wall.",
+	"filterSize": "Leaves out responses of these sizes in bytes. Use it if missing pages return 200 with the same page every time.",
+	"filterWords": "Leaves out responses with these numbers of words.",
+	"filterLines": "Leaves out responses with these numbers of lines.",
+	"filterRegexp": "Leaves out responses that contain this text or pattern.",
+	"filterMode": "How several filters work together. \"or\" leaves out a response that fits one filter, \"and\" only one that fits all of them.",
+	"autocalibration": "ffuf looks at the page for missing files and leaves out similar responses. It can also hide real files, so a filter by status or size is safer.",
+	"followRedirects": "Follows redirects and shows the final page.",
+	"extensions": "Not available here. Add the variants to the word list, such as main.js and main.js.map.",
+	"recursion": "Not available here. Add another step for the folder you found.",
+	"recursionDepth": "Not available here. Add another step for the folder you found.",
+	"maxTime": "Stops the step after this many seconds, even if words are left.",
+	"ignoreComments": "Skips lines of the word list that start with #.",
+	"captureEvidence": "Stores the request and the response of every result, so you can read them and send them again. On by default.",
+	"useSessionTokens": "Replaces the login headers in the request with the current ones from the Session Manager. Off by default. The preview shows the headers that are sent.",
+	"noiseGuard": "If most results look the same, they count as the normal answer of the page and are not stored as findings. On by default. Turn it off if you look for exactly that answer.",
+	"maxTimeJob": "Stops the current job after this many seconds. A step has one job, so this works like the time limit for the step.",
+	"proxyURL": "Sends every request through this HTTP or SOCKS5 proxy, for example to watch the step in Burp or Caido.",
+	"replayProxy": "Sends only the results through this proxy, once each. Good for large steps.",
+	"clientCert": "Certificate for sites that ask for one. Set the client key too. The file must be inside the ffuf container.",
+	"clientKey": "Key of the client certificate. The file must be inside the ffuf container.",
+	"http2": "Uses HTTP/2. Some sites answer differently or only accept HTTP/2.",
+	"sni": "Host name for the TLS connection, if it differs from the Host header.",
+	"rawURI": "Sends words in the URL as they are, without encoding spaces and special characters. Some servers refuse such requests.",
+	"ignoreBody": "Faster, because only the headers are read. Size, word and line matchers and filters then stop working, and no response is stored.",
+	"matchTime": "Response times in milliseconds that count as a result, such as >100. Useful for blind injection that makes the server wait.",
+	"filterTime": "Leaves out responses by time in milliseconds, such as >100 or <100.",
+	"autocalibrationPerHost": "Calibrates for each host. It matters only for steps with more than one host.",
+	"autocalibrationStrategy": "Name of a calibration strategy, or a list of them. Turns calibration on.",
+	"autocalibrationString": "Word that calibration sends to find the page for missing files. Turns calibration on.",
+	"stopOnAll": "Stops the step at the first error, also when requests are blocked. A firewall can end the step within seconds.",
+	"stopOnErrors": "Stops the step at the first unexpected error. On an unstable site this can end it early.",
+	"stopOn403": "Stops when more than 95% of the responses are 403, which usually means that the target blocks you.",
+	"scrapers": "Groups of rules that read extra details from the results.",
+	"scraperFile": "File with your own rules for extra details. It must be inside the ffuf container.",
+	"recursionStrategy": "Not available here. Add another step for the folder you found.",
+	"dirsearchMode": "Not available here. Add the variants to the word list.",
+	"inputCmd": "Not available here. Use a word list for each position.",
+	"inputNum": "Not available here. Use a word list for each position.",
+	"inputShell": "Not available here. Use a word list for each position.",
 }
 
 // FuzzOwnedFlags are ffuf's remaining flags: the ones the framework sets itself, and which are
@@ -696,19 +675,19 @@ var FuzzOptionKeys = map[string]string{
 // it" look identical from the outside, and an operator comparing this screen against ffuf's help
 // deserves an answer for every line of it. Each says what does decide the value.
 var FuzzOwnedFlags = map[string]string{
-	"-u, -request, -request-proto": "The step's raw request and scheme. This composer always runs ffuf in request mode, which is what lets a position sit in a header, a cookie or a body rather than only in the URL.",
-	"-w":                           "Each position's wordlist, chosen per position in Configure. The keyword is generated (FUZZP01 upward) so one position's keyword can never be a prefix of another's.",
-	"-mode":                        "The step's mode: clusterbomb, pitchfork or sniper.",
-	"-H, -X, -b, -d":               "Headers, method, cookies and body all come from the raw request text, where you can see them and put a position in any of them.",
-	"-enc":                         "Set per position as its encoder, since an encoding applies to one payload rather than to the step.",
-	"-ack":                         "Sent automatically alongside autocalibration, naming this step's own keyword. Without it ffuf calibrates against its default FUZZ keyword, finds nothing to substitute into, and installs a filter derived from the live payload's own size.",
-	"-o, -of, -od":                 "The JSON report and the evidence directory, both read back by the framework. -od follows captureEvidence.",
-	"-s":                           "Always on. The progress bar redrawn thousands of times is noise in a database column.",
-	"-json, -c, -v, -V":            "Output formatting for a terminal nobody is watching. The framework parses the JSON report file instead.",
-	"-config":                      "Would load a file of options that silently overrides everything set here.",
-	"-or":                          "The report file is always wanted, including when a step matched nothing: that is a result.",
-	"-search, -noninteractive":     "Interactive console features with no meaning in a container run non-attached.",
-	"-debug-log":                   "Writes ffuf's internal log to a path inside the container. The step's stdout and the rendered command are already stored against the run.",
+	"-u, -request, -request-proto": "The request of the step.",
+	"-w": "The word list of each position.",
+	"-mode": "The mode of the step: clusterbomb, pitchfork or sniper.",
+	"-H, -X, -b, -d": "Part of the request text.",
+	"-enc": "Set for each position as its encoder.",
+	"-ack": "Set by the framework when calibration is on.",
+	"-o, -of, -od": "The report and the stored responses, which the framework reads.",
+	"-s": "Always on, so the output stays short.",
+	"-json, -c, -v, -V": "Not needed, because the framework reads the report file.",
+	"-config": "Not used, because a file could replace the settings you see here.",
+	"-or": "Not used, so the report always exists.",
+	"-search, -noninteractive": "Not used, because the scan runs without a terminal.",
+	"-debug-log": "Not needed, because the output of the step is stored.",
 }
 
 // FuzzOptionMeta is the same vocabulary again, typed and grouped, so a form can be BUILT from it
@@ -739,57 +718,57 @@ var FuzzOptionGroups = []string{"Pacing", "Connection", "Matchers", "Filters", "
 	"Behaviour", "Stop conditions", "Framework", "Refused"}
 
 var FuzzOptionMetas = map[string]FuzzOptionMeta{
-	"threads":    {Kind: "int", Group: "Pacing", Label: "Threads", Flag: "-t", Placeholder: "ffuf default 40"},
-	"rate":       {Kind: "int", Group: "Pacing", Label: "Rate limit", Flag: "-rate", Placeholder: "0, unlimited"},
-	"delay":      {Kind: "string", Group: "Pacing", Label: "Delay", Flag: "-p", Placeholder: "0.1 or 0.1-2.0"},
-	"timeout":    {Kind: "int", Group: "Pacing", Label: "Timeout", Flag: "-timeout", Placeholder: "seconds"},
-	"maxTime":    {Kind: "int", Group: "Pacing", Label: "Max time", Flag: "-maxtime", Placeholder: "seconds, 0 for none"},
-	"maxTimeJob": {Kind: "int", Group: "Pacing", Label: "Max time per job", Flag: "-maxtime-job", Placeholder: "seconds, 0 for none"},
+	"threads":    {Kind: "int", Group: "Pacing", Label: "Requests at the same time", Flag: "-t", Placeholder: "40"},
+	"rate":       {Kind: "int", Group: "Pacing", Label: "Rate limit", Flag: "-rate", Placeholder: "no limit"},
+	"delay":      {Kind: "string", Group: "Pacing", Label: "Pause between requests", Flag: "-p", Placeholder: "0.1 or 0.1-2.0"},
+	"timeout":    {Kind: "int", Group: "Pacing", Label: "Request timeout", Flag: "-timeout", Placeholder: "10 seconds"},
+	"maxTime":    {Kind: "int", Group: "Pacing", Label: "Time limit for the step", Flag: "-maxtime", Placeholder: "no limit, in seconds"},
+	"maxTimeJob": {Kind: "int", Group: "Pacing", Label: "Time limit for each job", Flag: "-maxtime-job", Placeholder: "no limit, in seconds"},
 
 	"proxyURL":    {Kind: "string", Group: "Connection", Label: "Proxy", Flag: "-x", Placeholder: "http://127.0.0.1:8080"},
-	"replayProxy": {Kind: "string", Group: "Connection", Label: "Replay proxy (matches only)", Flag: "-replay-proxy", Placeholder: "http://127.0.0.1:8080"},
+	"replayProxy": {Kind: "string", Group: "Connection", Label: "Proxy for results only", Flag: "-replay-proxy", Placeholder: "http://127.0.0.1:8080"},
 	"clientCert":  {Kind: "string", Group: "Connection", Label: "Client certificate", Flag: "-cc", Placeholder: "path in the ffuf container"},
 	"clientKey":   {Kind: "string", Group: "Connection", Label: "Client key", Flag: "-ck", Placeholder: "path in the ffuf container"},
 	"http2":       {Kind: "bool", Group: "Connection", Label: "HTTP/2", Flag: "-http2"},
-	"sni":         {Kind: "string", Group: "Connection", Label: "TLS SNI", Flag: "-sni", Placeholder: "defaults to the Host header"},
+	"sni":         {Kind: "string", Group: "Connection", Label: "TLS host name", Flag: "-sni", Placeholder: "same as the Host header"},
 
 	"matchStatus": {Kind: "string", Group: "Matchers", Label: "Status", Flag: "-mc", Placeholder: "200,301 or all"},
 	"matchSize":   {Kind: "string", Group: "Matchers", Label: "Size", Flag: "-ms"},
 	"matchWords":  {Kind: "string", Group: "Matchers", Label: "Words", Flag: "-mw"},
 	"matchLines":  {Kind: "string", Group: "Matchers", Label: "Lines", Flag: "-ml"},
-	"matchRegexp": {Kind: "string", Group: "Matchers", Label: "Regexp", Flag: "-mr"},
-	"matchTime":   {Kind: "string", Group: "Matchers", Label: "Time to first byte", Flag: "-mt", Placeholder: ">100 or <100"},
-	"matcherMode": {Kind: "enum", Group: "Matchers", Label: "Combine with", Flag: "-mmode",
+	"matchRegexp": {Kind: "string", Group: "Matchers", Label: "Text or pattern", Flag: "-mr"},
+	"matchTime":   {Kind: "string", Group: "Matchers", Label: "Response time", Flag: "-mt", Placeholder: ">100 or <100"},
+	"matcherMode": {Kind: "enum", Group: "Matchers", Label: "Combine matchers", Flag: "-mmode",
 		Choices: []string{"or", "and"}, Placeholder: "or"},
 
 	"filterStatus": {Kind: "string", Group: "Filters", Label: "Status", Flag: "-fc", Placeholder: "404"},
 	"filterSize":   {Kind: "string", Group: "Filters", Label: "Size", Flag: "-fs"},
 	"filterWords":  {Kind: "string", Group: "Filters", Label: "Words", Flag: "-fw"},
 	"filterLines":  {Kind: "string", Group: "Filters", Label: "Lines", Flag: "-fl"},
-	"filterRegexp": {Kind: "string", Group: "Filters", Label: "Regexp", Flag: "-fr"},
-	"filterTime":   {Kind: "string", Group: "Filters", Label: "Time to first byte", Flag: "-ft", Placeholder: ">100 or <100"},
-	"filterMode": {Kind: "enum", Group: "Filters", Label: "Combine with", Flag: "-fmode",
+	"filterRegexp": {Kind: "string", Group: "Filters", Label: "Text or pattern", Flag: "-fr"},
+	"filterTime":   {Kind: "string", Group: "Filters", Label: "Response time", Flag: "-ft", Placeholder: ">100 or <100"},
+	"filterMode": {Kind: "enum", Group: "Filters", Label: "Combine filters", Flag: "-fmode",
 		Choices: []string{"or", "and"}, Placeholder: "or"},
 
 	"followRedirects": {Kind: "bool", Group: "Behaviour", Label: "Follow redirects", Flag: "-r"},
-	"ignoreComments":  {Kind: "bool", Group: "Behaviour", Label: "Ignore # comments", Flag: "-ic"},
-	"rawURI":          {Kind: "bool", Group: "Behaviour", Label: "Send the URI unencoded", Flag: "-raw"},
+	"ignoreComments":  {Kind: "bool", Group: "Behaviour", Label: "Skip comments in the word list", Flag: "-ic"},
+	"rawURI":          {Kind: "bool", Group: "Behaviour", Label: "Send the URL without encoding", Flag: "-raw"},
 	"ignoreBody":      {Kind: "bool", Group: "Behaviour", Label: "Do not download the body", Flag: "-ignore-body"},
-	"scrapers":        {Kind: "string", Group: "Behaviour", Label: "Scraper groups", Flag: "-scrapers", Placeholder: "all"},
-	"scraperFile":     {Kind: "string", Group: "Behaviour", Label: "Scraper file", Flag: "-scraperfile", Placeholder: "path in the ffuf container"},
+	"scrapers":        {Kind: "string", Group: "Behaviour", Label: "Rules for extra details", Flag: "-scrapers", Placeholder: "all"},
+	"scraperFile":     {Kind: "string", Group: "Behaviour", Label: "File with your own rules", Flag: "-scraperfile", Placeholder: "path in the ffuf container"},
 
-	"autocalibration":         {Kind: "bool", Group: "Calibration", Label: "Autocalibration", Flag: "-ac"},
-	"autocalibrationPerHost":  {Kind: "bool", Group: "Calibration", Label: "Calibrate per host", Flag: "-ach"},
-	"autocalibrationStrategy": {Kind: "string", Group: "Calibration", Label: "Strategy", Flag: "-acs"},
-	"autocalibrationString":   {Kind: "string", Group: "Calibration", Label: "Probe string", Flag: "-acc"},
+	"autocalibration":         {Kind: "bool", Group: "Calibration", Label: "Calibrate automatically", Flag: "-ac"},
+	"autocalibrationPerHost":  {Kind: "bool", Group: "Calibration", Label: "Calibrate for each host", Flag: "-ach"},
+	"autocalibrationStrategy": {Kind: "string", Group: "Calibration", Label: "Calibration strategy", Flag: "-acs"},
+	"autocalibrationString":   {Kind: "string", Group: "Calibration", Label: "Calibration word", Flag: "-acc"},
 
 	"stopOnAll":    {Kind: "bool", Group: "Stop conditions", Label: "Stop on any error", Flag: "-sa"},
-	"stopOnErrors": {Kind: "bool", Group: "Stop conditions", Label: "Stop on spurious errors", Flag: "-se"},
-	"stopOn403":    {Kind: "bool", Group: "Stop conditions", Label: "Stop when mostly 403", Flag: "-sf"},
+	"stopOnErrors": {Kind: "bool", Group: "Stop conditions", Label: "Stop on unexpected errors", Flag: "-se"},
+	"stopOn403":    {Kind: "bool", Group: "Stop conditions", Label: "Stop when most responses are 403", Flag: "-sf"},
 
-	"captureEvidence":  {Kind: "bool", Group: "Framework", Label: "Capture request and response bytes", Placeholder: "on"},
+	"captureEvidence":  {Kind: "bool", Group: "Framework", Label: "Store requests and responses", Placeholder: "on"},
 	"useSessionTokens": {Kind: "bool", Group: "Framework", Label: "Use current session tokens", Placeholder: "off"},
-	"noiseGuard":       {Kind: "bool", Group: "Framework", Label: "Noise guard", Placeholder: "on"},
+	"noiseGuard":       {Kind: "bool", Group: "Framework", Label: "Leave out identical results", Placeholder: "on"},
 
 	"extensions":        {Kind: "unsupported", Group: "Refused", Label: "Extensions", Flag: "-e"},
 	"recursion":         {Kind: "unsupported", Group: "Refused", Label: "Recursion", Flag: "-recursion"},
@@ -799,6 +778,16 @@ var FuzzOptionMetas = map[string]FuzzOptionMeta{
 	"inputCmd":          {Kind: "unsupported", Group: "Refused", Label: "Input command", Flag: "-input-cmd"},
 	"inputNum":          {Kind: "unsupported", Group: "Refused", Label: "Input count", Flag: "-input-num"},
 	"inputShell":        {Kind: "unsupported", Group: "Refused", Label: "Input shell", Flag: "-input-shell"},
+}
+
+// fuzzOptionName is the name of an option on the screen. Matchers and filters share their labels, so the
+// flag is added.
+func fuzzOptionName(key string) string {
+	m, ok := FuzzOptionMetas[key]
+	if !ok {
+		return key
+	}
+	return m.Label + " (" + m.Flag + ")"
 }
 
 // UnrecognisedFuzzOptions names the keys in a step's options that nothing reads, so a caller is told

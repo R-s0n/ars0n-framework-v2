@@ -153,7 +153,7 @@ function FFUFSettingsModal({ show, handleClose, activeTarget }) {
           className={m.kind === 'int' ? 'af-tabular' : undefined}
           type={m.kind === 'int' ? 'number' : 'text'}
           min={m.kind === 'int' ? 0 : undefined}
-          placeholder={m.placeholder || 'not set'}
+          placeholder={m.placeholder || 'Not set'}
           value={values[key] ?? ''}
           onChange={(e) => draft.setValue(key, e.target.value)}
         />
@@ -167,7 +167,6 @@ function FFUFSettingsModal({ show, handleClose, activeTarget }) {
             {m.label || key}
           </Form.Label>
           {m.flag && <code className="af-option-flag">{m.flag}</code>}
-          <code className="af-option-flag">{key}</code>
           {overriddenBy.length > 0 && (
             <span className="af-a2-badge is-warning">
               Overridden by {overriddenBy.length === 1 ? 'step' : 'steps'} {overriddenBy.join(', ')}

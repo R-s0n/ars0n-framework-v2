@@ -101,10 +101,8 @@ func GetFuzzSettings(w http.ResponseWriter, r *http.Request) {
 		"groups":         FuzzOptionGroups,
 		"step_count":     stepCount,
 		"step_overrides": overrides,
-		"note": "These apply to every ffuf step of this flow that does not set the same key itself. A " +
-			"step always wins where the two disagree. The same keys, the same meanings and the same " +
-			"store are what manage_fuzz reads and writes, so a change here is visible there and the " +
-			"other way round.",
+		"note": "These settings apply to every ffuf step of this flow. A step that sets an option itself uses " +
+			"its own value.",
 	})
 }
 
