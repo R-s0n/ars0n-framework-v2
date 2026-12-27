@@ -966,7 +966,7 @@ func collectWebhookFindings(ctx context.Context, scanID string, tool VectorTool,
 // row is only useful if it can say which of a flaky detector's runs it came from.
 func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool VectorTool, vector vectorRow,
 	settings, sectionSettings map[string]any,
-	targetHeaderWords, targetParamWords []string, attempt int) (found []VectorFinding, _ []string, _ error) {
+	targetHeaderWords, targetParamWords []string, attempt int) (found []VectorFinding, warned []string, failed error) {
 
 	// Stamped here, on every way out, rather than trusted from each parser. A finding without these
 	// looks like one on an ordinary attack vector, its id fails the foreign key and the finding is
@@ -987,6 +987,14 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	input.Section = sectionSettings
 	input.Token = vectorToken(scanID, vector.ID)
 	input.ScopeTargetID = scopeTargetID
+	if material := cmdiHeldCredentials(scopeTargetID, input.Domain); material != nil {
+		input.QueryCredentials = material.QueryParams
+	}
+	// The address is part of what a tool prints and reports, so everything kept from this run goes
+	// through here. The caller stores it.
+	defer func() {
+		hideQueryCredentials(input, found, warned, &failed)
+	}()
 	// SSRFmap escalates to the cloud metadata readers when the finding that unlocked it proved a
 	// server-side FETCH rather than only an open redirect. Read per vector here (the composer is kept
 	// database-free); a false result -- no fetch signal, an open-redirect-only vector, or an
@@ -1170,7 +1178,12 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// Written BEFORE any of the branches below, all of which can return. A run that refused its
 			// arguments, timed out, or produced nothing is the run whose output is worth reading, so the
 			// trace has to survive the early exits rather than being recorded at the happy-path end.
-			recordVectorTrace(ctx, scanID, vector, tool, run, attempt, execArgs, output, err, timedOut, elapsed)
+			shownArgs := make([]string, len(execArgs))
+			for i, arg := range execArgs {
+				shownArgs[i] = input.withoutQueryCredentials(arg)
+			}
+			recordVectorTrace(ctx, scanID, vector, tool, run, attempt, shownArgs,
+				[]byte(input.withoutQueryCredentials(string(output))), err, timedOut, elapsed)
 
 			// A busy machine refuses a new process now and then. That is over in seconds, and one
 			// retry costs less than an untested vector.

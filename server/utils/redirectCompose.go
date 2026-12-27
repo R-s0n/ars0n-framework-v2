@@ -323,6 +323,11 @@ func SSRFmapRawRequest(v VectorInput) string {
 	if strings.TrimSpace(raw) == "" {
 		raw = rebuiltRawRequest(v)
 	}
+	if line, rest, ok := strings.Cut(raw, "\n"); ok {
+		if fields := strings.Fields(line); len(fields) == 3 && len(v.QueryCredentials) > 0 {
+			raw = fields[0] + " " + v.withQueryCredentials(fields[1]) + " " + fields[2] + "\r\n" + rest
+		}
+	}
 	switch v.InsertionPoint {
 	case "query":
 		return addRequestQuery(raw, v)

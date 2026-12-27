@@ -56,6 +56,8 @@ type VectorInput struct {
 	ResponseContentType string
 	// ObservedValues are the values recorded for the vector's parameters, where any were seen.
 	ObservedValues map[string]string
+	// QueryCredentials are the stored credentials that travel in the address of this vector's host.
+	QueryCredentials map[string]string
 	// Run is the sub-scan label, for tools that need more than one invocation per target. Empty for
 	// the tools that need only one.
 	Run string
@@ -95,7 +97,9 @@ type VectorInput struct {
 //
 // Every tool gets its URL from here, so a templated path (/users/{id}) is filled in here, once, with
 // the segments the crawl observed. See concretePath.
-func (v VectorInput) TargetURL() string { return v.targetURLOn(v.baseURL()) }
+func (v VectorInput) TargetURL() string {
+	return v.withQueryCredentials(v.targetURLOn(v.baseURL()))
+}
 
 // targetURLOn adds the vector's query and fragment to a scheme, host and path.
 func (v VectorInput) targetURLOn(base string) string {
