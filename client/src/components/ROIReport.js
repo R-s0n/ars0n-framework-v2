@@ -615,6 +615,20 @@ const PRIORITY_SEVERITY = {
   Low: 'low',
 };
 
+// A row of the report: with its score, and without the page body the score came from.
+export const scoreTargetURL = (row) => ({
+  ...row,
+  http_response: '',
+  _roi: calculateROIScore(row),
+  _hasBody: Boolean(getResponseBody(row)),
+});
+
+const loadResponseBody = async (id) => {
+  const response = await fetch(`/api/api/target-urls/${id}`);
+  if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+  return getResponseBody(await response.json());
+};
+
 const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchScopeTargets, loading = false, error = null }) => {
   const safeTargetURLs = Array.isArray(targetURLs) ? targetURLs : [];
   const [sortedTargets, setSortedTargets] = useState([]);
@@ -665,7 +679,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         const end = Math.min(i + CHUNK_SIZE, safeTargetURLs.length);
         for (let j = i; j < end; j += 1) {
           const target = safeTargetURLs[j];
-          const { score, breakdown } = calculateROIScore(target);
+          const { score, breakdown } = target._roi || calculateROIScore(target);
           const priority = getPriorityLevel(score);
           scored.push({
             ...target,
@@ -821,7 +835,6 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
       render: (t) => {
         const screenshotSrc = getScreenshotSrc(t);
         const headers = parseHeaders(t.http_response_headers) || {};
-        const body = getResponseBody(t);
         const katanaCount = parseKatanaURLs(t.katana_results).length;
         const ffufCount = parseFfufEndpoints(t.ffuf_results).length;
         const techs = Array.isArray(t.technologies) ? t.technologies : [];
@@ -921,12 +934,13 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
           });
         }
 
-        if (body) {
+        if (t._hasBody) {
           sections.push({
             key: 'response',
             type: 'http-response',
             title: 'Response',
-            content: body,
+            loadKey: t.id,
+            load: () => loadResponseBody(t.id),
           });
         }
 

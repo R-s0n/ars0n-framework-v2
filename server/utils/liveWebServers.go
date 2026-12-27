@@ -1302,7 +1302,7 @@ func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter,
 			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
-		ORDER BY roi_score DESC, created_at DESC` + pagination
+		ORDER BY roi_score DESC, created_at DESC, id` + pagination
 
 	rows, err := dbPool.Query(ctx, query, args...)
 	if err != nil {
@@ -1389,8 +1389,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// G1.1: optional lean projection (omit heavy blobs) + pagination. Both default to the
-	// original behavior (full payload, all rows), so existing callers are unaffected.
+	// G1.1: optional lean projection (only what a list shows) + pagination. The default is all rows.
 	pagination, extraArgs := parseTargetURLPagination(r)
 	args := append([]interface{}{scopeTargetID}, extraArgs...)
 	if r.URL.Query().Get("lean") == "true" {
@@ -1398,19 +1397,17 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// G1.3/G1.4: callers that don't need the heaviest blobs can opt out of them while keeping
-	// the rest of the analytical fields (katana/ffuf/dns/headers/findings). `?screenshot=false`
-	// drops the base64 screenshot (the ROI + MetaData screens lazy-load it via
-	// GET /target-urls/{id}/screenshot instead); `?response=false` drops the raw HTTP body
-	// (unused by the MetaData screen). Both default to the original full payload. A
-	// has_screenshot boolean is always added so the UI knows whether to request the image.
-	screenshotExpr := "COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '')"
-	if r.URL.Query().Get("screenshot") == "false" {
-		screenshotExpr = "''"
+	// The two heaviest fields are empty unless asked for: with them, the list of a large target is
+	// hundreds of megabytes, which a browser cannot read. `?screenshot=true` adds the base64
+	// screenshot (screens load it one by one from GET /target-urls/{id}/screenshot instead) and
+	// `?response=true` adds the page body. has_screenshot says whether there is an image to request.
+	screenshotExpr := "''"
+	if r.URL.Query().Get("screenshot") == "true" {
+		screenshotExpr = "COALESCE((SELECT encode(s.data, 'base64') FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id), screenshot, '')"
 	}
-	responseExpr := "http_response"
-	if r.URL.Query().Get("response") == "false" {
-		responseExpr = "''"
+	responseExpr := "''"
+	if r.URL.Query().Get("response") == "true" {
+		responseExpr = "http_response"
 	}
 
 	query := `
@@ -1448,7 +1445,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 			(EXISTS (SELECT 1 FROM target_url_screenshots s WHERE s.target_url_id = target_urls.id) OR (screenshot IS NOT NULL AND screenshot != '')) AS has_screenshot
 		FROM target_urls
 		WHERE scope_target_id = $1
-		ORDER BY roi_score DESC, created_at DESC` + pagination
+		ORDER BY roi_score DESC, created_at DESC, id` + pagination
 
 	rows, err := dbPool.Query(r.Context(), query, args...)
 	if err != nil {
