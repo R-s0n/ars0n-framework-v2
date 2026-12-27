@@ -66,6 +66,37 @@ func parseCommixOutput(stdout, report string, row vectorRow) []VectorFinding {
 	return findings
 }
 
+// sstimapIncomplete spots a run that tested nothing, or not everything. SSTImap says "not injectable" and
+// exits 0 also when no template engine or technique has the name in the settings, and when the target does
+// not answer.
+func sstimapIncomplete(stdout, report string) string {
+	text := stripANSI(stdout)
+	if strings.Contains(text, "Error: max retries exceeded for a connection") {
+		return "The target did not answer every request."
+	}
+	if strings.Contains(text, "appear to be not injectable") && !strings.Contains(text, " plugin is testing ") {
+		return "It ran no test at all. Check \"Template engine to test\", \"Techniques\" and \"Inputs to test\" " +
+			"in the settings of SSTImap."
+	}
+	return ""
+}
+
+// tinjaIncomplete spots a run that TInjA ended early. It exits 0 also when the target does not answer, when
+// the answers change to an error page halfway, and when its browser does not start.
+func tinjaIncomplete(stdout, report string) string {
+	for _, line := range strings.Split(stripANSI(stdout), "\n") {
+		_, why, failed := strings.Cut(line, "[ERR] ")
+		if !failed || strings.Contains(why, "Error closing page") {
+			continue
+		}
+		if why, inBrowser := strings.CutPrefix(why, "runHTMLinHeadless: Error opening page: "); inBrowser {
+			return "The browser could not open the page, so client-side injection was not tested. " + strings.TrimSpace(why)
+		}
+		return strings.TrimSpace(why)
+	}
+	return ""
+}
+
 // commixIncomplete spots a run that reached no verdict. Commix exits 0 whatever happens: also when the
 // target does not answer or answers with an error page, when a tamper script does not exist, and when it
 // crashes.
@@ -103,7 +134,7 @@ var commixTested = regexp.MustCompile(`Setting (.*?) ?parameter '([^']+)' for te
 
 // commixMissedInput reports a parameter of the vector that commix never sent a payload in. It says so in
 // passing and then ends like any other run: it did not find the name in the request, or it took the name
-// for an HTTP header, which it does for anything with "host" in it.
+// for an HTTP header, which it does with host, referer and user-agent when its image is an old one.
 func commixMissedInput(stdout string, row vectorRow) string {
 	if row.InsertionPoint != "query" && row.InsertionPoint != "body" {
 		return ""

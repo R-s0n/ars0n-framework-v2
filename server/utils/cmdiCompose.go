@@ -385,7 +385,7 @@ func ComposeCommix(v VectorInput, settings map[string]any, reportPath string) ([
 		// parameters; with it, both report 1. A scan whose results depend on whether the same target
 		// was scanned before is worse than a slow one, because the empty result looks like an answer.
 		"--flush-session",
-		"--output-dir", "/tmp/commix-out",
+		"--output-dir", reportPath+".commix",
 	)
 	return args, warnings
 }

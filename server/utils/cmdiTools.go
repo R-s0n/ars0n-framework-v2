@@ -190,6 +190,9 @@ var sstimapOwned = map[string]string{
 	"--bind-shell":      "Opens a shell on the target.",
 	"-R":                "Opens a shell on the target.",
 	"--reverse-shell":   "Opens a shell on the target.",
+	"--remote-shell":    "Only for shells, which the framework does not open.",
+	"-D":                "SSTImap crashes when it stores the file.",
+	"--download":        "SSTImap crashes when it stores the file.",
 	"-U":                "Writes a file to the target.",
 	"--upload":          "Writes a file to the target.",
 	"-F":                "Overwrites files on the target.",
@@ -230,10 +233,8 @@ var sstimapOptions = map[string]VectorOptionMeta{
 	"engine": {Kind: "string", Group: "Engines", Label: "Template engine to test", Flag: "-e", Placeholder: "found automatically", Help: "Use * to test all engines."},
 
 	// Payload. Only the non-interactive, read-only ones.
-	"tplCode":     {Kind: "string", Group: "Payload", Label: "Template code to run", Flag: "-T", Placeholder: "7*7", Help: "Runs in the template engine of the target. A calculation is enough to prove the finding."},
-	"evalCode":    {Kind: "string", Group: "Payload", Label: "Code to run", Flag: "-X", Help: "Runs on the target in the language of the application. Use a harmless line."},
-	"download":    {Kind: "string", Group: "Payload", Label: "File to download", Flag: "-D", Placeholder: "REMOTE LOCAL", Help: "The path on the target, then the path in the container."},
-	"remoteShell": {Kind: "string", Group: "Payload", Label: "Shell on the target", Flag: "--remote-shell", Placeholder: "/bin/sh"},
+	"tplCode":  {Kind: "string", Group: "Payload", Label: "Template code to run", Flag: "-T", Placeholder: "7*7", Help: "Runs in the template engine of the target. A calculation is enough to prove the finding."},
+	"evalCode": {Kind: "string", Group: "Payload", Label: "Code to run", Flag: "-X", Help: "Runs on the target in the language of the application. Use a harmless line."},
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -250,6 +251,7 @@ var tinjaOwned = map[string]string{
 	"--testheaders": "Taken from the attack vector.",
 	"-R":            "Taken from the attack vector.",
 	"--raw":         "Taken from the attack vector.",
+	"--http":        "TInjA knows it only for saved requests, which the framework does not use.",
 	"-j":            "The targets are the attack vectors.",
 	"--jsonl":       "The targets are the attack vectors.",
 	"--reportpath":  "Each vector gets its own report.",
@@ -270,7 +272,6 @@ var tinjaOptions = map[string]VectorOptionMeta{
 	"proxyurl": {Kind: "string", Group: "Request", Label: "Proxy", Flag: "--proxyurl", Placeholder: "http://127.0.0.1:8080",
 		Help: "Use an address the TInjA container can reach."},
 	"proxycertpath": {Kind: "path", Group: "Request", Label: "Proxy certificate", Flag: "--proxycertpath", Placeholder: "/app/wordlists/...", Help: wordlistFolderHelp},
-	"http":          {Kind: "bool", Group: "Request", Label: "Use HTTP instead of HTTPS", Flag: "--http", Placeholder: "off"},
 
 	// Pacing
 	"ratelimit": {Kind: "float", Group: "Pacing", Label: "Requests per second", Flag: "-r", Placeholder: "no limit"},
@@ -327,6 +328,7 @@ func init() {
 			InsertionPoints: VectorHTTPInsertionPoints,
 			Compose:         ComposeSSTImap,
 			Parse:           parseSSTImapOutput,
+			Incomplete:      sstimapIncomplete,
 			Timeout:         20 * time.Minute,
 			Limitation:      "SSTImap tests query, body, header, cookie and path vectors.",
 		},
@@ -340,6 +342,7 @@ func init() {
 			StartsBrowser:   true,
 			Compose:         ComposeTInjA,
 			Parse:           parseTInjAReport,
+			Incomplete:      tinjaIncomplete,
 			SkipReason:      tinjaSkipReason,
 			Timeout:         20 * time.Minute,
 			Limitation:      "TInjA tests query, body and header vectors. It cannot test cookies or the path.",

@@ -24,7 +24,7 @@ RUN sha=3f1b2fdbfd5e5b0acea0ebd8659603067fae8587 \
     && test "$(git -C /opt/commix rev-parse HEAD)" = "$sha" \
     && rm -rf /opt/commix/.git \
     && python /opt/commix/commix.py --version
-# commix takes any parameter whose name contains "host", "referer" or "user-agent" for an HTTP header, so
+# commix takes a parameter called "host", "referer" or "user-agent" for the HTTP header of that name, so
 # ?host= was never tested. Only a header it is really testing counts now, and the name of a parameter no
 # longer makes it test the header too: the framework asks for that with --level 3. With --smart it crashed
 # at the first parameter it skipped, on a variable that it sets only while testing. Fails if a patch did
