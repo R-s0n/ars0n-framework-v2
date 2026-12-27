@@ -1525,6 +1525,17 @@ func ProbeReflection(ctx context.Context, sender ReflectionRequestSender, target
 		}
 	}
 
+	// A GET can change data too, and its name is what gives it away: /deleteUser?id=7.
+	if u, err := url.Parse(target.URL); err == nil && flowDetectNamesAWrite(u.Path) {
+		return ReflectionOutcome{
+			InsertionPoint: target.InsertionPoint,
+			Status:         ReflectionProbeRefused,
+			Detail: "would_mutate(" + strings.ToUpper(strings.TrimSpace(target.Method)) + "): the endpoint " +
+				"name says it changes something, so no request was sent. The passive pass reads this input " +
+				"out of the stored request and response instead.",
+		}
+	}
+
 	// A decision already made and explained at plan time: the credential cases, the framework
 	// headers and the mutating bodies.
 	if target.SkipStatus != "" {
