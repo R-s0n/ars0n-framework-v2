@@ -9,10 +9,10 @@ function stableSerialize(value) {
     return JSON.stringify(value.map((v) => (typeof v === 'object' && v !== null ? stableSerialize(v) : v)));
   }
   if (value && typeof value === 'object') {
-    const keys = Object.keys(value).sort();
-    const out = {};
-    for (const k of keys) out[k] = value[k];
-    return JSON.stringify(out);
+    // Sorted at every level: a server is free to return the same nested document in another key order,
+    // and that must not read as an edit.
+    const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableSerialize(value[k])}`).join(',')}}`;
   }
   return JSON.stringify(value ?? null);
 }
@@ -228,7 +228,17 @@ export function useConfigDraft({
         setSaveError(result.error || 'Could not save settings.');
         return false;
       }
-      setBaselineValues({ ...values });
+      // `values` in the result is what the server stored, which can differ from what was typed (clamped,
+      // normalised, or with a revoked switch turned off). The form shows it and it is the new baseline,
+      // so a clean save never reads as unsaved changes. Without it the form is left alone, because the
+      // operator may have typed something while the save was in flight.
+      if (result && typeof result === 'object' && result.values && typeof result.values === 'object') {
+        const stored = { ...values, ...result.values };
+        setValues(stored);
+        setBaselineValues(stored);
+      } else {
+        setBaselineValues({ ...values });
+      }
       setBaselineSelection(new Set(selection));
       setSavedAt(Date.now());
       const customMsg = result && typeof result === 'object' ? result.notice : null;
