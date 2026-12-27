@@ -10,6 +10,8 @@ import {
 import useDebounce from '../hooks/useDebounce';
 import { copyToClipboard } from '../utils/miscUtils';
 import { renderMarkdown } from '../utils/renderMarkdown';
+import ResizeHandle from '../shell/ResizeHandle';
+import { useResizablePane } from '../shell/useResizablePane';
 
 const GROUPS = [
   { key: 'methodology', label: 'Methodology', prefix: 'methodology/', icon: 'bi-compass' },
@@ -87,6 +89,14 @@ export default function KnowledgeBasePage({ articlePath = null, onOpenArticle = 
   const pendingLine = useRef(null);
   const wantedPath = useRef(null);
   const docRef = useRef(null);
+  const kbPane = useResizablePane({
+    storageKey: 'ars0n.layout.kbSidebarWidth',
+    defaultWidth: 320,
+    minWidth: 220,
+    maxWidth: 440,
+    side: 'left',
+    getDynamicMax: () => (typeof window === 'undefined' ? 440 : window.innerWidth - 420),
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -278,8 +288,8 @@ export default function KnowledgeBasePage({ articlePath = null, onOpenArticle = 
         </div>
       </header>
 
-      <div className="kb-layout">
-        <aside className="kb-sidebar" aria-label="Knowledge base files">
+      <div className="kb-layout" style={{ '--kb-sidebar-w': `${kbPane.width}px` }}>
+        <aside id="af-kb-sidebar" className="kb-sidebar" aria-label="Knowledge base files">
           <div className="kb-search">
             <Form.Control
               size="sm"
@@ -345,6 +355,12 @@ export default function KnowledgeBasePage({ articlePath = null, onOpenArticle = 
               })
             )}
           </div>
+          <ResizeHandle
+            {...kbPane.handleProps}
+            controlsId="af-kb-sidebar"
+            label="Resize knowledge base sidebar"
+            className="af-resize-handle--kb"
+          />
         </aside>
 
         <div className="kb-doc" ref={docRef}>
