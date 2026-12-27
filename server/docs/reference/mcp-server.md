@@ -26,6 +26,22 @@ An admin can change these under **Settings**, **MCP server**. A change takes eff
 - **Results per query:** How many rows a tool returns when the assistant does not ask for a number.
 - **Length of scan output, in characters:** How much of a long scan output a tool returns when the assistant does not ask for a length.
 
+### Load only some of the tools
+
+Some assistants load the text of every tool at the start, about 100,000 tokens. You can add `?tools=` with one of these names to the address, for example `http://127.0.0.1:3001/mcp?tools=wildcard`.
+
+| Name | Tools | Characters | For |
+| --- | --- | --- | --- |
+| `core` | 53 | 64,000 | Targets, scans, results, goals, notes, the knowledge base and these docs. |
+| `wildcard` | 65 | 80,000 | `core` and the tools for Wildcard targets. |
+| `company` | 75 | 97,000 | `core` and the tools for Company targets. |
+| `url` | 130 | 355,000 | `core` and the tools for URL targets, such as attack vectors, logins and the repeater. |
+| `all` | 163 | 405,000 | Everything, also the tools for settings and exports. This is what you get without `?tools=`. |
+
+Four characters are about one token. A tool outside the set cannot be called by name either. To change the set, change the address and connect again.
+
+## Sessions
+
 A session that nobody uses for two hours is closed. The assistant connects again by itself.
 
 ## Related pages

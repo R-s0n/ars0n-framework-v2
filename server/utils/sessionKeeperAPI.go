@@ -7,11 +7,13 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // GetSessionKeepersHandler: GET /session-keepers/target/{scope_target_id}
@@ -83,7 +85,12 @@ func DeleteSessionKeeperHandler(w http.ResponseWriter, r *http.Request) {
 		writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "id must be a UUID"})
 		return
 	}
-	if err := DeleteSessionKeeper(context.Background(), id); err != nil {
+	err := DeleteSessionKeeper(context.Background(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeSessionTokenJSON(w, http.StatusNotFound, map[string]interface{}{"error": "There is no session keeper with this id."})
+		return
+	}
+	if err != nil {
 		writeSessionTokenJSON(w, http.StatusInternalServerError, map[string]interface{}{"error": err.Error()})
 		return
 	}

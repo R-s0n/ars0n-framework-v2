@@ -17,7 +17,7 @@ if (DSN) {
 
 const { Pool } = require('pg');
 const db = require('../src/db');
-const { runWithPrincipal } = require('../src/security');
+const { runWithPrincipal, assertTargetAccessForPrincipal } = require('../src/security');
 const bugbounty = require('../src/tools/bugbounty');
 const analysis = require('../src/tools/analysis');
 const servers = require('../src/tools/servers');
@@ -77,6 +77,10 @@ test.before(async () => {
     VALUES ($1, $2, $3, 'success')`, [ids.metadata, ids.company, ids.ports]);
   await put(`INSERT INTO live_web_servers (scan_id, ip_address, port, protocol, url, status_code)
     VALUES ($1, '192.0.2.9', 443, 'https', $2, 200)`, [ids.ports, `https://192.0.2.9/${mark}`]);
+  await put(`INSERT INTO parameter_enumeration_results
+    (scan_id, scan_type, scope_target_id, endpoint_url, parameter_name, parameter_type)
+    SELECT $1, 'arjun', $2, $3, 'p' || n, 'query' FROM generate_series(1, 60) n`,
+  [ids.nuclei, ids.url, `https://${host}/search`]);
 });
 
 test.after(async () => {
@@ -179,6 +183,23 @@ maybe('a restricted target shows up for nobody without access', async () => {
     const refused = await as('member', read);
     assert.ok(!hiddenIn(refused), `${tool} shows a restricted target to a member without access`);
     assert.notDeepEqual(refused, seen, `${tool} answers the owner and an outsider the same`);
+  }
+});
+
+maybe('query_parameters says how many there are', async () => {
+  const { arjun } = await recon.queryParameters(inUrl);
+  assert.deepEqual([arjun.parameters.length, arjun.returned, arjun.total, arjun.truncated], [50, 50, 60, true]);
+});
+
+maybe('an id without a target is told apart from a target without access', async () => {
+  const check = (principal, target) => assertTargetAccessForPrincipal(principal, target, db.query);
+  const admin = { userId: 'static-admin', isAdmin: true };
+  const member = { userId: ids.member, isAdmin: false };
+  assert.equal((await check(admin, ids.hidden)).allowed, true);
+  assert.equal((await check(member, ids.hidden)).error, 'TARGET_ACCESS_DENIED');
+  for (const who of [admin, member]) {
+    assert.equal((await check(who, id())).error, 'TARGET_NOT_FOUND');
+    assert.equal((await check(who, 'not-an-id')).error, 'TARGET_NOT_FOUND');
   }
 });
 

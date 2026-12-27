@@ -904,9 +904,14 @@ func DeleteAttackVector(w http.ResponseWriter, r *http.Request) {
 	if restore {
 		clause = "deleted_at = NULL"
 	}
-	if _, err := dbPool.Exec(context.Background(),
-		`UPDATE attack_vectors SET `+clause+` WHERE id = $1`, id); err != nil {
+	tag, err := dbPool.Exec(context.Background(),
+		`UPDATE attack_vectors SET `+clause+` WHERE id = $1`, id)
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeJSONError(w, http.StatusNotFound, "unknown_vector", "There is no attack vector with this id.")
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"deleted": !restore, "restored": restore})

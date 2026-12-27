@@ -25,6 +25,27 @@ function isInsideDir(base, candidate) {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+// The export folder is a Docker volume, so the person needs a command to get the file out. The name is
+// the container_name in docker-compose.yml. A file name with other characters is not put in a command
+// that somebody pastes into a shell: that copies the whole folder.
+const CONTAINER_NAME = 'ars0n-framework-v2-mcp-server-1';
+
+function copyCommand(target, inContainer = fs.existsSync('/.dockerenv')) {
+  if (!inContainer) return undefined;
+  const source = /^[\w ./-]+$/.test(target) ? target : exportDir();
+  return `docker cp "${CONTAINER_NAME}:${source}" .`;
+}
+
+function savedFile(target) {
+  const command = copyCommand(target);
+  return {
+    saved_path: target,
+    copy_command: command,
+    copy_note: command && 'saved_path is inside the mcp-server container. The user runs copy_command on the '
+      + 'computer that runs Docker, and the file lands in the folder they are in.',
+  };
+}
+
 function resolveFilePath(p) {
   if (typeof p !== 'string' || p.trim() === '' || p.includes('\0')) {
     throw new Error('file_path must be a non-empty relative path inside the export directory');
@@ -381,7 +402,7 @@ async function manageDatabaseBundle(params) {
         try {
           const target = resolveFilePath(params.file_path);
           fs.writeFileSync(target, buf);
-          out.saved_path = target;
+          Object.assign(out, savedFile(target));
         } catch (e) {
           return { error: `bundle built but could not write file_path: ${e.message}` };
         }
@@ -462,7 +483,7 @@ async function exportScanData(params) {
     try {
       const target = resolveFilePath(params.file_path);
       fs.writeFileSync(target, buf);
-      out.saved_path = target;
+      Object.assign(out, savedFile(target));
     } catch (e) {
       return { error: `export ok but could not write file_path: ${e.message}` };
     }
@@ -567,5 +588,5 @@ module.exports = {
   exportScanDataSchema, exportScanData,
   hackeroneScopeSchema, hackeroneScope,
   manageMcpConfigSchema, manageMcpConfig,
-  resolveFilePath,
+  resolveFilePath, copyCommand,
 };

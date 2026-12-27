@@ -124,10 +124,11 @@ module.exports = {
 
   get_auto_scan_sessions: {
     step: S_PRE,
-    tool: 'Auto-scan session history: status, start and end times, the steps that completed, and ' +
-      'the two final counts the run ended on.',
-    lies: 'steps_run records COMPLETIONS, not attempts, so a step that died mid-flight is simply ' +
-      'absent rather than marked failed, and a short list reads as a short sequence.',
+    tool: 'Auto-scan session history, newest first: status, start and end times, the steps that ' +
+      'ran, were skipped and failed, and the two final counts the run ended on.',
+    lies: '"completed" means the sequence reached its end, not that every step worked: a failed step ' +
+      'is in steps_run too. failed_steps gives the reason per step and error_message the summary, and ' +
+      'what a failed or skipped step would have found is unknown rather than absent.',
     next: 'get_tool_output, then start_auto_scan',
     derived: true,
   },
