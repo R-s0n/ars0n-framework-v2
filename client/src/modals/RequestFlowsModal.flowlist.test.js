@@ -110,6 +110,8 @@ const FLOWS_RESPONSE = {
 // The DETAIL response carries the STORED name, which is empty when nobody has named the flow. The
 // list's "(Automated Flow Detected)" is a default the server fills the title in with, and seeding
 // the name box from it would let a Save store the placeholder as a name somebody chose.
+let detectedNodes = [];
+let detectedVersions = [];
 const detectedDetail = (name, description) => ({
   flow: {
     ...DETECTED,
@@ -117,7 +119,7 @@ const detectedDetail = (name, description) => ({
     name: name || undefined,
     description: description || undefined,
   },
-  nodes: [],
+  nodes: detectedNodes,
   edges: [],
   hidden_count: 0,
   show_all: false,
@@ -181,12 +183,14 @@ describe('the Request Flows list', () => {
     calls = [];
     detectedName = '';
     detectedDesc = '';
+    detectedNodes = [];
+    detectedVersions = [];
     global.fetch = vi.fn((url, init) => {
       const u = String(url);
       const method = (init && init.method) || 'GET';
       calls.push({ url: u, method, body: init && init.body ? JSON.parse(init.body) : null });
       if (u.includes('/flows?')) return respond(FLOWS_RESPONSE);
-      if (u.includes('/versions')) return respond({ versions: [] });
+      if (u.includes('/versions')) return respond({ versions: detectedVersions });
       if (u.includes(`/replay-request/flow/${encodeURIComponent(DETECTED_ID)}/name`)) {
         const payload = init && init.body ? JSON.parse(init.body) : {};
         // The server's own rule: both fields are pointers, so an omitted one is left alone.
@@ -386,6 +390,22 @@ describe('the Request Flows list', () => {
 
     // The list row picks the new title up without waiting for a refetch.
     expect(rows()[0].firstElementChild.textContent).toContain('(v2)');
+  });
+
+  // The built flow used to come back with the recorded requests, without a word about the edits.
+  test('Edit as flow sends the edited requests along', async () => {
+    const capture = { id: 'capture-1', method: 'POST', url: 'https://app.example.test/save', status_code: 200, resource_type: 'xhr' };
+    detectedNodes = [capture];
+    detectedVersions = [
+      { id: 'v1', capture_id: 'capture-1', label: 'Original', is_original: true, raw_request: 'POST /save HTTP/1.1\r\nHost: h\r\n\r\na\nb' },
+      { id: 'v2', capture_id: 'capture-1', label: 'Edited', is_original: false, created_at: '2026-01-02T00:00:00Z', raw_request: 'POST /save HTTP/1.1\r\nHost: h\r\n\r\na\nbc\r\n' },
+    ];
+    await open();
+    await click(rows()[2]);
+    await click(Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Edit as flow')));
+
+    const [built] = calls.filter((c) => c.url.endsWith('/from-flow'));
+    expect(built.body.overrides).toEqual({ 'capture-1': detectedVersions[1].raw_request });
   });
 
   test('a built flow is never sent to the detected-flow routes', async () => {
