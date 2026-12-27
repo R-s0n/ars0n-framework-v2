@@ -51,7 +51,7 @@ const initiateSubdomainizerScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Subdomainizer scan', error);
+    notifyScanError('subdomainizer', error, activeTarget?.id);
     console.error('Error initiating Subdomainizer scan:', error);
     setIsSubdomainizerScanning(false);
     return false;

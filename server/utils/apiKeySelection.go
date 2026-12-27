@@ -14,11 +14,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// toolAPIKey is a saved key. Censys uses the app id and secret, every other tool the API key.
+// toolAPIKey is a saved key. Censys also needs the ID of the organization that pays for the searches.
 type toolAPIKey struct {
-	APIKey    string `json:"api_key"`
-	AppID     string `json:"app_id"`
-	AppSecret string `json:"app_secret"`
+	APIKey         string `json:"api_key"`
+	OrganizationID string `json:"organization_id"`
+	// AppID is left from the time when Censys used an App ID and secret. It only tells an old key apart.
+	AppID string `json:"app_id"`
 }
 
 // loadToolAPIKey returns the key chosen in Settings for a tool, or its newest one while none is chosen.
@@ -47,14 +48,24 @@ func loadToolAPIKey(ctx context.Context, toolName string) (toolAPIKey, error) {
 		log.Printf("[API-KEYS] The %s key %s could not be read: %v", toolName, id, err)
 		return toolAPIKey{}, fmt.Errorf("The %s API key could not be read. Save it again in Settings, API keys.", toolName)
 	}
-	empty := strings.TrimSpace(key.APIKey) == ""
-	if toolName == "Censys" {
-		empty = strings.TrimSpace(key.AppID) == "" || strings.TrimSpace(key.AppSecret) == ""
+	key.APIKey = strings.TrimSpace(key.APIKey)
+	key.OrganizationID = strings.TrimSpace(key.OrganizationID)
+	if toolName == "Censys" && key.APIKey == "" && key.AppID != "" {
+		return toolAPIKey{}, errors.New("Censys no longer accepts an App ID and secret. Create a personal access token on accounts.censys.io, add it in Settings, API keys, and delete the old key.")
 	}
-	if empty {
+	if key.APIKey == "" {
 		return toolAPIKey{}, fmt.Errorf("The %s API key is empty. Save it again in Settings, API keys.", toolName)
 	}
+	if toolName == "Censys" && key.OrganizationID == "" {
+		return toolAPIKey{}, errors.New("The Censys key has no organization ID, which a search needs. Only paid Censys plans have one. Add the key again with it in Settings, API keys.")
+	}
 	return key, nil
+}
+
+// ToolKeyUsable reports whether the scans of a tool can work with the key they use now.
+func ToolKeyUsable(ctx context.Context, toolName string) bool {
+	_, err := loadToolAPIKey(ctx, toolName)
+	return err == nil
 }
 
 // GetAPIKeyStatus handles GET /api/api-keys/status: which tools have a key their scans can use. Any

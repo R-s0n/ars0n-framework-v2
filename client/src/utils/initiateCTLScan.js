@@ -44,7 +44,7 @@ const initiateCTLScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('CTL scan', error);
+    notifyScanError('ctl', error, activeTarget?.id);
     console.error('Error initiating CTL scan:', error);
     setIsCTLScanning(false);
     return false;

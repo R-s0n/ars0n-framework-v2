@@ -151,6 +151,72 @@ describe('the repeater display controls do not change the bytes', () => {
     expect(secondSend).toContain(`/a?q=${LONG} HTTP/1.1`);
   });
 
+  const editor = () => document.querySelector('textarea[aria-label="Request"]');
+  const type = async (value) => {
+    const { set } = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+    await act(async () => {
+      set.call(editor(), value);
+      editor().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const lastSent = () => sends()[sends().length - 1].body.raw_request;
+  const post = (body) => `POST /save HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\n${body}`;
+
+  // Opening a request used to parse its JSON body and write it again, and that copy was sent.
+  test.each([
+    ['odd spacing', '{"a" :1,\t"b":[ ]}\n'],
+    ['unicode escapes', '{"q":"\\u003cb\\u003e"}'],
+    ['big numbers', '{"id":1234567890123456789,"price":1.0}'],
+    ['repeated keys', '{"role":"user","role":"admin"}'],
+    ['CRLF line breaks', '{\r\n"a":1\r\n}\r\n'],
+    ['mixed line breaks', 'a\nb\r\nc\r'],
+    ['a binary body', 'base64,iVBORw0KGgr//gAB'],
+  ])('a request with %s is sent as it was recorded', async (kind, body) => {
+    captureRaw = post(body);
+    await open();
+    await clickReplay();
+    expect(lastSent()).toBe(captureRaw);
+    expect(document.body.textContent.includes('This body is binary')).toBe(body.startsWith('base64,'));
+
+    // An edit of a header changes that header and nothing else.
+    await act(async () => { document.querySelector('#replay-formatted-view').click(); });
+    await type(editor().value.replace('Host: h', 'Host: h2'));
+    await clickReplay();
+    expect(lastSent()).toBe(captureRaw.replace('Host: h', 'Host: h2'));
+  });
+
+  test('the formatted view is only a view until it is edited, and then says so', async () => {
+    captureRaw = post('{"id":1234567890123456789,"id":2}');
+    await open();
+    const shown = editor().value;
+    expect(shown).toContain('{\n  "id": 1234567890123456789,\n  "id": 2\n}');
+    expect(document.body.textContent).not.toContain('You edited the formatted view');
+
+    await type(shown.replace('Host: h', 'Host: h2'));
+    expect(document.body.textContent).not.toContain('You edited the formatted view');
+    await clickReplay();
+    expect(lastSent()).toBe(captureRaw.replace('Host: h', 'Host: h2'));
+    await type(shown);
+
+    await type(shown.replace('"id": 2', '"id": 3'));
+    expect(document.body.textContent).toContain('You edited the formatted view');
+    expect(editor().value).toBe(shown.replace('"id": 2', '"id": 3'));
+    await clickReplay();
+    expect(lastSent()).toBe(post('{\r\n  "id": 1234567890123456789,\r\n  "id": 3\r\n}'));
+
+    await type(shown);
+    expect(document.body.textContent).not.toContain('You edited the formatted view');
+    await clickReplay();
+    expect(lastSent()).toBe(captureRaw);
+  });
+
+  test('raw mode shows the exact bytes', async () => {
+    captureRaw = post('{"a":1}');
+    await open();
+    await act(async () => { document.querySelector('#replay-raw-mode').click(); });
+    expect(editor().value).toBe(captureRaw.replace(/\r\n/g, '\n'));
+  });
+
   // The one control that IS allowed to change bytes. It must change the length header too.
   test('Format JSON body rewrites the body and recomputes Content-Length', async () => {
     captureRaw = JSON_RAW;

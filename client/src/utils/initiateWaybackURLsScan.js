@@ -31,8 +31,6 @@ export const initiateWaybackURLsScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[WAYBACKURLS] WaybackURLs scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsWaybackURLsScanning,
@@ -43,7 +41,7 @@ export const initiateWaybackURLsScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Wayback URLs scan', error);
+    notifyScanError('waybackurls', error, activeTarget?.id);
     console.error('[WAYBACKURLS] Error initiating WaybackURLs scan:', error);
     setIsWaybackURLsScanning(false);
     return false;

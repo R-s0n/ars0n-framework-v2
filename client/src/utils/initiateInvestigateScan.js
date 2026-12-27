@@ -31,9 +31,6 @@ const initiateInvestigateScan = async (
     await throwIfRefused(response);
 
     setIsInvestigateScanning(true);
-    
-    const responseData = await response.json();
-    console.log('Investigate scan initiated:', responseData);
 
     monitorInvestigateScanStatus(
       activeTarget,
@@ -44,7 +41,7 @@ const initiateInvestigateScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Investigate scan', error);
+    notifyScanError('investigate', error, activeTarget?.id);
     console.error('Error initiating investigate scan:', error);
     setIsInvestigateScanning(false);
     return false;

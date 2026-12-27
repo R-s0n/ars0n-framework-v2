@@ -57,7 +57,16 @@ Without recovery codes, ask an admin to choose **Reset two-factor** on your row 
 
 ### TOTP codes fail after an update or server move
 
-Your Master KEK (`ARS0N_MASTER_KEY` or `/app/temp/.ars0n_master_key` in the `api_secrets` volume) does not match the key used when TOTP was enrolled. Restore the original encryption key and restart `api`. See [Restore a backup](../run/restore-a-backup.md).
+The page says that the server cannot check authenticator codes. Your Master KEK (`ARS0N_MASTER_KEY` or `/app/temp/.ars0n_master_key` in the `api_secrets` volume) does not match the key used when TOTP was enrolled. Sign in with a recovery code, or put the original key back. See [How secrets are stored](../security/how-secrets-are-stored.md).
+
+### The database is not answering
+
+You are still signed in, and nothing is wrong with your password. The database is restarting or has stopped. The page tries again by itself every few seconds. If the message stays, look at the database:
+
+```bash
+docker compose ps db
+docker compose up -d --wait db
+```
 
 ### Passkey button is missing
 

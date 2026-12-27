@@ -6,19 +6,20 @@ summary: What comes next.
 
 ## The list
 
-This roadmap covers the **open-source (`GPL-3.0`) self-hosted Ars0n Framework v2**. Commercial hosted services offered separately by Ars0n Security are tracked independently.
+This is the plan for the open source Ars0n Framework v2. Services that Ars0n Security offers separately are not part of it.
 
-| Milestone | Status | Focus |
+| Version | Status | What it brings |
 | --- | --- | --- |
-| **v2.0.0-rc.1 + Pre-GA core** | Completed | Security hardening, PostgreSQL 18.6 migrations, multi-user RBAC, Docker Execution Broker, 4-network segmentation, 163-tool MCP server, dark-mode design system, nested and custom workflows, and in-app docs and help. |
-| **v2.0.0 GA** | Next | Cross-platform early-access verification (Windows 11, macOS Apple Silicon, Ubuntu 24.04), VPS pentest and 10k+ asset `.rs0n` regression pass, Chrome Web Store listing for the Manual Crawling Extension, and signed multi-arch GHCR release. |
-| **v2.1+** | Planned | Scheduled recurring scans with diff-based alerting for new subdomains, live servers, and findings, plus additional workflows. |
-| **Year 2 Stage 1 community transition** | Planned | Transfer repository to the `ars0n-security` GitHub org, invite vetted community triage members from Discussions and `rs0n.win`, and open DCO-based pull requests for docs, knowledge base, wordlists, and later scanner containers. |
+| **2.0.0-beta.1** | Current | The new workspace with Company, Wildcard and URL workflows, your own workflows, accounts and teams, 163 tools for AI assistants, Activity and AI mode, and these docs. |
+| **More betas** | Next | What you report, tests on Windows, Mac and Linux, and example data you can import. |
+| **2.0.0** | Next | The same framework, out of beta. The browser extension in the Chrome Web Store. |
+| **2.1 and later** | Planned | Scans that repeat on a schedule and tell you what is new, and more target types. |
 
 ## Notes
 
-- **Planned target types (under construction):** Eight future target types appear in the **Add scope target** dialog and **Workflows** catalog as upcoming workflows: **API**, **Mobile**, **Source code**, **Network range**, **Desktop app**, **AI app**, **Smart contract**, and **Hardware and IoT**. Only **Company**, **Wildcard**, and **URL** are active today.
-- **Pure open source:** Ars0n Framework v2 remains `GPL-3.0` with no Contributor License Agreement (CLA).
+- **Target types in planning:** API, Mobile, Source code, Network range, Desktop app, AI app, Smart contract, and Hardware and IoT. Only Company, Wildcard and URL work today.
+- **License:** GPL-3.0, without a contributor license agreement.
+- **Ideas:** Tell us what you miss on [rs0n.win](https://rs0n.win) or in a [GitHub issue](https://github.com/R-s0n/ars0n-framework-v2/issues).
 
 ## Related pages
 

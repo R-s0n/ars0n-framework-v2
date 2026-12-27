@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AppModal,
   Button,
@@ -298,6 +298,20 @@ export const coverageReadout = (status) => {
   };
 };
 
+const FINISHED_AS = {
+  completed: 'Finished',
+  incomplete: 'Not complete',
+  cancelled: 'Cancelled',
+  error: 'Failed',
+};
+
+// The first sentence of what the run says about itself, for a run that did not answer its plan.
+const whyNotComplete = (status) => {
+  if (status.status === 'completed') return '';
+  const [first] = String(status.error || '').trim().split(/(?<=[.!?])\s/);
+  return first || '';
+};
+
 export const runHeadline = (status) => {
   if (!status || !status.hasRun) {
     return {
@@ -345,10 +359,12 @@ export const runHeadline = (status) => {
   return {
     kind: 'finished',
     tone: r.worthScanning > 0 ? ACCENT : UNKNOWN,
-    title: `Finished: ${fmt(r.worthScanning)} worth scanning, ${fmt(r.ruledOut)} ruled out, ${tail}.`,
-    detail: r.worthScanning > 0
-      ? 'Open Pointers for the evidence and the tool to point at each one.'
-      : '',
+    title: `${FINISHED_AS[status.status] || 'Finished'}: ${fmt(r.worthScanning)} worth scanning, `
+      + `${fmt(r.ruledOut)} ruled out, ${tail}.`,
+    detail: [
+      whyNotComplete(status),
+      r.worthScanning > 0 ? 'Open Pointers for the evidence and the tool to point at each one.' : '',
+    ].filter(Boolean).join(' '),
   };
 };
 
@@ -567,11 +583,8 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
 
   const targetId = activeTarget && activeTarget.id;
 
-  const load = useCallback(async () => {
-    if (!show || !targetId) return;
-    setLoading(true);
+  const readStatus = useCallback(async () => {
     setStatusError('');
-    setVerdictError('');
     try {
       const res = await fetch(`/api/triage/${targetId}/run/status`);
       if (!res.ok) {
@@ -590,6 +603,13 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
         + 'How much of this target was measured is unknown, which is not the same as clean.'
       );
     }
+  }, [targetId]);
+
+  const load = useCallback(async () => {
+    if (!show || !targetId) return;
+    setLoading(true);
+    setVerdictError('');
+    await readStatus();
 
     try {
       const res = await fetch(`/api/triage/${targetId}/run/verdicts`);
@@ -608,7 +628,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
       setVerdictError(`The verdicts could not be read: ${err.message}.`);
     }
     setLoading(false);
-  }, [show, targetId]);
+  }, [show, targetId, readStatus]);
 
   useEffect(() => {
     load();
@@ -634,14 +654,25 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
     };
   }, [show, targetId]);
 
+  // The verdicts of a large run are tens of megabytes, so a poll reads the status only. They are read
+  // when the window opens, with Refresh, and once when the run ends.
   const running = Boolean(status && status.running);
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && status && !running) load();
+    if (status) wasRunning.current = running;
+  }, [status, running, load]);
   useEffect(() => {
     if (!show || !targetId || !running) return undefined;
-    const timer = setInterval(() => {
-      load();
+    let pending = false;
+    const timer = setInterval(async () => {
+      if (pending) return;
+      pending = true;
+      await readStatus();
+      pending = false;
     }, 3000);
     return () => clearInterval(timer);
-  }, [show, targetId, running, load]);
+  }, [show, targetId, running, readStatus]);
 
   const act = useCallback(async (kind) => {
     if (!targetId) return;
@@ -776,6 +807,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
               <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: QUIET }}>
                 {`run ${status.runId}`}
                 {status.createdAt ? `, started ${status.createdAt}` : ''}
+                {status.rate ? `, at most ${Number(status.rate.perSecond.toFixed(2))} requests per second (from ${status.rate.from})` : ''}
                 {status.error ? ` \u00b7 the run recorded: ${status.error}` : ''}
               </div>
             )}

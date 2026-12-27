@@ -102,6 +102,10 @@ func (j bypassScopeJudge) InScope(rawURL string) bool {
 	if host == "" {
 		return false
 	}
+	if j.scope != nil && len(j.scope.rules) > 0 {
+		// A rule can name a port, which the host alone cannot answer.
+		return !IsDeniedFlowHost(j.denied, host) && j.scope.AllowsURL(rawURL)
+	}
 	return bypassHostAllowed(j.scope, j.denied, host)
 }
 

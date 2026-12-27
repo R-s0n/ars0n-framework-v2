@@ -73,6 +73,7 @@ type vectorScanCase struct {
 type vectorScanOutcome struct {
 	status, reason, scanError string
 	findings, traces          int
+	stored                    string // everything the scan wrote about this vector
 }
 
 func runVectorScanCase(t *testing.T, ctx context.Context, tc vectorScanCase) vectorScanOutcome {
@@ -109,12 +110,16 @@ func runVectorScanCase(t *testing.T, ctx context.Context, tc vectorScanCase) vec
 		tool.Category = "cmdi"
 	}
 	tool.InsertionPoints = VectorHTTPInsertionPoints
-	tool.Compose = func(VectorInput, map[string]any, string) ([]string, []string) { return []string{}, nil }
-	tool.Parse = func(stdout, _ string, row vectorRow) []VectorFinding {
-		if !strings.Contains(stdout, "VULNERABLE") {
-			return nil
+	if tool.Compose == nil {
+		tool.Compose = func(VectorInput, map[string]any, string) ([]string, []string) { return []string{}, nil }
+	}
+	if tool.Parse == nil {
+		tool.Parse = func(stdout, _ string, row vectorRow) []VectorFinding {
+			if !strings.Contains(stdout, "VULNERABLE") {
+				return nil
+			}
+			return []VectorFinding{{VectorID: row.ID, Tool: "helper", Kind: "test", URL: row.EvidenceURL}}
 		}
-		return []VectorFinding{{VectorID: row.ID, Tool: "helper", Kind: "test", URL: row.EvidenceURL}}
 	}
 
 	rows, err := loadRowsFor(ctx, tool, target)
@@ -137,10 +142,14 @@ func runVectorScanCase(t *testing.T, ctx context.Context, tc vectorScanCase) vec
 	if err := dbPool.QueryRow(ctx, `
 		SELECT v.status, v.reason, COALESCE(s.error, ''),
 		       (SELECT COUNT(*) FROM vector_findings f WHERE f.scan_id = s.id),
-		       (SELECT COUNT(*) FROM vector_scan_traces tr WHERE tr.scan_id = s.id)
+		       (SELECT COUNT(*) FROM vector_scan_traces tr WHERE tr.scan_id = s.id),
+		       CONCAT(s::text, v::text,
+		         (SELECT string_agg(f::text, ' ') FROM vector_findings f WHERE f.scan_id = s.id),
+		         (SELECT string_agg(tr::text, ' ') FROM vector_scan_traces tr WHERE tr.scan_id = s.id),
+		         (SELECT string_agg(o::text, ' ') FROM vector_rate_observations o WHERE o.scan_id = s.id))
 		FROM vector_scans s JOIN vector_scan_vectors v ON v.scan_id = s.id
 		WHERE s.id = $1`, scanID).Scan(&out.status, &out.reason, &out.scanError, &out.findings,
-		&out.traces); err != nil {
+		&out.traces, &out.stored); err != nil {
 		t.Fatalf("read the verdict: %v", err)
 	}
 	return out

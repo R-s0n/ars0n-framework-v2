@@ -51,7 +51,7 @@ const initiateSubfinderScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Subfinder scan', error);
+    notifyScanError('subfinder', error, activeTarget?.id);
     console.error('Error initiating Subfinder scan:', error);
     setIsSubfinderScanning(false);
     return false;

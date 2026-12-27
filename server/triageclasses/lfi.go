@@ -881,19 +881,19 @@ func lfiEngine(own []faOwnObs) string {
 
 // lfiContent is THIS CLASS'S OWN COPY of the content signature table. Anchored, and disjoint from
 // every payload in this class, so an echo cannot produce a hit.
-var lfiContent = []faSignature{
-	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)^root:[^:\n]{0,64}:0:0:`)},
+var lfiContent = append([]faSignature{
+	{Name: "posix.passwd", Re: regexp.MustCompile(`(?m)(?:^|>)root:[^:\n]{0,64}:0:0:`)},
 	{Name: "posix.passwd.corroboration", Corroborating: true,
 		Re: regexp.MustCompile(`(?m)^(daemon|bin|sys|nobody|sshd|www-data):[^:\n]{0,64}:[0-9]{1,6}:[0-9]{1,6}:`)},
-	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)^Linux version [0-9]+\.[0-9]+`)},
-	{Name: "win.ini", Re: regexp.MustCompile(`(?m)^; for 16-bit app support\r?$`)},
+	{Name: "posix.proc.version", Re: regexp.MustCompile(`(?m)(?:^|>)Linux version [0-9]+\.[0-9]+`)},
+	{Name: "win.ini", Re: regexp.MustCompile(`(?m)(?:^|>); for 16-bit app support\r?$`)},
 	{Name: "win.ini.mci", Corroborating: true, Re: regexp.MustCompile(`(?m)^\[mci extensions\]\r?$`)},
 	{Name: "win.hosts", Re: regexp.MustCompile(`(?m)^# This is a sample HOSTS file used by Microsoft TCP/IP for Windows\.`)},
 	{Name: "php.source", Re: regexp.MustCompile(`\A(<\?php|<\?=)`)},
 	{Name: "java.webxml", Re: regexp.MustCompile(`<web-app[ >][\s\S]{0,1000}(<servlet-mapping|<display-name|xmlns="https?://(xmlns\.jcp\.org/xml/ns/javaee|jakarta\.ee/xml/ns/jakartaee)")`)},
 	{Name: "spring.properties", Re: regexp.MustCompile(`(?m)^(spring\.[a-z]|server\.port=|management\.)`)},
 	{Name: "dotnet.webconfig", Re: regexp.MustCompile(`<configuration[ >][\s\S]{0,1000}(<system\.webServer|<system\.web|<appSettings)`)},
-}
+}, faInPage...)
 
 // lfiStreamErrors is the PHP stream error table. Each requires baseline absence.
 var lfiStreamErrors = []faSignature{
@@ -1096,6 +1096,7 @@ func (c lfiClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict {
 					"fetched it. Worth a look, and not a finding",
 				"data_marker", triage.GradeLow, ords)
 			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: l7.Ordinal, Phrase: "data_scheme_reflected"}
 			return v
 		}
 	}
@@ -1175,6 +1176,7 @@ func (c lfiClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict {
 					"by accident",
 				"content_structural", triage.GradeHigh, ords)
 			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: o.Ordinal, Phrase: "proc.environ"}
 			return v
 		}
 		if o.ProbeID == lfiL8b && lfiCmdlineLooksReal(body) {
@@ -1183,6 +1185,7 @@ func (c lfiClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict {
 					"no angle bracket anywhere, which is /proc/self/cmdline and not markup",
 				"content_structural", triage.GradeHigh, ords)
 			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: o.Ordinal, Phrase: "proc.cmdline"}
 			return v
 		}
 		p, corr := faMatchSignatures(live, body)
@@ -1278,6 +1281,7 @@ func (c lfiClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict {
 					"it tells the operator exactly which sink to aim at",
 				"stack_error", triage.GradeMedium, ords)
 			v[0].Untested = skips
+			v[0].Evidence = triage.TriageEvidence{Ordinal: o.Ordinal, Phrase: s.Name}
 			return v
 		}
 	}
@@ -1639,6 +1643,7 @@ func (lfiClassifier) errno(ctx triage.ClassifyCtx, honest []faOwnObs, ann map[st
 					"disappears once the echoed payload is removed, so the endpoint may be reflecting " +
 					"rather than opening",
 				Oracle: "errno", Grade: triage.GradeLow, Ordinals: ords,
+				Evidence:    triage.TriageEvidence{Ordinal: a.Ordinal, Phrase: "errno"},
 				Annotations: ann, Untested: skips, Label: lfiLabel(ann),
 			}}
 		}
@@ -1650,6 +1655,7 @@ func (lfiClassifier) errno(ctx triage.ClassifyCtx, honest []faOwnObs, ann map[st
 				"application is performing a filesystem open on a path it took wholesale from this slot. " +
 				"Nothing was read and it is not time based",
 			Oracle: "errno", Grade: triage.GradeMedium, Ordinals: ords,
+			Evidence:    triage.TriageEvidence{Ordinal: a.Ordinal, Phrase: "errno"},
 			Annotations: ann, Untested: skips, Label: lfiLabel(ann),
 		}}
 	}

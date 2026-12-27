@@ -21,7 +21,6 @@ export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanni
 
     await throwIfRefused(response);
     const result = await response.json();
-    console.log('DNSx Company scan initiated:', result);
 
     // Start monitoring the scan status
     monitorDNSxCompanyScanStatus(
@@ -34,7 +33,7 @@ export const initiateDNSxCompanyScan = async (activeTarget, domains, setIsScanni
       activeTarget
     );
   } catch (error) {
-    notifyScanError('DNSx Company scan', error);
+    notifyScanError('dnsx-company', error, activeTarget?.id);
     console.error('Error initiating DNSx Company scan:', error);
     setIsScanning(false);
     return false;

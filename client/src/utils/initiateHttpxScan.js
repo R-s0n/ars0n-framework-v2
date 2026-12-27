@@ -35,7 +35,6 @@ const initiateHttpxScan = async (
     await throwIfRefused(response);
 
     const data = await response.json();
-    console.log(data);
     setIsHttpxScanning(true);
 
     if (monitorHttpxScanStatus) {
@@ -50,7 +49,7 @@ const initiateHttpxScan = async (
 
     return data;
   } catch (error) {
-    notifyScanError('Httpx scan', error);
+    notifyScanError('httpx', error, activeTarget?.id);
     console.error('Error initiating httpx scan:', error);
     setIsHttpxScanning(false);
     return false;

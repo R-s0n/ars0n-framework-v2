@@ -247,6 +247,18 @@ func TestAddingATargetThatExists(t *testing.T) {
 	if rec := add(owner, "URL", "https://"+host, "restricted"); rec.Code != http.StatusCreated {
 		t.Fatalf("adding the URL answered %d: %s", rec.Code, rec.Body.String())
 	}
+	// One site has several spellings, but a path, a port or a scheme of its own makes another target.
+	for value, want := range map[string]int{
+		"https://" + strings.ToUpper(host) + ":443/": http.StatusConflict,
+		host:                        http.StatusConflict,
+		"https://" + host + ":8443": http.StatusCreated,
+		"http://" + host + ":80":    http.StatusCreated,
+		"https://" + host + "/App":  http.StatusCreated,
+	} {
+		if rec := add(owner, "URL", value, "restricted"); rec.Code != want {
+			t.Errorf("adding %s answered %d: %s, want %d", value, rec.Code, rec.Body.String(), want)
+		}
+	}
 	// The other person cannot see the first copy. An answer that differs would tell them it exists.
 	if rec := add(other, "Wildcard", "*."+host, "restricted"); rec.Code != http.StatusCreated {
 		t.Fatalf("a hidden copy changed the answer to %d: %s", rec.Code, rec.Body.String())

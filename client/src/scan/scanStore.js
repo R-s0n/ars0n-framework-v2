@@ -414,6 +414,10 @@ export function createScanStore() {
       notify();
     },
 
+    getTargetId() {
+      return currentTargetId;
+    },
+
     setOverride(toolKey, statusOrObj, ttlMs = null) {
       const ov = typeof statusOrObj === 'string'
         ? { status: statusOrObj }

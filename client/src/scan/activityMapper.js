@@ -198,6 +198,7 @@ export function mapServerActivityItem(
   if (!progressLabel && prog && typeof prog.done === 'number' && !prog.total) {
     progressLabel = `${formatCount(prog.done)} found so far`;
   }
+  if (item.waiting_for === 'your_input') progressLabel = 'Needs your input';
 
   const resultCount = typeof item.result?.count === 'number' ? item.result.count : null;
   // The server's nouns are plural: "1 subdomain", "2 subdomains".

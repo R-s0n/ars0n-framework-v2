@@ -31,8 +31,6 @@ export const initiateLinkFinderURLScan = async (
     const result = await response.json();
     const scanId = result.scan_id;
 
-    console.log('[LINKFINDER-URL] LinkFinder URL scan initiated with ID:', scanId);
-
     monitorActiveScan(
       scanId,
       setIsLinkFinderURLScanning,
@@ -43,7 +41,7 @@ export const initiateLinkFinderURLScan = async (
     );
 
   } catch (error) {
-    notifyScanError('Link Finder URL scan', error);
+    notifyScanError('linkfinder-url', error, activeTarget?.id);
     console.error('[LINKFINDER-URL] Error initiating LinkFinder URL scan:', error);
     setIsLinkFinderURLScanning(false);
     return false;

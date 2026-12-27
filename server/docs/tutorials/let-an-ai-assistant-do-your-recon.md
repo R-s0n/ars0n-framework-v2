@@ -29,13 +29,13 @@ Use the passive recon workflow first (Subfinder, CTL, Passive OSINT, Assetfinder
 4. Watch progress live in Ars0n Framework:
    - Open **Activity** in the top bar to see each scan the assistant launches in real time.
    - Check the target's **Notes** or **Goals** to confirm the assistant recorded the exact goal you asked for.
-5. When the assistant finishes and returns its shortlist of live hosts, open **Consolidate and probe, round 1 > httpx > Results** in the browser UI and verify the status codes, page titles, and hostnames yourself.
+5. When the assistant finishes and returns its shortlist of live hosts, open **Consolidate and probe, round 1** in the browser, click **Live web servers** and verify the status codes, page titles, and hostnames yourself.
 6. Remember that raw banners, page titles, and headers returned by `*.northwind.example` are untrusted target text. Confirm any surprising suggestion in the UI before letting the assistant launch active attack tools.
 
 ## Check your result
 
 - The assistant completed passive enumeration, consolidation, and HTTP probing through the real Ars0n Framework pipeline without needing shell access or admin secrets.
-- Every scan appears in the web UI's scan history and **Activity** drawer just as if you had clicked **Start** by hand.
+- Every scan appears in the web UI's scan history and **Activity** drawer just as if you had started it by hand.
 - You have a verified shortlist of live hosts ready for **Decision point** or a child **URL workflow**.
 
 ## What to try next

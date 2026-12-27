@@ -721,7 +721,9 @@ func nosqlEligible(ctx triage.PlanCtx) nosqlEligibility {
 	case ctx.Prelude.Failed():
 		e.stop, e.state = "prelude_failed ("+string(ctx.Prelude)+"): without the token every probe fails validation identically, which reads as a stable endpoint with no differential, which reads as clean", triage.StateCannotDetermine
 		return e
-	case ctx.Budget.Exhausted():
+	case ctx.Budget.Exhausted() && ctx.Own.Len() == 0:
+		// Answers that came back before the cap are still judged.
+		//
 		// THE SENTENCE HERE USED TO DATE THE CAP: "the cap bit before this slot was reached".
 		// nosqlEligible is asked by Plan AND by Classify, and only Classify turns the answer
 		// into a row, so the string is only ever read as a CLASSIFY-time verdict: a budget read
@@ -1408,6 +1410,8 @@ type nosqlEvidenceSet struct {
 	// degraded and drifted each cap every arm at an unknown.
 	degraded bool
 	drifted  bool
+	// refused is why the runner did not send a probe this class asked for.
+	refused map[triage.ProbeID]string
 }
 
 // Classify. One row per arm per slot, always six rows, never fewer.
@@ -1458,7 +1462,7 @@ func (nosqlClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict {
 				"Nothing here is a measurement, and not a measurement is never a clean", nil)
 	}
 
-	ev := nosqlEvidenceSet{slot: ctx.Slot, el: el, seen: seen}
+	ev := nosqlEvidenceSet{slot: ctx.Slot, el: el, seen: seen, refused: ctx.Refused}
 	if ctx.Route.Resolved() {
 		ev.baseline, ev.haveBase = ctx.Route.Obs(), true
 		ev.baseCard = nosqlCards(ev.baseline)
@@ -1571,6 +1575,9 @@ func nosqlControlState(ev nosqlEvidenceSet) (blocked, junkSensitive bool) {
 // when it may not. Three separate failures, three separate reasons, none of them clean.
 func (ev nosqlEvidenceSet) usable(id triage.ProbeID) (nosqlSeen, string) {
 	s, ok := ev.seen[id]
+	if why := ev.refused[id]; !ok && why != "" {
+		return s, "probe_not_sent (" + string(id) + "): " + why + ". Nothing is known about what it would have found"
+	}
 	if !ok {
 		// WHOSE SILENCE IS IT. This class planned the probe and got nothing back, and whatever
 		// the cause is, it is not a measurement of the endpoint. Saying only "no observation
@@ -1730,6 +1737,7 @@ func nosqlArmOPVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 					"observed value and NSQ-OP8 asked for one that cannot, and the two answers " +
 					"differed in the direction arithmetic predicts. The server computed something, " +
 					"which a validator and a WAF cannot do"
+				v.Evidence = nosqlSent(op8, "nosql.mod_arithmetic")
 				v.Label = nosqlLabel("mongodb", nosqlArmOP)
 				return v
 			}
@@ -1795,6 +1803,9 @@ func nosqlArmFilterVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 	c2 := nosqlCompareCards(ev.baseCard, nosqlCards(f2.obs))
 	c3 := nosqlCompareCards(ev.baseCard, nosqlCards(f3.obs))
 	paired := nosqlExprPairVerdict(v, c2, c3)
+	if paired.State.Kind() == triage.StateKindPositive {
+		paired.Evidence = nosqlSent(f3, "nosql.expr_pair")
+	}
 	if paired.State == triage.StateFinding {
 		return paired
 	}
@@ -1995,6 +2006,7 @@ func nosqlArmJSVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 					"identifier that is this run's marker and said so, within " +
 					strconv.Itoa(nosqlProximity) + " bytes of the marker itself. Nothing but my own " +
 					"payload names that identifier"
+				v.Evidence = nosqlSent(s, "nosql.reference_error")
 				v.Label = nosqlLabel("mongodb", nosqlArmJS)
 				return v
 			}
@@ -2022,6 +2034,7 @@ func nosqlArmJSVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 			v.State = triage.StateSuspicious
 			v.Grade = triage.GradeMedium
 			v.Oracle = "differential"
+			v.Evidence = nosqlSent(j5, "nosql.where_differential")
 			v.Reason = "where_concat_differential: the concatenated predicate's true arm and false " +
 				"arm produced different result sets (" + string(c5) + " against " + string(c6) +
 				"), which is what an evaluated boolean looks like. It is suspicious rather than a " +
@@ -2156,8 +2169,13 @@ func nosqlArmTypeVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 			"can ADD rows. WHAT IS NOT IDENTIFIED HERE: the stack. Mongoose is the documented source of " +
 			"this exact shape, silently rewriting an array value into $in and casting the elements to " +
 			"the schema type, and it is what the label points at, but two row counts do not name an ORM"
+		v.Evidence = nosqlSent(t2, "nosql.array_widened")
 		v.Label = nosqlLabel("mongoose", nosqlArmType)
 		return v
+	case c1 == nosqlCardsNarrower && c2 == nosqlCardsNarrower && !nosqlObjectParsed(ev):
+		return nosqlNA(v, "object_not_parsed: both arrays emptied the result, and so did the object that "+
+			"means the same as the served value. That is what a page does that turns the value into a "+
+			"string, or that sees no parameter of this name, so the array did not reach a query as an array")
 	case c1 == nosqlCardsNarrower && c2 == nosqlCardsNarrower:
 		v.State = triage.StateSuspicious
 		v.Grade = triage.GradeMedium
@@ -2166,6 +2184,7 @@ func nosqlArmTypeVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 			"matched, which is the raw driver treating the array as an array-equality match. The " +
 			"parameter reaches the query with its type intact, which is injectable, but this shape " +
 			"does not widen on its own"
+		v.Evidence = nosqlSent(t1, "nosql.array_literal")
 		v.Label = nosqlLabel("mongodb", nosqlArmType)
 		return v
 	}
@@ -2311,6 +2330,7 @@ func nosqlArmESVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 			v.State = triage.StateSuspicious
 			v.Grade = triage.GradeMedium
 			v.Oracle = "widening"
+			v.Evidence = nosqlSent(e1, "nosql.lucene_widened")
 			v.Reason = "lucene_boolean_honoured: an OR clause naming a field that cannot exist widened " +
 				"the result set. The boolean operator was honoured, which means the value is pasted " +
 				"into a query string. Suspicious rather than a finding because a widening with no " +
@@ -2320,6 +2340,10 @@ func nosqlArmESVerdict(ev nosqlEvidenceSet) triage.ClassVerdict {
 		}
 	}
 
+	if why := ev.refused["NSQ-E3"]; !ok3 && why != "" {
+		return nosqlCD(v, "probe_not_sent (NSQ-E3): "+why+". Without this control a silent NSQ-E2 "+
+			"does not mean the quote was handled")
+	}
 	if !ok3 {
 		return nosqlCD(v, "probe_not_observed (NSQ-E3): the break probe came back and its repair "+
 			"control did not, so there is nothing to show that a silent NSQ-E2 means the quote was "+
@@ -2527,10 +2551,12 @@ func nosqlClaimNotReady(ev nosqlEvidenceSet, c nosqlCleanClaim) string {
 			"cannot say which response was missing. The oracle was never in a position to answer and its " +
 			"silence is the ABSENCE of a measurement rather than the result of one"
 	}
-	var missing, refused, unproven, held []string
+	var missing, refused, unproven, held, notSent []string
 	for _, id := range c.Reads {
 		s, ok := ev.seen[id]
 		switch {
+		case !ok && ev.refused[id] != "":
+			notSent = append(notSent, string(id)+" ("+ev.refused[id]+")")
 		case !ok:
 			missing = append(missing, string(id))
 		case !s.obs.Delivered():
@@ -2542,6 +2568,9 @@ func nosqlClaimNotReady(ev nosqlEvidenceSet, c nosqlCleanClaim) string {
 		}
 	}
 	out := head
+	if len(notSent) > 0 {
+		out += "these were not sent: " + strings.Join(notSent, ", ") + ". "
+	}
 	if len(missing) > 0 {
 		out += "no observation reached this class for " + strings.Join(missing, ", ") +
 			", and it cannot see from here whether the request was never issued, cut by a per-slot cap, " +
@@ -2737,6 +2766,12 @@ func nosqlReproducesBaseline(ev nosqlEvidenceSet, o triage.Observation) bool {
 	return nosqlCompareCards(ev.baseCard, nosqlCards(o)) == nosqlCardsSame
 }
 
+// nosqlObjectParsed reports that the object {"$eq": value} was answered like the value itself.
+func nosqlObjectParsed(ev nosqlEvidenceSet) bool {
+	op0, ok := ev.seen["NSQ-OP0"]
+	return ok && op0.obs.Delivered() && nosqlReproducesBaseline(ev, op0.obs)
+}
+
 // nosqlWideningVerdict runs the N-D3 widening oracle over a widening probe, a second widening
 // probe and a confirmation, and returns nil when nothing fired.
 func nosqlWideningVerdict(ev nosqlEvidenceSet, v *triage.ClassVerdict, wide1, wide2, confirm triage.ProbeID) *triage.ClassVerdict {
@@ -2753,6 +2788,7 @@ func nosqlWideningVerdict(ev nosqlEvidenceSet, v *triage.ClassVerdict, wide1, wi
 		out.State = triage.StateFinding
 		out.Grade = triage.GradeHigh
 		out.Oracle = "widening"
+		out.Evidence = nosqlSent(s, "nosql.operator_widened")
 		out.Reason = "operator_widened_result_set (" + string(id) + "): the operator returned MORE " +
 			"rows than the unperturbed value did. This is the strongest positive shape in the class " +
 			"and the reason it outranks every error string: a validator cannot produce extra rows, a " +
@@ -2790,6 +2826,11 @@ func nosqlWhyNoObject(s triage.Slot) string {
 	default:
 		return "this insertion point carries bytes and not a typed node"
 	}
+}
+
+// nosqlSent is the evidence of an oracle that compares whole responses: the request, and no span.
+func nosqlSent(s nosqlSeen, phrase string) triage.TriageEvidence {
+	return triage.TriageEvidence{Ordinal: s.ordinal, ObsID: s.obs.ObsID, Phrase: phrase, Wire: s.obs.Payload}
 }
 
 func nosqlEv(s nosqlSeen, h nosqlHit) triage.TriageEvidence {

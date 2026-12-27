@@ -33,4 +33,9 @@ describe('mapServerActivityItem', () => {
     expect(mapServerActivityItem(item).partialReason).toBe('Stopped at the run limit.');
     expect(mapServerActivityItem({ ...item, state: 'completed' }).partialReason).toBeNull();
   });
+
+  test('a run that waits for a code says so', () => {
+    const waiting = { kind: 'session_refresh', run_id: '1', state: 'paused', waiting_for: 'your_input' };
+    expect(mapServerActivityItem(waiting).progressLabel).toBe('Needs your input');
+  });
 });

@@ -1585,7 +1585,7 @@ func setRawRequestHeader(raw, name, value string) string {
 func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 	timeout time.Duration) (int, map[string][]string, string, string, float64, error) {
 
-	req, bodyBytes, err := readRawRequest(rawRequest)
+	req, bodyBytes, err := readRawRequest(decodeBinaryBody(rawRequest))
 	if err != nil {
 		return 0, nil, "", "", 0, fmt.Errorf("failed to parse raw request: %w", err)
 	}

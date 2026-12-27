@@ -510,10 +510,17 @@ var flowDetectReadWords = wordSet("search find list get fetch lookup filter quer
 // or returns "" when it would not. A POST counts as a write unless it is clearly a read, because a
 // recorded checkout, sign-up or password reset looks like any other POST.
 func flowDetectWriteReason(method, path, body string) string {
+	if why := requestWriteReason(method, path, body); why != "" {
+		return why + ` Turn on "Replay recorded writes" to send it.`
+	}
+	return ""
+}
+
+// requestWriteReason is the same without the setting to change, which Investigate has its own one for.
+func requestWriteReason(method, path, body string) string {
 	method = strings.ToUpper(strings.TrimSpace(method))
-	const turnOn = ` Turn on "Replay recorded writes" to send it.`
 	if flowDetectNamesAWrite(path) {
-		return "The endpoint name says it changes something." + turnOn
+		return "The endpoint name says it changes something."
 	}
 	switch method {
 	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, "PROPFIND", "REPORT", "SEARCH", "QUERY":
@@ -522,9 +529,9 @@ func flowDetectWriteReason(method, path, body string) string {
 		if flowDetectPostIsRead(path, body) {
 			return ""
 		}
-		return "A POST usually changes something, and this one is not clearly a search, a list or a GraphQL query." + turnOn
+		return "A POST usually changes something, and this one is not clearly a search, a list or a GraphQL query."
 	}
-	return method + " changes something on the server." + turnOn
+	return method + " changes something on the server."
 }
 
 // flowDetectPostIsRead reports whether a POST only reads: a GraphQL query, or an endpoint named like
@@ -1290,7 +1297,7 @@ func buildFlowDetectionPlan(
 			})
 			continue
 		}
-		if !scope.Allows(host) {
+		if !scope.AllowsURL(sendable) {
 			plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
 				URL: sendable, Method: method, Reason: "out_of_scope",
 				Detail: fmt.Sprintf("%s is outside this target's boundary (%s)", host, plan.ScopeBoundary),
@@ -1961,7 +1968,7 @@ func flowRedirectRefusal(rules []FlowExclusion, denied map[string]bool, scope *S
 	if IsDeniedFlowHost(denied, host) {
 		return host + " is marked out of scope for this target"
 	}
-	if !scope.Allows(host) {
+	if !scope.AllowsURL(dest) {
 		return host + " is outside this target's scope boundary"
 	}
 	if d := FirstFlowExclusionMatch(rules, dest); d.Excluded {
@@ -2119,7 +2126,7 @@ func updateFlowDetectionProgress(runID string, sent, errors, redirects int, last
 }
 
 func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError string, sent, errors, redirects int) {
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE flow_detection_runs
 		   SET status = $2, abort_reason = NULLIF($3,''), last_error = $4,
 		       sent_count = $5, error_count = $6, redirect_count = $7,
@@ -2129,7 +2136,7 @@ func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError str
 	}
 	// The session is closed whatever the outcome, including a cancel, so the captures it wrote are a
 	// finished recording rather than one that looks like it is still going.
-	if _, err := dbPool.Exec(context.Background(), `
+	if _, err := SaveScanRow(`
 		UPDATE manual_crawl_sessions
 		   SET status = 'completed', ended_at = NOW(),
 		       request_count = (SELECT count(*) FROM manual_crawl_captures WHERE session_id = $1),
@@ -2143,8 +2150,8 @@ func finishFlowDetectionRun(runID, sessionID, status, abortReason, lastError str
 // cancel arrived at a different process, or after a restart put the in-memory latch out of reach.
 func flowDetectionRunCancelRequested(runID string) bool {
 	var status string
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT status FROM flow_detection_runs WHERE id = $1`, runID).Scan(&status); err != nil {
+	if err := readRunValue(context.Background(),
+		`SELECT status FROM flow_detection_runs WHERE id = $1`, runID, &status); err != nil {
 		return false
 	}
 	return status == "cancelling" || status == flowRunCancelled

@@ -48,7 +48,6 @@ describe('apiClient (Phase 3D)', () => {
       title: "Subfinder didn't start",
       message: 'Rate limit reached',
       variant: 'danger',
-      duration: 0,
     });
     spy.mockRestore();
   });

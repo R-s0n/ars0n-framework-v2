@@ -895,7 +895,7 @@ func liveBypassControlProbe(ctx context.Context, req bypassProbeRequest) bypassP
 	host := strings.ToLower(parsed.Hostname())
 	if scopeTargetID := bypassScopeTargetForHost(host); scopeTargetID != "" {
 		ctx = WithTargetHTTP(ctx, scopeTargetID)
-		if scope := LoadScanScope(scopeTargetID); scope != nil && !scope.Allows(host) {
+		if scope := LoadScanScope(scopeTargetID); scope != nil && !scope.AllowsURL(out.URL) {
 			scope.Refuse(host)
 			out.Err = host + " is outside the scope of this target (" + scope.Describe() + "), so " +
 				"nothing was sent."

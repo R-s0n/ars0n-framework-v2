@@ -960,6 +960,8 @@ var (
 				{Template: "/session-tokens/{id}/refresh-recapture", Method: "POST", Handler: RecaptureSessionToken, IDField: "run_id"},
 				{Template: "/session-tokens/{id}/prove-refresh", Method: "POST", Handler: ProveSessionRefreshHandler, IDField: "run_id"},
 			},
+			// The run reached its end, but a refresh that brought no new value did not do its job.
+			RawStatusExpr: `CASE WHEN t.status = 'completed' AND NOT t.new_value_set THEN 'failed' ELSE t.status END`,
 		},
 		{
 			Key:             "waybackurls",

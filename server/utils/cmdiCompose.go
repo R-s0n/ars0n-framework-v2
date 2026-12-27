@@ -163,6 +163,10 @@ func cmdiCredentialsFor(v VectorInput, settings map[string]any, targetHeader str
 		}
 	}
 
+	if len(v.QueryCredentials) > 0 {
+		sources["the framework's stored query parameters"] = true
+	}
+
 	// 3. The operator's own settings, which win over both. Their headers are emitted by
 	// composeVectorSettings for the tools that take a repeatable header flag, so they are recorded
 	// here only to stop the layers below duplicating a name the operator has already set.
@@ -562,19 +566,6 @@ func sstimapTargetURL(v VectorInput) string {
 		return v.TargetURL()
 	}
 	return v.markPathSegment("*", true)
-}
-
-// cmdiBodyFor returns the body to send, building one from the vector's parameter names when no body
-// was recorded. Without it the tool is handed an empty body and tests nothing.
-func cmdiBodyFor(v VectorInput) string {
-	if strings.TrimSpace(v.Body) != "" || strings.Contains(strings.ToLower(v.ContentType), "json") {
-		return vectorBodyFor(v)
-	}
-	var pairs []string
-	for _, name := range v.Parameters {
-		pairs = append(pairs, name+"="+v.valueFor(name))
-	}
-	return strings.Join(pairs, "&")
 }
 
 // levelBelow reports whether a stored level setting is absent or lower than the one a vector needs.
