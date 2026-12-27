@@ -55,7 +55,14 @@ type OOBWebhookRecord struct {
 	PollAfterParam string
 	VerifiedAt     *time.Time
 	UpdatedAt      *time.Time
+	// The stored value of a secret that the encryption key in use cannot open. It is never sent
+	// anywhere, only kept when the settings are saved again.
+	sealedAuthHeader string
+	sealedAPIKey     string
 }
+
+// unreadableSecretPreview stands where the last characters of a saved secret normally do.
+const unreadableSecretPreview = "cannot be read with the current encryption key"
 
 // OOBWebhookPublicView is the safe, secret-masked view returned to the UI and MCP server.
 type OOBWebhookPublicView struct {
@@ -104,7 +111,7 @@ func (r OOBWebhookRecord) effectiveAuthHeader() string {
 }
 
 func (r OOBWebhookRecord) effectiveResultsURL() string {
-	if r.Provider == OOBProviderRs0nIO && strings.TrimSpace(r.ResultsURL) == "" && strings.TrimSpace(r.APIKey) != "" {
+	if r.Provider == OOBProviderRs0nIO && strings.TrimSpace(r.ResultsURL) == "" && (strings.TrimSpace(r.APIKey) != "" || r.sealedAPIKey != "") {
 		return rs0nAPIBaseURL + "/captures"
 	}
 	return strings.TrimSpace(r.ResultsURL)
@@ -135,7 +142,7 @@ func (r OOBWebhookRecord) keepsSecretFor(provider, resultsURL string) bool {
 }
 
 func (r OOBWebhookRecord) hasSecret() bool {
-	return strings.TrimSpace(r.APIKey) != "" || strings.TrimSpace(r.AuthHeader) != ""
+	return strings.TrimSpace(r.APIKey) != "" || strings.TrimSpace(r.AuthHeader) != "" || r.sealedAPIKey != "" || r.sealedAuthHeader != ""
 }
 
 func (r OOBWebhookRecord) toPublicView() OOBWebhookPublicView {
@@ -156,6 +163,12 @@ func (r OOBWebhookRecord) toPublicView() OOBWebhookPublicView {
 		PollAfterParam:    r.PollAfterParam,
 		Configured:        listen != "" && results != "",
 		CanPoll:           results != "",
+	}
+	if r.sealedAuthHeader != "" {
+		v.HasAuthHeader, v.AuthHeaderPreview = true, unreadableSecretPreview
+	}
+	if r.sealedAPIKey != "" {
+		v.HasAPIKey, v.APIKeyPreview = true, unreadableSecretPreview
 	}
 	if r.VerifiedAt != nil && !r.VerifiedAt.IsZero() {
 		v.VerifiedAt = r.VerifiedAt.UTC().Format(time.RFC3339)
@@ -197,9 +210,13 @@ func loadGlobalOOBWebhook(ctx context.Context) OOBWebhookRecord {
 	}
 	if decAuth, derr := DecryptSecretString("oob_webhook_settings", "global", "auth_header", rec.AuthHeader); derr == nil {
 		rec.AuthHeader = decAuth
+	} else {
+		rec.AuthHeader, rec.sealedAuthHeader = "", rec.AuthHeader
 	}
 	if decKey, derr := DecryptSecretString("oob_webhook_settings", "global", "api_key", rec.APIKey); derr == nil {
 		rec.APIKey = decKey
+	} else {
+		rec.APIKey, rec.sealedAPIKey = "", rec.APIKey
 	}
 	rec.VerifiedAt = verifiedAt
 	rec.UpdatedAt = updatedAt
@@ -370,7 +387,8 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 	apiKey, authHeader := "", ""
 	sameReceiver := existing.keepsSecretFor(provider, results)
 	if sameReceiver {
-		apiKey, authHeader = existing.APIKey, existing.AuthHeader
+		// Encrypting leaves a value that is still encrypted as it is. At most one of each pair is set.
+		apiKey, authHeader = existing.APIKey+existing.sealedAPIKey, existing.AuthHeader+existing.sealedAuthHeader
 	}
 	if req.ClearAPIKey {
 		apiKey = ""
@@ -389,12 +407,12 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 
 	encAuthHeader, encErr := EncryptSecretString("oob_webhook_settings", "global", "auth_header", authHeader)
 	if encErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Could not save the header.")
+		WriteSecretNotSaved(w, encErr)
 		return
 	}
 	encAPIKey, encErr := EncryptSecretString("oob_webhook_settings", "global", "api_key", apiKey)
 	if encErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, "crypto_error", "Could not save the API key.")
+		WriteSecretNotSaved(w, encErr)
 		return
 	}
 

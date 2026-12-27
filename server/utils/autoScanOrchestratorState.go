@@ -12,17 +12,32 @@ import (
 // State the orchestrator reads and writes. Kept beside the sequencer so the columns it depends on
 // are visible in one place.
 
+// autoScanRead reads one row for the sequencer, and waits for the database as long as it takes: a
+// session that gave up on the first failed read could not store that it ended either.
+func autoScanRead(ctx context.Context, query, id string, dest ...interface{}) error {
+	return untilDatabaseAnswers(ctx, 0, func() error {
+		return dbPool.QueryRow(ctx, query, id).Scan(dest...)
+	})
+}
+
+// autoScanWrite is autoScanRead for a write.
+func autoScanWrite(query string, args ...interface{}) error {
+	return untilDatabaseAnswers(context.Background(), 0, func() error {
+		_, err := dbPool.Exec(context.Background(), query, args...)
+		return err
+	})
+}
+
 // autoScanScopeTarget returns the scope_target string, e.g. "*.example.com".
-func autoScanScopeTarget(targetID string) (string, error) {
+func autoScanScopeTarget(ctx context.Context, targetID string) (string, error) {
 	var scopeTarget string
-	err := dbPool.QueryRow(context.Background(),
-		`SELECT scope_target FROM scope_targets WHERE id = $1`, targetID).Scan(&scopeTarget)
+	err := autoScanRead(ctx, `SELECT scope_target FROM scope_targets WHERE id = $1`, targetID, &scopeTarget)
 	return scopeTarget, err
 }
 
-func autoScanCount(query, targetID string) (int, error) {
+func autoScanCount(ctx context.Context, query, targetID string) (int, error) {
 	var n int
-	err := dbPool.QueryRow(context.Background(), query, targetID).Scan(&n)
+	err := autoScanRead(ctx, query, targetID, &n)
 	return n, err
 }
 
@@ -34,7 +49,6 @@ func autoScanCount(query, targetID string) (int, error) {
 // reads it at a time, which is the case that mattered.
 func loadAutoScanConfigValues() (autoScanConfigValues, error) {
 	var cfg autoScanConfigValues
-	var raw []byte
 	err := dbPool.QueryRow(context.Background(), `
 		SELECT row_to_json(c) FROM (
 			SELECT amass, sublist3r, assetfinder, gau, ctl, subfinder,
@@ -44,14 +58,8 @@ func loadAutoScanConfigValues() (autoScanConfigValues, error) {
 			       max_consolidated_subdomains AS "maxConsolidatedSubdomains",
 			       max_live_web_servers AS "maxLiveWebServers"
 			FROM auto_scan_config LIMIT 1
-		) c`).Scan(&raw)
-	if err != nil {
-		return cfg, err
-	}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return cfg, err
-	}
-	return cfg, nil
+		) c`).Scan(&cfg)
+	return cfg, err
 }
 
 // CurrentAutoScanConfig is the stored Auto scan configuration in the shape the client reads. A
@@ -63,7 +71,7 @@ func CurrentAutoScanConfig() (interface{}, error) {
 // setAutoScanStep records where the sequence is. It leaves the pause and cancel flags alone: they
 // belong to the operator, and one of them may have been set a moment ago.
 func setAutoScanStep(targetID, step string) {
-	_, err := dbPool.Exec(context.Background(), `
+	err := autoScanWrite(`
 		INSERT INTO auto_scan_state (scope_target_id, current_step, is_paused, is_cancelled, updated_at)
 		VALUES ($1, $2, false, false, NOW())
 		ON CONFLICT (scope_target_id) DO UPDATE
@@ -77,7 +85,7 @@ func setAutoScanStep(targetID, step string) {
 // pauseAutoScanAtStep holds the run at a step because a cap was passed.
 func pauseAutoScanAtStep(targetID, step string) {
 	setAutoScanStep(targetID, step)
-	if _, err := dbPool.Exec(context.Background(),
+	if err := autoScanWrite(
 		`UPDATE auto_scan_state SET is_paused = true, updated_at = NOW() WHERE scope_target_id = $1`, targetID); err != nil {
 		log.Printf("[AUTO-SCAN] could not pause %s: %v", targetID, err)
 	}
@@ -143,7 +151,7 @@ func recordAutoScanStep(sessionID string, stepsRun []string) {
 	if err != nil {
 		return
 	}
-	if _, err := dbPool.Exec(context.Background(),
+	if err := autoScanWrite(
 		`UPDATE auto_scan_sessions SET steps_run = $1 WHERE id = $2`, string(payload), sessionID); err != nil {
 		log.Printf("[AUTO-SCAN] could not record steps_run for %s: %v", sessionID, err)
 	}
@@ -154,7 +162,7 @@ func recordAutoScanSkippedSteps(sessionID string, skipped []AutoScanSkippedStep)
 	if err != nil {
 		return
 	}
-	if _, err := dbPool.Exec(context.Background(),
+	if err := autoScanWrite(
 		`UPDATE auto_scan_sessions SET skipped_steps = $1 WHERE id = $2`, string(payload), sessionID); err != nil {
 		log.Printf("[AUTO-SCAN] could not record skipped_steps for %s: %v", sessionID, err)
 	}
@@ -165,7 +173,7 @@ func recordAutoScanFailedSteps(sessionID string, failed map[string]string) {
 	if err != nil {
 		return
 	}
-	if _, err := dbPool.Exec(context.Background(),
+	if err := autoScanWrite(
 		`UPDATE auto_scan_sessions SET failed_steps = $1 WHERE id = $2`, string(payload), sessionID); err != nil {
 		log.Printf("[AUTO-SCAN] could not record failed_steps for %s: %v", sessionID, err)
 	}
@@ -174,8 +182,8 @@ func recordAutoScanFailedSteps(sessionID string, failed map[string]string) {
 func loadAutoScanFailedSteps(sessionID string) map[string]string {
 	failed := map[string]string{}
 	var raw []byte
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT COALESCE(failed_steps, '{}'::jsonb) FROM auto_scan_sessions WHERE id = $1`, sessionID).Scan(&raw); err != nil {
+	if err := autoScanRead(context.Background(),
+		`SELECT COALESCE(failed_steps, '{}'::jsonb) FROM auto_scan_sessions WHERE id = $1`, sessionID, &raw); err != nil {
 		log.Printf("[AUTO-SCAN] could not read failed_steps for %s: %v", sessionID, err)
 		return failed
 	}
@@ -190,14 +198,14 @@ func loadAutoScanFailedSteps(sessionID string) map[string]string {
 // after the row is closed, and only while no other run is live, so a pause or cancel meant for the
 // next run survives.
 func finishAutoScanSession(sessionID, targetID, status, errMsg string) {
-	consolidated, _ := autoScanCount(`SELECT count(*) FROM consolidated_subdomains WHERE scope_target_id = $1`, targetID)
-	live, _ := autoScanCount(liveServerCountQuery, targetID)
+	consolidated, _ := autoScanCount(context.Background(), `SELECT count(*) FROM consolidated_subdomains WHERE scope_target_id = $1`, targetID)
+	live, _ := autoScanCount(context.Background(), liveServerCountQuery, targetID)
 
 	var errValue interface{}
 	if errMsg != "" {
 		errValue = errMsg
 	}
-	_, err := dbPool.Exec(context.Background(), `
+	err := autoScanWrite(`
 		UPDATE auto_scan_sessions
 		SET status = $1,
 		    ended_at = NOW(),
@@ -209,7 +217,7 @@ func finishAutoScanSession(sessionID, targetID, status, errMsg string) {
 	if err != nil {
 		log.Printf("[AUTO-SCAN] could not finish session %s: %v", sessionID, err)
 	}
-	if _, err := dbPool.Exec(context.Background(), `
+	if err := autoScanWrite(`
 		INSERT INTO auto_scan_state (scope_target_id, current_step, is_paused, is_cancelled, updated_at)
 		SELECT $1, 'completed', false, false, NOW()
 		 WHERE NOT EXISTS (SELECT 1 FROM auto_scan_sessions

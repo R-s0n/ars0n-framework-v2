@@ -284,7 +284,7 @@ func finishEndpointScanWithEligibility(runID, status, errMsg, note string, eligi
 	if breakdownJSON == nil {
 		breakdownJSON = []byte("{}")
 	}
-	_, err := dbPool.Exec(context.Background(), `
+	_, err := SaveScanRow(`
 		UPDATE endpoint_scan_runs
 		SET status = $1, phase = $2, error = NULLIF($3, ''), note = NULLIF($4, ''),
 		    eligible_endpoints = GREATEST(eligible_endpoints, $5),

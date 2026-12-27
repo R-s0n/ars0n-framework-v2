@@ -340,7 +340,7 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 		errMsg = "Every arjun pass failed: " + strings.Join(failed, ", ")
 	}
 
-	dbPool.Exec(context.WithoutCancel(ctx), `
+	SaveScanRow(`
 		UPDATE arjun_scans
 		SET status = $1, processed_endpoints = $2, parameters_found = $3,
 		    execution_time = $4, command = $5, stdout = $6, result = $7, error = $8
@@ -542,7 +542,7 @@ func parseArjunOutputBytes(ctx context.Context, data []byte, scanID, scopeTarget
 
 func UpdateArjunScanStatus(scanID, status, stdout, errorMsg string) {
 	query := `UPDATE arjun_scans SET status = $1, stdout = $2, error = $3 WHERE scan_id = $4` + scanStatusGuardParam
-	dbPool.Exec(context.Background(), query, status, stdout, errorMsg, scanID)
+	SaveScanRow(query, status, stdout, errorMsg, scanID)
 }
 
 func GetArjunScanStatus(w http.ResponseWriter, r *http.Request) {
