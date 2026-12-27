@@ -381,7 +381,7 @@ func ParseAmassEnumResultsDomainCentric(domain, result string) ([]AmassEnumCloud
 func UpdateAmassEnumCompanyScanStatus(scanID, status, result, errText, command, execTime string) {
 	log.Printf("[AMASS-ENUM-COMPANY] [INFO] Updating scan status for %s to %s", scanID, status)
 	query := `UPDATE amass_enum_company_scans SET status = $1, result = $2, error = NULLIF($3, ''), command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, errText, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, errText, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[AMASS-ENUM-COMPANY] [ERROR] Failed to update scan status for %s: %v", scanID, err)
 	} else {

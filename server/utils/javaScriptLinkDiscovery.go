@@ -559,7 +559,7 @@ func min(a, b int) int {
 func updateGoSpiderScanStatus(scanID, status, result, stderr, command, execTime, stdout string) {
 	log.Printf("[INFO] Updating GoSpider scan status for %s to %s", scanID, status)
 	query := `UPDATE gospider_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, stdout, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, stdout, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update GoSpider scan status for %s: %v", scanID, err)
 	} else {
@@ -1112,7 +1112,7 @@ func executeAndParseSubdomainizerScan(scanID, domain string) {
 func updateSubdomainizerScanStatus(scanID, status, result, stderr, command, execTime, stdout string) {
 	log.Printf("[INFO] Updating Subdomainizer scan status for %s to %s", scanID, status)
 	query := `UPDATE subdomainizer_scans SET status = $1, result = $2, stderr = $3, command = $4, execution_time = $5, stdout = $6 WHERE scan_id = $7` + scanStatusGuardParam
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, stdout, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, stdout, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Subdomainizer scan status for %s: %v", scanID, err)
 	} else {

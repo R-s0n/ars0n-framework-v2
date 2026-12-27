@@ -374,7 +374,7 @@ func FinishTriageRun(ctx context.Context, runUUID, status, errMsg string) error 
 	// or error, and nothing ever becomes completed again. It is the same asymmetry as the verdict
 	// rule two tables over, for the same reason: between two claims that cannot both hold, keep
 	// the one that cannot manufacture a clean.
-	ct, err := dbPool.Exec(ctx, `
+	ct, err := SaveScanRow(`
 		UPDATE triage_runs SET status = $2, error = $3, completed_at = NOW()
 		WHERE id = $1 AND ($2 <> $4 OR status = $5)`,
 		runUUID, status, errArg, TriageRunCompleted, TriageRunRunning)

@@ -443,7 +443,7 @@ func UpdateSecurityTrailsCompanyScanStatus(scanID, status, result, stderr, comma
 	log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Updating SecurityTrails Company scan status for scan ID %s to %s", scanID, status)
 	query := `UPDATE securitytrails_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
 
-	_, err := dbPool.Exec(context.Background(), query, status, result, stderr, command, execTime, scanID)
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Failed to update SecurityTrails Company scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[SECURITYTRAILS-COMPANY] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",

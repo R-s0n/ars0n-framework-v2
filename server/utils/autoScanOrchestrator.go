@@ -236,7 +236,11 @@ func RunAutoScanSync(ctx context.Context, sessionID, targetID string, completed 
 }
 
 func runAutoScan(ctx context.Context, sessionID, targetID string, completed []string) {
-	scopeTarget, err := autoScanScopeTarget(targetID)
+	scopeTarget, err := autoScanScopeTarget(ctx, targetID)
+	if ctx.Err() != nil {
+		finishAutoScanSession(sessionID, targetID, "cancelled", "")
+		return
+	}
 	if err != nil {
 		log.Printf("[AUTO-SCAN] %s: cannot read scope target: %v", sessionID, err)
 		finishAutoScanSession(sessionID, targetID, "error", "Could not read the scope target for this session.")
@@ -267,9 +271,14 @@ func runAutoScan(ctx context.Context, sessionID, targetID string, completed []st
 		// Config is re-read before every step ON PURPOSE. The browser loop read it once per run,
 		// but each step's gate was evaluated against the config object the step closure captured at
 		// build time, and the steps were rebuilt per iteration -- so editing the config mid-scan
-		// did affect the remaining steps. Re-reading preserves that.
-		cfg, err := loadAutoScanConfigValues()
-		if err != nil {
+		// did affect the remaining steps. Re-reading preserves that. The read is also where the run
+		// waits when the database is away, so no step is started that could not store its scan.
+		var cfg autoScanConfigValues
+		err := untilDatabaseAnswers(ctx, 0, func() (err error) {
+			cfg, err = loadAutoScanConfigValues()
+			return err
+		})
+		if err != nil && ctx.Err() == nil {
 			log.Printf("[AUTO-SCAN] %s: cannot read config: %v", sessionID, err)
 			finishAutoScanSession(sessionID, targetID, "error", "Could not read the auto scan configuration.")
 			return

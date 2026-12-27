@@ -19,7 +19,27 @@ During active bug bounty work, your framework holds sensitive secrets: SecurityT
 The API keys, AI keys, out-of-band webhook keys, the Burp API key, the second-factor (TOTP) secrets of your users and the login passwords of session keepers are encrypted at rest by `server/utils/cryptoVault.go` using **AES-256-GCM** with table and row Additional Authenticated Data (AAD) and a 32-byte Master KEK:
 
 - **Production mode (`ARS0N_PUBLIC_MODE=true`):** `api` refuses to start unless you supply an external 32-byte key via `ARS0N_MASTER_KEY` (64 hex chars) or a read-only secret file at `/run/secrets/ars0n_master_key` (`ARS0N_MASTER_KEY_FILE`), alongside strong `DB_PASSWORD` and `ARS0N_BROKER_TOKEN`.
-- **Local mode:** If neither `ARS0N_MASTER_KEY_FILE` nor `ARS0N_MASTER_KEY` is provided, `api` generates a persistent 32-byte key at `/app/temp/.ars0n_master_key` stored in the dedicated `api_secrets` Docker volume so updates do not overwrite it. Back up this file alongside PostgreSQL dumps.
+- **Local mode:** If neither `ARS0N_MASTER_KEY_FILE` nor `ARS0N_MASTER_KEY` is provided, `api` generates a persistent 32-byte key at `/app/temp/.ars0n_master_key` stored in the dedicated `api_secrets` Docker volume so updates do not overwrite it. Back up this file alongside PostgreSQL dumps. `api` only makes a new key while the database holds no secret that needs one.
+
+### When a saved secret cannot be read
+
+With a missing or different key, a local install still starts. Nothing is deleted or overwritten, and no new secret is saved until there is a key. Admins see a notice at the top of every page with the number of secrets that cannot be read. **View list** names them. The `api` log says the same at every start.
+
+To get them back, put the key they were saved with in `.env`:
+
+```text
+ARS0N_MASTER_KEY=<the 64 characters of the old key>
+```
+
+Then run `docker compose up -d`. The notice is gone when every secret can be read.
+
+If the old key is lost:
+
+1. Make a new key with `openssl rand -hex 32`, put it in `.env` as `ARS0N_MASTER_KEY`, and run `docker compose up -d`.
+2. Open **Settings**, **API keys**. Each key with the mark **Cannot be read** has **Replace key** and **Delete key** in its row menu.
+3. Enter the webhook key and header under **OOB and webhooks**, and the Burp Suite key under **Integrations** again.
+4. For a session keeper password, open **Manage sessions** on that target, choose **Auto-login** and type the password again.
+5. For an authenticator app, sign in with a recovery code and set it up again. An admin can also reset it. See [Sign-in](../fix/sign-in.md).
 
 ### What is encrypted and what is not
 
