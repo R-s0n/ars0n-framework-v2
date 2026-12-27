@@ -386,6 +386,7 @@ services:
   session-keeper:
     container_name: ars0n-framework-v2-session-keeper-1
     build: ./docker/session-keeper
+    init: true
     depends_on:
       - api
     environment:
