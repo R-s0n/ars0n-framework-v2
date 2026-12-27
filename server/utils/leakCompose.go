@@ -159,7 +159,9 @@ func ComposeGitTools(v VectorInput, settings map[string]any, reportPath string) 
 	gitURL := gitURLFor(v.EvidenceURL)
 	dumped := reportPath + ".repo"
 
-	script := curlWithTargetHeaders(v, "bash") + "mkdir -p " + shellQuote(dumped) + " ; " +
+	// The Dumper hides every error, so a target that does not answer looks like one without a repository.
+	script := curlWithTargetHeaders(v, "bash") + "curl -k -sS --max-time 60 -o /dev/null " +
+		shellQuote(gitURL+"HEAD") + stopWithoutDownload + "mkdir -p " + shellQuote(dumped) + " ; " +
 		"bash /opt/GitTools/Dumper/gitdumper.sh " + shellQuote(gitURL) + " " + shellQuote(dumped) +
 		" </dev/null ; " + replaceDownloadedGitConfig(dumped)
 
@@ -236,11 +238,17 @@ func ComposeTruffleHog(v VectorInput, settings map[string]any, reportPath string
 	// --no-update: trufflehog's self-updater downloads replacement binaries at run time. The image
 	// builds a pinned release from source, so nothing should ever swap it out mid-scan.
 	fetched := reportPath + ".body"
-	command := strings.Join([]string{
-		curlWithTargetHeaders(v, "sh") + "curl -sSL --max-time 60 -o " + shellQuote(fetched) + " " + shellQuote(v.EvidenceURL),
+	command := curlWithTargetHeaders(v, "sh") + ": > " + shellQuote(fetched) + " ; " +
+		"curl -k -sSL --max-time 60 -o " + shellQuote(fetched) + " " + shellQuote(v.EvidenceURL) +
+		stopWithoutDownload +
 		"trufflehog filesystem " + shellQuote(fetched) + " --json --no-color --no-update " +
-			strings.Join(quoteAll(flags), " ") + " > " + shellQuote(reportPath) + " 2>/dev/null",
-	}, " ; ")
+		strings.Join(quoteAll(flags), " ") + " > " + shellQuote(reportPath)
 
 	return []string{"-c", command}, warnings
 }
+
+// stopWithoutDownload follows a curl command. A scan of a file that never arrived finds nothing, and that
+// says nothing about the page. leakIncomplete reads the message.
+const stopWithoutDownload = " || { echo " + nothingDownloaded + "; exit 0; } ; "
+
+const nothingDownloaded = "nothing-was-downloaded"

@@ -455,6 +455,9 @@ func loadVectorRows(ctx context.Context, scopeTargetID string) ([]vectorRow, err
 			&v.Signals); err != nil {
 			return nil, err
 		}
+		if v.EvidenceURL == "" {
+			v.EvidenceURL = v.urlOfRequest()
+		}
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil || len(out) == 0 {
@@ -526,10 +529,12 @@ type vectorRow struct {
 	RawRequest  string
 	// IsToken marks a found JSON Web Token. TokenPlace is what stood in front of it, such as "Cookie:
 	// session=" or "Authorization: Bearer ". SentTo is where jwt_tool sends its forgeries, which is
-	// the only address a token scan contacts. Only token rows have them.
+	// the only address a token scan contacts, and LooksFor the text that shows a token was accepted.
+	// Only token rows have them.
 	IsToken    bool
 	TokenPlace string
 	SentTo     string
+	LooksFor   string
 	// Fragment is the client-side route or anchor, without its leading hash. Only a fragment vector
 	// carries one, and without it a browser-driven tool would be pointed at the page rather than at
 	// the view the payload has to be read in.
@@ -580,6 +585,21 @@ func (v vectorRow) scanRowURL() string {
 		return v.EvidenceURL
 	}
 	return v.EvidenceURL + "#token-" + strings.SplitN(v.ID, "-", 2)[0]
+}
+
+// urlOfRequest is the address of a vector that was stored without one, as every vector added by hand used
+// to be. The request it was pasted as still holds the real values, and a scan of ?id=rs0n instead of
+// ?id=1 finds nothing.
+func (v vectorRow) urlOfRequest() string {
+	origin := VectorInput{Scheme: v.Scheme, Domain: v.Domain, Port: v.Port}.origin()
+	line, _, _ := strings.Cut(v.RawRequest, "\n")
+	if fields := strings.Fields(line); len(fields) > 1 && strings.HasPrefix(fields[1], "/") {
+		return origin + fields[1]
+	}
+	if pathPlaceholder.MatchString(v.Path) {
+		return ""
+	}
+	return origin + "/" + strings.TrimPrefix(v.Path, "/")
 }
 
 func (v vectorRow) toInput() VectorInput {

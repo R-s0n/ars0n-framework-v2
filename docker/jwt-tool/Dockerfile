@@ -40,11 +40,17 @@ RUN python /opt/jwt_tool/jwt_tool.py \
 # behaves the same way. (An empty value is not a disable: jwt_tool then builds the proxy URL "http://"
 # and requests rejects it.) The greps fail the build if the generated config changed shape and the
 # patch did not apply.
+#
+# The copy for the user that scans still named its keys in /root, which that user cannot read, so the
+# attacks that sign with them stopped. The log goes nowhere, because it only collects tokens.
 RUN sed -i 's|^proxy = .*|proxy = False|' /root/.jwt_tool/jwtconf.ini \
     && grep -qx 'proxy = False' /root/.jwt_tool/jwtconf.ini \
     && ! grep -q '127.0.0.1:8080' /root/.jwt_tool/jwtconf.ini \
     && cp -a /root/.jwt_tool /home/ars0n/.jwt_tool \
-    && chown -R 1000:1000 /home/ars0n/.jwt_tool
+    && sed -i 's|/root/\.jwt_tool|/home/ars0n/.jwt_tool|g' /home/ars0n/.jwt_tool/jwtconf.ini \
+    && ! grep -q '/root' /home/ars0n/.jwt_tool/jwtconf.ini \
+    && ln -sf /dev/null /home/ars0n/.jwt_tool/logs.txt \
+    && chown -hR 1000:1000 /home/ars0n/.jwt_tool
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
 # trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping
@@ -67,4 +73,10 @@ RUN python -m pip uninstall -y pip
 ENV HOME=/home/ars0n
 WORKDIR /opt/jwt_tool
 USER ars0n
+# The attacks that sign with jwt_tool's own keys once more, as the user that scans. jwt_tool always exits
+# 1, so the new tokens are counted.
+RUN for attack in i s k; do \
+        python jwt_tool.py -b -X $attack \
+        eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJsb2dpbiI6InRpY2FycGkifQ.bsSwqj2c2uI9n7-ajmi3ixVGhPUiY7jO9SUn9dm15Po; \
+    done | grep -c '^eyJ' | grep -qx 3
 ENTRYPOINT ["python", "/opt/jwt_tool/jwt_tool.py"]
