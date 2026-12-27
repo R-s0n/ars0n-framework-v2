@@ -5057,6 +5057,7 @@ function App() {
     PARTIALLY_DEFENDED: { text: 'Blocks some payload classes', className: 'text-warning', icon: 'bi-shield-fill' },
     OPEN: { text: 'No inline blocking observed', className: 'text-success', icon: 'bi-shield-slash' },
     INCONCLUSIVE: { text: 'Blocking behaviour inconclusive', className: 'text-muted', icon: 'bi-question-circle' },
+    UNREACHABLE: { text: 'The target did not answer', className: 'text-danger', icon: 'bi-x-circle' },
     UNKNOWN: { text: 'Blocking not characterised', className: 'text-muted', icon: 'bi-question-circle' },
     REFUSED: { text: 'Probe refused to run', className: 'text-muted', icon: 'bi-slash-circle' },
   };
@@ -5292,6 +5293,7 @@ function App() {
         const status = await get(`/api/consolidated-endpoints/${activeTarget.id}/status/${scanId}`);
         if (status.status === 'success') {
           setConsolidatedEndpointCount(status.endpoint_count || 0);
+          if (status.warning) setEndpointWorkflowError(status.warning);
           setIsConsolidatingEndpoints(false);
           loadEndpointValidationSummary();
         } else if (status.status === 'error') {

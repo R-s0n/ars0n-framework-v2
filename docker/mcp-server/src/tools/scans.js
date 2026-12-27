@@ -58,11 +58,11 @@ const SCAN_TOOLS = {
   nuclei:       { run: '/scopetarget/{id}/scans/nuclei/start', status: '/nuclei-scan/{scanID}/status', scans: '/scopetarget/{id}/scans/nuclei', bodyKeys: [] },
 
   // URL Workflow Tools
-  katana_url:   { run: '/katana-url/run',   status: '/katana-url/status/{scanID}',   scans: '/scopetarget/{id}/scans/katana-url',   bodyKeys: ['url'] },
-  linkfinder_url: { run: '/linkfinder-url/run', status: '/linkfinder-url/status/{scanID}', scans: '/scopetarget/{id}/scans/linkfinder-url', bodyKeys: ['url'] },
-  waybackurls:  { run: '/waybackurls/run',  status: '/waybackurls/status/{scanID}',  scans: '/scopetarget/{id}/scans/waybackurls',  bodyKeys: ['url'] },
-  gau_url:      { run: '/gau-url/run',      status: '/gau-url/status/{scanID}',      scans: '/scopetarget/{id}/scans/gau-url',      bodyKeys: ['url'] },
-  gospider_url: { run: '/gospider-url/run',  status: '/gospider-url/status/{scanID}', scans: '/scopetarget/{id}/scans/gospider-url', bodyKeys: ['url'] },
+  katana_url:   { run: '/katana-url/run',   status: '/katana-url/status/{scanID}',   scans: '/scopetarget/{id}/scans/katana-url',   bodyKeys: ['url', 'scope_target_id'] },
+  linkfinder_url: { run: '/linkfinder-url/run', status: '/linkfinder-url/status/{scanID}', scans: '/scopetarget/{id}/scans/linkfinder-url', bodyKeys: ['url', 'scope_target_id'] },
+  waybackurls:  { run: '/waybackurls/run',  status: '/waybackurls/status/{scanID}',  scans: '/scopetarget/{id}/scans/waybackurls',  bodyKeys: ['url', 'scope_target_id'] },
+  gau_url:      { run: '/gau-url/run',      status: '/gau-url/status/{scanID}',      scans: '/scopetarget/{id}/scans/gau-url',      bodyKeys: ['url', 'scope_target_id'] },
+  gospider_url: { run: '/gospider-url/run',  status: '/gospider-url/status/{scanID}', scans: '/scopetarget/{id}/scans/gospider-url', bodyKeys: ['url', 'scope_target_id'] },
   // RETIRED. The live ffuf is the fuzz flow, reachable through the manage_fuzz tool; this entry
   // drives a runner that now refuses to start. Kept listed so an agent that asks for it gets the
   // redirection in the response rather than an unknown-tool error that says nothing.

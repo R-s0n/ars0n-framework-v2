@@ -296,7 +296,7 @@ func TestCredentialLoadersSurviveWithNoDatabase(t *testing.T) {
 	if _, host, _ := ScopeTargetBase("some-target-id"); host != "" {
 		t.Errorf("expected no host with no database, got %q", host)
 	}
-	if got := ParamAuthHeaders("some-target-id", []map[string]string{{"X-A": "1"}}); len(got) != 1 {
+	if got := ParamAuthHeaders(LoadScopedAuthContext("some-target-id"), "example.com", []map[string]string{{"X-A": "1"}}); len(got) != 1 {
 		t.Errorf("configured headers should survive with no database, got %v", got)
 	}
 }

@@ -242,3 +242,40 @@ func TestDirectoryFamilyForControls(t *testing.T) {
 		t.Fatalf("extension class wrong: %s", got)
 	}
 }
+
+// The key joins every later table to an endpoint, so it must not move for endpoints already stored.
+func TestEndpointKeysStayWhatTheyWere(t *testing.T) {
+	stored := hashIdentity(strings.Join([]string{"app.example.test", "/view", "q=a b/c", "", "GET"}, "\x00"))
+	if got := key(t, "https://app.example.test/view?q=a%20b%2Fc", "GET").Key; got != stored {
+		t.Errorf("the key changed from %s to %s", stored, got)
+	}
+}
+
+func TestQueryValuesStayEncoded(t *testing.T) {
+	id := key(t, "https://app.example.test/find?q=a%26view%3D1&url=https%3A%2F%2Fx.test%2F%3Fa%3D1%23top", "GET")
+	want := "https://app.example.test/find?q=a%26view%3D1&url=https%3A%2F%2Fx.test%2F%3Fa%3D1%23top"
+	if id.CanonicalURL != want {
+		t.Errorf("canonical URL is %s, want %s", id.CanonicalURL, want)
+	}
+	if id.ValueParams["q"] != "a&view=1" {
+		t.Errorf("the example value of q is %q, want it readable", id.ValueParams["q"])
+	}
+	if key(t, "https://app.example.test/find?q=a%26view%3D1", "GET").Key == key(t, "https://app.example.test/find?q=a&view=1", "GET").Key {
+		t.Error("an & inside a value was taken for a second parameter")
+	}
+}
+
+func TestObservedURLIsWhatWasSeen(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://app.example.test/strict/":                  "https://app.example.test/strict/",
+		"https://app.example.test/view?doc=12&utm_source=a": "https://app.example.test/view?doc=12&utm_source=a",
+		"https://app.example.test":                          "https://app.example.test/",
+		"https://user:secret@app.example.test/a#top":        "https://app.example.test/a",
+		"https://app.example.test/a?b=c d\"<>":              "https://app.example.test/a?b=c%20d%22%3C%3E",
+		"https://app.example.test/a%2Fb?x=%2f+":             "https://app.example.test/a%2Fb?x=%2f+",
+	} {
+		if got := key(t, raw, "GET").ObservedURL; got != want {
+			t.Errorf("%s is requested as %s, want %s", raw, got, want)
+		}
+	}
+}

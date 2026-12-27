@@ -18,12 +18,16 @@ RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binar
 
 WORKDIR /app
 
+# Arjun drops the query string of the address it is given, so a page that only exists with one
+# (/view?doc=12) was tested as /view. The changed line keeps it, and grep stops the build if it is gone.
 RUN sha=d1fb995cb1e064d4e171d83f19f6af79b0a3c5ce \
     && git init -q /app/Arjun \
     && git -C /app/Arjun fetch -q --depth 1 https://github.com/s0md3v/Arjun.git "$sha" \
     && git -C /app/Arjun checkout -q --detach FETCH_HEAD \
     && test "$(git -C /app/Arjun rev-parse HEAD)" = "$sha" \
     && rm -rf /app/Arjun/.git \
+    && sed -i "s/parsed.scheme, parsed.netloc, parsed.path\$/parsed.scheme, parsed.netloc, parsed.path + ('?' + parsed.query if parsed.query else '')/" /app/Arjun/arjun/core/utils.py \
+    && grep -qF "parsed.path + ('?' + parsed.query" /app/Arjun/arjun/core/utils.py \
     && pip install --no-cache-dir --no-deps --no-build-isolation --no-index /app/Arjun \
     && pip uninstall -y setuptools wheel packaging \
     && arjun --help > /dev/null

@@ -102,6 +102,8 @@ func LoadProbeContext(scopeTargetID string) ProbeContext {
 		WHERE scope_target_id = $1
 		  AND status IN ('success','partial','aborted')
 		  AND result IS NOT NULL
+		  -- A probe of a host that was down measured nothing, so an earlier one still counts.
+		  AND COALESCE(posture, '') <> 'UNREACHABLE'
 		ORDER BY created_at DESC
 		LIMIT 1`, scopeTargetID).Scan(&scanID, &status, &resultJSON, &createdAt)
 	if err != nil || resultJSON == nil {

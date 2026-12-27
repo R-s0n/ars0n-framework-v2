@@ -38,4 +38,16 @@ describe('scan start helpers', () => {
     const body = JSON.parse(fetch.mock.calls[0][1]?.body || '{}');
     if (body.fqdn) expect(body.scope_target_id).toBe('t-1');
   });
+
+  // Two targets can share one URL, so the id has to say which one is scanned.
+  const urlHelpers = helpers.filter(([name]) =>
+    /initiate(GAUURL|GoSpiderURL|KatanaURL|LinkFinderURL|WaybackURLs)Scan /.test(name)
+  );
+  test('all five URL scans are covered below', () => expect(new Set(urlHelpers.map(([, fn]) => fn)).size).toBe(5));
+  test.each(urlHelpers)('%s names the target by id', async (_name, start) => {
+    const target = { id: 't-2', type: 'URL', scope_target: 'https://app.example.com' };
+    await start(target, ...Array.from({ length: start.length + 4 }, () => vi.fn()));
+    const sent = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(sent).toEqual({ scope_target_id: 't-2', url: 'https://app.example.com' });
+  });
 });
