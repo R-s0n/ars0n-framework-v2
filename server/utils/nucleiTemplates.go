@@ -278,8 +278,8 @@ func CountNucleiCategoryTemplates(ctx context.Context, categories, severities, e
 
 var (
 	nucleiBrowserTemplate = regexp.MustCompile(`(?m)^headless:`)
-	nucleiLoadedLine   = regexp.MustCompile(`Templates loaded for current scan: (\d+)`)
-	nucleiExcludedLine = regexp.MustCompile(`Excluded \d+ [^\n]*`)
+	nucleiLoadedLine      = regexp.MustCompile(`Templates loaded for current scan: (\d+)`)
+	nucleiExcludedLine    = regexp.MustCompile(`Excluded \d+ [^\n]*`)
 )
 
 // nucleiLoadedTemplates is the number of templates that Nuclei says it ran, or 0.

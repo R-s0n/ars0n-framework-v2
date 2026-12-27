@@ -220,7 +220,7 @@ var nucleiWildcardBaseArity = map[string]int{
 	"-ni": 0, "-iserver": 1, "-itoken": 1,
 	"-headless": 0, "-hbs": 1, "-headc": 1,
 	"-ss": 1, "-spm": 0, "-pt": 1, "-tc": 1, "-a": 1,
-	"-ldp": 0,
+	"-ldp":  0,
 	"-tags": 1, "-eid": 1, "-etags": 1, "-severity": 1, "-t": 1, "-it": 1,
 }
 

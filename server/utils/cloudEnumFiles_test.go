@@ -36,8 +36,8 @@ func TestCloudEnumDoesNotRunWithoutItsUploadedList(t *testing.T) {
 		t.Errorf("the list did not reach the container:\n%s", log)
 	}
 	for name, test := range map[string][3]string{
-		"a list that is gone":           {"mutations_file_path", list + ".gone", "default"},
-		"own resolvers without a file":  {"", "", "custom"},
+		"a list that is gone":            {"mutations_file_path", list + ".gone", "default"},
+		"own resolvers without a file":   {"", "", "custom"},
 		"own resolvers that disappeared": {"resolver_file_path", list + ".gone", "custom"},
 	} {
 		log, problem := scan(test[0], test[1], test[2])
