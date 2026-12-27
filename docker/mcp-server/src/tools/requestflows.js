@@ -1204,6 +1204,7 @@ async function readSections(targetID, pairs) {
           // Absent means no scan row at all, which is different from a scan that ran clean.
           scan_status: scan ? scan.status : undefined,
           verdict: scan ? scan.verdict : undefined,
+          verdict_reason: scan ? scan.verdict_reason : undefined,
           scan_completed_at: scan ? scan.completed_at : undefined,
           findings: findings.length,
           loadable: findings.filter((f) => sendableBytesOf(f).bytes).length,

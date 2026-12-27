@@ -834,6 +834,7 @@ export default function RefreshSessionModal({
                             No flow linked; refresh by pasting a fresh value.
                           </div>
                         )}
+                        {t.auto_refresh_stopped && <Callout tone="warning">{t.auto_refresh_stopped}</Callout>}
                       </div>
 
                       <div className="af-a5-inline">

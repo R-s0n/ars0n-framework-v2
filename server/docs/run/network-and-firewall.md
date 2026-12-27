@@ -55,9 +55,9 @@ aws ec2 modify-instance-metadata-options \
 
 ### 4. Scanning private or internal lab targets (opt-in)
 
-By default, `api` (`TargetEgressDialContext`) and `session-keeper` (`egressProxy.mjs`) block private IPs, loopback, and cloud metadata. If you are intentionally testing an authorized internal lab:
+`session-keeper` refuses private addresses, and on a server `api` does too. Cloud metadata and the services of the framework itself are refused on every install. If you are testing an internal lab that you are allowed to test:
 
-- Set `ARS0N_ALLOW_PRIVATE_TARGETS=true` on `api` and `session-keeper` in a local override file.
+- Put `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env` and run `docker compose up -d`.
 - If using `setup-egress-firewall.sh` on Linux, pass `--imds-only` so cloud metadata stays blocked while private RFC1918 lab ranges remain reachable.
 
 ## Check that it worked
@@ -71,7 +71,7 @@ Both commands should report the `ARS0N-EGRESS` chain active.
 
 ## If something goes wrong
 
-- **Scanners cannot reach an authorized internal lab (`10.x` / `192.168.x`):** Enable `ARS0N_ALLOW_PRIVATE_TARGETS=true` on `api` and `session-keeper`, and switch the host firewall script to `--imds-only`.
+- **Scanners cannot reach an authorized internal lab (`10.x` / `192.168.x`):** Put `ARS0N_ALLOW_PRIVATE_TARGETS=true` in `.env`, run `docker compose up -d`, and switch the host firewall script to `--imds-only`.
 - **Caddy HTTPS fails behind a firewall:** Verify TCP `80` and TCP `443` reach Caddy without interruption.
 
 ## Related pages

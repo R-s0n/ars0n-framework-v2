@@ -143,7 +143,7 @@ func normalizePathParameters(urlStr string) string {
 // statusCheckTransport accepts any certificate, like every other request this framework sends. Refusing a
 // self-signed one left each endpoint of that host with no status at all.
 var statusCheckTransport = func() *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
+	t := WrapTransportWithEgressGuard(nil).(*http.Transport)
 	t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	return t
 }()

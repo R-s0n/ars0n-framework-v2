@@ -91,7 +91,7 @@ func resolveInterruptedScansOnStartup(ctx context.Context) {
 		UPDATE vector_scan_vectors SET status = 'skipped',
 			reason = 'UNTESTED: the scan was interrupted by a server restart before this vector was '
 				|| 'sent.'
-		WHERE status NOT IN ('skipped','findings','error','clean');
+		WHERE status NOT IN ('skipped','findings','error','clean','control-reused');
 		UPDATE endpoint_validation_scans SET status = 'error',
 			error = 'Validation was interrupted by a server restart. The endpoints it had not reached '
 				|| 'were never checked, so their verdicts are unknown rather than clean. Re-run it.'

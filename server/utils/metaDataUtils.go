@@ -864,6 +864,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
+			DialContext: TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},

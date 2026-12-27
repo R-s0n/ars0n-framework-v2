@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -3690,10 +3689,7 @@ func getSSLInfoFast(domain string) map[string]interface{} {
 	}
 
 	// 2 second timeout for SSL connections (faster)
-	dialer := &net.Dialer{Timeout: 2 * time.Second}
-	conn, err := tls.DialWithDialer(dialer, "tcp", domain+":443", &tls.Config{
-		InsecureSkipVerify: true,
-	})
+	conn, err := dialTargetTLS(context.Background(), domain+":443", 2*time.Second)
 	if err != nil {
 		return nil
 	}

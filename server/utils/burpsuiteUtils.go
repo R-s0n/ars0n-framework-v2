@@ -86,7 +86,8 @@ func PopulateBurpsuiteWithContext(ctx context.Context, urls []string) (Burpsuite
 	}
 
 	transport := &http.Transport{
-		Proxy: http.ProxyURL(proxyURL),
+		Proxy:       http.ProxyURL(proxyURL),
+		DialContext: TargetEgressDialContext(nil),
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true,
 		},

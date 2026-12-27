@@ -74,8 +74,9 @@ func TestSectionToolsRefuseWithoutAWebhook(t *testing.T) {
 		t.Error("with no webhook configured nothing in this section is eligible")
 	}
 	// The reason has to point at where the field now IS. There is no section-wide button any more.
-	if !strings.Contains(report.Vectors[0].Reason, "Webhook tab") {
-		t.Errorf("the reason must point at the tab that fixes it: %q", report.Vectors[0].Reason)
+	if !strings.Contains(report.Vectors[0].Reason, "the Webhook section on REcollapse's Options tab, or in "+
+		"Settings, OOB and webhooks") || strings.Contains(report.Vectors[0].Reason, "Webhook tab") {
+		t.Errorf("the reason must point at the two places that fix it: %q", report.Vectors[0].Reason)
 	}
 	if strings.Contains(report.Vectors[0].Reason, "Configure Webhook") {
 		t.Errorf("the reason still names a button that no longer exists: %q", report.Vectors[0].Reason)
