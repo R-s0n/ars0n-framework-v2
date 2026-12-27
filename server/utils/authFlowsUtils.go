@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -616,7 +617,7 @@ func replayFlowSteps(steps []AuthFlowStep, scopeTargetID, baseURL string, jar ht
 
 		// Resolved from the SUBSTITUTED text: a placeholder can sit in the Host header.
 		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
-		status, headers, body, _, ms, sendErr := sendRawRequestFor(scopeTargetID, request, effBase, jar)
+		status, headers, body, _, ms, sendErr := sendStoredRequest(scopeTargetID, request, effBase, jar)
 
 		captured, outcomeList := runAuthFlowExtractions(step.Extractions, headers, body)
 		for name, value := range captured {
@@ -683,7 +684,7 @@ func replayStepByID(stepID string) error {
 	// Recomputed from the substituted text: a placeholder can sit in the Host header.
 	effBase = resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 
-	status, headers, body, _, ms, sendErr := sendRawRequestFor(flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
+	status, headers, body, _, ms, sendErr := sendStoredRequest(flowScopeTargetID(step.AuthFlowID), request, effBase, jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
@@ -691,14 +692,15 @@ func replayStepByID(stepID string) error {
 	return updateStepResponse(stepID, status, headers, body, ms, errStr)
 }
 
-// sendRawRequest parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
-// TLS verification skipped for test targets) and returns the captured response.
-func sendRawRequest(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, float64, error) {
-	status, headers, body, _, elapsed, err := sendRawRequestWithNote(rawRequest, baseURL, jar)
-	return status, headers, body, elapsed, err
+// sendStoredRequest sends a stored step for its target. A body that the recorder keeps as base64 goes out
+// as the bytes it stands for. The repeater decodes it itself, because its raw mode must not.
+func sendStoredRequest(scopeTargetID, raw, baseURL string, jar http.CookieJar) (int, map[string][]string, string, string, float64, error) {
+	return sendRawRequestFor(scopeTargetID, decodeBinaryBody(raw), baseURL, jar)
 }
 
-// sendRawRequestWithNote is sendRawRequest that also says, in its note, when the body is not whole.
+// sendRawRequestWithNote parses a raw HTTP request, points it at baseURL, sends it (no redirect follow,
+// TLS verification skipped for test targets) and returns the captured response. The note says when the
+// body of the answer is not whole.
 func sendRawRequestWithNote(rawRequest, baseURL string, jar http.CookieJar) (int, map[string][]string, string, string, float64, error) {
 	req, bodyBytes, err := readRawRequest(rawRequest)
 	if err != nil {
@@ -813,6 +815,32 @@ func readRawRequest(raw string) (*http.Request, []byte, error) {
 	}
 	return req, body, nil
 }
+
+// decodeBinaryBody gives a request its binary body back. The recorder keeps a body that is not text as
+// "base64," and the bytes in base64, and that text is not what the browser sent. A text body that only
+// looks like this stays as it is: the recorder never writes one for text.
+func decodeBinaryBody(raw string) string {
+	head, sep, body := splitRawRequestHeadBody(raw)
+	encoded, marked := strings.CutPrefix(body, "base64,")
+	if !marked || encoded == "" {
+		return raw
+	}
+	// A body that was cut at the recorder's size limit can end in the middle of a group of four.
+	content, err := base64.StdEncoding.DecodeString(encoded[:len(encoded)-len(encoded)%4])
+	if err != nil || (utf8.Valid(content) && !bytes.Contains(content, []byte{0})) {
+		return raw
+	}
+	return refreshContentLength(head + sep + string(content))
+}
+
+// capturePostDataSQL reads the request body of a capture so that decodeBinaryBody can restore it. A
+// text column cannot hold zero bytes, so for a body that has them the recorder keeps the original in
+// manual_crawl_body_blobs and post_data holds a stripped copy.
+const capturePostDataSQL = `COALESCE((
+			SELECT 'base64,' || translate(encode(b.content, 'base64'), E'\n', '')
+			FROM manual_crawl_body_blobs b
+			WHERE b.sha256 = manual_crawl_captures.storage_originals->>'post_data'
+		), post_data, '')`
 
 // normalizeRawRequest makes a pasted request actually sendable.
 //

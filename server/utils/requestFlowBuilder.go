@@ -351,7 +351,8 @@ func requestFlowSeedName(method, rawURL string) string {
 // same escape hatch show_all is on the diagram.
 //
 // only, when non-empty, wins over both: an explicit selection is the operator naming captures, and
-// second-guessing that with a noise filter would drop requests they deliberately ticked.
+// second-guessing that with a noise filter would drop requests they deliberately ticked. An edited
+// request (overrides) passes the filter for the same reason, as it does in a run of the flow.
 //
 // A capture the detector listed but whose bytes could not be loaded is SKIPPED rather than emitted
 // as an empty step. A step with no request in it is not a step, and one sitting in the middle of a
@@ -363,15 +364,16 @@ func requestFlowSeedName(method, rawURL string) string {
 // the in_scope=false deny list and the flow exclusion rules are the real control, and they are
 // applied on every send in requestFlowScopeRefusal.
 func seedStepsFromFlow(flow captureFlow, detail map[string]requestFlowSeedCapture,
-	includeAll bool, only map[string]bool) []requestFlowSeededStep {
+	includeAll bool, only map[string]bool, overrides map[string]string) []requestFlowSeededStep {
 
 	steps := []requestFlowSeededStep{}
 	for i, c := range flow.Captures {
+		edited, overridden := overrides[c.ID]
 		if len(only) > 0 {
 			if !only[c.ID] {
 				continue
 			}
-		} else if !(includeAll || i == 0 || isSignificantFlowCapture(c)) {
+		} else if !(includeAll || overridden || i == 0 || isSignificantFlowCapture(c)) {
 			continue
 		}
 
@@ -379,7 +381,13 @@ func seedStepsFromFlow(flow captureFlow, detail map[string]requestFlowSeedCaptur
 		if !ok {
 			continue
 		}
-		steps = append(steps, requestFlowSeedStep(d))
+		step := requestFlowSeedStep(d)
+		if overridden {
+			step.RawRequest = normalizeRawRequest(edited)
+			target, _ := detectedFlowStepTarget(edited, d.URL)
+			step.Name = requestFlowSeedName(requestFlowMethodOf(edited), target)
+		}
+		steps = append(steps, step)
 	}
 	return steps
 }
@@ -690,7 +698,7 @@ func replayRequestFlowStepByID(stepID string) error {
 		return updateRequestFlowStepResponse(stepID, 0, nil, "", 0, scopeRefusal)
 	}
 
-	status, headers, body, _, ms, sendErr := sendRawRequestFor(flow.ScopeTargetID, request, step.baseFor(request, flow.BaseURL), jar)
+	status, headers, body, _, ms, sendErr := sendStoredRequest(flow.ScopeTargetID, request, step.baseFor(request, flow.BaseURL), jar)
 	errStr := ""
 	if sendErr != nil {
 		errStr = sendErr.Error()
@@ -1159,6 +1167,8 @@ func CreateRequestFlowFromDetectedFlow(w http.ResponseWriter, r *http.Request) {
 		IncludeAll bool `json:"include_all"`
 		// An explicit selection, which wins over the noise filter.
 		CaptureIDs []string `json:"capture_ids"`
+		// The edited requests of the flow, by capture id, as POST /replay-request/flows/run takes them.
+		Overrides map[string]string `json:"overrides"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_body", "Invalid request body")
@@ -1242,7 +1252,22 @@ func CreateRequestFlowFromDetectedFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seeded := seedStepsFromFlow(*found, detail, payload.IncludeAll, only)
+	// An edit that cannot be used is refused. A built flow without it would look complete and send the
+	// recorded request.
+	for id, raw := range payload.Overrides {
+		if strings.TrimSpace(raw) == "" {
+			writeJSONError(w, http.StatusBadRequest, "empty_override",
+				"One of your edited requests is empty. Write the request you want to send, or go back to the recorded one.")
+			return
+		}
+		if _, ok := detail[id]; !ok {
+			writeJSONError(w, http.StatusConflict, "override_not_in_flow",
+				"One of your edited requests is no longer part of this flow. Reload the flow list and try again.")
+			return
+		}
+	}
+
+	seeded := seedStepsFromFlow(*found, detail, payload.IncludeAll, only, payload.Overrides)
 	if len(seeded) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "nothing_to_seed",
 			"None of that flow's requests could be turned into steps. If you selected specific "+
@@ -2027,7 +2052,7 @@ func loadRequestFlowSeedCaptures(scopeTargetID string, ids []string) (map[string
 	}
 
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT id::text, COALESCE(method,''), COALESCE(url,''), headers, COALESCE(post_data,'')
+		SELECT id::text, COALESCE(method,''), COALESCE(url,''), headers, `+capturePostDataSQL+`
 		FROM manual_crawl_captures
 		WHERE scope_target_id = $1 AND id = ANY($2::uuid[])`, scopeTargetID, ids)
 	if err != nil {
