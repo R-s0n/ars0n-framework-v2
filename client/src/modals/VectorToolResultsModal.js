@@ -121,7 +121,7 @@ function SendToReplayButton({ finding, onSend }) {
       }}
       title={
         composed
-          ? 'Loads these bytes into the repeater, ready to send. They were COMPOSED by the framework, not recorded. Nothing is sent until you press Replay.'
+          ? 'Opens this request in Replay. The framework built it from the finding, so it is not a recording. Nothing is sent until you press Replay.'
           : 'Loads the bytes the scanner sent into the repeater, ready to send. Nothing is sent until you press Replay.'
       }
     >
