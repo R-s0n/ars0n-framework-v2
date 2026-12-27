@@ -1650,7 +1650,7 @@ func replayFlowForToken(token SessionToken, issuedCookies *[]string) (string, *t
 			continue
 		}
 
-		effBase := resolveBaseURL(request, baseURL)
+		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
 
 		errStr := ""
@@ -2351,11 +2351,8 @@ func withCompanions(material, companions *ScopedAuthMaterial, host string) *Scop
 	}
 
 	merged := *material
-	if merged.Cookies == "" {
-		merged.Cookies = companions.Cookies
-	} else {
-		merged.Cookies = merged.Cookies + "; " + companions.Cookies
-	}
+	// The credential is laid on again last: a companion of the same name must not replace it.
+	merged.Cookies = mergeCookieHeaders(mergeCookieHeaders(material.Cookies, companions.Cookies), material.Cookies)
 	return &merged
 }
 

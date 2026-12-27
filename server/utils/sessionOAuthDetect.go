@@ -172,6 +172,7 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 	type step struct {
 		name            string
 		rawRequest      string
+		origin          string
 		statusCode      *int
 		responseHeaders map[string][]string
 		responseBody    string
@@ -212,6 +213,7 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		steps = append(steps, step{
 			name:            fmt.Sprintf("%s %s", strings.ToUpper(method), endpoint),
 			rawRequest:      BuildRawHTTPRequest(method, urlStr, headers, seededPost),
+			origin:          urlOrigin(urlStr),
 			statusCode:      statusCode,
 			responseHeaders: expandHeaderMap(flatResp),
 			responseBody:    responseBody,
@@ -253,10 +255,10 @@ func BuildRefreshFlowFromCaptures(w http.ResponseWriter, r *http.Request) {
 		if _, err := dbPool.Exec(context.Background(),
 			`INSERT INTO auth_flow_steps
 			   (id, auth_flow_id, step_order, name, raw_request, response_status, response_headers,
-			    response_body, extractions)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			    response_body, extractions, recorded_origin)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			uuid.New().String(), flowID, i+1, s.name, s.rawRequest, s.statusCode, respHeadersJSON,
-			s.responseBody, extractionsJSON); err != nil {
+			s.responseBody, extractionsJSON, s.origin); err != nil {
 			log.Printf("[OAUTH-ADOPT] insert step failed: %v", err)
 		}
 	}

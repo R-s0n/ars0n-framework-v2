@@ -1217,7 +1217,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 		if refusal == "" {
 			// Judged on the SUBSTITUTED text: a placeholder can sit in the Host header, and the host
 			// that matters is the one that will actually be dialled.
-			if host, scopeRefusal := requestFlowScopeRefusal(request, flow.BaseURL, rails); scopeRefusal != "" {
+			if host, scopeRefusal := requestFlowScopeRefusal(request, step.baseFor(request, flow.BaseURL), rails); scopeRefusal != "" {
 				if host != "" {
 					rails.Scope.Refuse(host)
 				}
@@ -1276,7 +1276,7 @@ func runRequestFlowConditional(flow RequestFlow, steps []RequestFlowStep, rails 
 			entry.Notes = append(entry.Notes, credNotes...)
 		}
 
-		effBase := resolveBaseURL(outbound, flow.BaseURL)
+		effBase := step.baseFor(outbound, flow.BaseURL)
 		status, headers, body, ms, sendErr := deps.send(outbound, effBase, jar, timeout)
 		result.RequestsSent++
 
@@ -1621,6 +1621,7 @@ func sendFlowStepRequest(rawRequest, baseURL string, jar http.CookieJar,
 	} else {
 		req.Host = host
 	}
+	dropCookiesTheJarSends(req, jar)
 
 	if timeout <= 0 {
 		timeout = time.Duration(engagementDefaultTimeoutS) * time.Second

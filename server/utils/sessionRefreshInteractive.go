@@ -842,7 +842,7 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 			continue
 		}
 
-		effBase := resolveBaseURL(request, baseURL)
+		effBase := resolveStepBaseURL(request, step.RecordedOrigin, baseURL)
 		status, headers, body, ms, sendErr := sendRawRequest(request, effBase, jar)
 		errStr := ""
 		if sendErr != nil {
