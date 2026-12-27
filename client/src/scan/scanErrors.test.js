@@ -21,6 +21,9 @@ describe('explainScanError', () => {
     ['securitytrails-company', 'No SecurityTrails API key found. Please configure your API key in the settings.'],
     ['securitytrails-company', 'SecurityTrails API key is empty or invalid. Please configure your API key in the settings.'],
     ['github-recon', 'No GitHub API key configured'],
+    ['github-recon', 'No GitHub API key found. Add one in Settings, API keys.'],
+    ['censys-company', 'No Censys API key found. Add one in Settings, API keys.'],
+    ['shodan-company', 'The Shodan API key is empty. Save it again in Settings, API keys.'],
   ])('%s says that no key is set: %s', (tool, raw) => {
     expect(explainScanError(tool, raw).summary).toBe(NO_KEY);
   });

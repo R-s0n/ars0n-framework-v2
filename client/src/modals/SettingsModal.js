@@ -21,7 +21,7 @@ import {
   keyProviderByToolName,
   toolsUsingProvider,
 } from '../data/keyProviders';
-import { chooseApiKey } from '../utils/apiKeyChoice';
+import { isUsableKey, keyInUse, selectApiKey, takeOverBrowserChoice } from '../utils/apiKeyChoice';
 import { formatCount, formatDate } from '../utils/formatters';
 import { DEFAULT_SETTINGS, RATE_LIMIT_SLIDERS } from '../data/rateLimits';
 import { SETTINGS_TAB_DOC_PATHS } from '../workspace/docs/docsClient';
@@ -36,14 +36,6 @@ const TAB_SOURCE = {
 };
 
 const RECON_PROVIDERS = KEY_PROVIDERS.filter((p) => p.store === 'api-keys');
-
-function validateKeyValues(providerId, keyObj) {
-  if (!keyObj?.key_values) return false;
-  if (providerId === 'censys') {
-    return Boolean(keyObj.key_values.app_id && keyObj.key_values.app_secret);
-  }
-  return Boolean(keyObj.key_values.api_key);
-}
 
 function normalizeInitialTab(tab) {
   if (tab === 'ai-api-keys') return 'api-keys';
@@ -149,9 +141,9 @@ export default function SettingsModal({
     (reconKeys) => {
       const next = {};
       for (const provider of RECON_PROVIDERS) {
-        const chosen = chooseApiKey(reconKeys, provider.toolName);
-        next[provider.toolName] = chosen?.api_key_name || '';
-        onApiKeySelected?.(Boolean(chosen), provider.id);
+        const inUse = keyInUse(reconKeys, provider.toolName);
+        next[provider.toolName] = inUse?.api_key_name || '';
+        onApiKeySelected?.(isUsableKey(inUse), provider.id);
       }
       setSavedKeyChoices(next);
       setDraftKeyChoices(next);
@@ -184,7 +176,11 @@ export default function SettingsModal({
       ]);
       if (reconRes.ok) {
         const reconList = await reconRes.json();
-        const safeRecon = Array.isArray(reconList) ? reconList : [];
+        let safeRecon = Array.isArray(reconList) ? reconList : [];
+        for (const provider of RECON_PROVIDERS) {
+          // eslint-disable-next-line no-await-in-loop
+          safeRecon = await takeOverBrowserChoice(safeRecon, provider.toolName);
+        }
         setApiKeys(safeRecon);
         syncKeyChoicesFromList(safeRecon);
       }
@@ -328,13 +324,7 @@ export default function SettingsModal({
       const res = await fetch(endpoint, { method: 'DELETE' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-      if (pendingDeleteKey.store === 'api-keys') {
-        const selected = localStorage.getItem(`selectedApiKey_${pendingDeleteKey.toolName}`);
-        if (selected === pendingDeleteKey.name) {
-          localStorage.removeItem(`selectedApiKey_${pendingDeleteKey.toolName}`);
-        }
-        onApiKeyDeleted?.();
-      }
+      if (pendingDeleteKey.store === 'api-keys') onApiKeyDeleted?.();
       setPendingDeleteKey(null);
       await fetchAllKeys();
       setFeedbackFor('api-keys', 'success', `Deleted key "${pendingDeleteKey.name}".`);
@@ -363,22 +353,27 @@ export default function SettingsModal({
     return diff;
   }, [providersNeedingChoice, draftKeyChoices, savedKeyChoices]);
 
-  const handleSaveKeyChoices = () => {
-    for (const provider of RECON_PROVIDERS) {
-      const chosenName = draftKeyChoices[provider.toolName] || '';
-      if (chosenName) {
-        localStorage.setItem(`selectedApiKey_${provider.toolName}`, chosenName);
-        const match = apiKeys.find(
-          (k) => k.tool_name === provider.toolName && k.api_key_name === chosenName
-        );
-        onApiKeySelected?.(validateKeyValues(provider.id, match), provider.id);
-      } else {
-        localStorage.removeItem(`selectedApiKey_${provider.toolName}`);
-        onApiKeySelected?.(false, provider.id);
+  const handleSaveKeyChoices = async () => {
+    setSavingPanel('key-choices');
+    setFeedbackFor('key-choices', null, '');
+    let keys = apiKeys;
+    try {
+      for (const { provider } of providersNeedingChoice) {
+        const name = draftKeyChoices[provider.toolName] || '';
+        const chosen = keys.find((k) => k.tool_name === provider.toolName && k.api_key_name === name);
+        if (!chosen || name === savedKeyChoices[provider.toolName]) continue;
+        // eslint-disable-next-line no-await-in-loop
+        keys = await selectApiKey(keys, chosen);
+        setSavedKeyChoices((prev) => ({ ...prev, [provider.toolName]: name }));
+        onApiKeySelected?.(isUsableKey(chosen), provider.id);
       }
+      setFeedbackFor('key-choices', 'success', 'Saved key choices.');
+    } catch (err) {
+      setFeedbackFor('key-choices', 'danger', `Could not save key choices: ${err.message}`);
+    } finally {
+      setApiKeys(keys);
+      setSavingPanel('');
     }
-    setSavedKeyChoices({ ...draftKeyChoices });
-    setFeedbackFor('key-choices', 'success', 'Saved key choices.');
   };
 
   // OOB handlers
@@ -1079,7 +1074,6 @@ export default function SettingsModal({
                                     }))
                                   }
                                 >
-                                  <option value="">No key selected</option>
                                   {keys.map((k) => (
                                     <option key={k.id} value={k.api_key_name}>
                                       {k.api_key_name}
@@ -1097,6 +1091,8 @@ export default function SettingsModal({
                               tier="primary"
                               size="md"
                               disabled={unsavedKeyChoiceCount === 0}
+                              busy={savingPanel === 'key-choices'}
+                              busyLabel="Saving…"
                               onClick={handleSaveKeyChoices}
                             >
                               Save key choices
@@ -1629,7 +1625,6 @@ export default function SettingsModal({
         show={addKeyModalState.open}
         onHide={() => setAddKeyModalState({ open: false, provider: null })}
         initialProvider={addKeyModalState.provider}
-        existingKeys={apiKeys}
         onSaved={async (provider, name) => {
           await fetchAllKeys();
           onApiKeyDeleted?.();
