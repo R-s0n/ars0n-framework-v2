@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/gorilla/mux"
 )
@@ -77,15 +78,15 @@ func GetTargetAdvice(w http.ResponseWriter, r *http.Request) {
 		"advice":  findings,
 		"blocked": countSeverity(findings, "blocker"),
 		"gaps":    countSeverity(findings, "gap"),
-		"principle": "Ebb and flow. Work down the recon methodology until you have three to five " +
-			"attack vectors worth testing, test them, and when you get stuck put a pin in them and go " +
-			"back to an earlier part of recon to expand the attack surface. Then pick three to five " +
-			"new vectors and try again.",
-		"source": "Methodology vocabulary follows rs0n's DEFCON 32 Bug Bounty Village workshop, which " +
-			"this framework implements. An Injection Attack Vector is the unique combination of HTTP " +
-			"verb, domain:port, endpoint and injection point. A Logic Attack Vector is an overly " +
-			"complex mechanism, a database query using an id from the request, granular access " +
-			"controls, or a hacky implementation.",
+		"principle": "Ebb and flow. Work through the recon steps until you have three to five attack vectors that " +
+			"are worth testing, and test them. When you get stuck, write down where you are and go back " +
+			"to an earlier recon step to find more of the attack surface. Then choose three to five new " +
+			"attack vectors and start again.",
+		"source": "The words follow the workshop of rs0n at the DEFCON 32 Bug Bounty Village. An injection " +
+			"attack vector is the unique combination of the HTTP method, the domain and port, the " +
+			"endpoint and the insertion point. A logic attack vector is a mechanism that is too complex, " +
+			"a database query with an id from the request, fine-grained access control or a hacky " +
+			"implementation.",
 	})
 }
 
@@ -240,39 +241,37 @@ func adviseOnState(s TargetState) []AdvisorFinding {
 
 	// THE CHECK THIS FILE EXISTS FOR.
 	if s.ContentDiscovery == 0 && s.FuzzRuns == 0 {
-		add("blocker", "content-discovery", "No content discovery has ever run on this target",
-			"No fuzz flow on this target has purpose content-discovery, and no fuzz run has ever "+
-				"executed. Nothing has asked this target whether an unlinked path exists.",
-			"Create a fuzz flow with purpose content-discovery and a step whose request starts with "+
-				"GET /{{p01}} at the web root, then run it. This is the first command of an engagement, and every "+
-				"later step is bounded by the endpoint list it produces.",
+		add("blocker", "content-discovery", "Nobody has searched this target for hidden paths yet",
+			"There is no fuzz flow for content discovery, and no fuzz flow has ever run. So it is not "+
+				"known whether the target has paths that nothing links to.",
+			"Create a fuzz flow for content discovery with a step whose request starts with GET /{{p01}}"+" at the root of the web server, and run it. This is the first command on a new target. "+
+				"Every later step can only work with the endpoints that it finds.",
 			"recon")
 	} else if s.ContentDiscovery == 0 && s.FuzzRuns > 0 {
-		add("gap", "content-discovery", "Fuzzing has run, but never against the path",
-			fmt.Sprintf("%d fuzz run(s) exist and no flow has purpose content-discovery. That is the "+
-				"exact shape of the reference failure: ten steps fuzzing parameters, headers and "+
-				"cookies on endpoints that were already known, and nothing ever fuzzing the path.",
-				s.FuzzRuns),
-			"Add a content-discovery flow. Fuzzing parameters finds hidden inputs on endpoints you "+
-				"already have; it cannot discover an endpoint.",
+		add("gap", "content-discovery", "Fuzzing has run, but never for paths",
+			fmt.Sprintf("This target has %s, but no fuzz flow for content discovery. Fuzzing parameters, "+
+				"headers or cookies only tests endpoints that are already known, and never finds a new path.",
+				plural(s.FuzzRuns, "fuzz run")),
+			"Add a fuzz flow for content discovery. Fuzzing parameters finds hidden input on endpoints "+
+				"that you already have, but it cannot find a new endpoint.",
 			"recon")
 	}
 
 	if s.CrawlCaptures == 0 {
-		add("blocker", "manual-crawl", "Nothing has been captured from the application",
-			"There are no manual crawl captures. Every attack vector with a real body, a real header "+
-				"set or a real cookie jar comes from this step, so the vector list will be thin and "+
-				"skewed towards query parameters until it happens.",
-			"Browse the application through the capture extension, logged in, and SUBMIT every form "+
-				"rather than only visiting the pages that hold them.",
+		add("blocker", "manual-crawl", "No traffic of the application was captured yet",
+			"The manual crawl has not captured anything. It is the source of attack vectors with a real "+
+				"body, real headers or real cookies. Without it the list of attack vectors is short and has "+
+				"mostly query parameters.",
+			"Browse the application with the capture extension while you are signed in. Submit every "+
+				"form, because looking at the page with the form is not enough.",
 			"recon")
 	}
 
 	if s.Vectors == 0 && (s.CrawlCaptures > 0 || s.Endpoints > 0) {
-		add("blocker", "consolidate-vectors", "Data exists but no attack vectors have been built",
-			fmt.Sprintf("%d capture(s) and %d endpoint(s) are stored, and there are 0 attack vectors. "+
-				"Every scanner runs against the vector list, so every section will report clean.",
-				s.CrawlCaptures, s.Endpoints),
+		add("blocker", "consolidate-vectors", "There is data, but there are no attack vectors",
+			fmt.Sprintf("This target has %s and %s, but no attack vectors. Every scanner works with the list of "+
+				"attack vectors, so all of them would find nothing.",
+				plural(max(s.CrawlCaptures, 0), "captured request"), plural(max(s.Endpoints, 0), "endpoint")),
 			"Run Consolidate Attack Vectors.", "injection")
 	}
 
@@ -300,97 +299,96 @@ func adviseOnState(s TargetState) []AdvisorFinding {
 			empty = append(empty, p)
 		}
 		if len(empty) > 0 {
-			add("gap", "consolidate-vectors", "Insertion points with no coverage at all",
-				fmt.Sprintf("These insertion points have zero vectors: %v. Every tool in every section "+
-					"will report nothing wrong with them, because nothing was ever sent there. That is "+
-					"a gap in coverage, not a clean result.", empty),
-				"Add vectors by hand at the empty points on endpoints where they make sense, or accept "+
-					"and record that those points are untested on this target.",
+			add("gap", "consolidate-vectors", "Some insertion points have no attack vector",
+				fmt.Sprintf("There is no attack vector for %s. Every tool in every section reports nothing "+
+					"there, because nothing was sent. That is a gap and not a clean result.",
+					strings.Join(empty, ", ")),
+				"Add attack vectors by hand for these insertion points, on endpoints where they make sense. "+
+					"Or accept the gap and write down that this target was not tested there.",
 				"injection")
 		}
 		// Raised ONLY on evidence. Greater than zero, so an unreadable check (-1) stays silent too:
 		// this advisor's own rule is that an unknown never becomes advice.
 		if fragmentEmpty && s.FragmentsObserved > 0 {
-			add("gap", "consolidate-vectors", "A fragment was observed and no fragment vector exists",
-				fmt.Sprintf("%d captured URL(s) or consolidated endpoint(s) on this target carry a "+
-					"fragment, and there are 0 fragment vectors. A fragment is the only container "+
-					"DOM XSS lives in and the only one every HTTP tool is structurally blind to, so "+
-					"nothing has tested it.", s.FragmentsObserved),
-				"Run Consolidate Attack Vectors, which reads the fragment off a capture and off a "+
-					"client route. Then scan the fragment vectors with domdig, the one tool that "+
-					"drives a browser and can reach a hash.",
+			add("gap", "consolidate-vectors", "This target uses fragments, but no attack vector covers them",
+				fmt.Sprintf("A fragment (the part of a URL after #) was seen in %s, but there is no attack vector "+
+					"for one. DOM XSS often starts in the fragment, and tools that only send requests "+
+					"cannot test it, so nothing has tested it yet.",
+					plural(s.FragmentsObserved, "URL")),
+				"Run Consolidate Attack Vectors, which takes the fragment from the captured traffic and from "+
+					"the routes of the application. Then scan these attack vectors with domdig, which opens them "+
+					"in a browser.",
 				"injection")
 		}
 	}
 
 	if s.Vectors > 0 && s.VectorScans == 0 {
-		add("gap", "vector-scanning", "Vectors are built but nothing has been scanned",
-			fmt.Sprintf("%d attack vector(s) exist and no vector scan has run.", s.Vectors),
-			"Pick three to five vectors worth testing and run the relevant sections against them. Do "+
-				"not try to run everything at once; work a handful, then go back to recon.",
+		add("gap", "vector-scanning", "There are attack vectors, but no scan has run",
+			fmt.Sprintf("This target has %s, and none was scanned yet.", plural(s.Vectors, "attack vector")),
+			"Choose three to five attack vectors that are worth testing and scan them with the sections "+
+				"that fit. Do not run everything at once. Work on a few, then go back to recon.",
 			"injection")
 	}
 
 	if s.UnverifiedScans > 0 {
-		add("blocker", "vector-scanning", "Some scans did not finish and their results do not count",
-			fmt.Sprintf("%d of %d scan(s) stopped early, failed their positive control or tested "+
-				"nothing. Those results are UNVERIFIED, not clean.",
-				s.UnverifiedScans, s.VectorScans),
-			"Read the scan verdict and the What Ran tab on each, fix the cause, and re-run before "+
-				"treating any of their output as coverage.",
+		add("blocker", "vector-scanning", "Some scans did not finish, so their results do not count",
+			fmt.Sprintf("%d of %s stopped early, failed the test that shows that the tool works, or "+
+				"tested nothing. Their results are unverified and not clean.",
+				s.UnverifiedScans, plural(s.VectorScans, "scan")),
+			"Read the result and \"What ran\" of each of these scans, fix the cause and run them again. "+
+				"Until then, do not count them as tested.",
 			"injection")
 	}
 
 	if s.DeniedEndpoints == 0 {
-		sev, detail := "gap", "No endpoint on this target has been recorded returning 401 or 403."
+		sev, detail := "gap", "No endpoint on this target has answered with 401 or 403 yet."
 		if s.ContentDiscovery == 0 {
 			sev = "blocker"
-			detail += " That is expected, because content discovery has not run: a path nothing " +
+			detail += " That is expected, because nobody has searched for hidden paths. A path that nobody " +
 				"requests cannot refuse anything."
 		}
-		add(sev, "access-bypass", "The access bypass section has no targets",
+		add(sev, "access-bypass", "The access bypass section has nothing to test",
 			detail,
-			"Run content discovery first. The 401 and 403 responses it produces are the input to this "+
-				"section, and they are findings in their own right: the resource exists and is being "+
-				"withheld.",
+			"Run content discovery first. This section works with the 401 and 403 responses that it "+
+				"finds. They are also interesting on their own, because such a page often exists and is only "+
+				"hidden from you.",
 			"logic")
 	}
 
 	if s.CrawlCaptures > 0 && s.ActiveCredentials == 0 {
 		add("gap", "authentication", "No active session token",
-			"The application has been crawled but no session token is active. Any scan run now tests "+
-				"the application as an anonymous visitor, and on an authenticated application that "+
-				"means testing the login wall.",
-			"Record an auth flow and confirm a token is active before scanning. Watch the Active "+
-				"count, not the total.",
+			"The application was crawled, but no session token is active. A scan would now test the "+
+				"application without signing in, and if the application needs a sign-in, the scan only tests "+
+				"the sign-in page.",
+			"Record a sign-in flow and make sure that a token is active before you scan. The number that "+
+				"matters is the active one and not the total.",
 			"logic")
 	}
 
 	// Logic testing. rs0n's four logic attack vector types all need the application to be understood
 	// first, and mechanisms are how this framework records that understanding.
 	if s.Mechanisms == 0 && s.CrawlCaptures > 0 {
-		add("gap", "threat-model", "No mechanisms documented, so logic testing has nothing to work from",
-			"A Logic Attack Vector is an overly complex mechanism, a database query using an id from "+
-				"the request, granular access controls, or a hacky implementation. None of those can "+
-				"be found by a scanner, and none can be recorded until the application's mechanisms "+
-				"are written down.",
-			"Document the mechanisms, notable objects and security controls, then write threats "+
-				"against them. Work spoofing and elevation of privilege first: those are the "+
-				"categories no tool can help with.",
+		add("gap", "threat-model", "No mechanisms are written down, so there is nothing to test the logic with",
+			"A logic attack vector is a mechanism that is too complex, a database query with an id from "+
+				"the request, fine-grained access control or a hacky implementation. No scanner finds these, "+
+				"and you cannot write them down before you have described how the application works.",
+			"Write down the mechanisms, the notable objects and the security controls. Then write "+
+				"threats for them. Start with spoofing and elevation of privilege, because no tool can help "+
+				"with these.",
 			"logic")
 	} else if s.Threats == 0 && s.Mechanisms > 0 {
-		add("gap", "threat-model", "Mechanisms are documented but no threats have been written",
-			fmt.Sprintf("%d mechanism(s) are recorded and the threat model is empty.", s.Mechanisms),
-			"Write one threat per mechanism that names an endpoint and a single concrete test.",
+		add("gap", "threat-model", "There are mechanisms, but no threats",
+			fmt.Sprintf("You wrote down %s, but the threat model is empty.", plural(s.Mechanisms, "mechanism")),
+			"Write one threat for each mechanism. Name one endpoint and one concrete test.",
 			"logic")
 	}
 
 	if len(s.Unreadable) > 0 {
 		add("note", "", "Some checks could not be run",
-			fmt.Sprintf("These state checks failed to read and were skipped rather than being reported "+
-				"as zero: %v. Advice below is based on what could be read.", s.Unreadable),
-			"This is a defect in the advisor rather than in the target. The counts it could not read "+
-				"say nothing about whether that work has been done.",
+			fmt.Sprintf("The framework could not read this data: %s. The advice above only uses the data that "+
+				"it could read.", strings.ReplaceAll(strings.Join(s.Unreadable, ", "), "_", " ")),
+			"This is a problem of the framework and not of the target. It is not known whether this work "+
+				"was done. Load the advice again, and look at the log of the server if it stays.",
 			"")
 	}
 
@@ -404,19 +402,18 @@ func adviseOnState(s TargetState) []AdvisorFinding {
 		// reports no MEASURED hole, and the blocked and gaps counts must stay zero so a caller (and the
 		// MCP education layer) can read this floor state from them. The engagement-scope anti-quit push
 		// is carried as a separate field, never by inflating these measured counts.
-		add("note", "", "The checklist is satisfied, which is a floor and not a finish",
-			"Every finite step this advisor checks has produced something. That is the floor, not the "+
-				"finish line: these ten checks are a tiny subset of the search space, and passing them "+
-				"says nothing about the endpoint, parameter or value you have not tried yet. A live "+
-				"target is never done, and concluding it is clean here is the single most common mistake "+
-				"on a real engagement.",
-			"Go back to enumeration and expand the attack surface, then pick three to five new vectors. "+
-				"Moves that are always available: run content discovery again, recursively and with a "+
-				"different wordlist (raft, assetnote, or one built from the target's own JS); mine hidden "+
-				"parameters per endpoint with a fresh list; try the header, cookie and path insertion "+
-				"points with encodings and an out of band canary; replay with HEAD, OPTIONS, PUT, PATCH "+
-				"and X-HTTP-Method-Override; re-read the JS for lazy-loaded and feature-flagged routes; "+
-				"and re-test everything after the next redeploy. Ebb and flow.",
+		add("note", "", "All checks are done, but you are not finished",
+			"Every step that is checked here has given a result. That is only the start: these ten "+
+				"checks cover a small part of what you can test, and they say nothing about the endpoint, "+
+				"the parameter or the value that you have not tried yet. A live target is never finished, "+
+				"and calling it clean at this point is the most common mistake.",
+			"Go back to recon to find more of the attack surface, then choose three to five new attack "+
+				"vectors. These always work: run content discovery again, also inside directories and with "+
+				"another word list (raft, assetnote or one from the JavaScript of the target). Search every "+
+				"endpoint for hidden parameters with a new list. Try header, cookie and path with encodings "+
+				"and an out-of-band callback. Send requests again with HEAD, OPTIONS, PUT, PATCH and "+
+				"X-HTTP-Method-Override. Read the JavaScript again for routes that load later or sit behind "+
+				"a feature flag. Test everything again after the next release of the application.",
 			"recon")
 	}
 	return out

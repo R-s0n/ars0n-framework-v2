@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // Pure Go standard-library WebAuthn / FIDO2 passkey verifier supporting ES256 (COSE -7, P-256)
@@ -600,6 +601,10 @@ func HandleWebAuthnLoginBegin(w http.ResponseWriter, r *http.Request) {
 			  JOIN users u ON u.id = c.user_id
 			 WHERE LOWER(u.email) = $1 AND u.disabled_at IS NULL
 		`, email)
+		if DatabaseUnavailable(qerr) {
+			WriteDatabaseUnavailable(w)
+			return
+		}
 		if qerr == nil {
 			defer rows.Close()
 			for rows.Next() {
@@ -691,6 +696,10 @@ func HandleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		  JOIN users u ON u.id = c.user_id
 		 WHERE c.credential_id = $1
 	`, credID).Scan(&rowID, &userID, &coseKey, &signCount, &email, &displayName, &role, &totpEnabled, &disabledAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		WriteDatabaseError(w, err, "Could not check the passkey")
+		return
+	}
 	if err != nil || disabledAt != nil {
 		loginRateLimiter.recordFailure("ip:"+ip, now)
 		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Passkey not recognized or account disabled")
@@ -710,7 +719,7 @@ func HandleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 
 	csrfToken, sessID, serr := createBrowserSession(r.Context(), w, r, userID)
 	if serr != nil {
-		WriteError(w, http.StatusInternalServerError, "session_error", "Failed to create session")
+		WriteDatabaseError(w, serr, "Failed to create session")
 		return
 	}
 	RecordSecurityAudit(r.Context(), userID, "login_passkey", "auth_session", sessID, ip, nil)
