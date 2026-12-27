@@ -276,7 +276,7 @@ func TestSQLiDetectorFindingsAreLabelledUnconfirmed(t *testing.T) {
 		t.Fatalf("fourteen payloads matching one signature should collapse to one finding, got %d",
 			len(findings))
 	}
-	if !strings.Contains(strings.ToLower(findings[0].Confidence), "unconfirmed") {
+	if !strings.Contains(strings.ToLower(findings[0].Confidence), "not confirmed") {
 		t.Errorf("a matched error message must not be presented as a confirmed injection: %q",
 			findings[0].Confidence)
 	}

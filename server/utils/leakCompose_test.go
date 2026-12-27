@@ -131,7 +131,7 @@ func TestTruffleHogFetchesBeforeScanning(t *testing.T) {
 	_, warnings := ComposeTruffleHog(v, map[string]any{"noVerification": true}, "/tmp/rep")
 	var warned bool
 	for _, w := range warnings {
-		if strings.Contains(w, "Live verification is off") {
+		if strings.Contains(w, "secrets are not tried") {
 			warned = true
 		}
 	}
