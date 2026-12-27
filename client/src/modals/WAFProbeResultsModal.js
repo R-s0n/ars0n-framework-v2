@@ -461,7 +461,7 @@ export const WAFProbeResultsModal = ({
                       rows={probe.skipped.map((s, i) => ({ ...s, __key: `${s.id || s.name || 's'}-${i}` }))}
                       columns={[
                         { key: 'test', label: 'Test', type: 'text', accessor: (r) => r.name || r.test || r.id || '-' },
-                        { key: 'reason', label: 'Reason', type: 'text', accessor: (r) => r.reason || '-' },
+                        { key: 'reason', label: 'Reason', type: 'text', wrap: true, accessor: (r) => r.reason || '-' },
                       ]}
                       filter={false}
                       rowKey={(r) => r.__key}
@@ -608,7 +608,7 @@ export const WAFProbeResultsModal = ({
                           {
                             key: 'why',
                             label: 'Why',
-                            type: 'text',
+                            type: 'text', wrap: true,
                             accessor: (s) => s.why || '',
                             render: (s) => (
                               <span>
@@ -647,7 +647,7 @@ export const WAFProbeResultsModal = ({
                       rows={notes}
                       columns={[
                         { key: 'tool', label: 'Tool', type: 'text', accessor: (n) => n.tool },
-                        { key: 'why', label: 'Why', type: 'text', accessor: (n) => n.why || '' },
+                        { key: 'why', label: 'Why', type: 'text', wrap: true, wrap: true, accessor: (n) => n.why || '' },
                       ]}
                       filter={false}
                       rowKey={(n) => n.key}
@@ -666,7 +666,7 @@ export const WAFProbeResultsModal = ({
                       rows={suppressed.map((s, i) => ({ ...s, __key: `${s.field}-${i}` }))}
                       columns={[
                         { key: 'field', label: 'Field', type: 'text', mono: true, accessor: (s) => s.field },
-                        { key: 'reason', label: 'Reason', type: 'text', accessor: (s) => s.reason || '' },
+                        { key: 'reason', label: 'Reason', type: 'text', wrap: true, accessor: (s) => s.reason || '' },
                       ]}
                       filter={false}
                       rowKey={(s) => s.__key}
@@ -684,7 +684,7 @@ export const WAFProbeResultsModal = ({
                 columns={[
                   { key: 'id', label: 'Test', type: 'text', mono: true, accessor: (r) => r.id },
                   { key: 'verdict', label: 'Verdict', type: 'text', accessor: (r) => r.verdict || '-' },
-                  { key: 'note', label: 'Note', type: 'text', accessor: (r) => r.note || '-' },
+                  { key: 'note', label: 'Note', type: 'text', wrap: true, accessor: (r) => r.note || '-' },
                 ]}
                 columnCap={3}
                 rowKey={(r) => r.id}

@@ -247,7 +247,7 @@ function Field({ label, children }) {
 const CLAIMS_COLUMNS = [
   { key: 'name', label: 'Claim', type: 'text', sortable: false, accessor: (r) => r.name },
   { key: 'value', label: 'Value', type: 'text', mono: true, wrap: true, sortable: false, accessor: (r) => r.value },
-  { key: 'note', label: 'Meaning', type: 'text', sortable: false, accessor: (r) => r.note },
+  { key: 'note', label: 'Meaning', type: 'text', wrap: true, sortable: false, accessor: (r) => r.note },
 ];
 
 function CredentialPanel({ credential, runLabel, runSource, wireKnown }) {

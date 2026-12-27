@@ -500,7 +500,7 @@ function VectorToolResultsModal({
       { key: 'insertion_point', label: 'Insertion point', type: 'text', mono: true, accessor: (r) => r.insertion_point || '' },
       { key: 'method', label: 'Method', type: 'method', accessor: (r) => r.method || '' },
       { key: 'endpoint', label: 'Endpoint', type: 'url', accessor: (r) => `${r.domain || ''}${r.path || ''}` },
-      { key: 'reason', label: 'Reason', type: 'text', accessor: (r) => r.reason || 'No reason recorded.' },
+      { key: 'reason', label: 'Reason', type: 'text', wrap: true, accessor: (r) => r.reason || 'No reason recorded.' },
     ],
     []
   );
@@ -510,7 +510,7 @@ function VectorToolResultsModal({
       { key: 'method', label: 'Method', type: 'method', accessor: (r) => r.method || '' },
       { key: 'endpoint', label: 'Endpoint', type: 'url', accessor: (r) => `${r.domain || ''}${r.path || ''}` },
       { key: 'insertion_point', label: 'Insertion point', type: 'text', mono: true, accessor: (r) => r.insertion_point || '' },
-      { key: 'reason', label: 'Reason', type: 'text', accessor: (r) => r.reason || '' },
+      { key: 'reason', label: 'Reason', type: 'text', wrap: true, accessor: (r) => r.reason || '' },
     ],
     []
   );

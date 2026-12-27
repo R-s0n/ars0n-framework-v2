@@ -4,7 +4,7 @@ import { formatCount } from '../utils/formatters';
 
 const COLUMNS = [
   { key: 'name', label: 'Entry', type: 'text', mono: true },
-  { key: 'reason', label: 'Why', type: 'text' },
+  { key: 'reason', label: 'Why', type: 'text', wrap: true },
 ];
 
 export function CoveredWarning({ entries }) {
