@@ -261,7 +261,7 @@ func TriageClassVocabulary() []TriageClassInfo {
 		for _, k := range triage.AllSlotKinds() {
 			r := c.Reaches(k, "")
 			if r.Reach == triage.ReachNever {
-				info.Unreachable[string(k)] = r.Reason
+				info.Unreachable[string(k)] = triageUnreachableText(id, k, r.Reason)
 				continue
 			}
 			info.Points = append(info.Points, string(k))
@@ -269,6 +269,35 @@ func TriageClassVocabulary() []TriageClassInfo {
 		out = append(out, info)
 	}
 	return out
+}
+
+// triageUnreachableText says in one plain sentence why a class skips an insertion point. The
+// register's own reasons are written for whoever maintains a class and are stored with the results.
+func triageUnreachableText(id triage.ClassID, kind triage.SlotKind, reason string) string {
+	if kind == triage.KindFragment {
+		return "Browsers never send the part after # to the server."
+	}
+	switch id {
+	case triage.ClassCORS:
+		return "This check only works in the Origin header."
+	case triage.ClassHostHeader:
+		return "This check only works in headers that name the site, such as Host."
+	case triage.ClassCRLF:
+		return "Headers and cookies cannot carry a line break in a normal request."
+	case triage.ClassHPP:
+		return "A path has no parameter that could be sent twice."
+	case triage.ClassORMLeak:
+		if kind == triage.KindPath {
+			return "A part of the path has no name, and this check has to change the name."
+		}
+		return "This check has to change the name of a parameter, and only values are changed here."
+	case triage.ClassPPServer:
+		if kind == triage.KindQuery {
+			return "This check needs its own name and its own value, and only one of them can be set here."
+		}
+		return "This check needs a JSON object, and only text can be sent here."
+	}
+	return reason
 }
 
 // TriageSettingsVocabulary is everything the form needs to render itself without a second copy of
@@ -686,8 +715,7 @@ func triageValidateSessionRenewal(v *TriageSettingsValidation, r TriageSessionRe
 		// it renews while running a schedule the operator did not choose, and that is paid for by
 		// saying which schedule will run, in the same words the run will use.
 		v.warn("session_renewal.interval_seconds", "renewal_interval_clamped_to_floor",
-			fmt.Sprintf("You entered %ds. %s%s",
-				r.IntervalSeconds,
+			fmt.Sprintf("%s%s",
 				triageRenewalClampWhy(time.Duration(r.IntervalSeconds)*time.Second, triageRenewalMinInterval),
 				triageRenewalClampGap(triageRenewalMinInterval, option, true)))
 	case option.IntervalKnown && r.IntervalSeconds > option.IntervalSeconds:
@@ -1778,8 +1806,9 @@ func TriageRenewalIntervalFor(p SessionTokenProfile) (time.Duration, bool, strin
 		// and one sentence may not use the same word for both. floorPhrase is the profile's own
 		// wording for each, so a reader is not told twice in two vocabularies.
 		return half, true, fmt.Sprintf(
-			"half of the %s: %s (%s). The real life of the credential is not known and can be longer",
-			triageFloorBoundLabel(p), floorPhrase(p.floorProvenance(), p.TTLFloor), p.FloorEvidence())
+			"half of %s, the longest time this credential was seen to work (%s: %s). Its real life is not known and "+
+				"can be longer",
+			humaniseTTL(p.TTLFloor), p.floorProvenance(), p.FloorEvidence())
 	}
 	return 0, false, "it is not known how long this credential lives"
 }
@@ -1811,28 +1840,6 @@ func TriageRenewalIntervalFor(p SessionTokenProfile) (time.Duration, bool, strin
 // says which path produced it, so nothing can say whether it spans a rotation.
 func triageFloorBelongsToOneCredential(p SessionTokenProfile) (bool, string) {
 	return p.FloorBelongsToOneCredential()
-}
-
-// triageFloorBoundLabel names WHICH KIND of lower bound a sentence is about.
-//
-// Every sentence in this file used to say "OBSERVED LOWER BOUND" whatever the provenance was. That
-// was harmless only while probed floors were refused outright; the moment one is allowed through,
-// a span of the framework's own requests gets described to the operator as captured traffic, which
-// is the defect this whole round is about arriving in a new place.
-//
-// The word comes from floorProvenance(), which returns unknown for an empty column rather than
-// defaulting it to observed. The unlabelled case is the honest one for that: "LOWER BOUND" claims
-// nothing about where the number came from. It is currently unreachable from the two callers,
-// because both of them ask triageFloorBelongsToOneCredential first and an unknown provenance is
-// refused there, and it is kept because a caller that stops asking must not start lying.
-func triageFloorBoundLabel(p SessionTokenProfile) string {
-	switch p.floorProvenance() {
-	case ProvObserved:
-		return "OBSERVED LOWER BOUND"
-	case ProvProbed:
-		return "PROBED LOWER BOUND"
-	}
-	return "LOWER BOUND"
 }
 
 // triageNonExpiringIsMeasured answers whether a non_expiring style is a MEASUREMENT or a claim.
@@ -1898,8 +1905,8 @@ func triageProofWindowFor(p SessionTokenProfile, runEstimate time.Duration) (tim
 	if p.TTLFloorKnown && p.TTLFloor > 0 {
 		ok, why := triageFloorBelongsToOneCredential(p)
 		if ok {
-			return p.TTLFloor, fmt.Sprintf("the %s of %s. The real life of the credential is not known",
-				strings.ToLower(triageFloorBoundLabel(p)), humaniseTTL(p.TTLFloor))
+			return p.TTLFloor, fmt.Sprintf("the %s that this credential was seen to work (%s). Its real life is not known",
+				humaniseTTL(p.TTLFloor), p.floorProvenance())
 		}
 		floorRefusal = " Another observed time was not used: " + why
 	}
@@ -1977,12 +1984,11 @@ func triageRenewalRefusalReason(options []TriageRenewalOption) string {
 	switch {
 	case notNeeded == len(options) && len(options) > 0:
 		// Nothing is refused here and saying "cannot be turned on" would read as a fault.
-		return fmt.Sprintf("None of the %d credentials of this target expire, so renewal is not needed.", len(options))
+		return "The credentials of this target do not expire, so renewal is not needed."
 	case noValue == len(options) && len(options) > 0:
-		return fmt.Sprintf("Automatic renewal cannot be turned on, because none of the %d credentials of this target "+
-			"has a value. %s", len(options), whatToDo)
+		return "Automatic renewal cannot be turned on, because no credential of this target has a value. " + whatToDo
 	case everProven:
-		return "Automatic renewal cannot be turned on, because the last renewal test is out of date. " + whatToDo
+		return "Automatic renewal cannot be turned on, because the last renewal test no longer counts. " + whatToDo
 	}
 	return "Automatic renewal cannot be turned on, because no renewal was tested on this target yet. " + whatToDo
 }
@@ -2142,8 +2148,8 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 	// TEST 2: has a refresh FAILED since the proof?
 	if !c.LastRefreshAt.IsZero() && c.LastRefreshAt.After(c.ProvenAt) && triageRefreshEventIsFailure(c.LastRefreshStatus) {
 		o.Code = TriageRenewalProofBroken
-		o.Reason = fmt.Sprintf("A renewal worked %s ago but failed since (%s, %s ago%s). Automatic renewal is available "+
-			"again after a renewal succeeds.",
+		o.Reason = fmt.Sprintf("A renewal worked %s ago but failed since (%s, %s ago%s). Fix the sign-in flow, then test the "+
+			"renewal again with the button on this screen.",
 			humaniseTTL(age), triageOrDefault(c.LastRefreshStatus, "unknown reason"),
 			humaniseTTL(now.Sub(c.LastRefreshAt)), triageRenewalDetailSuffix(c.LastRefreshDetail))
 		return o
