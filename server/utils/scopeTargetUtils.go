@@ -121,13 +121,13 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user := AuthUserFromContext(r.Context())
-	var createdBy interface{}
-	if user != nil && user.ID != "" {
+	createdBy := ""
+	if user != nil {
 		createdBy = user.ID
 	}
 
-	var workflowIDParam interface{}
-	if wfID := strings.TrimSpace(payload.WorkflowID); wfID != "" {
+	wfID := strings.TrimSpace(payload.WorkflowID)
+	if wfID != "" {
 		var wfBase string
 		if err := dbPool.QueryRow(r.Context(), `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase); err != nil {
 			http.Error(w, "Selected workflow was not found", http.StatusBadRequest)
@@ -137,13 +137,16 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Selected workflow does not match target type", http.StatusBadRequest)
 			return
 		}
-		workflowIDParam = wfID
 	}
 
-	newID, exists, err := insertScopeTarget(r.Context(), user, payload.Type, payload.ScopeTarget, func(tx pgx.Tx) (id string, err error) {
-		query := `INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, workflow_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text`
-		err = tx.QueryRow(r.Context(), query, payload.Type, mode, payload.ScopeTarget, payload.Active, createdBy, visibility, workflowIDParam).Scan(&id)
-		return id, err
+	newID, exists, err := insertScopeTarget(r.Context(), user, newScopeTarget{
+		Type:       payload.Type,
+		Mode:       mode,
+		Value:      payload.ScopeTarget,
+		Active:     payload.Active,
+		Visibility: visibility,
+		CreatedBy:  createdBy,
+		WorkflowID: wfID,
 	})
 	if exists {
 		http.Error(w, payload.ScopeTarget+" is already in your target list. Open it from Scope targets.", http.StatusConflict)
@@ -154,19 +157,12 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-	if user != nil && user.ID != "" {
+	if createdBy != "" && payload.Active {
 		_, _ = dbPool.Exec(r.Context(), `
-			INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
-			VALUES ($1, $2, 'owner', $2)
-			ON CONFLICT (scope_target_id, user_id) DO NOTHING
-		`, newID, user.ID)
-		if payload.Active {
-			_, _ = dbPool.Exec(r.Context(), `
-				INSERT INTO user_preferences (user_id, active_scope_target_id, updated_at)
-				VALUES ($1, $2, NOW())
-				ON CONFLICT (user_id) DO UPDATE SET active_scope_target_id = EXCLUDED.active_scope_target_id, updated_at = NOW()
-			`, user.ID, newID)
-		}
+			INSERT INTO user_preferences (user_id, active_scope_target_id, updated_at)
+			VALUES ($1, $2, NOW())
+			ON CONFLICT (user_id) DO UPDATE SET active_scope_target_id = EXCLUDED.active_scope_target_id, updated_at = NOW()
+		`, createdBy, newID)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -178,9 +174,51 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// insertScopeTarget runs insert unless the caller can already see a target of the same type and
-// value. A copy hidden from the caller does not count: saying it exists would reveal it.
-func insertScopeTarget(ctx context.Context, user *AuthUser, targetType, value string, insert func(pgx.Tx) (string, error)) (id string, exists bool, err error) {
+// newScopeTarget is a row for the target list. CreatedBy becomes its owner, unless AccessFrom already
+// gives them a role. CreatedBy, ParentID, WorkflowID and AccessFrom may be empty.
+type newScopeTarget struct {
+	Type       string
+	Mode       string
+	Value      string
+	Active     bool
+	Visibility string
+	CreatedBy  string
+	ParentID   string
+	WorkflowID string
+	AccessFrom string // a target whose members get the same access to this one
+}
+
+func (t newScopeTarget) insert(ctx context.Context, tx pgx.Tx) (id string, err error) {
+	if err = tx.QueryRow(ctx, `
+		INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, parent_id, workflow_id)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, NULLIF($7, '')::uuid, NULLIF($8, '')::uuid)
+		RETURNING id::text`,
+		t.Type, t.Mode, t.Value, t.Active, t.CreatedBy, t.Visibility, t.ParentID, t.WorkflowID).Scan(&id); err != nil {
+		return "", err
+	}
+	if t.AccessFrom != "" {
+		if _, err = tx.Exec(ctx, `
+			INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
+			SELECT $1::uuid, user_id, access_role, COALESCE(granted_by, NULLIF($3, '')::uuid)
+			  FROM scope_target_members
+			 WHERE scope_target_id = $2::uuid`, id, t.AccessFrom, t.CreatedBy); err != nil {
+			return "", fmt.Errorf("copy the members of %s: %w", t.AccessFrom, err)
+		}
+	}
+	if t.CreatedBy != "" {
+		if _, err = tx.Exec(ctx, `
+			INSERT INTO scope_target_members (scope_target_id, user_id, access_role, granted_by)
+			VALUES ($1, $2, 'owner', $2)
+			ON CONFLICT (scope_target_id, user_id) DO NOTHING`, id, t.CreatedBy); err != nil {
+			return "", fmt.Errorf("add the owner: %w", err)
+		}
+	}
+	return id, nil
+}
+
+// insertScopeTarget adds t unless the caller can already see a target of the same type and value.
+// A copy hidden from the caller does not count: saying it exists would reveal it.
+func insertScopeTarget(ctx context.Context, user *AuthUser, t newScopeTarget) (id string, exists bool, err error) {
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
 		return "", false, err
@@ -189,7 +227,7 @@ func insertScopeTarget(ctx context.Context, user *AuthUser, targetType, value st
 
 	// Two adds of one value sent together (a double click, two open tabs) take turns here.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
-		"scope_target:"+targetType+":"+strings.ToLower(value)); err != nil {
+		"scope_target:"+t.Type+":"+strings.ToLower(t.Value)); err != nil {
 		return "", false, err
 	}
 	userID, seesAll := "", true
@@ -207,10 +245,10 @@ func insertScopeTarget(ctx context.Context, user *AuthUser, targetType, value st
 			        OR st.created_by::text = $3
 			        OR EXISTS (SELECT 1 FROM scope_target_members m
 			                    WHERE m.scope_target_id = st.id AND m.user_id::text = $3)))`,
-		targetType, value, userID, seesAll).Scan(&exists); err != nil || exists {
+		t.Type, t.Value, userID, seesAll).Scan(&exists); err != nil || exists {
 		return "", exists, err
 	}
-	if id, err = insert(tx); err != nil {
+	if id, err = t.insert(ctx, tx); err != nil {
 		return "", false, err
 	}
 	return id, false, tx.Commit(ctx)
