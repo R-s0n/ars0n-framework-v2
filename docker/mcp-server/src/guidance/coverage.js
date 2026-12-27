@@ -77,7 +77,8 @@ function normalize(body) {
   // from the per-axis statuses, so an unknown axis (not completed_*) always keeps this false.
   const exhaustible = total > 0 && completed === total;
   return { readable: true, axes, completed, total, launch_these, running, exhaustible,
-    vuln_class: body.vuln_class, goal_id: body.goal_id };
+    vuln_class: body.vuln_class, goal_id: body.goal_id,
+    message: body.message, open_findings: body.open_findings };
 }
 
 // Read coverage for a target's active goal. NEVER throws: a fetch error, a 404 (endpoint not built

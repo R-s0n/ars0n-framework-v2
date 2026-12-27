@@ -33,7 +33,7 @@ func ComposeREcollapse(v VectorInput, settings map[string]any, reportPath string
 	webhook := strings.TrimSpace(stringifySetting(v.Section["listeningWebhookURL"]))
 	if webhook == "" {
 		return nil, []string{"No listening webhook URL is configured, so there is nothing to build " +
-			"payloads out of. Set it on the Webhook tab of this tool's Config."}
+			"payloads out of. Set it in " + webhookSettingPlaces + "."}
 	}
 
 	seed := strings.TrimRight(webhook, "/") + "/" + vectorTokenPlaceholder

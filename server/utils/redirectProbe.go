@@ -659,7 +659,7 @@ func ProbeSSRFVector(ctx context.Context, v VectorInput, mutations []string,
 	if host == "" {
 		out.Untested = "The Listening Webhook URL is not a URL with a host in it, so the open redirect " +
 			"check has nothing to compare a Location header against and no payload can be attributed. " +
-			"Fix it on the Webhook tab; this vector was NOT tested."
+			"Fix it in " + webhookSettingPlaces + ". This vector was NOT tested."
 		return out
 	}
 

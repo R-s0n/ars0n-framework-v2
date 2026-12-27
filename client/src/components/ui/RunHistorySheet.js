@@ -5,6 +5,7 @@ import Callout from './Callout';
 import DataTable from './DataTable';
 import SecretText from './SecretText';
 import StatusPill from './StatusPill';
+import { unprovenRun } from '../../scan/unprovenRun';
 import { maskSecrets } from '../../utils/maskSecrets';
 import {
   formatAbsoluteTime,
@@ -45,11 +46,17 @@ export function getRunStartedAt(run) {
 }
 
 export function getRunDuration(run) {
-  return unwrapSqlValue(run?.execution_time ?? run?.duration ?? null);
+  const stored = unwrapSqlValue(run?.execution_time ?? run?.duration ?? null);
+  if (stored) return stored;
+  // Some runs only store when they started and ended.
+  const start = parseServerTime(getRunStartedAt(run));
+  const end = parseServerTime(unwrapSqlValue(run?.completed_at ?? run?.finished_at ?? null));
+  return start && end && end >= start ? end - start : stored;
 }
 
 export function getRunError(run) {
-  const err = unwrapSqlValue(run?.error ?? run?.error_message ?? run?.last_error ?? null);
+  const err = unwrapSqlValue(run?.error ?? run?.error_message ?? run?.last_error ?? null)
+    || unprovenRun(run)?.reason;
   return err ? String(err).trim() : '';
 }
 
@@ -87,7 +94,9 @@ export function RunHistoryTable({
     return list.map((run, idx) => {
       const id = getRunId(run, idx);
       const started = getRunStartedAt(run);
-      const norm = normalizeScanStatus(run?.status);
+      const unproven = unprovenRun(run);
+      const shownStatus = unproven?.status || run?.status;
+      const norm = normalizeScanStatus(shownStatus);
       const duration = getRunDuration(run);
       const found = typeof foundValue === 'function' ? foundValue(run) : null;
       const targets = typeof targetsValue === 'function' ? targetsValue(run) : null;
@@ -97,8 +106,9 @@ export function RunHistoryTable({
         id,
         started,
         statusKey: norm.key,
-        statusLabel: norm.label,
-        statusRaw: run?.status,
+        statusLabel: unproven?.label || norm.label,
+        pillLabel: unproven?.label || null,
+        statusRaw: shownStatus,
         duration,
         found,
         targets,
@@ -155,6 +165,8 @@ export function RunHistoryTable({
         label: 'Status',
         type: 'state',
         accessor: (r) => r.statusRaw,
+        exportValue: (r) => r.statusLabel,
+        render: (r) => <StatusPill status={r.statusRaw} label={r.pillLabel} />,
       },
       {
         key: 'duration',
@@ -299,7 +311,7 @@ export function RunHistoryTable({
             <h3 className="af-run-panel-title">
               Run on {formatAbsoluteTime(parseServerTime(selectedRun.started), { empty: 'Unknown time' })}
             </h3>
-            <StatusPill status={selectedRun.statusRaw} />
+            <StatusPill status={selectedRun.statusRaw} label={selectedRun.pillLabel} />
             {selectedRun.duration && (
               <span className="af-run-panel-dur af-tabular">
                 {formatDuration(selectedRun.duration)}
