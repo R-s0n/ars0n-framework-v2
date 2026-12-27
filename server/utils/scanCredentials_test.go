@@ -455,6 +455,26 @@ func TestCapturedCookiesFollowTheirDomain(t *testing.T) {
 	}
 }
 
+// The probe is signed in like the crawlers, and only on the host that the session is for.
+func TestTheProbeIsSignedInWithTheSavedSession(t *testing.T) {
+	ctx := triageTestDB(t)
+	target, session := scanCredTarget(t, ctx)
+	app := scopeTargetHost(target)
+	scanCredCapture(t, ctx, target, session, "http://"+app+":8080/me", "sid=SECRET", "", 200, time.Now().UTC().Add(-time.Hour))
+	sent := func(address string) interface{} {
+		probe := map[string]interface{}{"url": address}
+		attachFFUFAuth(target, probe)
+		attachSavedSession(target, probe)
+		return probe["auth"].(map[string]interface{})["cookies"]
+	}
+	if got := sent("http://" + app + ":8080/me"); got != "sid=SECRET" {
+		t.Errorf("the probe sends %v", got)
+	}
+	if got := sent("http://cdn.adatum.example/"); got != nil {
+		t.Errorf("the session went to another site: %v", got)
+	}
+}
+
 // One upload stores a login page and the page after it with the same created_at, so the request time
 // has to decide which cookie is current.
 func TestTheNewestCaptureInOneUploadWins(t *testing.T) {

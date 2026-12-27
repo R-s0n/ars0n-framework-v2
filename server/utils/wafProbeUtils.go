@@ -140,6 +140,7 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 	}
 
 	attachFFUFAuth(scopeTargetID, target)
+	attachSavedSession(scopeTargetID, target)
 
 	engagement, err := LoadTargetHTTP(scopeTargetID)
 	if err != nil {
@@ -548,6 +549,24 @@ func savedProbeTargets(scopeTargetID string) []probeRunEndpoint {
 		return nil
 	}
 	return cfg.Targets
+}
+
+// attachSavedSession signs the probe in like the crawlers, when the FFUF settings hold no session. Pages
+// that need a sign-in otherwise answer 401, and nothing is learned about the firewall.
+func attachSavedSession(scopeTargetID string, target map[string]interface{}) {
+	auth, _ := target["auth"].(map[string]interface{})
+	headers, _ := auth["headers"].([]map[string]string)
+	if cookies, _ := auth["cookies"].(string); auth["source"] != "ffuf_config" || len(headers) > 0 || cookies != "" {
+		return
+	}
+	address, _ := target["url"].(string)
+	saved := resolveCrawlAuth(scopeTargetID, extractDomain(address), true)
+	for _, h := range saved.Headers {
+		headers = append(headers, map[string]string{"name": h.Name, "value": h.Value})
+	}
+	if saved.sends() {
+		auth["headers"], auth["cookies"] = headers, saved.Cookie
+	}
 }
 
 // attachFFUFAuth reuses the target's saved FFUF headers and cookies so the probe characterises the
