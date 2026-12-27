@@ -505,16 +505,25 @@ func standardScanTable(table, scanType, subject string) scanTableSource {
 // selectQuery renders the one query shape every scan table is read with. A column the table does not
 // have is selected as the empty string rather than dropped, because a run that recorded no stdout is
 // still a run that happened and still has to appear in the list.
-func (s scanTableSource) selectQuery() string {
+//
+// Raw output is cut to its first characters unless withOutput is set. One finished run can have many
+// megabytes, and this list has every run of every tool.
+func (s scanTableSource) selectQuery(withOutput bool) string {
 	text := func(expr string) string {
 		if expr == "" {
 			return "''"
 		}
 		return "COALESCE((" + expr + ")::text, '')"
 	}
+	output := func(expr string) string {
+		if expr == "" || withOutput {
+			return text(expr)
+		}
+		return text(textPreview(expr, 1000))
+	}
 	return "SELECT id::text, " + text(s.scanID) + ", " + text(s.subject) + ", " + text(s.status) +
-		", " + text(s.result) + ", " + text(s.errText) + ", " + text(s.stdout) + ", " +
-		text(s.stderr) + ", " + text(s.command) + ", " + text(s.execTime) + ", created_at FROM " +
+		", " + output(s.result) + ", " + text(s.errText) + ", " + output(s.stdout) + ", " +
+		output(s.stderr) + ", " + text(s.command) + ", " + text(s.execTime) + ", created_at FROM " +
 		s.table + " WHERE scope_target_id = $1"
 }
 
@@ -523,8 +532,12 @@ func (s scanTableSource) selectQuery() string {
 // other scan in the list. The marker is part of the value because a silently cut string reads as the
 // whole list.
 func subjectPreview(expr string) string {
+	return textPreview(expr, 200)
+}
+
+func textPreview(expr string, limit int) string {
 	cast := "(" + expr + ")::text"
-	return "CASE WHEN length(" + cast + ") > 200 THEN left(" + cast + ", 200) || ' ... [truncated]' ELSE " + cast + " END"
+	return fmt.Sprintf("CASE WHEN length(%s) > %d THEN left(%s, %d) || ' ... [truncated]' ELSE %s END", cast, limit, cast, limit, cast)
 }
 
 // allScanTables is every table that records a scan run against a scope target.
@@ -635,7 +648,7 @@ func GetAllScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 
 	var allScans = []ScanSummary{}
 	for _, source := range allScanTables {
-		rows, err := dbPool.Query(context.Background(), source.selectQuery(), scopeTargetID)
+		rows, err := dbPool.Query(context.Background(), source.selectQuery(r.URL.Query().Get("output") == "true"), scopeTargetID)
 		if err != nil {
 			// One table an older database has not migrated yet must not blank the whole list. The
 			// previous code returned 500 on the first failure, which turns a single missing table
