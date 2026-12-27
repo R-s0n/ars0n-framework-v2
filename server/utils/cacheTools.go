@@ -171,7 +171,7 @@ func init() {
 			Incomplete: cacheBoomIncomplete,
 			// Three minutes, not thirty. CacheBoom's work is BOUNDED: about 120 probes for deception and
 			// 17 headers for poisoning, paced at one request per 1/threads of a second.
-			Timeout: 3 * time.Minute,
+			Timeout:    3 * time.Minute,
 			Limitation: "CacheBoom tests 17 headers and web cache deception. A header finding means that the value shows up on the page, so check by hand that it is really stored in the cache. Host names without a dot are not tested.",
 		},
 	)
@@ -289,7 +289,7 @@ func ComposeCacheBoom(v VectorInput, settings map[string]any, reportPath string)
 		if len(creds.Cookies) == 0 {
 			said = nil
 		}
-		said = append(said, "CacheBoom can only send cookies, so the stored credential headers were NOT "+
+		said = append(said, "CacheBoom can only send cookies, so the stored credential headers were not "+
 			"sent. Use the Web Cache Vulnerability Scanner for pages that need them.")
 	}
 	warnings = append(warnings, said...)
