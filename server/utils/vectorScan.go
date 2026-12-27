@@ -953,7 +953,7 @@ func collectWebhookFindings(ctx context.Context, scanID string, tool VectorTool,
 // row is only useful if it can say which of a flaky detector's runs it came from.
 func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool VectorTool, vector vectorRow,
 	settings, sectionSettings map[string]any,
-	targetHeaderWords, targetParamWords []string, attempt int) (found []VectorFinding, _ []string, _ error) {
+	targetHeaderWords, targetParamWords []string, attempt int) (found []VectorFinding, warned []string, failed error) {
 
 	// Stamped here, on every way out, rather than trusted from each parser. A finding without these
 	// looks like one on an ordinary attack vector, its id fails the foreign key and the finding is
@@ -974,6 +974,20 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 	input.Section = sectionSettings
 	input.Token = vectorToken(scanID, vector.ID)
 	input.ScopeTargetID = scopeTargetID
+	if material := cmdiHeldCredentials(scopeTargetID, input.Domain); material != nil {
+		input.QueryCredentials = material.QueryParams
+	}
+	// The address is part of what a tool prints and reports, so everything kept from this run goes
+	// through here. The caller stores it.
+	defer func() {
+		if note := input.defaultsNote(); note != "" {
+			warned = append(warned, note)
+			for i := range found {
+				found[i].Evidence = strings.TrimSpace(found[i].Evidence + "\n" + note)
+			}
+		}
+		hideQueryCredentials(input, found, warned, &failed)
+	}()
 	if !vector.IsCanary {
 		var err error
 		if input, settings, _, err = applyVectorTargetHTTP(tool, input, settings); err != nil {
@@ -1175,7 +1189,8 @@ func runVectorOnce(ctx context.Context, scanID, scopeTargetID string, tool Vecto
 			// arguments, timed out, or produced nothing is the run whose output is worth reading, so the
 			// trace has to survive the early exits rather than being recorded at the happy-path end.
 			recordVectorTrace(ctx, scanID, vector, tool, run, attempt,
-				"docker "+credentials.MaskedCommand(execArgs, cookieFlags...), output, err, timedOut, elapsed)
+				"docker "+input.withoutQueryCredentials(credentials.MaskedCommand(execArgs, cookieFlags...)),
+				[]byte(input.withoutQueryCredentials(string(output))), err, timedOut, elapsed)
 
 			// A busy machine refuses a new process now and then. That is over in seconds, and one
 			// retry costs less than an untested vector.

@@ -726,7 +726,7 @@ func detectedFlowStepRefusal(node detectedFlowNode, step DetectedFlowRunStep,
 			"Not sent: %s is marked out of scope for this target.", step.Host), ""
 	}
 
-	if !in.Scope.Allows(step.Host) {
+	if !in.Scope.AllowsURL(step.URL) {
 		return detectedFlowSkipOutOfScope, fmt.Sprintf(
 			"Not sent: %s is not in the scope of this target. In scope: %s. You can add the host in the "+
 				"scope settings.", step.Host, in.Scope.Describe()), ""

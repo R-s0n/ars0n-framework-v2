@@ -828,6 +828,7 @@ func (c deserClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict 
 				"and not a finding",
 			"unserialize_length_untracked", triage.GradeMedium, ords)
 		v[0].Untested = skips
+		v[0].Evidence = triage.TriageEvidence{Phrase: "unserialize_length_untracked", Ordinal: firstOrdinal(length.ords)}
 		return v
 	case desLenOnePoint:
 		ann["winning_probe"] = string(desP2A)
@@ -838,6 +839,7 @@ func (c deserClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict 
 				"second arm before believing it",
 			"unserialize_length_single_point", triage.GradeLow, ords)
 		v[0].Untested = skips
+		v[0].Evidence = triage.TriageEvidence{Phrase: "unserialize_length_single_point", Ordinal: firstOrdinal(length.ords)}
 		return v
 	}
 
@@ -845,6 +847,11 @@ func (c deserClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict 
 	if state, reason, oracle, grade, fired := desJavaArm(honest, ann); fired {
 		v := one(state, reason, oracle, grade, ords)
 		v[0].Untested = skips
+		winner, _ := ann["winning_probe"].(string)
+		winner, _, _ = strings.Cut(winner, "+")
+		if o, ok := desFind(honest, triage.ProbeID(winner)); ok && oracle != "" {
+			v[0].Evidence = triage.TriageEvidence{Ordinal: o.Ordinal, Phrase: oracle, Wire: o.Obs.Payload}
+		}
 		return v
 	}
 
@@ -884,6 +891,7 @@ func (c deserClassifier) Classify(ctx triage.ClassifyCtx) []triage.ClassVerdict 
 				"probe that settles it and it did not fire",
 			"pickle_load_key_echo", triage.GradeLow, ords)
 		v[0].Untested = skips
+		v[0].Evidence = triage.TriageEvidence{Ordinal: y2.Ordinal, Phrase: "pickle_load_key_echo", Wire: y2.Obs.Payload}
 		return v
 	}
 

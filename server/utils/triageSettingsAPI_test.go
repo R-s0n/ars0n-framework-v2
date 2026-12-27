@@ -646,7 +646,7 @@ func TestTriagePacingRefusals(t *testing.T) {
 	s := TriageSettingsDefaults()
 	s.Pacing.RequestsPerSecond = 0
 	s.Pacing.Concurrency = 0
-	s.Pacing.MutatingAllowance = -1
+	s.Pacing.BrowserAllowance = -1
 	v := ValidateTriageSettings(s)
 	hasProblem(t, v.Errors, "rate_not_positive")
 	hasProblem(t, v.Errors, "concurrency_not_positive")
@@ -804,7 +804,9 @@ func triageDeliveryRow(t *testing.T, c TriagePayloadCheck, point, media string) 
 // right trade and it is completely invisible from the modal: the payload is saved asking for a
 // prefix marker and goes out with none, so nothing it provokes can be attributed to it.
 func TestTriageAPayloadWhoseMarkerWillBeDroppedSaysSo(t *testing.T) {
-	v := ValidateTriageSettings(settingsWith(aJSONNodePayload()))
+	p := aJSONNodePayload()
+	p.MarkerPos = "prefix"
+	v := ValidateTriageSettings(settingsWith(p))
 	if !v.OK {
 		t.Fatalf("a deliverable JSON operator object was refused: %v", v.Errors)
 	}
@@ -840,7 +842,7 @@ func TestTriageReflectOnAPayloadThatLosesItsMarkerIsRefused(t *testing.T) {
 // the marker's own bytes in it.
 func TestTriageTheEncoderIsHandedTheMarkedBytes(t *testing.T) {
 	p := aValidPayload()
-	p.Points = []string{"cookie"}
+	p.Points, p.MarkerPos = []string{"cookie"}, "prefix"
 
 	v := ValidateTriageSettings(settingsWith(p))
 	row := triageDeliveryRow(t, v.Payloads[0], "cookie", "")
@@ -854,7 +856,9 @@ func TestTriageTheEncoderIsHandedTheMarkedBytes(t *testing.T) {
 }
 
 func TestTriageWireLengthIsReportedAndItIncludesTheMarker(t *testing.T) {
-	v := ValidateTriageSettings(settingsWith(aValidPayload()))
+	p := aValidPayload()
+	p.MarkerPos = "prefix"
+	v := ValidateTriageSettings(settingsWith(p))
 	c := v.Payloads[0]
 	if c.LogicalLen != len(aValidPayload().Payload) {
 		t.Fatalf("logical_len is %d, want %d", c.LogicalLen, len(aValidPayload().Payload))

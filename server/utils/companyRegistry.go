@@ -46,7 +46,7 @@ func init() {
 			Version:    "API v1",
 			Invocation: "ExecuteSecurityTrailsCompanyScan",
 			Groups:     securityTrailsCompanyGroups, Options: securityTrailsCompanyOptions, OwnedFlags: securityTrailsCompanyOwned,
-			Limitation: "This step needs a SecurityTrails API key from Settings. Every request counts against your monthly allowance.",
+			Limitation: "This step needs a SecurityTrails API key from Settings. It reads up to 5 pages, and every page counts against your monthly allowance.",
 		},
 		CompanyTool{
 			Key: "github_recon", Name: "GitHub Recon Tools", Step: 6,
@@ -63,7 +63,7 @@ func init() {
 			Version:    "API v1",
 			Invocation: "ExecuteShodanCompanyScan",
 			Groups:     shodanCompanyGroups, Options: shodanCompanyOptions, OwnedFlags: shodanCompanyOwned,
-			Limitation: "This step needs a Shodan API key from Settings. Every page of every search uses one query credit.",
+			Limitation: "This step needs a Shodan API key of a membership or a paid plan from Settings. It reads up to 5 pages for each of its four searches, and every page uses one query credit.",
 		},
 		CompanyTool{
 			Key: "censys_company", Name: "Censys", Step: 8,
@@ -71,7 +71,7 @@ func init() {
 			Version:    "Search API v2",
 			Invocation: "ExecuteCensysCompanyScan",
 			Groups:     censysCompanyGroups, Options: censysCompanyOptions, OwnedFlags: censysCompanyOwned,
-			Limitation: "This step needs Censys API credentials from Settings. Every page counts against your monthly allowance.",
+			Limitation: "This step needs a Censys access token and organization ID from Settings. Censys only lets paid plans search. It reads up to 5 pages, and every page uses one credit.",
 		},
 		CompanyTool{
 			Key: "amass_enum_company", Name: "Amass Enum", Step: 9,

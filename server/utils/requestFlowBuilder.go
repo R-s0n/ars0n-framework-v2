@@ -620,7 +620,7 @@ func requestFlowScopeRefusal(rawRequest, baseURL string, rails flowSendRails) (h
 		return host, fmt.Sprintf(
 			"Not sent: %s is marked out of scope for this target.", host)
 	}
-	if !authHost && !rails.Scope.Allows(host) {
+	if !authHost && !rails.Scope.AllowsURL(requestFlowStepURL(rawRequest, baseURL)) {
 		return host, fmt.Sprintf("Not sent: %s is not in the scope of this target. In scope: %s. "+
 			"You can add the host in the scope settings.", host,
 			rails.Scope.Describe())

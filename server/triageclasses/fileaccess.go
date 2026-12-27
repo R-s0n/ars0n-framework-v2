@@ -294,6 +294,21 @@ type faSignature struct {
 	Corroborating bool
 }
 
+// faInPage are the same files printed inside a page: indented, in an attribute, or as a JSON string
+// with escaped newlines. One such line is what a help article quotes, so each needs a second part
+// of the file that such a quote does not have.
+var faInPage = []faSignature{
+	{Name: "posix.passwd", Re: regexp.MustCompile(faLineStart + `root:[^:\s]{0,64}:0:0:[^:\n]{0,128}:[^:\n]{0,128}:(?:[^:\s"'<,&\\]|\\/){0,128}` +
+		faLineBreak + `[a-z_][a-z0-9_-]{0,31}:[^:\s]{0,64}:[0-9]{1,6}:[0-9]{1,6}:`)},
+	{Name: "posix.proc.version", Re: regexp.MustCompile(faLineStart + `Linux version [0-9]+\.[0-9]+\S* \([^()\s]+@[^()\s]+\) `)},
+	{Name: "win.ini", Re: regexp.MustCompile(faLineStart + `; for 16-bit app support` + faLineBreak + `\[fonts\]`)},
+}
+
+const (
+	faLineStart = "(?m)(?:^|[\\s>\"'`]|\\\\[nr]|&#?[a-z0-9]{1,6};)"
+	faLineBreak = `(?:[\s"',]|\\[nr]|<[^<>]{1,40}>|&#?[a-z0-9]{1,6};)+`
+)
+
 // faSigHit is a match, with enough offset detail for an operator to find it in the body.
 type faSigHit struct {
 	Name    string
@@ -333,19 +348,20 @@ func faMatchSignatures(sigs []faSignature, body []byte) (primary []faSigHit, cor
 // The rule is not "subtract the baseline from the body"; it is "this detector is unusable here",
 // and if every detector is unusable the verdict is cannot_determine (signature_in_baseline).
 func faDisabledByBaseline(sigs []faSignature, baselines [][]byte) (live []faSignature, disabled []string) {
+	// By name, because two rows can read the same file in two layouts.
+	inBaseline := map[string]bool{}
 	for _, s := range sigs {
-		hit := false
 		for _, b := range baselines {
-			if len(b) > 0 && s.Re.Match(b) {
-				hit = true
-				break
+			if len(b) > 0 && !inBaseline[s.Name] && s.Re.Match(b) {
+				inBaseline[s.Name] = true
+				disabled = append(disabled, s.Name)
 			}
 		}
-		if hit {
-			disabled = append(disabled, s.Name)
-			continue
+	}
+	for _, s := range sigs {
+		if !inBaseline[s.Name] {
+			live = append(live, s)
 		}
-		live = append(live, s)
 	}
 	return live, disabled
 }

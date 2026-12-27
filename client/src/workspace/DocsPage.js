@@ -375,7 +375,7 @@ export default function DocsPage({
   const nextPage = currentIdx >= 0 && currentIdx + 1 < flatPages.length ? flatPages[currentIdx + 1] : null;
 
   const isHome = !docPath;
-  const versionLabel = index?.version || '2.0.0-rc.1';
+  const versionLabel = String(index?.version || '').replace(/^v/i, '');
   const stepMeta = useMemo(() => dynamicStepWhere(docPath), [docPath]);
 
   // Compute Get started 5-step real install progress.
@@ -494,7 +494,7 @@ export default function DocsPage({
         <button type="button" className="af-docs-titlebtn" onClick={() => openDoc(null)}>
           Docs
         </button>
-        <span className="af-badge af-docs-ver">v{versionLabel.replace(/^v/i, '')}</span>
+        {versionLabel && <span className="af-badge af-docs-ver">v{versionLabel}</span>}
 
         <button
           type="button"
@@ -809,7 +809,7 @@ export default function DocsPage({
                         {DOC_TYPE_LABELS[doc.type] || doc.type || 'Page'}
                       </span>
                       {stepMeta && <span>{stepMeta.label}</span>}
-                      <span>Checked for v{versionLabel.replace(/^v/i, '')}</span>
+                      {versionLabel && <span>Checked for v{versionLabel}</span>}
                       {workspaceStepHref && (
                         <a className="af-inline-link" href={workspaceStepHref}>
                           Open this step in the workspace

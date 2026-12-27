@@ -17,8 +17,6 @@ const initiateNucleiScan = async (
   setIsNucleiScanning(true);
 
   try {
-    console.log(`Initiating Nuclei scan for ${activeTarget.scope_target}...`);
-
     const response = await targetFetch(
       `/api/scopetarget/${activeTarget.id}/scans/nuclei/start`,
       {
@@ -32,7 +30,6 @@ const initiateNucleiScan = async (
     await throwIfRefused(response);
 
     const result = await response.json();
-    console.log('Nuclei scan initiated:', result);
 
     if (result.scan_id) {
       // Start monitoring the scan status

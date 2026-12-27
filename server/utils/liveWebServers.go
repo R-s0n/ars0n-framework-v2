@@ -1850,19 +1850,21 @@ var companyDomainSources = []struct {
 	name  string
 	query string
 	read  func(string) []string
+	// byHand is set if a person added the domains.
+	byHand bool
 }{
-	{"google_dorking", `SELECT domain FROM google_dorking_domains WHERE scope_target_id = $1`, plainCompanyDomain},
-	{"reverse_whois", `SELECT domain FROM reverse_whois_domains WHERE scope_target_id = $1`, plainCompanyDomain},
-	{"ctl_company", newestCompanyResultQuery("ctl_company_scans"), companyDomainLines},
-	{"securitytrails_company", newestCompanyResultQuery("securitytrails_company_scans"), companyDomainsInJSON},
-	{"censys_company", newestCompanyResultQuery("censys_company_scans"), companyDomainsInJSON},
-	{"github_recon", newestCompanyResultQuery("github_recon_scans"), companyDomainsInJSON},
-	{"shodan_company", newestCompanyResultQuery("shodan_company_scans"), companyDomainsInJSON},
+	{"google_dorking", `SELECT domain FROM google_dorking_domains WHERE scope_target_id = $1`, plainCompanyDomain, true},
+	{"reverse_whois", `SELECT domain FROM reverse_whois_domains WHERE scope_target_id = $1`, plainCompanyDomain, true},
+	{"ctl_company", newestCompanyResultQuery("ctl_company_scans"), companyDomainLines, false},
+	{"securitytrails_company", newestCompanyResultQuery("securitytrails_company_scans"), companyDomainsInJSON, false},
+	{"censys_company", newestCompanyResultQuery("censys_company_scans"), companyDomainsInJSON, false},
+	{"github_recon", newestCompanyResultQuery("github_recon_scans"), companyDomainsInJSON, false},
+	{"shodan_company", newestCompanyResultQuery("shodan_company_scans"), companyDomainsInJSON, false},
 	{"live_web_servers", `SELECT DISTINCT lws.url
 		FROM live_web_servers lws
 		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
 		WHERE ips.scope_target_id = $1 AND ips.status = 'success'
-		AND (lws.url IS NOT NULL AND lws.url != '')`, plainCompanyDomain},
+		AND (lws.url IS NOT NULL AND lws.url != '')`, plainCompanyDomain, false},
 }
 
 func newestCompanyResultQuery(table string) string {
@@ -1875,8 +1877,8 @@ func newestCompanyResultQuery(table string) string {
 // Both Consolidate and GET /scopetarget/{id}/data call this function so the step lock and the
 // Consolidate button can never disagree.
 //
-// Rows stored before the entry forms checked their input, and wildcards from certificates, are
-// normalised here too. Whatever is no domain at all is left out.
+// The sources hold host names, wildcards, URLs and rows stored before the entry forms checked their
+// input. Each one counts as its root domain, and companyRootDomainOf says what is left out.
 func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scopeTargetID string) (map[string]string, error) {
 	domainMap := make(map[string]string) // domain -> source
 	for _, source := range companyDomainSources {
@@ -1890,8 +1892,8 @@ func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scope
 		}
 		for _, value := range values {
 			for _, raw := range source.read(value) {
-				domain, err := NormalizeCompanyDomain(raw)
-				if err != nil {
+				domain := companyRootDomainOf(raw, source.byHand)
+				if domain == "" {
 					continue
 				}
 				if _, exists := domainMap[domain]; !exists {
@@ -1928,11 +1930,11 @@ func TrimCompanyDomains(ctx context.Context, scopeTargetID string, remove func()
 	}
 	gone := []string{}
 	for _, stored := range consolidated {
-		// A list built before domains were checked can hold one as it was typed.
-		domain, err := NormalizeCompanyDomain(stored)
+		// An older list can hold host names, or a domain as it was typed.
+		domain := companyRootDomainOf(stored, true)
 		_, was := before[domain]
 		_, still := after[domain]
-		if err != nil || (was && !still) {
+		if domain == "" || (was && !still) {
 			gone = append(gone, stored)
 		}
 	}

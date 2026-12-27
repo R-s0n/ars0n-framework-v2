@@ -2,11 +2,14 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -74,6 +77,9 @@ func closeRowLeftOpen(kindKey, runID string) {
 	if !ok || dbPool == nil {
 		return
 	}
+	if err := storeFailureReason(context.Background(), kind, runID); err != nil {
+		log.Printf("[WARN] Could not store why %s scan %s failed: %v", kind.Key, runID, err)
+	}
 	time.Sleep(abandonedGrace)
 	err := untilDatabaseAnswers(context.Background(), 0, func() error {
 		return closeAbandonedScanRow(context.Background(), kind, runID)
@@ -81,6 +87,43 @@ func closeRowLeftOpen(kindKey, runID string) {
 	if err != nil {
 		log.Printf("[WARN] Could not check how %s scan %s ended: %v", kind.Key, runID, err)
 	}
+}
+
+// A Go tool that crashes says why first and prints pages of its memory after that.
+var reToolCrash = regexp.MustCompile(`(?m)^(?:fatal error|panic|runtime): .+$`)
+
+func failureReason(output string) string {
+	if crash := reToolCrash.FindString(output); crash != "" {
+		output = crash
+	}
+	return RedactCommandSecrets(shortReason(output))
+}
+
+// storeFailureReason fills the error of a failed run from what its tool printed. Many runners store only that
+// output, and then the card, the history and an assistant could say no more than "failed".
+func storeFailureReason(ctx context.Context, kind ScanKind, runID string) error {
+	if kind.MemoryOnly || kind.Aggregate || kind.Table == "" {
+		return nil
+	}
+	if _, err := uuid.Parse(runID); err != nil {
+		return nil
+	}
+	// Through JSON, because not every run table has the column. The reason is at one of the two ends.
+	where := fmt.Sprintf(`WHERE t.%s = $1::uuid AND t.%s IN ('error', 'failed') AND COALESCE(t.%s, '') = ''`,
+		kind.idCol(), kind.statusCol(), kind.errorCol())
+	var output string
+	err := dbPool.QueryRow(ctx, fmt.Sprintf(`
+		SELECT CASE WHEN LENGTH(o.text) > 16000 THEN LEFT(o.text, 8000) || E'\n' || RIGHT(o.text, 8000) ELSE o.text END
+		FROM (SELECT COALESCE(to_jsonb(t)->>'stderr', '') AS text FROM %s t %s) o`, kind.Table, where), runID).Scan(&output)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	reason := failureReason(output)
+	if err != nil || reason == "" {
+		return err
+	}
+	_, err = dbPool.Exec(ctx, fmt.Sprintf(`UPDATE %s t SET %s = $2 %s`, kind.Table, kind.errorCol(), where), runID, reason)
+	return err
 }
 
 // closeAbandonedScanRow marks a run as failed when its row reads as live and no runner works on it.
