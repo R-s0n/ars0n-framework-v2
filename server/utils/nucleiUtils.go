@@ -555,6 +555,7 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	for _, note := range wildcardNotes {
 		log.Printf("[INFO] Nuclei wildcard settings: %s", note)
 	}
+	args, pagesNote := limitHeadlessPages(args)
 
 	dockerArgs := []string{"exec", "-i", "ars0n-framework-v2-nuclei-1", "nuclei"}
 	dockerArgs = append(dockerArgs, args...)
@@ -563,6 +564,17 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	log.Printf("[INFO] Executing Nuclei command: %s", nucleiCommand)
 	if len(templateNotes) > 0 {
 		nucleiCommand += "\n# " + strings.Join(templateNotes, "\n# ")
+	}
+	if pagesNote != "" {
+		log.Printf("[INFO] Nuclei scan %s: %s", scanID, pagesNote)
+		nucleiCommand += "\n# " + pagesNote
+	}
+	if wildcardFlagIndex(args, nucleiWildcardBaseArity, "-headless") >= 0 {
+		releaseSlot, ok := takeHeadlessSlot(ctx, "nuclei", scanID)
+		if !ok {
+			return nucleiCommand, ErrCancelledByOperator
+		}
+		defer releaseSlot()
 	}
 	runCtx, runCancel := RunWithTimeLimit(ctx, ScanWallClockTimeout(90*time.Minute))
 	dockerCmd, stopNuclei := NewTaggedDockerCommand(runCtx, scanID, append([]string{"docker"}, dockerArgs...))
