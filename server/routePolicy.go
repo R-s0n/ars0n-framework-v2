@@ -169,7 +169,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/manual-crawl/sessions/all": {Kind: PolicyAuth, ExtScope: "crawl:write"},
 	"/manual-crawl/cleanup":      {Kind: PolicyAuth, ExtScope: "crawl:write"},
 	"/api/auto-scan/sessions":    {Kind: PolicyAuth},
-	"/scope-rules/preview":       {Kind: PolicyAuth, ExtScope: "scope_rules:read"},
+	"/scope-rules/preview":       {Kind: PolicyTargetBody, TargetOptional: true, ExtScope: "scope_rules:read"},
 	"/api-populator/process":     {Kind: PolicyAuth},
 
 	// --- Scope Target ID in path parameter ---
