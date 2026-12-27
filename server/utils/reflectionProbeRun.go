@@ -277,9 +277,15 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 	completed := 0
 	cancelled := false
 	sessionLost := ""
+	limit := targetRequestLimit(scopeTargetID)
+	limited := false
 	var untested []reflectionPlanItem
 
 	for i, item := range plan {
+		if limit > 0 && completed >= limit {
+			limited = true
+			break
+		}
 		// BEFORE EVERY PROBE, not between vectors. A query vector with twelve parameters is twelve
 		// requests, and a cancel that only landed between vectors would keep sending for all twelve.
 		// One extra query per request, against a loop that is already making a network round trip
@@ -404,6 +410,11 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 				"challenges, so probing there was stopped. Refreshing the session will not help; drive "+
 				"this target in a browser (domdig / the extension). %s",
 			strings.Join(walled, ", "), runErr))
+	}
+	if limited {
+		runErr = strings.TrimSpace(fmt.Sprintf(`Stopped after %d of %d inputs, because this target allows %d `+
+			`requests in one run. Raise "Max requests per run" for this target to test the rest. %s`,
+			completed, len(plan), limit, runErr))
 	}
 	if cancelled {
 		// Cancelled is its own terminal state, and the remaining rows stay not_probed. Marking the

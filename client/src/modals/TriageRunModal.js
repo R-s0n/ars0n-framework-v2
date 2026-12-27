@@ -807,6 +807,7 @@ function TriageRunModal({ show, handleClose, activeTarget }) {
               <div className="mt-1" style={{ fontSize: 'var(--font-size-12)', color: QUIET }}>
                 {`run ${status.runId}`}
                 {status.createdAt ? `, started ${status.createdAt}` : ''}
+                {status.rate ? `, at most ${Number(status.rate.perSecond.toFixed(2))} requests per second (from ${status.rate.from})` : ''}
                 {status.error ? ` \u00b7 the run recorded: ${status.error}` : ''}
               </div>
             )}

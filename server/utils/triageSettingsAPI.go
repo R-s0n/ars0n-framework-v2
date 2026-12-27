@@ -89,9 +89,20 @@ type TriagePacing struct {
 	// of its own, because what it removes cannot be put back.
 	AllowWrites  bool `json:"allow_writes"`
 	AllowDeletes bool `json:"allow_deletes"`
-	// RespectTargetBudget makes the runner read the target's own X-Ratelimit headers and pace to
-	// them. See vectorRateLimit.go: the measured estate publishes 200 per 60 seconds per endpoint.
+	// RespectTargetBudget lowers the rate to the one the Routing and WAF probe measured, if there is one.
 	RespectTargetBudget bool `json:"respect_target_budget"`
+}
+
+// UnmarshalJSON fills in the one switch that is on by default. A document without it would otherwise
+// read as switched off.
+func (p *TriagePacing) UnmarshalJSON(raw []byte) error {
+	type plain TriagePacing
+	v := plain{RespectTargetBudget: TriageSettingsDefaults().Pacing.RespectTargetBudget}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	*p = TriagePacing(v)
+	return nil
 }
 
 // TriageOOB is the out-of-band collaborator. Mode empty means none, and the classes that need one
@@ -472,6 +483,9 @@ func NormaliseTriageSettings(in TriageInvestigateSettings) (TriageInvestigateSet
 	if strings.TrimSpace(out.Tier) == "" {
 		out.Tier = def.Tier
 	}
+	if out.Pacing == (TriagePacing{}) {
+		out.Pacing = def.Pacing
+	}
 	if out.Pacing.RequestsPerSecond == 0 {
 		out.Pacing.RequestsPerSecond = def.Pacing.RequestsPerSecond
 	}
@@ -775,8 +789,8 @@ func triageValidatePacing(v *TriageSettingsValidation, p TriagePacing) {
 	}
 	if !p.RespectTargetBudget {
 		v.warn("pacing.respect_target_budget", "target_budget_ignored",
-			"The run does not slow down when the target limits requests. Refused requests can then look "+
-				"like clean results.")
+			"The run keeps the rate above, also when the WAF probe measured that this target allows less. "+
+				"Requests that the target then refuses are listed as not tested.")
 	}
 }
 

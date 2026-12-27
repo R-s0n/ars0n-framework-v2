@@ -648,6 +648,12 @@ const click = async (el) => {
 // found nothing because it has barely started says THAT rather than showing two zeroes.
 // ------------------------------------------------------------------------------------------------
 
+test('the run names the rate it keeps and where that rate comes from', async () => {
+  serve({ status: { ...LIVE_STATUS, rate: { requests_per_second: 1.499, from: 'the WAF probe' } }, verdicts: [] });
+  const body = await mount();
+  expect(body.textContent).toContain('at most 1.5 requests per second (from the WAF probe)');
+});
+
 test('a poll reads the status only, one at a time, and the verdicts are read again when the run ends', async () => {
   vi.useFakeTimers();
   try {

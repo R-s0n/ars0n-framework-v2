@@ -29,8 +29,8 @@ type recordedInput struct {
 	header, body                 string // header is "Name: value"
 }
 
-// runTarget is a target in the database whose site is a test server, for tests of a whole run.
-type runTarget struct {
+// investigateTarget is a target in the database whose site is a test server, for tests of a whole run.
+type investigateTarget struct {
 	t       *testing.T
 	ctx     context.Context
 	id      string
@@ -38,9 +38,9 @@ type runTarget struct {
 	vectors map[string]string // vector id to "METHOD /path"
 }
 
-func newRunTarget(t *testing.T, handler http.HandlerFunc, inputs ...recordedInput) *runTarget {
+func newInvestigateTarget(t *testing.T, handler http.HandlerFunc, inputs ...recordedInput) *investigateTarget {
 	t.Helper()
-	r := &runTarget{t: t, ctx: triageTestDB(t), id: uuid.New().String(), vectors: map[string]string{}}
+	r := &investigateTarget{t: t, ctx: triageTestDB(t), id: uuid.New().String(), vectors: map[string]string{}}
 	r.srv = httptest.NewServer(handler)
 	t.Cleanup(r.srv.Close)
 	if _, err := dbPool.Exec(r.ctx,
@@ -99,7 +99,7 @@ func quickSettings(classes ...triage.ClassID) TriageInvestigateSettings {
 	return s
 }
 
-func (r *runTarget) start(s TriageInvestigateSettings) string {
+func (r *investigateTarget) start(s TriageInvestigateSettings) string {
 	r.t.Helper()
 	triageSaveSettings(r.t, r.ctx, r.id, s)
 	run, err := StartTriageRun(r.ctx, r.id)
@@ -110,7 +110,7 @@ func (r *runTarget) start(s TriageInvestigateSettings) string {
 }
 
 // finish waits for a run and returns what the user sees of it.
-func (r *runTarget) finish(run string) (status, message string, rows []TriageVerdictRow) {
+func (r *investigateTarget) finish(run string) (status, message string, rows []TriageVerdictRow) {
 	r.t.Helper()
 	status = triageWaitForRun(r.t, r.ctx, run, 4*time.Minute)
 	if err := dbPool.QueryRow(r.ctx, `SELECT COALESCE(error, '') FROM triage_runs WHERE id = $1`, run).Scan(&message); err != nil {
@@ -127,7 +127,7 @@ func (r *runTarget) finish(run string) (status, message string, rows []TriageVer
 func TestInvestigateSendsNoWriteUnlessItIsSwitchedOn(t *testing.T) {
 	var mu sync.Mutex
 	seen := map[string]int{}
-	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		name := req.Method + " " + req.URL.Path
 		if strings.Contains(string(body), "mutation") {
@@ -227,7 +227,7 @@ func TestInvestigateSendsNoWriteUnlessItIsSwitchedOn(t *testing.T) {
 }
 
 // mustNotReflect runs the reflection probe, which is the first half of Investigate.
-func (r *runTarget) mustNotReflect(seen map[string]int, mu *sync.Mutex, reads map[string]bool) {
+func (r *investigateTarget) mustNotReflect(seen map[string]int, mu *sync.Mutex, reads map[string]bool) {
 	r.t.Helper()
 	run, err := StartReflectionProbe(r.ctx, r.id)
 	if err != nil {
@@ -259,7 +259,7 @@ func echoUnsafe(w http.ResponseWriter, req *http.Request) {
 	fmt.Fprintf(w, "<html><body><p>%s</p></body></html>", req.URL.Query().Get("q"))
 }
 
-func noneClean(t *testing.T, target *runTarget, rows []TriageVerdictRow, where string) {
+func noneClean(t *testing.T, target *investigateTarget, rows []TriageVerdictRow, where string) {
 	t.Helper()
 	for _, row := range rows {
 		if target.vectors[row.VectorID] == where && row.Verdict.State.Kind() == triage.StateKindNegative {
@@ -268,7 +268,7 @@ func noneClean(t *testing.T, target *runTarget, rows []TriageVerdictRow, where s
 	}
 }
 
-func hasPositive(target *runTarget, rows []TriageVerdictRow, where string) bool {
+func hasPositive(target *investigateTarget, rows []TriageVerdictRow, where string) bool {
 	for _, row := range rows {
 		if target.vectors[row.VectorID] == where && row.Verdict.State.Kind() == triage.StateKindPositive {
 			return true
@@ -280,7 +280,7 @@ func hasPositive(target *runTarget, rows []TriageVerdictRow, where string) bool 
 // A target that stops answering ends the run, and the run says so first.
 func TestInvestigateSaysThatTheTargetStoppedAnswering(t *testing.T) {
 	var sent atomic.Int32
-	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, req *http.Request) {
 		if sent.Add(1) > 40 {
 			hangUp(w)
 			return
@@ -314,7 +314,7 @@ func TestInvestigateSaysThatTheTargetStoppedAnswering(t *testing.T) {
 // One page that stops answering must not end the run for the others.
 func TestInvestigateLeavesOutOnePageInTrouble(t *testing.T) {
 	var sent atomic.Int32
-	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/a-report" && sent.Add(1) > 8 {
 			hangUp(w)
 			return
@@ -342,7 +342,7 @@ func TestInvestigateLeavesOutOnePageInTrouble(t *testing.T) {
 // An answer of 429 is about the number of requests, never about the payload.
 func TestInvestigateNeverCallsARefusedRequestClean(t *testing.T) {
 	var sent atomic.Int32
-	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/limited" && sent.Add(1) > 6 {
 			w.WriteHeader(http.StatusTooManyRequests)
 			fmt.Fprint(w, "slow down")
@@ -375,7 +375,7 @@ func TestInvestigateNeverCallsARefusedRequestClean(t *testing.T) {
 // Cancel ends Investigate in the reflection phase and in the attack phase, within one request.
 func TestCancelStopsInvestigateInEveryPhase(t *testing.T) {
 	var sent atomic.Int32
-	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, req *http.Request) {
 		sent.Add(1)
 		echoUnsafe(w, req)
 	},
@@ -449,7 +449,7 @@ func TestCancelStopsInvestigateInEveryPhase(t *testing.T) {
 }
 
 // triagePointers lists the pointers a user sees from Investigate as "METHOD /path CLASS".
-func (r *runTarget) triagePointers() (list []string, note string) {
+func (r *investigateTarget) triagePointers() (list []string, note string) {
 	r.t.Helper()
 	body := pointersGET(r.t, r.id)
 	for _, raw := range body["pointers"].([]any) {
@@ -466,7 +466,7 @@ func (r *runTarget) triagePointers() (list []string, note string) {
 func TestAFindingStaysUntilItsInputIsAnsweredAgain(t *testing.T) {
 	var fixed atomic.Bool
 	pages := plainBugServer(t).Config.Handler
-	target := newRunTarget(t, func(w http.ResponseWriter, req *http.Request) {
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, req *http.Request) {
 		if fixed.Load() {
 			req.URL.Path = map[string]string{"/ping-cookie": "/ping-cookie-safe", "/quoted": "/bound"}[req.URL.Path]
 		}
@@ -504,4 +504,97 @@ func TestAFindingStaysUntilItsInputIsAnsweredAgain(t *testing.T) {
 	fixed.Store(true)
 	target.finish(target.start(settings))
 	expect("after the bugs were fixed")
+}
+
+// The header, User-Agent, rate and number of requests that were set for the target hold for every
+// request of Investigate, controls and the search for reflected input included.
+func TestInvestigateKeepsTheRulesOfTheTarget(t *testing.T) {
+	var sent, unlabelled atomic.Int32
+	target := newInvestigateTarget(t, func(w http.ResponseWriter, req *http.Request) {
+		sent.Add(1)
+		if req.Header.Get("X-Research") != "tester" || !strings.Contains(req.UserAgent(), "tester-agent") {
+			unlabelled.Add(1)
+		}
+		fmt.Fprint(w, "<html><body><p>hello</p></body></html>")
+	},
+		recordedInput{method: "GET", target: "/a?q=1", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/b?q=1", point: "query", param: "q"},
+		recordedInput{method: "GET", target: "/c?q=1", point: "query", param: "q"},
+	)
+	if _, err := dbPool.Exec(target.ctx, `INSERT INTO scope_target_engagement_config
+			(scope_target_id, custom_header_name, custom_header_value, custom_user_agent, user_agent_mode, max_rps, max_requests_per_run)
+		VALUES ($1, 'X-Research', 'tester', 'tester-agent', 'append', 40, 30)`, target.id); err != nil {
+		t.Fatal(err)
+	}
+	reflection, err := StartReflectionProbe(target.ctx, target.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, message := waitForReflectionRun(target.ctx, reflection); status != "completed" {
+		t.Fatalf("the reflection probe ended as %q: %s", status, message)
+	}
+	before := sent.Load()
+
+	status, message, _ := target.finish(target.start(quickSettings()))
+	if n := sent.Load() - before; n != 30 {
+		t.Errorf("Investigate sent %d requests, and the target allows 30", n)
+	}
+	if status != TriageRunIncomplete || !strings.HasPrefix(message, "The run stopped early: this target allows 30 requests") {
+		t.Errorf("the run ended as %s: %s", status, message)
+	}
+	if n := unlabelled.Load(); n != 0 {
+		t.Errorf("%d of %d requests went out without the header or User-Agent of the target", n, sent.Load())
+	}
+	router := mux.NewRouter()
+	router.HandleFunc("/triage/{scope_target_id}/run/status", GetTriageRunStatus)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/triage/"+target.id+"/run/status", nil))
+	var body struct {
+		Rate struct {
+			PerSecond float64 `json:"requests_per_second"`
+			From      string  `json:"from"`
+		} `json:"rate"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Rate.PerSecond != 40 || body.Rate.From != "the rate set for this target" {
+		t.Errorf("the run status names the rate %+v, want the 40 set for the target", body.Rate)
+	}
+}
+
+// Only a rate that the WAF probe measured lowers the rate in the settings, and the switch for it is on
+// until a person turns it off.
+func TestTheRateOfARunIsTheLowestThatSomebodySetOrMeasured(t *testing.T) {
+	target := newInvestigateTarget(t, func(http.ResponseWriter, *http.Request) {})
+	rate := func(stored string) (float64, string) {
+		t.Helper()
+		var s TriageInvestigateSettings
+		if err := json.Unmarshal([]byte(stored), &s); err != nil {
+			t.Fatal(err)
+		}
+		s, _ = NormaliseTriageSettings(s)
+		rps, _, from := (&triageRunner{scopeTargetID: target.id, settings: s}).effectiveRate()
+		return rps, from
+	}
+	expect := func(stored string, want float64, wantFrom string) {
+		t.Helper()
+		if rps, from := rate(stored); rps != want || from != wantFrom {
+			t.Errorf("settings %s: %v from %s, want %v from %s", stored, rps, from, want, wantFrom)
+		}
+	}
+	expect(`{}`, 3.33, "the Investigate settings")
+	expect(`{"pacing":{"requests_per_second":9}}`, 9, "the Investigate settings")
+
+	if _, err := dbPool.Exec(target.ctx, `
+		INSERT INTO waf_probe_scans (scan_id, url, status, scope_target_id, result)
+		VALUES ($1, $2, 'success', $3, '{"results":{},"verdict":{"safe_rps":1,"safe_rps_confidence":"measured"}}')`,
+		uuid.New().String(), target.srv.URL, target.id); err != nil {
+		t.Fatal(err)
+	}
+	measured := EffectiveRPS(1, "measured")
+	expect(`{}`, measured, "the WAF probe")
+	expect(`{"pacing":{"requests_per_second":9}}`, measured, "the WAF probe")
+	expect(`{"pacing":{"requests_per_second":0.2}}`, 0.2, "the Investigate settings")
+	expect(`{"pacing":{"requests_per_second":9,"respect_target_budget":false}}`, 9, "the Investigate settings")
 }

@@ -1423,7 +1423,7 @@ export const InvestigateSettings = ({
                   <Form.Check
                     type="switch"
                     id="respect-target-budget"
-                    label="Pace to the target's own rate-limit headers"
+                    label="Use the rate measured by the WAF probe when it is lower"
                     checked={!!cfg.pacing.respect_target_budget}
                     onChange={(e) => setPacing({ respect_target_budget: e.target.checked })}
                   />

@@ -462,15 +462,16 @@ func GetTriageRunStatus(w http.ResponseWriter, r *http.Request) {
 	// "was my scan authenticated the whole way through", and no API served it, so the only place
 	// it existed was a log line nobody was reading. A run that quietly went anonymous has to be
 	// visible in the run record.
-	var renewalRaw []byte
+	var renewalRaw, rateRaw []byte
 	if err := dbPool.QueryRow(ctx, `
 		SELECT id::text, run_id, status, phase, planned_pairs, completed_pairs, probes_sent,
 		       cancel_requested, error, created_at::text,
-		       COALESCE(settings_snapshot->'session_renewal_runtime', 'null'::jsonb)::text
+		       COALESCE(settings_snapshot->'session_renewal_runtime', 'null'::jsonb)::text,
+		       COALESCE(settings_snapshot->'rate_used', 'null'::jsonb)::text
 		FROM triage_runs WHERE scope_target_id = $1
 		ORDER BY created_at DESC LIMIT 1`, scopeTargetID).
 		Scan(&run.RunID, &run.MarkerRun, &run.Status, &run.Phase, &run.Planned, &run.Completed,
-			&run.ProbesSent, &run.Cancel, &run.Error, &run.CreatedAt, &renewalRaw); err != nil {
+			&run.ProbesSent, &run.Cancel, &run.Error, &run.CreatedAt, &renewalRaw, &rateRaw); err != nil {
 		json.NewEncoder(w).Encode(map[string]any{
 			"run": nil,
 			"note": "No triage run has ever been started for this target. That is a gap in coverage, " +
@@ -479,7 +480,8 @@ func GetTriageRunStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := map[string]any{"run": run, "session_renewal": triageRenewalRuntimeOf(renewalRaw)}
+	out := map[string]any{"run": run, "session_renewal": triageRenewalRuntimeOf(renewalRaw),
+		"rate": json.RawMessage(rateRaw)}
 	if run.Phase == TriagePhaseNotStarted {
 		// THE THIRD READING. Above, a target with no row at all says nobody has ever run this.
 		// Here, a pass was owed and never began, and the two must not read the same. See
@@ -2075,6 +2077,10 @@ type triageRunner struct {
 	limited      map[string]int
 	answers      int
 	limitedTotal int
+	// requests counts everything the run sent, controls too. requestLimit is the most the person allows
+	// for this target in one run, 0 for no limit.
+	requests     int
+	requestLimit int
 	// The part of each of those that was an endpoint refusing a run holding no credential, rather
 	// than a credential of ours going stale. Counted separately at the point the gate fires,
 	// because the run-level sentence has to send the operator to one fix or the other and a
@@ -2405,7 +2411,9 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 	// endpoint, so the rate the operator configured is the ceiling and the per-host budget is what
 	// enforces it. Acquire only ever LOWERS a host's limits, so a measurement already recorded by
 	// the endpoint validation probe cannot be raised by this run's settings.
-	rps, concurrency := rr.effectiveRate()
+	rps, concurrency, rateFrom := rr.effectiveRate()
+	saveTriageRate(ctx, runUUID, rps, rateFrom)
+	rr.requestLimit = targetRequestLimit(scopeTargetID)
 	for _, u := range plan.Units {
 		if u.Host != "" {
 			rr.pace.Acquire(u.Host, rps, concurrency, "triage")
@@ -2461,6 +2469,9 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 			rr.budgetCut = true
 			break
 		}
+		if rr.limitReached() {
+			break
+		}
 		rr.runWorkItem(ctx, w, i)
 		rr.flush(ctx)
 	}
@@ -2472,6 +2483,8 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 		rr.recordUnreachedAsUntested(ctx, "cancelled: the operator cancelled the run before this pair was measured, so nothing was sent here and nothing is known about it")
 	case rr.pace.Aborted() != "":
 		rr.recordUnreachedAsUntested(ctx, triageRunStopped+triageStopWords(rr.pace.Aborted(), "the target")+", so the run stopped before this was tested. Nothing was sent.")
+	case rr.limitReached():
+		rr.recordUnreachedAsUntested(ctx, triageRunStopped+rr.limitWords()+" Nothing was sent for this one.")
 	case rr.budgetCut:
 		rr.recordUnreachedAsUntested(ctx, "probe_budget_exhausted: the per-run probe cap ran out before this pair was reached, so nothing was sent here and nothing is known about it. It is not clean, it is unasked")
 	}
@@ -2522,20 +2535,46 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 	}
 }
 
-func (rr *triageRunner) effectiveRate() (float64, int) {
-	rps, concurrency := LoadProbeContext(rr.scopeTargetID).EffectiveRate()
-	if !rr.settings.Pacing.RespectTargetBudget {
-		// The operator turned off reading the target's own published budget. Their configured rate
-		// is then the only rate there is, and it is still capped by HostBudget's own floor.
-		rps = rr.settings.Pacing.RequestsPerSecond
-		concurrency = rr.settings.Pacing.Concurrency
-	} else if rr.settings.Pacing.RequestsPerSecond > 0 && rr.settings.Pacing.RequestsPerSecond < rps {
-		rps = rr.settings.Pacing.RequestsPerSecond
+// effectiveRate is the lowest rate that applies to this run, and where it comes from: the Investigate
+// settings, a rate the WAF probe measured, or the rate set for the target.
+func (rr *triageRunner) effectiveRate() (rps float64, concurrency int, from string) {
+	rps, concurrency, from = rr.settings.Pacing.RequestsPerSecond, rr.settings.Pacing.Concurrency, "the Investigate settings"
+	if rr.settings.Pacing.RespectTargetBudget {
+		// Without a probe the rate is a guess, and a guess does not override a person.
+		if probe := LoadProbeContext(rr.scopeTargetID); probe.ScanID != "" && probe.RateConfidence != "assumed" {
+			if measured, atOnce := probe.EffectiveRate(); measured < rps || rps <= 0 {
+				rps, concurrency, from = measured, atOnce, "the WAF probe"
+			}
+		}
 	}
-	if concurrency < 1 {
-		concurrency = 1
+	if rr.scope != nil {
+		if target, err := rr.scope.http.get(); err == nil && target.MaxRPS > 0 && target.MaxRPS < rps {
+			rps, from = target.MaxRPS, "the rate set for this target"
+		}
 	}
-	return rps, concurrency
+	return rps, max(concurrency, 1), from
+}
+
+// saveTriageRate keeps the rate with the run, so the run status can say why a run is slower than its
+// settings.
+func saveTriageRate(ctx context.Context, runUUID string, rps float64, from string) {
+	if _, err := dbPool.Exec(ctx, `
+		UPDATE triage_runs
+		SET settings_snapshot = jsonb_set(COALESCE(settings_snapshot, '{}'::jsonb), '{rate_used}',
+		        jsonb_build_object('requests_per_second', $2::float8, 'from', $3::text), true)
+		WHERE id = $1`, runUUID, rps, from); err != nil {
+		log.Printf("[TRIAGE] storing the rate of %s: %v", runUUID, err)
+	}
+}
+
+// targetRequestLimit is the most requests the person allows for this target in one run, 0 when they
+// set none. The built-in number is meant for flow detection and does not count here.
+func targetRequestLimit(scopeTargetID string) int {
+	cfg, err := ResolveEngagementConfig(scopeTargetID)
+	if err != nil || !cfg.IsFromTarget("max_requests_per_run") {
+		return 0
+	}
+	return cfg.MaxRequestsPerRun
 }
 
 // writePlanRows writes the coverage denominator and the slot inventory BEFORE anything is sent.
@@ -3373,6 +3412,12 @@ func triageStopWords(rule, who string) string {
 	return who + " could not be tested any further (" + rule + ")"
 }
 
+func (rr *triageRunner) limitReached() bool { return rr.requestLimit > 0 && rr.requests >= rr.requestLimit }
+
+func (rr *triageRunner) limitWords() string {
+	return fmt.Sprintf("this target allows %d requests in one run, and they were sent.", rr.requestLimit)
+}
+
 // stopped says why nothing more may be sent for this vector, or "". Every loop that sends asks it before
 // each request, so a cancel or a target in trouble ends any phase.
 func (rr *triageRunner) stopped(ctx context.Context, u *triageUnitPlan) string {
@@ -3393,6 +3438,9 @@ func (rr *triageRunner) stopped(ctx context.Context, u *triageUnitPlan) string {
 	}
 	if reason := rr.pace.Aborted(); reason != "" {
 		return triageRunStopped + triageStopWords(reason, "the target") + ", so the run stopped."
+	}
+	if rr.limitReached() {
+		return triageRunStopped + rr.limitWords()
 	}
 	if rule != "" {
 		return triagePageStopped + triageStopWords(rule, "this page") + ". Other pages still answered, so only this one was left out."
@@ -3456,6 +3504,10 @@ func (rr *triageRunner) stoppedEarly() string {
 			triageStopWords(rule, "the target"), planned-decided, planned)
 	}
 	var out []string
+	if rr.limitReached() {
+		out = append(out, fmt.Sprintf(`The run stopped early: %s %d of %d questions were not asked. Raise "Max requests per run" for this target to ask them.`,
+			rr.limitWords(), planned-decided, planned))
+	}
 	pages := map[string]string{}
 	for i := range rr.plan.Units {
 		u := &rr.plan.Units[i]
@@ -7198,6 +7250,12 @@ func (rr *triageRunner) dispatch(ctx context.Context, u *triageUnitPlan, tmpl Re
 			return obs
 		}
 	}
+	if rr.limitReached() {
+		obs.TransportErr = triage.TransportProto
+		obs.TransportMsg = rr.limitWords()
+		return obs
+	}
+	rr.requests++
 	if rr.scope != nil {
 		if err := rr.scope.http.wait(ctx); err != nil {
 			obs.TransportErr = triage.TransportProto
