@@ -484,6 +484,7 @@ body {
 /* The mono font would draw >=, != and // as one sign, which hides what a request or a query says. A form
    control does not inherit this, so it is named here. */
 body,
+button,
 input,
 textarea,
 select {
