@@ -143,7 +143,6 @@ test('every window with text fields passes dirty', () => {
     'ConfigUploadModal.js': 'a file field',
     'ImportModal.js': 'a file field and one address',
     'FuzzComposer.js': 'FFUFConfigModal holds the window',
-    'ManualCrawlResultsModal.js': 'only a check box',
     'PointersModal.js': 'only a check box',
     'RecordAuthFlowsModal.js': 'a name that is filled in for you',
     'SessionInvestigateModal.js': 'one number',

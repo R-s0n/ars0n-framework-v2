@@ -26,7 +26,7 @@ func (s *ScanScope) Client(client *http.Client) *http.Client {
 		return client
 	}
 	inside := *client
-	inside.Transport = scopeTransport{scope: s, next: client.Transport}
+	inside.Transport = scopeTransport{scope: s, next: WrapTransportWithEgressGuard(client.Transport)}
 	return &inside
 }
 
@@ -38,9 +38,6 @@ type scopeTransport struct {
 func (t scopeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.scope.AllowsURL(req.URL.String()) {
 		return nil, errors.New("out of scope")
-	}
-	if t.next == nil {
-		return http.DefaultTransport.RoundTrip(req)
 	}
 	return t.next.RoundTrip(req)
 }
