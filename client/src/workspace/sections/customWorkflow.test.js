@@ -82,6 +82,29 @@ describe('Custom workflows engine and UI (Nested Workflows Section 5)', () => {
     expect(buildWorkflowExportPayload(res.draft).format).toBe('ars0n-workflow');
   });
 
+  it('parseImportedWorkflowJson keeps a child workflow this install has, and reports one it resets', () => {
+    const known = [{ id: 'w-1', base: 'wildcard' }, { id: 'u-1', base: 'url' }];
+    const parse = (wildcardChild, urlChild) => parseImportedWorkflowJson(JSON.stringify({
+      format: 'ars0n-workflow',
+      version: 1,
+      name: 'Nested',
+      base: 'company',
+      steps: [
+        { id: 'wildcard-workflow', parent: null, workflow_id: wildcardChild },
+        { id: 'url-workflow', parent: null, workflow_id: urlChild },
+      ],
+    }), known);
+
+    const kept = parse('w-1', 'u-1');
+    expect(kept.draft.steps.map((s) => s.workflow_id)).toEqual(['w-1', 'u-1']);
+    expect(kept.resetChildIds).toEqual([]);
+
+    // The first is not on this install, the second has the wrong base.
+    const reset = parse('w-9', 'w-1');
+    expect(reset.draft.steps.some((s) => 'workflow_id' in s)).toBe(false);
+    expect(reset.resetChildIds).toEqual(['wildcard-workflow', 'url-workflow']);
+  });
+
   it('WorkflowsPage renders Ready to use, Yours, and all 8 Under construction cards', () => {
     const onOpenEditor = vi.fn();
     render(

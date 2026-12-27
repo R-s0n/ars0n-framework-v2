@@ -78,6 +78,17 @@ function isPublicAuthPath(path) {
   return PUBLIC_AUTH_PATHS.some((p) => path === p || path.startsWith(p + '?'));
 }
 
+// A 401 can also come from a service behind the api, such as HackerOne refusing an API key, or from a wrong
+// current password. Only these two codes mean that the session is over.
+async function saysSignedOut(response) {
+  try {
+    const body = await response.clone().json();
+    return body?.error === 'unauthorized' || body?.error === 'unauthenticated';
+  } catch {
+    return false;
+  }
+}
+
 export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
   onUnauthorizedCallback = typeof onUnauthorized === 'function' ? onUnauthorized : null;
   if (installed || typeof window === 'undefined' || typeof window.fetch !== 'function') {
@@ -120,10 +131,8 @@ export function installAuthFetchInterceptor({ onUnauthorized } = {}) {
       setCSRFToken(refreshedCsrf);
     }
 
-    if (response && response.status === 401 && !isPublicAuthPath(path)) {
-      if (typeof onUnauthorizedCallback === 'function') {
-        onUnauthorizedCallback();
-      }
+    if (response && response.status === 401 && !isPublicAuthPath(path) && (await saysSignedOut(response))) {
+      onUnauthorizedCallback?.();
     }
 
     return response;

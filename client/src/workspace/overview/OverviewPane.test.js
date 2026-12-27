@@ -4,6 +4,7 @@ import OverviewPane from './OverviewPane';
 import AutoScanPanel from './AutoScanPanel';
 import { computeAutoScanProgress } from '../../utils/autoScanProgress';
 import { WORKFLOWS, validateSections, toolsCellText } from '../sections';
+import { resolveEffectiveWorkflow } from '../sections/customWorkflow';
 import { WorkspaceContext } from '../WorkspaceContext';
 import { createScanStore } from '../../scan/scanStore';
 import ScanStateProvider from '../../scan/ScanStateProvider';
@@ -80,6 +81,22 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     expect(screen.getByText('Failed: The scan timed out.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show the steps of Subdomain scraping' }));
     expect(screen.getByText('Skipped: turned off')).toBeInTheDocument();
+  });
+
+  it('names a step the custom workflow leaves out by its title, and says "1 section"', () => {
+    const workflow = resolveEffectiveWorkflow('wildcard', {
+      id: 'cw-1', name: 'Nuclei only', base: 'wildcard', steps: [{ id: 'nuclei', parent: null }],
+    });
+    render(
+      <ScanStateProvider store={createScanStore({ persist: false })}>
+        <WorkspaceContext.Provider value={{ activeTarget: { id: 'w1', type: 'Wildcard', scope_target: '*.northwind.example' } }}>
+          <OverviewPane workflow={workflow} />
+        </WorkspaceContext.Provider>
+      </ScanStateProvider>
+    );
+    expect(document.body.textContent).toMatch(/Wildcard target · 1 section(?!s)/);
+    expect(document.body.textContent).toContain('from Consolidate and probe, round 1');
+    expect(document.body.textContent).not.toContain('consolidate-round-1');
   });
 
   it('rejects a 7th pinned KPI tile in validateSections', () => {

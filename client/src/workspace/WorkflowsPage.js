@@ -3,7 +3,7 @@ import { Button, Callout, TreeGuides, confirmDialog } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
 import { formatCount } from '../utils/formatters';
-import { WORKFLOWS } from './sections';
+import { WORKFLOWS, getSection } from './sections';
 import {
   buildDefaultStepsFromBase,
   buildWorkflowExportPayload,
@@ -141,7 +141,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
     setImportNotice('');
     try {
       const text = await file.text();
-      const parsed = parseImportedWorkflowJson(text);
+      const parsed = parseImportedWorkflowJson(text, customWorkflows);
       if (!parsed.ok) {
         setImportError(parsed.error);
         return;
@@ -159,10 +159,18 @@ export default function WorkflowsPage({ onOpenEditor }) {
       const created = await res.json();
       await ws.fetchCustomWorkflows?.();
 
+      const changes = [];
       if (parsed.droppedIds.length > 0) {
-        const droppedText = `Imported "${created.name}". Dropped unknown step IDs: ${parsed.droppedIds.join(', ')}.`;
-        setImportNotice(droppedText);
-        showToast({ variant: 'warning', title: droppedText });
+        changes.push(`Dropped unknown step IDs: ${parsed.droppedIds.join(', ')}.`);
+      }
+      if (parsed.resetChildIds.length > 0) {
+        const titles = parsed.resetChildIds.map((id) => getSection(parsed.draft.base, id)?.title || id);
+        changes.push(`The child workflow is not on this install, so these steps use the default: ${titles.join(', ')}.`);
+      }
+      if (changes.length > 0) {
+        const notice = [`Imported "${created.name}".`, ...changes].join(' ');
+        setImportNotice(notice);
+        showToast({ variant: 'warning', title: notice });
       } else {
         showToast({ variant: 'success', title: `Imported "${created.name}"` });
       }
