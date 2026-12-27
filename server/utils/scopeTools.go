@@ -19,6 +19,32 @@ import (
 // What each kind of tool needs from the scan scope besides a filtered list of addresses: a redirect rule
 // for an http client, an exclude list for a tool that finds its own addresses, and a line for the run.
 
+// Client is a copy of an http client that sends no request to an address out of scope, for code that picks
+// its own addresses.
+func (s *ScanScope) Client(client *http.Client) *http.Client {
+	if s == nil {
+		return client
+	}
+	inside := *client
+	inside.Transport = scopeTransport{scope: s, next: client.Transport}
+	return &inside
+}
+
+type scopeTransport struct {
+	scope *ScanScope
+	next  http.RoundTripper
+}
+
+func (t scopeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !t.scope.AllowsURL(req.URL.String()) {
+		return nil, errors.New("out of scope")
+	}
+	if t.next == nil {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	return t.next.RoundTrip(req)
+}
+
 // FollowInScope is the CheckRedirect of an http client. The client stops at the answer that points out of
 // scope, or after limit redirects, and returns that answer.
 func (s *ScanScope) FollowInScope(limit int) func(*http.Request, []*http.Request) error {
