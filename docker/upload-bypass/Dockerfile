@@ -27,7 +27,7 @@ RUN python -m pip install --no-cache-dir --no-deps --require-hashes --only-binar
     && git -C /opt/upload_bypass checkout -q --detach FETCH_HEAD \
     && test "$(git -C /opt/upload_bypass rev-parse HEAD)" = "$UPLOAD_BYPASS_COMMIT"
 
-# Two patches, both measured against v3.0.9#dev rather than guessed.
+# Three patches, all measured against v3.0.9#dev rather than guessed.
 #
 # 1. print_response_options calls os.get_terminal_size() directly, which raises
 #    "OSError: [Errno 25] Inappropriate ioctl for device" when there is no TTY. The framework runs
@@ -51,6 +51,14 @@ RUN sed -i "s/^protocol = 'https'/import os as _os\nprotocol = _os.environ.get('
     && python -c "import ast; ast.parse(open('/opt/upload_bypass/lib/config.py').read())" \
     && UPLOAD_BYPASS_PROTOCOL=http python -c "import sys; sys.path.insert(0,'/opt/upload_bypass'); from lib import config; assert config.protocol == 'http', config.protocol" \
     && python -c "import sys; sys.path.insert(0,'/opt/upload_bypass'); from lib import config; assert config.protocol == 'https', config.protocol"
+
+# 3. Every start asked GitHub for the newest release and wrote the answer to config/version.json. The
+#    folder belongs to root and the tool runs as ars0n, so each scan died there with "Permission
+#    denied" before sending anything. The version is pinned here, so the check is removed.
+RUN sed -i '/# Get the current and latest version of the program/,/json\.dump(version, file, indent=4)/c\            pass' \
+        /opt/upload_bypass/upload_bypass.py \
+    && python -c "import ast; ast.parse(open('/opt/upload_bypass/upload_bypass.py').read())" \
+    && ! grep -n '= get_current_and_latest_version()\|version.json", "w"' /opt/upload_bypass/upload_bypass.py
 
 # Build gate. Fails if any CA bundle in the image (Debian's, certifi's, pip's vendored copy) still
 # trusts the compromised emSign ECC Root CA - G3, matched by DER sha256 so labels and line wrapping
@@ -84,4 +92,12 @@ RUN python -m pip uninstall -y pip
 WORKDIR /opt/upload_bypass
 ENV HOME=/home/ars0n
 USER ars0n
+# Build gate, run as the user that scans: a small server that accepts every file has to come back as a
+# reported bypass.
+RUN printf '%s\r\n' 'POST /upload HTTP/1.1' 'Host: 127.0.0.1:8099' 'Content-Type: multipart/form-data; boundary=gate' '' '--gate' 'Content-Disposition: form-data; name="file"; filename="*filename*"' 'Content-Type: *mimetype*' '' '*data*' '--gate--' '' > /tmp/gate.req \
+    && printf '%s\n' 'import http.server' 'class H(http.server.BaseHTTPRequestHandler):' ' def do_POST(self):' '  self.rfile.read(int(self.headers["Content-Length"]))' '  self.send_response(200); self.end_headers(); self.wfile.write(b"stored")' 'http.server.HTTPServer(("127.0.0.1", 8099), H).serve_forever()' > /tmp/gate.py \
+    && { python /tmp/gate.py 2> /dev/null & sleep 2; \
+         UPLOAD_BYPASS_PROTOCOL=http timeout 120 python /opt/upload_bypass/upload_bypass.py -r /tmp/gate.req -E php -A jpeg -s stored -d -o /tmp/gate.out | tail -5; \
+         grep 'File uploaded successfully' /tmp/gate.out; } \
+    && rm -f /tmp/gate.req /tmp/gate.py /tmp/gate.out
 ENTRYPOINT ["python", "/opt/upload_bypass/upload_bypass.py"]
