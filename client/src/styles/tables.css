@@ -3250,6 +3250,10 @@
   container-type: inline-size;
 }
 
+.af-rq p {
+  margin: 0;
+}
+
 .af-rq-top {
   flex: none;
   padding: var(--space-3) var(--space-4);
@@ -3311,6 +3315,10 @@
   font-size: var(--font-size-13);
   font-weight: var(--font-weight-semibold);
   color: var(--text);
+}
+
+.af-rq-title.af-rq-clip {
+  flex: 0 1 auto;
 }
 
 .af-rq-bar {
@@ -3529,6 +3537,14 @@ textarea.af-rq-field {
   outline-offset: -2px;
 }
 
+.af-rq-item.is-static {
+  cursor: default;
+}
+
+.af-rq-item.is-static:not(.is-active):hover {
+  background: transparent;
+}
+
 .af-rq-item.is-hidden {
   opacity: 0.6;
 }
@@ -3628,6 +3644,144 @@ textarea.af-rq-field {
 .af-rq-vector {
   font-size: var(--font-size-12);
   color: var(--text-secondary);
+}
+
+/* The requests of a flow or of a run, two lines each. The line runs from row to row through the dot of a
+   request, or through the number of a step. */
+.af-rq-steps {
+  min-width: 20rem;
+  padding: var(--space-2) 0;
+}
+
+.af-rq-step {
+  --gd-gap: 0px;
+  --gd-mid: 19px;
+  --gd-stem-top: 24px;
+  --gd-reach: 5px;
+  display: flex;
+  align-items: stretch;
+  padding: 0 var(--space-3);
+  color: var(--text-secondary);
+}
+
+.af-rq-step[role='button'] {
+  cursor: pointer;
+}
+
+.af-rq-step[role='button']:hover,
+.af-rq-step.is-active {
+  background-color: var(--surface-raised);
+}
+
+.af-rq-step.is-active {
+  box-shadow: inset 2px 0 0 var(--red-tint);
+}
+
+.af-rq-step:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.af-rq-node {
+  position: relative;
+  flex: none;
+  width: 17px;
+}
+
+.af-rq-node::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--text-tertiary);
+}
+
+.af-rq-step.is-active .af-rq-node::before {
+  background-color: var(--text);
+}
+
+.af-rq-seq {
+  position: relative;
+  flex: none;
+  width: 24px;
+  padding-top: 10px;
+  font-size: var(--font-size-12);
+  line-height: 18px;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.af-rq-seq::before,
+.af-rq-seq::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  border-left: 1px solid var(--gd-line);
+}
+
+.af-rq-seq::before {
+  top: 0;
+  height: 9px;
+}
+
+.af-rq-seq::after {
+  top: 29px;
+  bottom: 0;
+}
+
+.af-rq-seq.is-first::before,
+.af-rq-seq.is-last::after {
+  display: none;
+}
+
+.af-rq-step-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--space-2) 0 var(--space-2) var(--space-2);
+}
+
+.af-rq-step-body .af-rq-method {
+  min-width: 0;
+}
+
+.af-rq-rest {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-rq-rest > .af-rq-hint {
+  background-color: transparent;
+}
+
+/* Facts about the selected flow or step. The names are shorter here than in a drawer. */
+.af-rq-facts {
+  grid-template-columns: 7rem minmax(0, 1fr);
+}
+
+.af-rq-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.af-rq-section.is-side {
+  background-color: var(--surface-panel);
+}
+
+.af-rq-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 14rem;
+  overflow-y: auto;
 }
 
 /* The options of the repeater open above the row they belong to, because that row is the last of its pane. */
