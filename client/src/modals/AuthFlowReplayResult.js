@@ -54,11 +54,11 @@ export default function AuthFlowReplayResult({ steps, flow, scopeTargetId }) {
   }
   const values = producedValues(steps);
   const names = values.filter((v) => v.role !== 'companion').map((v) => v.name);
-  const unsent = steps.filter((step) => step.error).map((step) => step.step_order);
+  const failed = steps.filter((step) => step.error).map((step) => step.step_order);
   return (
     <>
-      {unsent.length > 0 && (
-        <Callout tone="warning" title={`No answer to step ${unsent.join(', ')}.`}>
+      {failed.length > 0 && (
+        <Callout tone="warning" title={`Something went wrong at step ${failed.join(', ')}.`}>
           The reason is shown at each step.
         </Callout>
       )}
