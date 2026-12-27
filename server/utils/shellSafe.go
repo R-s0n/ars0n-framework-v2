@@ -56,8 +56,7 @@ func BuildMetaDataScreenshotArgs(urlsPath string) ([]string, error) {
 		"-t", "/root/nuclei-templates/headless/screenshot.yaml",
 		"-list", urlsPath,
 		"-headless",
-		"-hbs", strconv.Itoa(defaultScreenshotPages),
-		"-rl", "150",
+		"-hbs", strconv.Itoa(screenshotPages()),
 		"-timeout", "10",
 		"-retries", "1",
 	}, nil

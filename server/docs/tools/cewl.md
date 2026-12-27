@@ -52,7 +52,6 @@ This table is generated directly from the application registries so names, defau
 | Proxy host (`--proxy_host`) | Unset, direct connection. | string | Routes the crawl through Burp or Caido so the operator can see what CeWL actually fetched. The framework already has Burp and Caido integration, so this is a real lever rather than a curiosity. Warning: The value resolves INSIDE the cewl container, so 127.0.0.1 means the container and not your host, and the measured shape of that mistake elsewhere in this workflow is zero results with exit 0. There is no save-time loopback refusal for this tool yet. |
 | Proxy port (`--proxy_port`) | 8080 when proxyHost is set. | 1 to 65535 | Paired with proxyHost. CeWL also has --proxy_username and --proxy_password if the proxy is authenticated; they are not exposed here because no authenticated proxy was tested. |
 | Accept words containing numbers (`--with-numbers`) | On. The runner passes --with-numbers; CeWL's own default is letters only. | On or off | Numbered hosts are everywhere (web01, api2, ns3), so turning this off halves the useful yield for subdomain brute forcing. It is exposed only so an operator generating a PASSWORD wordlist rather than a subdomain wordlist can turn it off. |
-| Global rate limit (Settings, Rate limits) | `10` | 1 to 50 | Requests when crawling pages for wordlists. |
 <!-- /generated -->
 
 ## Read the results

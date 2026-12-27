@@ -396,7 +396,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 				err = runCtx.Err()
 			} else {
 				started = true
-				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), defaultScreenshotPages))
+				shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), screenshotPages()))
 				nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
 				screenshotCmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, append([]string{"docker"}, nucleiArgs...))
 

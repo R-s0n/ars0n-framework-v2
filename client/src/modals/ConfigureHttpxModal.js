@@ -114,7 +114,7 @@ const EXTRA_MATCH_FILTER_FIELDS = [
 const getDefaultConfig = () => ({
   ports: [...DEFAULT_PORTS],
   threads: 50,
-  rateLimit: 150,
+  rateLimit: null,
   timeout: 10,
   retries: 2,
   matchCodes: DEFAULT_MATCH_CODES,
@@ -426,15 +426,16 @@ const HttpxConfigSheet = ({
               onChange={(e) => draft.setValue('threads', parseInt(e.target.value, 10) || 50)}
             />
           </FormField>
-          <FormField label="Rate limit (-rl)" htmlFor="httpx-rl" hint="Max requests per second (default 150).">
+          <FormField label="Rate limit (-rl)" htmlFor="httpx-rl" hint="Requests per second. Empty uses the rate of the target, then the one from Settings.">
             <Form.Control
               id="httpx-rl"
               type="number"
               min={1}
               max={10000}
               className="af-tabular"
-              value={config.rateLimit}
-              onChange={(e) => draft.setValue('rateLimit', parseInt(e.target.value, 10) || 150)}
+              value={config.rateLimit || ''}
+              placeholder="From Settings"
+              onChange={(e) => draft.setValue('rateLimit', parseInt(e.target.value, 10) || null)}
             />
           </FormField>
           <FormField label="Timeout (-timeout)" htmlFor="httpx-timeout" hint="Seconds per request (default 10).">

@@ -205,9 +205,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		return
 	}
 
-	rateLimit := GetHttpxRateLimit()
-	log.Printf("[INFO] Using rate limit of %d for HTTPX scan", rateLimit)
-
 	var scopeTargetID string
 	err := dbPool.QueryRow(context.Background(),
 		`SELECT scope_target_id FROM httpx_scans WHERE scan_id = $1`,
@@ -288,9 +285,6 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		if scanConfig.Retries >= 0 {
 			retries = scanConfig.Retries
 		}
-		if scanConfig.RateLimit > 0 {
-			rateLimit = scanConfig.RateLimit
-		}
 		if scanConfig.Threads > 0 {
 			threads = scanConfig.Threads
 		}
@@ -315,7 +309,11 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 		"-no-color",
 		"-timeout", fmt.Sprintf("%d", timeout),
 		"-retries", fmt.Sprintf("%d", retries),
-		"-rate-limit", fmt.Sprintf("%d", rateLimit),
+	}
+
+	// Without one, the shared step fills in the rate of the target or the slider in Settings.
+	if scanConfig != nil && scanConfig.RateLimit > 0 {
+		dockerCmd = append(dockerCmd, "-rate-limit", fmt.Sprintf("%d", scanConfig.RateLimit))
 	}
 
 	if len(ports) > 0 {

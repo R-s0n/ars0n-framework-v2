@@ -17,7 +17,7 @@ import { DEFAULT_NUCLEI_TEMPLATES, DEFAULT_NUCLEI_SEVERITIES } from '../utils/nu
 import { formatCount } from '../utils/formatters';
 
 const DEFAULT_ADVANCED = {
-  rate_limit: 150,
+  rate_limit: null,
   bulk_size: 25,
   concurrency: 25,
   timeout: 10,
@@ -909,8 +909,9 @@ const NucleiConfigModal = ({
                     type="number"
                     size="sm"
                     className="af-option-num-input"
-                    value={adv.rate_limit}
-                    onChange={(e) => updateAdv('rate_limit', parseInt(e.target.value, 10) || 150)}
+                    value={adv.rate_limit || ''}
+                    placeholder="From Settings"
+                    onChange={(e) => updateAdv('rate_limit', parseInt(e.target.value, 10) || null)}
                   />
                   <span className="af-option-unit">requests a second</span>
                 </div>

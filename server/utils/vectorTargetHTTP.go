@@ -35,7 +35,8 @@ type vectorHTTP struct {
 	sender bool
 	// partly says which requests of a tool go out without the headers all the same.
 	partly string
-	// limit writes the rate, and reports whether the tool can go that low. Nil when it has no option.
+	// limit writes the rate of the target when the settings have none, and reports whether the tool can go
+	// that low. Nil when it has no option.
 	limit func(settings map[string]any, rps float64) bool
 }
 
@@ -110,39 +111,39 @@ func domdigHeader(name, value string, already []string) string {
 	return name + "=" + value
 }
 
-// rateSetting lowers a setting that counts requests. per is how many seconds it counts them over.
+// rateSetting fills in a setting that counts requests. per is how many seconds it counts them over.
 func rateSetting(key string, per float64, whole bool) func(map[string]any, float64) bool {
 	return func(settings map[string]any, rps float64) bool {
+		if settingNumber(settings[key]) > 0 {
+			return true
+		}
 		most := rps * per
 		if whole {
 			most = math.Max(1, math.Floor(most))
 		}
-		if now := settingNumber(settings[key]); now <= 0 || now > most {
-			settings[key] = most
-		}
+		settings[key] = most
 		return most <= rps*per
 	}
 }
 
-// nucleiRateSetting leaves a limit under one per second to limitNuclei, which has a flag for it.
-func nucleiRateSetting(settings map[string]any, rps float64) bool {
-	rateSetting("rateLimit", 1, true)(settings, rps)
-	return true
-}
+// nucleiRateSetting leaves the rate to the step for tools in containers, which has a flag for less than one
+// per second and also knows the slider in Settings.
+func nucleiRateSetting(map[string]any, float64) bool { return true }
 
-// waitSetting raises a wait between requests. unit is what one second is in the setting, and workers the
+// waitSetting fills in a wait between requests. unit is what one second is in the setting, and workers the
 // setting for how many of them wait at the same time.
 func waitSetting(key string, unit float64, workers string, whole bool) func(map[string]any, float64) bool {
 	return func(settings map[string]any, rps float64) bool {
+		if settingNumber(settings[key]) > 0 {
+			return true
+		}
 		least := unit * math.Max(1, settingNumber(settings[workers])) / rps
 		if whole {
 			least = math.Ceil(least)
 		} else {
 			least = math.Ceil(least*1000) / 1000
 		}
-		if settingNumber(settings[key]) < least {
-			settings[key] = least
-		}
+		settings[key] = least
 		return true
 	}
 }
