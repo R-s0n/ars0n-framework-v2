@@ -2772,6 +2772,7 @@ function App() {
       targetsScanned: 0,
       currentProgram: null,
       currentTarget: null,
+      currentTargetId: null,
       scannedTargets: [],
       lastCompletedTarget: null,
       startedAt: Date.now(),
@@ -2919,6 +2920,7 @@ function App() {
             // Start auto scan
             addSlowburnLog(setSlowburnProgress, `Starting Auto Scan for ${domain}...`, 'info');
             slowburnTargetRef.current = matchedTarget;
+            setSlowburnProgress(prev => prev ? { ...prev, currentTargetId: matchedTarget.id } : null);
             await startQueuedAutoScan('Slowburn', matchedTarget, () => slowburnCancelledRef.current);
             await new Promise(r => setTimeout(r, 3000));
 
