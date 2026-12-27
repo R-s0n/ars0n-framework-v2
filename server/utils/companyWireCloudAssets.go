@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -78,7 +77,7 @@ func amassEnumCompanyCommandArgs(domain string, rateLimit int, tool CompanyTool,
 		// Pinned for the same reason amassWildcardCommandArgs is. The flag vocabulary above was
 		// measured against v4.2.0, which is where the "-passive is a deprecated no-op" and the
 		// "-active alongside -passive exits 0 with more results" findings in this comment block came
-		// from, and ParseAmassEnumResults matches on v4.2.0's stdout shape. An untagged reference
+		// from, and ParseAmassEnumResultsDomainCentric matches on v4.2.0's stdout shape. An untagged reference
 		// would let the binary move to whatever :latest becomes while the composer and the parser
 		// stood still, and the visible result would be a scan that exits 0 having parsed nothing.
 		// :v4.2.0 and :latest resolve to the same image today, so nothing about this run changes.
@@ -314,7 +313,7 @@ var katanaCompanyBaseArity = map[string]int{
 // With no stored settings this is token for token what ExecuteKatanaCompanyScan built inline, plus
 // the runner-owned -duc (no update check per process):
 //
-//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 120 -c 20 -p 20 -retry 3 -rd 1 -rl 10
+//	docker exec ars0n-framework-v2-katana-1 katana -duc -u <url> -d 3 -jc -j -v -timeout 15 -c 20 -p 20 -retry 3 -rd 1 -rl 10
 //
 // THREE OF THOSE ARE ALREADY DOING NOTHING AND THE VOCABULARY SAYS SO RATHER THAN QUIETLY FIXING IT:
 // -p 20 has nothing to parallelise because the runner passes one -u per process; -v was measured to
@@ -331,7 +330,7 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		"-jc",
 		"-j",
 		"-v",
-		"-timeout", "120",
+		"-timeout", "15",
 		"-c", "20",
 		"-p", "20",
 		"-retry", "3",
@@ -352,9 +351,9 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 		notes = append(notes, key+": "+advisory)
 	}
 	if !companySettingIsSet(settings, "crawlDurationSeconds") && len(settings) > 0 {
-		notes = append(notes, "crawlDurationSeconds is NOT set, so this crawl has no time bound of any kind: "+
-			"the runner uses plain exec.Command with no context and loops over every selected domain. The URL "+
-			"workflow's equivalent wraps katana in a 20-minute context; this one does not.")
+		notes = append(notes, "crawlDurationSeconds is not set, so a domain that is still being crawled after "+
+			"10 minutes is stopped, counted as failed and keeps its earlier results. Set it below 600 to keep "+
+			"what a long crawl found.")
 	}
 	return args, notes
 }
@@ -362,17 +361,4 @@ func katanaCompanyCommandArgs(targetURL string, tool CompanyTool, settings map[s
 // companyWireCloudAssets.go wires these four, so it claims these four.
 func init() {
 	markCompanyRunnerWired("amass_enum_company", "dnsx_company", "cloud_enum", "katana_company")
-}
-
-// companyDomainLoopNote is the sentence every per-domain runner in this phase needs on its record:
-// a failed domain is skipped with `continue` and the scan is still finalised as a success, so any
-// setting that can make a tool exit non-zero removes a domain from the results without removing it
-// from the apparent coverage.
-func companyDomainLoopNote(tool string, failed, total int) string {
-	if failed == 0 {
-		return ""
-	}
-	return fmt.Sprintf("%d of %d domains FAILED and were skipped, and this scan is still recorded as a "+
-		"success with whatever the other domains produced. A run in which every domain failed is stored "+
-		"identically to a run that found nothing. Tool: %s.", failed, total, tool)
 }

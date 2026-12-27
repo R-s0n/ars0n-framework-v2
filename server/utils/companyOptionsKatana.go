@@ -10,10 +10,10 @@ package utils
 // counterpart for, the key is new and says so.
 //
 // FOUR SILENT SCAN-KILLERS WERE REPRODUCED ON THIS CONTAINER, all exit 0 with zero output:
-// `-s bogus`, `-fs notafield`, `-cs nomatchxyz` and `-e ".*"`. Every one of them would be stored by
-// ExecuteKatanaCompanyScan as a domain scanned with no cloud assets. That is why strategy,
-// fieldScope, excludeHosts and pageLoadStrategy are FIXED SELECTS and why every regex and DSL scope
-// flag is framework-owned. Do not widen any of them to free text.
+// `-s bogus`, `-fs notafield`, `-cs nomatchxyz` and `-e ".*"`. ExecuteKatanaCompanyScan counts
+// a crawl that loaded no page as a failed domain, but the operator still gets no assets. That is why
+// strategy, fieldScope, excludeHosts and pageLoadStrategy are FIXED SELECTS and why every regex and DSL
+// scope flag is framework-owned. Do not widen any of them to free text.
 
 var katanaCompanyGroups = []string{
 	"Crawl Scope & Depth", "Rate & Concurrency", "Timeouts & Retries", "Crawl Sources",
@@ -193,8 +193,8 @@ var katanaCompanyOptions = map[string]CompanyOptionMeta{
 	"timeout": {
 		Kind: "int", Group: "Timeouts & Retries", Label: "Request timeout", Unit: "seconds",
 		Flag: "-timeout", Provenance: "runner", Min: cfNum(1), Max: cfNum(600),
-		Placeholder: "The runner passes -timeout 120. katana's own default is 10.",
-		Why:         "Same key and meaning as the URL workflow's timeout. 120s is twelve times katana's default, and combined with -rd 1 it is why a company crawl of several domains can take hours.",
+		Placeholder: "The runner passes -timeout 15. katana's own default is 10.",
+		Why:         "Same key and meaning as the URL workflow's timeout. katana also waits this long for new URLs before it ends a crawl, so the value is added to every domain. Raise it only for slow hosts.",
 		Danger:      "Very low values turn slow-but-live hosts into failures, and a failed fetch is simply a page the parser never sees. There is no error path for it: the scan still stores 'success'.",
 	},
 	"retry": {
@@ -207,8 +207,8 @@ var katanaCompanyOptions = map[string]CompanyOptionMeta{
 	"crawlDurationSeconds": {
 		Kind: "int", Group: "Timeouts & Retries", Label: "Max crawl duration per domain", Unit: "seconds",
 		Flag: "-ct", Provenance: "unverified", Min: cfNum(10), Max: cfNum(86400),
-		Placeholder: "NOT SENT, so there is NO time bound on a company crawl at any level. Unlike the URL runner, which wraps its katana in a 20-minute exec.CommandContext, ExecuteKatanaCompanyScan uses a plain exec.Command with no context and no deadline, and then loops over every selected domain in turn.",
-		Why:         "The only wall-clock control an operator has over a company crawl. Same key spelling as the URL workflow's crawlDurationSeconds, and the URL runner already formats it as seconds, so an integer-seconds field matches what exists.",
+		Placeholder: "Not sent. A domain that is still being crawled after 10 minutes is stopped, counted as failed and keeps its earlier results.",
+		Why:         "Set it below 600 to keep what a long crawl found: katana then ends by itself and its results are stored. Same key spelling as the URL workflow's crawlDurationSeconds, and the URL runner already formats it as seconds, so an integer-seconds field matches what exists.",
 		Danger:      "It CAPS the crawl, it does not fail it: a domain cut short by the timer produces fewer assets and the scan still records 'success'. PARSE-VERIFIED ONLY - a bare integer and the form 5m were both accepted and the crawl completed, but no crawl was actually cut short by the timer.",
 	},
 	"timeStable": {

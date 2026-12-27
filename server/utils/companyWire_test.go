@@ -556,7 +556,7 @@ func TestKatanaCompanyDefaultCommandIsUnchanged(t *testing.T) {
 		"-jc",
 		"-j",
 		"-v",
-		"-timeout", "120",
+		"-timeout", "15",
 		"-c", "20",
 		"-p", "20",
 		"-retry", "3",
