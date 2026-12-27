@@ -638,6 +638,17 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[INFO] Database import finished. Imported %d scope targets, %d record(s) failed", scopeTargets, failed)
 }
 
+// importDownloadLimit is how long a bundle may take to download. nginx waits a little longer.
+const importDownloadLimit = 30 * time.Minute
+
+// newImportDownloadClient allows 30 seconds to connect and to answer. A client Timeout would also cut
+// off a large file that is still arriving, so the request's context carries the limit for that.
+func newImportDownloadClient() *http.Client {
+	client := NewSafeHTTPClient(30*time.Second, 5)
+	client.Timeout = 0
+	return client
+}
+
 func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 	log.Println("[INFO] Starting database import from URL process")
 
@@ -671,8 +682,10 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[INFO] Downloading file from URL: %s", parsedURL.String())
 
 	// Use SSRF-hardened client with DNS-pinned dialer and redirect re-validation.
-	client := NewSafeHTTPClient(30*time.Second, 5)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, parsedURL.String(), nil)
+	client := newImportDownloadClient()
+	dlCtx, cancel := context.WithTimeout(r.Context(), importDownloadLimit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		log.Printf("[ERROR] Failed to construct download request: %v", err)
 		http.Error(w, "Invalid URL format", http.StatusBadRequest)
@@ -711,7 +724,11 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("[ERROR] Failed to read downloaded file: %v", err)
-		http.Error(w, "Failed to read downloaded file", http.StatusInternalServerError)
+		if errors.Is(err, context.DeadlineExceeded) {
+			http.Error(w, "The download took longer than 30 minutes. Download the file yourself, then import it from your computer", http.StatusGatewayTimeout)
+			return
+		}
+		http.Error(w, "The download stopped before the file was complete. Try again, or download the file yourself and import it from your computer", http.StatusBadGateway)
 		return
 	}
 
