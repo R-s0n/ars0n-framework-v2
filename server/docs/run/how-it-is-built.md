@@ -8,7 +8,7 @@ summary: The parts, the networks, and what talks to what.
 
 Ars0n Framework v2 is a containerized platform made up of a React 19 web interface (`client`), a Go orchestration API (`api`), a PostgreSQL 18.6 database (`db`), a Node.js MCP server (`mcp-server`), an isolated Docker Execution Broker (`docker-broker`), a durable headless Chromium session keeper (`session-keeper`), a deliberately vulnerable canary target (`oracle`), and 50+ isolated security scanner containers.
 
-In total, `docker-compose.yml` defines **59 services** (58 long-running services plus the one-shot `db-init` role provisioner) and **8 named volumes** across **4 isolated Docker networks**.
+In total, `docker-compose.yml` defines **59 services** (58 long-running services plus the one-shot `db-init` role provisioner) and **9 named volumes** across **4 isolated Docker networks**.
 
 ## Why it matters
 
