@@ -352,8 +352,9 @@
 }
 
 .kb-sidebar {
-  width: 22rem;
-  flex: 0 0 22rem;
+  position: relative;
+  width: var(--kb-sidebar-w);
+  flex: 0 0 var(--kb-sidebar-w);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -412,6 +413,9 @@
 .kb-file-title {
   flex: 1 1 auto;
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kb-file-size {

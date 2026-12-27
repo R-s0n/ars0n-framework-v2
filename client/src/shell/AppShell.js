@@ -1,4 +1,4 @@
-import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useRef } from 'react';
 import { ErrorBanner, LoadingState } from '../components/ui';
 import { workflowForTargetType } from '../data/targetTypes';
 import { useWorkspace } from '../workspace/WorkspaceContext';
@@ -15,6 +15,7 @@ import ActivityDrawer from './ActivityDrawer';
 import HelpPanel from './HelpPanel';
 import { HelpPanelProvider, useOptionalHelpPanel } from '../contexts/HelpPanelContext';
 import { serializeHashRoute } from './useHashRoute';
+import { useResizablePane } from './useResizablePane';
 
 const KnowledgeBasePage = lazy(() => import('../workspace/KnowledgeBasePage'));
 const DocsPage = lazy(() => import('../workspace/DocsPage'));
@@ -132,6 +133,40 @@ function AppShellInner({
   const isTools = route?.view === 'tools';
   const isWorkflows = route?.view === 'workflows';
   const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const helpOpen = Boolean(helpPanel?.open) && !isDocs;
+
+  const helpWidthRef = useRef(432);
+  const railPane = useResizablePane({
+    storageKey: 'ars0n.layout.railWidth',
+    defaultWidth: 320,
+    minWidth: 220,
+    maxWidth: 440,
+    side: 'left',
+    getDynamicMax: () => {
+      if (typeof window === 'undefined') return 440;
+      const helpReserve = helpOpen && window.innerWidth >= 1280 ? helpWidthRef.current : 0;
+      return window.innerWidth - helpReserve - 420;
+    },
+  });
+  const helpPane = useResizablePane({
+    storageKey: 'ars0n.layout.helpWidth',
+    defaultWidth: 432,
+    minWidth: 320,
+    maxWidth: 640,
+    side: 'right',
+    getDynamicMax: () => {
+      if (typeof window === 'undefined') return 640;
+      if (window.innerWidth < 1280) return window.innerWidth - 64;
+      const railReserve = showRail ? railPane.width : 0;
+      return window.innerWidth - railReserve - 420;
+    },
+  });
+  helpWidthRef.current = helpPane.width;
+
+  const workStyle = {
+    '--workspace-rail-w': `${railPane.width}px`,
+    '--help-w': `${helpPane.width}px`,
+  };
 
   const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows
     ? route.view
@@ -251,7 +286,8 @@ function AppShellInner({
       />
 
       <div
-        className={`af-work${showRail ? '' : ' af-work--single'}${helpPanel?.open && !isDocs ? ' has-help-panel' : ''}`}
+        className={`af-work${showRail ? '' : ' af-work--single'}${helpOpen ? ' has-help-panel' : ''}`}
+        style={workStyle}
         data-view={workDataView}
       >
         {showRail && (
@@ -266,6 +302,7 @@ function AppShellInner({
             childTargetsBySection={ws.childTargetsBySection}
             onSelectChildTarget={handleSelectRailChild}
             hrefForSection={ws.hrefForSection}
+            resizeHandleProps={railPane.handleProps}
           />
         )}
         <main id="af-main" className="af-pane" tabIndex={-1}>
@@ -276,6 +313,7 @@ function AppShellInner({
           activeWorkflowDef={activeWorkflowDef}
           onNavigate={navigate}
           onOpenSettings={(tab) => handleOpenSettingsModal?.(tab)}
+          resizeHandleProps={helpPane.handleProps}
         />
       </div>
 
