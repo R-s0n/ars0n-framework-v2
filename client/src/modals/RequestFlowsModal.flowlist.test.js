@@ -286,29 +286,29 @@ describe('the Request Flows list', () => {
     expect(rows()).toHaveLength(3);
 
     // Built flows come first, exactly as the server orders them.
-    const [builtRow, , detectedRow] = rows();
+    const [builtRow, emptyBuiltRow, detectedRow] = rows();
     expect(builtRow.firstElementChild.textContent).toContain('IDOR probe: OAuth client credentials');
-    expect(detectedRow.firstElementChild.textContent).toContain('(Automated Flow Detected)');
-
-    // The derived label is still there, demoted to the line under the title rather than replaced.
-    expect(detectedRow.textContent).toContain('/dashboard/overview');
+    // Nobody named this one, so its first request is its name and the server's placeholder is not shown.
+    expect(detectedRow.querySelector('.af-rq-clip').textContent).toBe('GET /dashboard/overview');
+    expect(emptyBuiltRow.firstElementChild.textContent).toContain('Flow without a name');
+    expect(document.body.textContent).not.toMatch(/Automated Flow|Untitled Built/);
     expect(builtRow.textContent).toContain('Built from captures');
   });
 
-  test('an operator-given title is bold, a server default is muted', async () => {
+  test('a flow that gets a name keeps its first request on the line below', async () => {
     await open();
-    const [builtRow, emptyBuiltRow, detectedRow] = rows();
-    expect(builtRow.firstElementChild.firstElementChild.className).toContain('fw-semibold');
-    expect(detectedRow.firstElementChild.firstElementChild.className).toContain('fst-italic');
-    // "(Untitled Built Flow)" is the builder's default title and is muted for the same reason.
-    expect(emptyBuiltRow.firstElementChild.firstElementChild.className).toContain('fst-italic');
+    await click(rows()[2]);
+    await typeInto(nameBox(), 'Dashboard load');
+    await click(saveButton());
+    expect(rows()[2].querySelector('.af-rq-name').textContent).toBe('Dashboard load');
+    expect(rows()[2].children[1].textContent).toBe('GET /dashboard/overview');
   });
 
   test('a built row shows its step count and none of the numbers it does not have', async () => {
     await open();
     const [builtRow, emptyBuiltRow, detectedRow] = rows();
 
-    expect(builtRow.textContent).toContain('built');
+    expect(builtRow.textContent).toContain('Built');
     expect(builtRow.textContent).toContain('5 steps');
     // request_count mirrors step_count server-side, and duration/status are empty for a built flow.
     // Printing either as traffic would be a claim about requests that were never sent.
@@ -328,9 +328,11 @@ describe('the Request Flows list', () => {
 
   test('the list says built flows are not filtered by the query, in the server\'s words', async () => {
     await open();
-    const panel = document.body.textContent;
-    expect(panel).toContain(BUILT_NOTE);
-    expect(panel).toContain('(2 built, 1 detected)');
+    expect(document.body.textContent).toContain('(2 built, 1 detected)');
+    // It only matters while there is a query.
+    expect(document.body.textContent).not.toContain(BUILT_NOTE);
+    await typeInto(document.querySelector('input[type="search"], .af-filter-search-input'), 'method = POST');
+    expect(document.body.textContent).toContain(BUILT_NOTE);
   });
 
   test('renaming a detected flow sends ONLY the field that changed', async () => {
@@ -338,7 +340,7 @@ describe('the Request Flows list', () => {
     await click(rows()[2]);
 
     // Name it: nothing is stored yet, so the box is empty rather than pre-filled with the
-    // "(Automated Flow Detected)" the list shows.
+    // placeholder of the server.
     expect(nameBox().value).toBe('');
     await typeInto(nameBox(), 'Dashboard load');
     await typeInto(descBox(), 'The overview page and its XHRs.');
@@ -420,7 +422,7 @@ describe('the Request Flows list', () => {
     // no map: running is how a built flow gets one, so the screen that reports there is no map is
     // exactly the screen that has to offer the run.
     const runButton = Array.from(document.querySelectorAll('button'))
-      .find((b) => b.textContent.includes('Run flow'));
+      .find((b) => /Run (this )?flow/.test(b.textContent));
     expect(runButton.disabled).toBe(false);
 
     await act(async () => { runButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });

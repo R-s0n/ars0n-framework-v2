@@ -477,10 +477,17 @@ body {
   background-color: var(--af-surface-canvas);
   color: var(--af-text);
   font-family: var(--af-font-ui);
-  /* The mono font would draw >=, != and // as one sign, which hides what a request or a query says. */
-  font-variant-ligatures: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* The mono font would draw >=, != and // as one sign, which hides what a request or a query says. A form
+   control does not inherit this, so it is named here. */
+body,
+input,
+textarea,
+select {
+  font-variant-ligatures: none;
 }
 
 table,
