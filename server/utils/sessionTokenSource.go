@@ -50,8 +50,8 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 		  -- must never be attached to a scan, so it is excluded here, not just in the per-token
 		  -- AuthMaterial guard (which this path does not call). Credentials and companions still ride.
 		  AND COALESCE(token_role,'credential') <> 'refresh'
-		-- Two rows can carry the same cookie or header. The one changed last wins.
-		ORDER BY updated_at ASC, created_at ASC`,
+		-- Two rows can carry the same cookie or header. The one switched on last wins.
+		ORDER BY activated_at ASC, created_at ASC, id ASC`,
 		scopeTargetID)
 	if err != nil {
 		// The table not existing yet, on an install that has not migrated, is not a reason to fail
@@ -116,13 +116,14 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 		}
 
 		for _, scope := range scopes {
+			wide := scope == RegistrableDomain(scope)
 			switch kind {
 			case "cookie":
 				name := cookieName
 				if name == "" {
 					continue
 				}
-				if tokenScopeIsDomain(scope, cookieDomain, keeperName) {
+				if wide = tokenScopeIsDomain(scope, cookieDomain, keeperName); wide {
 					c.addDomainCookie(scope, name+"="+value)
 				} else {
 					c.addHostCookie(scope, name+"="+value)
@@ -144,7 +145,7 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 				}
 				// A header scoped to a domain reaches every host under it, because the operator named
 				// that domain. An inferred header from a capture never does.
-				if scope == RegistrableDomain(scope) {
+				if wide {
 					c.addDomainHeader(scope, name, prefix+value)
 				} else {
 					c.addHostHeader(scope, name, prefix+value)
@@ -159,6 +160,7 @@ func (c *ScopedAuthContext) ApplySessionTokens(scopeTargetID string) {
 				skipped[tokenName] = "unknown token_type " + kind
 				continue
 			}
+			c.nameAccount(wide, scope, tokenSlot(kind, headerName, cookieName, paramName), tokenName)
 			applied++
 		}
 	}
@@ -249,6 +251,19 @@ func tokenMaterial(layer *map[string]*ScopedAuthMaterial, scope string) *ScopedA
 		(*layer)[scope] = m
 	}
 	return m
+}
+
+// nameAccount records which token fills a slot, replacing the one filed there before it.
+func (c *ScopedAuthContext) nameAccount(wide bool, scope, slot, tokenName string) {
+	layer := &c.tokensByHost
+	if wide {
+		layer = &c.tokensByDomain
+	}
+	m := tokenMaterial(layer, scope)
+	if m.accounts == nil {
+		m.accounts = map[string]string{}
+	}
+	m.accounts[slot] = tokenName
 }
 
 // addDomainHeader files an operator-declared header against a registrable domain, where For() can

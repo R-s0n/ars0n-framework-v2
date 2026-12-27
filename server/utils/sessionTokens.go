@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -474,7 +475,23 @@ func CreateSessionToken(w http.ResponseWriter, r *http.Request) {
 	// the engine can read in the time it takes the page to re-render.
 	ReprofileSessionToken(context.Background(), id)
 
-	writeSessionTokenJSON(w, http.StatusCreated, map[string]interface{}{"id": id})
+	writeSessionTokenJSON(w, http.StatusCreated, withRivals(id, map[string]interface{}{"id": id}))
+}
+
+// withRivals switches off the tokens this one replaces in scans, and adds that to the answer.
+func withRivals(tokenID string, answer map[string]interface{}) map[string]interface{} {
+	off, err := switchOffRivals(context.Background(), tokenID)
+	if err != nil {
+		log.Printf("[SESSION-TOKEN] Failed to switch off tokens replaced by %s: %v", tokenID, err)
+	}
+	if len(off) == 0 {
+		return answer
+	}
+	if token, err := loadSessionToken(tokenID); err == nil {
+		answer["detail"] = rivalNote(token, off)
+	}
+	answer["switched_off"] = off
+	return answer
 }
 
 // UpdateSessionToken handles PUT /session-tokens/{id}.
@@ -496,6 +513,7 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 	// the token as it will end up, not as the request happened to describe it. Switching a token
 	// from header to cookie while omitting cookie_name would otherwise pass validation.
 	valueChanged := payload.TokenValue != nil && *payload.TokenValue != token.TokenValue
+	before := token
 	applySessionTokenPayload(&token, payload)
 	if strings.TrimSpace(token.Name) == "" {
 		http.Error(w, "Name is required", http.StatusBadRequest)
@@ -544,6 +562,8 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 		  last_validation_status = $18, last_validation_detail = $19, token_role = $21,
 		  auto_refresh = $22, refresh_token_id = $23, refresh_flow_id = $24, refresh_strategy = $25,
 		  refresh_transport = $26, refresh_material_key = $27,
+		  activated_at = CASE WHEN $16 AND NOT is_active THEN NOW() ELSE activated_at END,
+		  keeper_harvested = keeper_harvested AND NOT $28,
 		  updated_at = NOW()
 		WHERE id = $20`,
 		nullUUID(token.AuthFlowID), token.Name, token.TokenType, token.HeaderName, token.CookieName,
@@ -552,7 +572,7 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 		DeriveSessionTokenExpiry(token.TokenValue, expiresAt),
 		token.IsActive, token.Notes, validationStatus, validationDetail, tokenID, token.TokenRole,
 		token.AutoRefresh, nullUUID(token.RefreshTokenID), nullUUID(token.RefreshFlowID),
-		token.RefreshStrategy, token.RefreshTransport, token.RefreshMaterialKey)
+		token.RefreshStrategy, token.RefreshTransport, token.RefreshMaterialKey, valueChanged)
 	if err != nil {
 		log.Printf("[SESSION-TOKEN] Failed to update token %s: %v", tokenID, err)
 		http.Error(w, "Failed to update session token", http.StatusInternalServerError)
@@ -566,7 +586,14 @@ func UpdateSessionToken(w http.ResponseWriter, r *http.Request) {
 	// profile at all, so it is re-measured rather than left to go stale.
 	ReprofileSessionToken(context.Background(), tokenID)
 
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{"updated": result.RowsAffected()})
+	answer := map[string]interface{}{"updated": result.RowsAffected()}
+	// Only when this edit switched the token on or moved it. Editing the notes must not change which
+	// account scans use.
+	if !before.IsActive || before.slot() != token.slot() || before.CookieDomain != token.CookieDomain ||
+		!slices.Equal(before.ScopeDomains, token.ScopeDomains) {
+		answer = withRivals(tokenID, answer)
+	}
+	writeSessionTokenJSON(w, http.StatusOK, answer)
 }
 
 // DeleteSessionToken handles DELETE /session-tokens/{id}.
@@ -589,10 +616,10 @@ func DeleteSessionToken(w http.ResponseWriter, r *http.Request) {
 
 // ActivateSessionToken handles POST /session-tokens/{id}/activate.
 //
-// Activating a token deliberately does not deactivate any other. A working session is frequently
-// more than one credential: a session cookie plus the CSRF header that has to accompany it, or a
-// bearer token plus a tenant header. Treating activation as a radio button would silently switch
-// off the second half of every one of those and turn a working setup into 403s.
+// Activating a token leaves every token that fills a different header or cookie on. A working session
+// is frequently more than one credential: a session cookie plus the CSRF header that has to accompany
+// it, or a bearer token plus a tenant header. A token that fills the SAME header or cookie on the same
+// host cannot be sent next to this one, so it is switched off and the answer names it.
 func ActivateSessionToken(w http.ResponseWriter, r *http.Request) {
 	tokenID := sessionTokenIDFrom(r)
 
@@ -606,7 +633,9 @@ func ActivateSessionToken(w http.ResponseWriter, r *http.Request) {
 	active := payload.Active == nil || *payload.Active
 
 	result, err := dbPool.Exec(context.Background(),
-		`UPDATE session_tokens SET is_active = $1, updated_at = NOW() WHERE id = $2`, active, tokenID)
+		`UPDATE session_tokens SET is_active = $1, updated_at = NOW(),
+		   activated_at = CASE WHEN $1 THEN NOW() ELSE activated_at END
+		 WHERE id = $2`, active, tokenID)
 	if err != nil {
 		log.Printf("[SESSION-TOKEN] Failed to set active on %s: %v", tokenID, err)
 		http.Error(w, "Failed to update session token", http.StatusInternalServerError)
@@ -621,10 +650,10 @@ func ActivateSessionToken(w http.ResponseWriter, r *http.Request) {
 	if active {
 		state = "activated"
 	}
-	recordSessionTokenEvent(tokenID, "activate", state,
-		"Set to "+state+" by the operator. Other tokens on this target were left alone.", nil)
+	recordSessionTokenEvent(tokenID, "activate", state, "Set to "+state+" by the operator.", nil)
 
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{"updated": result.RowsAffected()})
+	writeSessionTokenJSON(w, http.StatusOK,
+		withRivals(tokenID, map[string]interface{}{"updated": result.RowsAffected()}))
 }
 
 // ---------------------------------------------------------------------------
@@ -868,24 +897,43 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "raw is required", http.StatusBadRequest)
 		return
 	}
-	parsed := ParseRawSessionTokens(payload.Raw, scopeTargetHost(scopeTargetID))
+	raw, host := payload.Raw, scopeTargetHost(scopeTargetID)
+	if isCurlCommand(raw) {
+		lines, curlHost, err := curlCredentialLines(raw)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		raw = strings.Join(lines, "\n")
+		if curlHost != "" {
+			host = curlHost
+		}
+		if len(ParseRawSessionTokens(raw, host)) == 0 {
+			http.Error(w, "This curl command has no cookies and no Authorization header. Copy a request that "+
+				"was sent while you were signed in, then paste it again.", http.StatusBadRequest)
+			return
+		}
+	}
+	parsed := ParseRawSessionTokens(raw, host)
 	if len(parsed) == 0 {
 		http.Error(w, "Nothing in that paste looked like a cookie, a Cookie header or an "+
 			"Authorization header.", http.StatusBadRequest)
 		return
 	}
 
-	// Pasting a credential is an act of intent: the operator wants it used. Activating by default
-	// is safe here only because activation is additive, so this cannot switch anything else off.
+	// Pasting a credential is an act of intent: the operator wants it used. When it takes the place of
+	// another account's token in scans, the answer says so.
 	activate := payload.Activate == nil || *payload.Activate
 	explicitName := strings.TrimSpace(payload.Name)
 
 	tokens := []SessionToken{}
+	replaced, switchedOff, notes := []string{}, []string{}, []string{}
 	for i := range parsed {
 		token := parsed[i]
 		token.ScopeTargetID = scopeTargetID
 		token.AuthFlowID = strings.TrimSpace(payload.AuthFlowID)
 		token.IsActive = activate
+		token.KeeperName = strings.TrimSpace(payload.KeeperName)
 
 		if explicitName != "" {
 			// One name cannot label six cookies, so it becomes a prefix when the paste carried
@@ -901,10 +949,24 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		stored, err := upsertParsedSessionToken(token, explicitName != "")
+		stored, replacedValue, err := upsertParsedSessionToken(token, explicitName, "")
 		if err != nil {
 			log.Printf("[SESSION-TOKEN] Failed to store parsed token %q: %v", token.Name, err)
 			continue
+		}
+		if replacedValue && !slices.ContainsFunc(tokens, func(t SessionToken) bool { return t.ID == stored.ID }) {
+			replaced = append(replaced, stored.Name)
+			notes = append(notes, fmt.Sprintf("Replaced the stored value of %q.", stored.Name))
+		}
+		if activate {
+			off, err := switchOffRivals(r.Context(), stored.ID)
+			if err != nil {
+				log.Printf("[SESSION-TOKEN] Failed to switch off tokens replaced by %q: %v", stored.Name, err)
+			}
+			if note := rivalNote(stored, off); note != "" {
+				switchedOff = append(switchedOff, off...)
+				notes = append(notes, note)
+			}
 		}
 		if keeperName := strings.TrimSpace(payload.KeeperName); keeperName != "" && stored.TokenType == "cookie" && stored.ID != "" {
 			if _, err := dbPool.Exec(r.Context(),
@@ -923,7 +985,10 @@ func ParseSessionTokens(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The same projection the list uses.
-	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{"tokens": sessionTokenViews(tokens)})
+	writeSessionTokenJSON(w, http.StatusOK, map[string]interface{}{
+		"tokens": sessionTokenViews(tokens), "replaced": replaced, "switched_off": switchedOff,
+		"detail": strings.Join(notes, " "),
+	})
 }
 
 // cookieHeaderFromCaptureHeaders pulls the request-side Cookie header out of a stored capture's
@@ -1096,11 +1161,13 @@ func RecaptureSessionToken(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		t.ScopeTargetID = token.ScopeTargetID
-		t.IsActive = true
+		t.KeeperName = token.KeeperName
+		// Renewing a session must not change which account scans use.
+		t.IsActive = token.IsActive
 		if err := normalizeSessionTokenWiring(&t); err != nil {
 			continue
 		}
-		stored, err := upsertParsedSessionToken(t, false)
+		stored, _, err := upsertParsedSessionToken(t, "", token.ID)
 		if err != nil {
 			log.Printf("[SESSION-TOKEN] recapture upsert failed for %q: %v", t.Name, err)
 			continue
@@ -1146,50 +1213,50 @@ func sinceSuffix(since string) string {
 	return " after you started this re-capture"
 }
 
-// upsertParsedSessionToken writes one parsed token, updating the row with the same identity on this
-// target rather than adding a second one.
+// upsertParsedSessionToken writes one parsed token. It renews the stored row when this is the same
+// session again, and adds a row when it is another one. replaced says a different stored value was
+// overwritten.
 //
 // Re-pasting is the normal case, not the edge case: the operator's session expires, they log in
 // again, copy the fresh Cookie header and paste it. Inserting a new row every time leaves the dead
-// value still marked active alongside the new one, both get sent, and the scan behaves as though
-// the paste never happened.
-func upsertParsedSessionToken(token SessionToken, overwriteName bool) (SessionToken, error) {
+// value next to the new one.
+//
+// The same session means the same cookie or header on the same host, and the same name when the
+// operator gave one. Without the name check, pasting Bob's cookie overwrote Alice's.
+// preferID is the row to renew when several match, for a caller that already knows it.
+func upsertParsedSessionToken(token SessionToken, givenName, preferID string) (stored SessionToken, replaced bool, err error) {
 	ctx := context.Background()
 
-	var existingID, existingFlowID string
-	err := dbPool.QueryRow(ctx, `
-		SELECT id::text, COALESCE(auth_flow_id::text,'')
-		FROM session_tokens
-		WHERE scope_target_id = $1 AND token_type = $2
-		  AND COALESCE(cookie_name,'') = $3
-		  AND COALESCE(header_name,'') = $4
-		  AND COALESCE(param_name,'') = $5
-		ORDER BY created_at ASC
-		LIMIT 1`,
-		token.ScopeTargetID, token.TokenType, token.CookieName, token.HeaderName,
-		token.ParamName).Scan(&existingID, &existingFlowID)
-
-	if err != nil || existingID == "" {
+	existing, err := findParsedSessionToken(ctx, token, givenName, preferID)
+	if err != nil {
+		return SessionToken{}, false, err
+	}
+	if existing == nil {
 		id, insertErr := insertSessionToken(token)
 		if insertErr != nil {
-			return SessionToken{}, insertErr
+			return SessionToken{}, false, insertErr
 		}
 		recordSessionTokenEvent(id, "parsed", "created",
 			fmt.Sprintf("Parsed from a raw paste as a %s token.", token.TokenType), nil)
 		ReprofileSessionToken(ctx, id)
-		return loadSessionToken(id)
+		stored, err = loadSessionToken(id)
+		return stored, false, err
 	}
+	existingID := existing.ID
+	replaced = existing.TokenValue != "" && existing.TokenValue != token.TokenValue
 
 	// A paste that did not name a flow must not unlink the one already attached: the link is what
 	// makes the token refreshable, and losing it is only noticed when refresh stops working.
 	flowID := token.AuthFlowID
 	if flowID == "" {
-		flowID = existingFlowID
+		flowID = existing.AuthFlowID
 	}
-
-	nameExpr := token.Name
-	if !overwriteName {
-		nameExpr = ""
+	if token.saysNothingAboutScope() {
+		// A Cookie or Authorization header carries only the value, so what was known about where the
+		// token belongs still holds.
+		token.ScopeDomains, token.CookieDomain, token.CookiePath = existing.ScopeDomains, existing.CookieDomain, existing.CookiePath
+		token.CookieSecure, token.CookieHTTPOnly = existing.CookieSecure, existing.CookieHTTPOnly
+		token.CookieSameSite = existing.CookieSameSite
 	}
 
 	// The verdict on file describes the value being replaced, so it is cleared rather than left to
@@ -1199,18 +1266,19 @@ func upsertParsedSessionToken(token SessionToken, overwriteName bool) (SessionTo
 		  token_value = $1, value_prefix = $2, scope_domains = $3, cookie_path = $4,
 		  cookie_domain = $5, cookie_secure = $6, cookie_httponly = $7, cookie_samesite = $8,
 		  expires_at = $9, auth_flow_id = $10,
-		  name = CASE WHEN $11 = '' THEN name ELSE $11 END,
-		  is_active = is_active OR $12,
+		  is_active = is_active OR $11,
+		  activated_at = CASE WHEN $11 THEN NOW() ELSE activated_at END,
+		  keeper_harvested = FALSE,
 		  last_validation_status = '', last_validation_detail = '', updated_at = NOW()
-		WHERE id = $13`,
+		WHERE id = $12`,
 		token.TokenValue, token.ValuePrefix, token.ScopeDomains, token.CookiePath,
 		token.CookieDomain, token.CookieSecure, token.CookieHTTPOnly, token.CookieSameSite,
 		// Same derivation as the insert path. Writing the raw value here set expires_at back to NULL
 		// whenever a bearer JWT was re-pasted, and a NULL expiry reads as "never expires" everywhere
 		// downstream, which is how a dead token kept passing every check.
 		DeriveSessionTokenExpiry(token.TokenValue, token.ExpiresAt),
-		nullUUID(flowID), nameExpr, token.IsActive, existingID); err != nil {
-		return SessionToken{}, err
+		nullUUID(flowID), token.IsActive, existingID); err != nil {
+		return SessionToken{}, false, err
 	}
 
 	recordSessionTokenEvent(existingID, "parsed", "updated",
@@ -1218,7 +1286,56 @@ func upsertParsedSessionToken(token SessionToken, overwriteName bool) (SessionTo
 	// A pasted value is a DIFFERENT credential, so the stored characterisation describes something
 	// that is no longer here. Re-measure before anybody reads it.
 	ReprofileSessionToken(ctx, existingID)
-	return loadSessionToken(existingID)
+	stored, err = loadSessionToken(existingID)
+	return stored, replaced, err
+}
+
+// saysNothingAboutScope reports whether a parsed token came without any cookie attribute, as every
+// Cookie header does.
+func (t SessionToken) saysNothingAboutScope() bool {
+	return t.CookieDomain == "" && !t.CookieSecure && !t.CookieHTTPOnly && t.CookieSameSite == "" &&
+		t.ExpiresAt == nil && (t.CookiePath == "" || t.CookiePath == "/")
+}
+
+// findParsedSessionToken finds the stored row a parsed token renews, or nil when it is a new session.
+func findParsedSessionToken(ctx context.Context, token SessionToken, givenName, preferID string) (*SessionToken, error) {
+	rows, err := dbPool.Query(ctx, `SELECT `+sessionTokenCols+sessionTokenFrom+`
+		WHERE t.scope_target_id = $1 AND t.token_type = $2
+		  AND COALESCE(t.cookie_name,'') = $3 AND COALESCE(t.header_name,'') = $4
+		  AND COALESCE(t.param_name,'') = $5
+		  -- A paste for one keeper account must not land on another account's row.
+		  AND ($6 = '' OR t.keeper_name IN ('', $6))
+		ORDER BY (t.id::text = $7) DESC, (t.keeper_name = $6) DESC, t.is_active DESC, t.activated_at DESC,
+		         t.created_at ASC`,
+		token.ScopeTargetID, token.TokenType, token.CookieName, token.HeaderName, token.ParamName,
+		token.KeeperName, preferID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	defaultDomain := RegistrableDomain(scopeTargetHost(token.ScopeTargetID))
+	scopes := normaliseTokenScopes(token.ScopeDomains, token.CookieDomain, defaultDomain)
+	// A paste of several cookies names each one "Alice (sid)", and a later paste of one says "Alice".
+	names := []string{givenName, token.Name, fmt.Sprintf("%s (%s)", givenName, token.CookieName+token.HeaderName)}
+	for rows.Next() {
+		row, err := scanSessionToken(rows)
+		if err != nil {
+			return nil, err
+		}
+		if givenName != "" && !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, row.Name) }) {
+			continue
+		}
+		for _, stored := range normaliseTokenScopes(row.ScopeDomains, row.CookieDomain, defaultDomain) {
+			wide := token.saysNothingAboutScope() && tokenScopeIsDomain(stored, row.CookieDomain, row.KeeperName)
+			for _, scope := range scopes {
+				if stored == scope || (wide && strings.HasSuffix(scope, "."+stored)) {
+					return &row, nil
+				}
+			}
+		}
+	}
+	return nil, rows.Err()
 }
 
 // ---------------------------------------------------------------------------

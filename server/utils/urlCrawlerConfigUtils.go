@@ -218,22 +218,7 @@ func ffufAuthMaterial(scopeTargetID string) ([]NameVal, string) {
 	// token crawled the login wall anyway. That row is also no longer written by the app at all now
 	// that the FFUF config modal has been replaced by the fuzz composer, so absent is the normal case
 	// rather than the exception.
-	var cfg struct {
-		Headers []NameVal `json:"headers"`
-		Cookies string    `json:"cookies"`
-	}
-	var raw []byte
-	if err := dbPool.QueryRow(context.Background(),
-		`SELECT config FROM ffuf_configs WHERE scope_target_id = $1`, scopeTargetID).Scan(&raw); err == nil {
-		_ = json.Unmarshal(raw, &cfg)
-	}
-	out := make([]NameVal, 0, len(cfg.Headers))
-	for _, h := range cfg.Headers {
-		if strings.TrimSpace(h.Name) != "" {
-			out = append(out, h)
-		}
-	}
-	cookies := cfg.Cookies
+	out, cookies := ffufConfigAuth(scopeTargetID)
 
 	// Overlay the Session Manager, which the crawlers could not see at all until now: useFFUFAuth
 	// read this table and nothing else, so an operator with a live declared session watched Katana,
@@ -274,6 +259,26 @@ func ffufAuthMaterial(scopeTargetID string) ([]NameVal, string) {
 	}
 
 	return out, cookies
+}
+
+// ffufConfigAuth returns only what was typed into the target's FFUF config, without the session tokens.
+func ffufConfigAuth(scopeTargetID string) ([]NameVal, string) {
+	var cfg struct {
+		Headers []NameVal `json:"headers"`
+		Cookies string    `json:"cookies"`
+	}
+	var raw []byte
+	if err := dbPool.QueryRow(context.Background(),
+		`SELECT config FROM ffuf_configs WHERE scope_target_id = $1`, scopeTargetID).Scan(&raw); err == nil {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+	out := make([]NameVal, 0, len(cfg.Headers))
+	for _, h := range cfg.Headers {
+		if strings.TrimSpace(h.Name) != "" {
+			out = append(out, h)
+		}
+	}
+	return out, cfg.Cookies
 }
 
 // ---------------------------------------------------------------- handlers
