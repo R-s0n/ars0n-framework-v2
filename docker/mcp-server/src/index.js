@@ -20,6 +20,7 @@ const { registerOAuthRoutes } = require('./oauth');
 const { recordCalls } = require('./assistantEvents');
 const { createSessionStore } = require('./sessions');
 const { refreshSettings, TURNED_OFF } = require('./mcpSettings');
+const { toolSetFrom, inToolSet, toolSetNote } = require('./toolSets');
 
 // Existing query tools
 const { listTargetsSchema, listTargets, getTargetSummarySchema, getTargetSummary, getScanStatusSchema, getScanStatus } = require('./tools/targets');
@@ -404,13 +405,14 @@ function teach(toolName, handler) {
           content: [{ type: 'text', text: JSON.stringify({ error: cap.error, message: cap.message }, null, 2) }],
         };
       }
-      // 2. Enforce per-scope-target collaboration ACL for non-admin users before direct DB queries or API calls.
-      if (targetId) {
-        const acl = await assertTargetAccessForPrincipal(principal, targetId, query, isWriteToolCall(toolName, params));
+      // 2. Every target the call names must exist and be open to the caller, before direct DB queries or API calls.
+      const named = params && Array.isArray(params.scope_target_ids) ? params.scope_target_ids : [];
+      for (const id of targetId ? [targetId, ...named] : named) {
+        const acl = await assertTargetAccessForPrincipal(principal, id, query, isWriteToolCall(toolName, params));
         if (!acl.allowed) {
           return {
             isError: true,
-            content: [{ type: 'text', text: JSON.stringify({ error: acl.error, message: acl.message, target_id: targetId }, null, 2) }],
+            content: [{ type: 'text', text: JSON.stringify({ error: acl.error, message: acl.message, target_id: id }, null, 2) }],
           };
         }
       }
@@ -467,11 +469,11 @@ function teach(toolName, handler) {
   };
 }
 
-function createServer() {
+function createServer(toolSet = 'all') {
   const server = new McpServer({
     name: 'ars0n-framework',
     version: pkg.version,
-  }, { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS });
+  }, { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS, instructions: toolSetNote(toolSet) });
 
   // ONE change point for all 140 registrations, not 140 edits.
   //
@@ -492,6 +494,8 @@ function createServer() {
   const registerTool = server.tool.bind(server);
   server.tool = (...args) => {
     count += 1;
+    // A tool outside the set is not registered at all, so it cannot be called by name either.
+    if (!inToolSet(toolSet, args[0])) return undefined;
     const last = args.length - 1;
     if (typeof args[0] === 'string' && typeof args[last] === 'function') {
       args[last] = recordCalls(args[0], teach(args[0], args[last]));
@@ -1518,7 +1522,12 @@ async function main() {
       return;
     }
 
-    const server = createServer();
+    const toolSet = toolSetFrom(req);
+    if (toolSet.error) {
+      res.status(400).json({ error: 'unknown_tool_set', message: toolSet.error });
+      return;
+    }
+    const server = createServer(toolSet.name);
     let createdSessionId = null;
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
@@ -1565,7 +1574,12 @@ async function main() {
       }
       if (await refuseWhenTurnedOff(res)) return;
       const principal = authResult.principal;
-      const server = createServer();
+      const toolSet = toolSetFrom(req);
+      if (toolSet.error) {
+        res.status(400).json({ error: 'unknown_tool_set', message: toolSet.error });
+        return;
+      }
+      const server = createServer(toolSet.name);
       const transport = new SSEServerTransport('/messages', res);
       sseTransports.set(transport.sessionId, { transport, userId: principal.userId });
 

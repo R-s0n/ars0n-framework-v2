@@ -30,6 +30,16 @@ summary: What a .rs0n file holds, and what it leaves out.
 | Saved target tokens, cookies, and login passwords | **Redacted by default** | Replaced with `[REDACTED]` unless you switch **Include saved secrets** on. |
 | Global API keys (`api_keys`, `ai_api_keys`), OOB webhook secrets, Master KEK, user accounts, passwords, and audit logs | **Never included** | Instance secrets and user accounts stay strictly out of `.rs0n` files. |
 
+### Get a file that an assistant exported
+
+An assistant with the `mcp:secrets` scope can export too. Its file is inside the `mcp-server` container. Run the `copy_command` from its answer on the computer that runs Docker, for example:
+
+```bash
+docker cp "ars0n-framework-v2-mcp-server-1:/app/exports/my-export.zip" .
+```
+
+The file lands in the folder you are in.
+
 ## Check that it worked
 
 - A `.rs0n` or `.zip` file downloads to your computer and a success toast confirms how many targets were exported.

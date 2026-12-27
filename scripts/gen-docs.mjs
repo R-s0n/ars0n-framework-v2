@@ -628,8 +628,10 @@ function buildToolBlocks(docPath, clientCatalog, toolSettings, apiRoutes) {
   } else {
     apiLines.push('Started through the framework HTTP API (see [Scans API](../api/scans.md)).');
   }
+  // Every section has a tool named after it, except this one.
+  const sectionTool = { 'redirect-ssrf': 'manage_redirect' };
   const mcpToolName = primaryAttack
-    ? `manage_${primaryAttack.section.replace(/-/g, '_')}`
+    ? sectionTool[primaryAttack.section] || `manage_${primaryAttack.section.replace(/-/g, '_')}`
     : 'run_scan';
   apiLines.push('');
   apiLines.push(`**AI assistant:** Call \`${mcpToolName}\` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).`);
