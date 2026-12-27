@@ -230,6 +230,24 @@ func RunWithTimeLimit(ctx context.Context, d time.Duration) (context.Context, co
 	})
 }
 
+// resultsAtTimeLimit reports whether runCtx ended at its own time limit and, if so, records that and
+// returns the whole lines the tool had printed by then. The last line is dropped when the stop cut it
+// short: half a hostname still looks like a hostname. When it was not the limit, output comes back
+// unchanged.
+func resultsAtTimeLimit(ctx, runCtx context.Context, kindKey, runID, output string) (string, bool) {
+	sc, ok := ScanStopCauseOf(runCtx)
+	if !ok || sc.By != "limit" {
+		return output, false
+	}
+	RecordScanStop(ctx, kindKey, runID, sc)
+	kept := output[:strings.LastIndex(output, "\n")+1]
+	if strings.TrimSpace(kept) == "" {
+		kept = ""
+	}
+	log.Printf("[WARN] %s scan %s stopped at its time limit, keeping %d bytes of results", kindKey, runID, len(kept))
+	return kept, true
+}
+
 // CancelScanRun cancels a live run's context with cause. Returns true if a live runner was found.
 func CancelScanRun(runID string, cause error) bool {
 	runID = strings.TrimSpace(runID)

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, test, expect } from 'vitest';
-import { formatActivityCancelledLine, mapServerStop } from './activityMapper';
+import { formatActivityCancelledLine, mapServerActivityItem, mapServerStop } from './activityMapper';
 
 const stop = (reason, detail = null) => mapServerStop({ by: 'limit', reason, detail });
 
@@ -23,5 +23,14 @@ describe('mapServerStop', () => {
 
   test('an unanswered approval is not shown as a limit', () => {
     expect(stop('approval_timeout').actor).toBe('no_answer');
+  });
+});
+
+describe('mapServerActivityItem', () => {
+  const item = { kind: 'amass', run_id: '1', state: 'partial', error: 'Stopped at the run limit.' };
+
+  test('a partial run says why, a completed run does not', () => {
+    expect(mapServerActivityItem(item).partialReason).toBe('Stopped at the run limit.');
+    expect(mapServerActivityItem({ ...item, state: 'completed' }).partialReason).toBeNull();
   });
 });

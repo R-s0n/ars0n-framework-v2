@@ -146,6 +146,12 @@ func TestActivityStateMapping(t *testing.T) {
 			wantState: "interrupted",
 		},
 		{
+			name:          "stopped at the run limit with results kept is partial, not completed",
+			in:            activityStateInput{Kind: "amass", Label: "Amass", RawStatus: "success", StopReason: "run_time_limit"},
+			wantState:     "partial",
+			wantErrPrefix: "Stopped at the run limit. Results found up to then are kept.",
+		},
+		{
 			name:             "unknown status maps to failed with unrecognized_status",
 			in:               activityStateInput{Kind: "subfinder", Label: "Subfinder", RawStatus: "throttled"},
 			wantState:        "failed",
