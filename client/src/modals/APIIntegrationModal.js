@@ -9,6 +9,7 @@ import {
   SegmentedControl,
 } from '../components/ui';
 import { formatCount } from '../utils/formatters';
+import { targetFromAsset } from '../utils/scopeImport';
 
 function extractScopeTargets(programData, includedData = []) {
   const targets = [];
@@ -29,15 +30,8 @@ function extractScopeTargets(programData, includedData = []) {
     const assetIdentifier = attrs.asset_identifier || '';
     if (!assetIdentifier) continue;
 
-    if (assetType === 'WILDCARD') {
-      targets.push({ type: 'Wildcard', scope_target: assetIdentifier, mode: 'Passive', active: false });
-    } else if (assetType === 'URL') {
-      const url =
-        assetIdentifier.startsWith('http://') || assetIdentifier.startsWith('https://')
-          ? assetIdentifier
-          : `https://${assetIdentifier}`;
-      targets.push({ type: 'URL', scope_target: url, mode: 'Passive', active: false });
-    }
+    const target = targetFromAsset(assetType, assetIdentifier);
+    if (target) targets.push(target);
   }
   return targets;
 }
