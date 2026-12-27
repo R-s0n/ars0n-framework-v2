@@ -753,7 +753,7 @@ test('a gate the server did not evaluate leaves the control off rather than assu
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
 
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
-  expect(screen.getByText(/could not be checked/)).toBeInTheDocument();
+  expect(screen.getByText(/could not check if this session can be renewed/)).toBeInTheDocument();
 });
 
 test('the interval shown is the measured one, with the measurement it came from', async () => {
@@ -930,7 +930,7 @@ test('a stored credential the gate now refuses leaves the picker valid and the s
   const picker = screen.getByLabelText('Credential to renew');
   expect(picker.value).toBe('tok-1');
   expect(screen.getByLabelText('Renew the session automatically during a run')).not.toBeChecked();
-  expect(screen.getByText(/no longer available for renewal/)).toBeInTheDocument();
+  expect(screen.getByText(/can no longer be renewed/)).toBeInTheDocument();
   expect(screen.getByText(/older than the measured 15m lifetime/)).toBeInTheDocument();
 });
 
@@ -981,7 +981,7 @@ test('only a refusal a refresh could lift is offered a prove button', () => {
     const action = renewalProofAction({ ...base, usable: false, code });
     expect(action).not.toBeNull();
     expect(action.tokenId).toBe('tok-1');
-    expect(action.what).toMatch(/Replays the recorded login/);
+    expect(action.what).toMatch(/Runs the recorded login/);
   });
 
   // An out-of-scope mint gets NO button. Offering one is offering to do what the engagement
@@ -1012,7 +1012,7 @@ test('the proof sentence is the server answer, and says plainly when nothing was
     code: 'proven',
     detail: 'A refresh was performed: a DIFFERENT credential came back (aaaa1111 became bbbb2222).',
   });
-  expect(proven).toContain('A refresh was performed.');
+  expect(proven).toContain('The renewal works.');
   expect(proven).toContain('aaaa1111 became bbbb2222');
 });
 
@@ -1043,7 +1043,7 @@ test('pressing prove asks the server to take one, and the gate it answers with i
 
   // Before: refused, and the action that would lift it is on screen beside the reason.
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
-  fireEvent.click(screen.getByText('Prove the refresh now'));
+  fireEvent.click(screen.getByText('Test the renewal now'));
 
   await waitFor(() => expect(document.querySelector('[data-testid="refresh-proof-tok-1"]')).not.toBeNull());
 
@@ -1086,13 +1086,13 @@ test('a refusal to send is reported as a refusal and the control stays unavailab
 
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Take a fresh proof now'));
+  fireEvent.click(screen.getByText('Test the renewal again'));
 
   await waitFor(() => expect(document.querySelector('[data-testid="refresh-proof-tok-1"]')).not.toBeNull());
   const panel = document.querySelector('[data-testid="refresh-proof-tok-1"]');
   expect(panel.getAttribute('data-proof-code')).toBe('mint_out_of_scope');
   expect(panel.textContent).toContain('NOTHING WAS SENT');
-  expect(panel.textContent).toContain('OUTSIDE this engagement');
+  expect(panel.textContent).toContain('out of scope');
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
 });
 
@@ -1124,7 +1124,7 @@ test('FAILFIRST D: the prove button does not promise a proof this screen cannot 
   const base = GATE_UNPROVEN.options[0];
   ['never_proven', 'proof_stale', 'proof_broken'].forEach((code) => {
     const action = renewalProofAction({ ...base, usable: false, code });
-    expect(action.what).toMatch(/Replays the recorded login/);
+    expect(action.what).toMatch(/Runs the recorded login/);
     expect(action.what).not.toMatch(/the proof is recorded and this control becomes available/);
     expect(action.what).not.toMatch(/proof is recorded/);
   });
@@ -1151,22 +1151,21 @@ test('FAILFIRST D2: an attempt that changed the credential without lifting the g
 
   await openTab('Investigate settings');
   await waitFor(() => expect(screen.getByText('Session renewal')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Prove the refresh now'));
+  fireEvent.click(screen.getByText('Test the renewal now'));
   await waitFor(() => expect(document.querySelector('[data-testid="refresh-proof-tok-1"]')).not.toBeNull());
 
   const panel = document.querySelector('[data-testid="refresh-proof-tok-1"]');
   expect(panel.getAttribute('data-proof-code')).toBe('not_proven');
   // The screen must not leave the operator to work out that nothing changed.
-  expect(panel.textContent).toMatch(/could not be proven to work/);
+  expect(panel.textContent).toMatch(/did not show that the new session works/);
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
 });
 
 test('the button says what it does and does not restate the refusal above it', () => {
   const action = renewalProofAction({ ...GATE_UNPROVEN.options[0], usable: false, code: 'never_proven' });
   // What pressing it does, and where the answer lands. Both are facts about this component.
-  expect(action.what).toMatch(/Replays the recorded login/);
-  expect(action.what).toMatch(/asks the server to judge what came back/);
-  expect(action.what).toMatch(/whether or not it counts as a proof/);
+  expect(action.what).toMatch(/Runs the recorded login/);
+  expect(action.what).toMatch(/shows here if a new session came back that works/);
 
   // AND NOT A SECOND COPY OF THE SERVER'S SENTENCE. The gate's refusal is rendered verbatim a few
   // lines above this button and now names the Session Manager itself; saying it again here put the
@@ -1181,8 +1180,8 @@ test('a refresh that was performed and not proven does not open with the words o
     code: 'not_honoured',
     detail: 'A DIFFERENT credential came back (aaaa1111 became bbbb2222), but the target did not honour it.',
   });
-  expect(notProven.startsWith('A refresh was performed.')).toBe(false);
-  expect(notProven).toContain('could not be proven to work');
+  expect(notProven.startsWith('The renewal works.')).toBe(false);
+  expect(notProven).toContain('did not show that the new session works');
   expect(notProven).toContain('automatic renewal stays off');
   // The server's own detail is still there, verbatim and unedited.
   expect(notProven).toContain('did not honour it');
