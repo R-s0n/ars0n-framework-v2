@@ -12,6 +12,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import {
+  countOf,
   formatCount,
   formatTimestamp,
   formatRelativeTime,
@@ -684,8 +685,8 @@ export const NucleiResultsModal = ({
   if (currentScan?.created_at) {
     leadParts.push(`ran ${formatRelativeTime(currentScan.created_at)}`);
   }
-  if (targetsCount > 0) leadParts.push(`${formatCount(targetsCount)} targets`);
-  if (templatesCount > 0) leadParts.push(`${formatCount(templatesCount)} templates`);
+  if (targetsCount > 0) leadParts.push(countOf(targetsCount, 'targets'));
+  if (templatesCount > 0) leadParts.push(countOf(templatesCount, 'templates'));
 
   const tools = (
     <>
@@ -709,7 +710,7 @@ export const NucleiResultsModal = ({
               const ts = s.created_at ? formatTimestamp(s.created_at) : id.slice(0, 8);
               return (
                 <option key={id} value={id}>
-                  {`${ts} (${formatCount(count)} findings, ${s.status || 'unknown'})`}
+                  {`${ts} (${countOf(count, 'findings')}, ${s.status || 'unknown'})`}
                 </option>
               );
             })}
@@ -738,7 +739,7 @@ export const NucleiResultsModal = ({
       status={currentScan?.status ? <StatusPill status={currentScan.status} /> : null}
       tools={tools}
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(findings.length)} findings`}
+      footerMeta={footerMeta || countOf(findings.length, 'findings')}
     >
       <NucleiFindingsTable
         findings={findings}

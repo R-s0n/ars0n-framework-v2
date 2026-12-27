@@ -10,7 +10,7 @@ import {
   Spin,
   showToast,
 } from '../components/ui';
-import { formatCount, formatTimestamp } from '../utils/formatters';
+import { countOf, formatCount, formatTimestamp } from '../utils/formatters';
 
 const PAGE_SIZE = 1000;
 
@@ -689,7 +689,7 @@ export const FFUFURLResultsModal = ({ show, handleClose, activeTarget, onFinding
         />
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(findings.length)} findings`}
+      footerMeta={footerMeta || countOf(findings.length, 'findings')}
     >
       <DataTable
         tableId="ffuf-url-results"

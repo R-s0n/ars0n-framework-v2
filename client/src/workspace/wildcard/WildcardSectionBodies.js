@@ -3,7 +3,7 @@ import { CardGrid, ToolCard } from '../../components/ui';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
-import { formatCount, formatEstimate } from '../../utils/formatters';
+import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
 import { countNucleiSeverities, getHttpxResultsCount } from '../../utils/scanMetrics';
 import { countLines, gauSubdomainCount } from '../sections/metricHelpers';
 
@@ -185,7 +185,7 @@ function WildcardConsolidateRoundCard({ round, ws }) {
       key: 'consolidate',
       name: 'Consolidate',
       state: ws.isConsolidating ? 'current' : consolidatedCount > 0 ? 'done' : 'idle',
-      meta: `${formatCount(consolidatedCount)} unique subdomains`,
+      meta: countOf(consolidatedCount, 'unique subdomains'),
       action: {
         label: 'Consolidate',
         busy: Boolean(ws.isConsolidating),

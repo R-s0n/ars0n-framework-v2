@@ -9,7 +9,7 @@ import {
   SegmentedControl,
 } from '../components/ui';
 import { importScopeTargets } from '../utils/addChildTarget';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 import { targetFromAsset } from '../utils/scopeImport';
 
 function extractScopeTargets(programData, includedData = []) {
@@ -448,7 +448,7 @@ export default function APIIntegrationModal({
     step === 2
       ? `${formatCount(selectedTargets.size)} selected`
       : searchMode === 'browse' && selectedPrograms.size > 0
-        ? `${formatCount(selectedPrograms.size)} programs selected`
+        ? countOf(selectedPrograms.size, 'programs selected')
         : 'HackerOne API';
 
   return (

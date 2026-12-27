@@ -12,7 +12,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { unprovenRun } from '../scan/unprovenRun';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 
 const KIND_STYLE = {
   V: {
@@ -586,7 +586,7 @@ function VectorToolResultsModal({
         ) : null
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(findings.length)} findings`}
+      footerMeta={footerMeta || countOf(findings.length, 'findings')}
     >
       <div className="d-flex flex-column gap-3">
         {canary && (

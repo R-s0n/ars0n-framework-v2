@@ -10,7 +10,7 @@ import {
   SettingsPane,
   useConfigDraft,
 } from '../components/ui';
-import { formatCount } from '../utils/formatters';
+import { countOf, formatCount } from '../utils/formatters';
 
 const MODE_HELP = {
   GET: 'Candidates go in the query string. Every GET endpoint lands here.',
@@ -539,7 +539,7 @@ export const ArjunConfigModal = ({ show, handleClose, activeTarget }) => {
         },
       }}
       saveLabel={`Save (${formatCount(draft.selection.size)} ${draft.selection.size === 1 ? 'endpoint' : 'endpoints'})`}
-      metaText={`${formatCount(draft.selection.size)} endpoints selected`}
+      metaText={countOf(draft.selection.size, 'endpoints selected')}
     />
   );
 };

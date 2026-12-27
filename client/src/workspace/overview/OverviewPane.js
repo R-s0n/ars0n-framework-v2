@@ -11,6 +11,7 @@ import { TARGET_TYPES } from '../../data/targetTypes';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { AUTO_SCAN_STEP_SECTION } from '../../utils/autoScanConstants';
 import {
+  countOf,
   formatCount,
   formatElapsedClock,
   formatExactTime,
@@ -494,7 +495,7 @@ export default function OverviewPane({
           return <span className="af-overview-muted">-</span>;
         }
         const impactful = typeof sec.impactfulValue === 'function' ? sec.impactfulValue(ws) : 0;
-        const parts = [`${formatCount(hl.value)} ${hl.unit}`.trim()];
+        const parts = [countOf(hl.value, hl.unit).trim()];
         if (impactful > 0) parts.push(`(${formatCount(impactful)} impactful)`);
         if (st?.stateKey === 'running') parts.push('so far');
         return <span className="af-tabular">{parts.join(' ')}</span>;

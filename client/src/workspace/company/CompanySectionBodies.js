@@ -3,7 +3,7 @@ import { CardGrid, ToolCard, buildRequirementDisabledReason } from '../../compon
 import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
-import { formatCount, formatEstimate } from '../../utils/formatters';
+import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
 import { calculateEstimatedScanSeconds, countNucleiSeverities } from '../../utils/scanMetrics';
 import { domainsFromScan, cloudEnumAssetCount } from '../sections/metricHelpers';
 
@@ -70,7 +70,7 @@ export function CompanyNetworkRangesBody({ ws }) {
       key: 'consolidate-network-ranges',
       name: 'Consolidate',
       state: ws.isConsolidatingNetworkRanges ? 'current' : rangesCount > 0 ? 'done' : 'idle',
-      meta: hasRawRanges ? `${formatCount(rangesCount)} unique ranges` : 'Run Amass Intel or Metabigor first.',
+      meta: hasRawRanges ? countOf(rangesCount, 'unique ranges') : 'Run Amass Intel or Metabigor first.',
       action: {
         label: 'Consolidate',
         tier: 'primary',
@@ -169,7 +169,7 @@ export function CompanyLiveWebServersBody({ ws }) {
       name: TOOL_NAMES['ip-port'].name,
       toolKey: 'ip-port',
       scan: ipPortScan,
-      meta: liveCount > 0 ? `${formatCount(liveCount)} live web servers` : 'Not run yet',
+      meta: liveCount > 0 ? countOf(liveCount, 'live web servers') : 'Not run yet',
       disabledReason:
         rangesCount === 0
           ? 'Consolidate network ranges in step 1 first: there are no ranges to scan yet.'
@@ -445,7 +445,7 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
       key: 'consolidate-company-domains',
       name: 'Consolidate',
       state: ws.isConsolidatingCompanyDomains ? 'current' : count > 0 ? 'done' : 'idle',
-      meta: `${formatCount(count)} unique root domains`,
+      meta: countOf(count, 'unique root domains'),
       action: {
         label: 'Consolidate',
         tier: 'primary',

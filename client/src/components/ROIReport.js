@@ -12,7 +12,7 @@ import {
 } from './ui';
 import { ALL_SERVERS_GONE, NoLongerLiveSwitch, isNoLongerLive, renderServerUrl } from './NoLongerLive';
 import { addChildScopeTarget } from '../utils/addChildTarget';
-import { formatBytes, formatCount } from '../utils/formatters';
+import { formatBytes, countOf, formatCount } from '../utils/formatters';
 import { useOptionalWorkspace } from '../workspace/WorkspaceContext';
 
 const INTERESTING_PATH_PATTERNS = [
@@ -912,7 +912,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
           title: 'Attack surface',
           content: [
             { label: 'Crawled URLs (Katana)', value: `${formatCount(katanaCount)} URLs` },
-            { label: 'Fuzzed endpoints (ffuf)', value: `${formatCount(ffufCount)} endpoints` },
+            { label: 'Fuzzed endpoints (ffuf)', value: countOf(ffufCount, 'endpoints') },
             { label: 'Technologies', value: techs.length > 0 ? techs.join(', ') : 'None detected' },
           ],
         });
@@ -1039,7 +1039,7 @@ const ROIReport = memo(({ show, onHide, targetURLs = [], setTargetURLs, fetchSco
         </>
       }
       closeInFooter
-      footerMeta={footerMeta || `${formatCount(sortedTargets.length)} targets`}
+      footerMeta={footerMeta || countOf(sortedTargets.length, 'targets')}
     >
       <DataTable
         tableId="roi-report"
