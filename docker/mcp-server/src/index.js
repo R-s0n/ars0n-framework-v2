@@ -1267,7 +1267,7 @@ A flag that the framework sets itself is refused when you save it, and so are an
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('set_api_key', 'Add or update a recon-tool API key (e.g. SecurityTrails, Shodan, GitHub, Censys). Idempotent by (tool_name, api_key_name). Use app_id/app_secret for providers like Censys.', setApiKeySchema.shape, async (params) => {
+  server.tool('set_api_key', 'Add or update a recon-tool API key (e.g. SecurityTrails, Shodan, GitHub, Censys). Idempotent by (tool_name, api_key_name). Censys needs a personal access token as api_key and an organization_id. It no longer accepts an App ID and secret.', setApiKeySchema.shape, async (params) => {
     const result = await setApiKey(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });

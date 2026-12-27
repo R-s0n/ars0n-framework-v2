@@ -21,7 +21,7 @@ import {
   keyProviderByToolName,
   toolsUsingProvider,
 } from '../data/keyProviders';
-import { isUsableKey, keyInUse, selectApiKey, takeOverBrowserChoice } from '../utils/apiKeyChoice';
+import { isRetiredCensysKey, isUsableKey, keyInUse, selectApiKey, takeOverBrowserChoice } from '../utils/apiKeyChoice';
 import { formatCount, formatDate } from '../utils/formatters';
 import { DEFAULT_SETTINGS, RATE_LIMIT_SLIDERS } from '../data/rateLimits';
 import { SETTINGS_TAB_DOC_PATHS } from '../workspace/docs/docsClient';
@@ -944,6 +944,21 @@ export default function SettingsModal({
                   {panelFeedback['api-keys'] && (
                     <Callout tone={panelFeedback['api-keys'].tone} compact>
                       {panelFeedback['api-keys'].text}
+                    </Callout>
+                  )}
+
+                  {apiKeys.some(isRetiredCensysKey) && (
+                    <Callout
+                      tone="warning"
+                      compact
+                      action={
+                        <Button tier="link" size="sm" onClick={() => setAddKeyModalState({ open: true, provider: 'censys' })}>
+                          Add Censys key
+                        </Button>
+                      }
+                    >
+                      Censys no longer accepts an App ID and secret. Add a personal access token with your organization ID,
+                      then delete {apiKeys.filter(isRetiredCensysKey).map((k) => k.api_key_name).join(', ')}.
                     </Callout>
                   )}
 

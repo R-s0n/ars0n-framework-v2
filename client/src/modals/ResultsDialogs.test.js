@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AttackSurfaceVisualizationModal from './AttackSurfaceVisualizationModal';
+import { CensysCompanyResultsModal } from './CensysCompanyResultsModal';
 import ExploreAttackSurfaceModal from './ExploreAttackSurfaceModal';
 import { HttpxResultsModal } from './httpxModals';
 import LiveWebServersResultsModal from './LiveWebServersResultsModal';
@@ -216,6 +217,16 @@ test('a measured but not verified WAF probe rate is not called assumed', () => {
     />
   );
   expect(screen.getByText('40 req/s (inferred)')).toBeInTheDocument();
+});
+
+test('a keyed scan says how much it read, and why it failed, in the words of the server', () => {
+  const partial = 'Read 500 of 1,240 certificates (5 of 13 pages). To see more, raise the number of pages.';
+  const scan = { scan_id: 'c1', status: 'success', result: JSON.stringify({ domains: ['a.example'] }), error: partial };
+  const { rerender } = render(<CensysCompanyResultsModal show handleClose={() => {}} scan={scan} />);
+  expect(screen.getByText(partial).closest('.af-callout--warning')).not.toBeNull();
+  const denied = 'Your Censys plan or role does not allow this search (403).';
+  rerender(<CensysCompanyResultsModal show handleClose={() => {}} scan={{ ...scan, status: 'error', result: '', error: denied }} />);
+  expect(screen.getByText(denied).closest('.af-callout--warning')).toBeNull();
 });
 
 test('the attack surface graph counts the assets the filter leaves and can clear it', async () => {
