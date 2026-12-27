@@ -335,6 +335,9 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scans/{tool}/{scan_id}", utils.DeleteDiscoveryScan).Methods("DELETE", "OPTIONS")
 	// Cross-target running and recently finished jobs for the Activity drawer and toolbar count.
 	r.HandleFunc("/activity", utils.GetActivity).Methods("GET", "OPTIONS")
+	r.HandleFunc("/activity/history", utils.GetActivityHistory).Methods("GET", "OPTIONS")
+	r.HandleFunc("/assistant/events", utils.GetAssistantEvents).Methods("GET", "OPTIONS")
+	r.HandleFunc("/assistant/events", utils.RecordAssistantEvent).Methods("POST", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")
 	// Per-target and global Turn off tool preferences (2.12).

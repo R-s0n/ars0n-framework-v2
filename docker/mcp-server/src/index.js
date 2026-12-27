@@ -17,6 +17,7 @@ const {
   assertTargetAccessForPrincipal,
 } = require('./security');
 const { registerOAuthRoutes } = require('./oauth');
+const { recordCalls } = require('./assistantEvents');
 
 // Existing query tools
 const { listTargetsSchema, listTargets, getTargetSummarySchema, getTargetSummary, getScanStatusSchema, getScanStatus } = require('./tools/targets');
@@ -473,7 +474,7 @@ function createServer() {
     count += 1;
     const last = args.length - 1;
     if (typeof args[0] === 'string' && typeof args[last] === 'function') {
-      args[last] = teach(args[0], args[last]);
+      args[last] = recordCalls(args[0], teach(args[0], args[last]));
     }
     return registerTool(...args);
   };
@@ -1400,9 +1401,13 @@ function sendAuthChallenge(req, res, authResult) {
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1:3001').split(',')[0].trim();
   const origin = String(process.env.MCP_PUBLIC_URL || `${proto}://${host}`).replace(/\/+$/, '');
+  // Point at the document for the address the client used. See registerOAuthRoutes.
+  const reqPath = String(req.path || '');
+  const resourcePath = reqPath.startsWith('/mcp') ? '/mcp'
+    : (reqPath.startsWith('/sse') || reqPath.startsWith('/messages')) ? '/sse' : '';
   res.setHeader(
     'WWW-Authenticate',
-    `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+    `Bearer realm="ars0n-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource${resourcePath}"`
   );
   res.status(authResult.status || 401).json({
     error: authResult.error || 'unauthorized',

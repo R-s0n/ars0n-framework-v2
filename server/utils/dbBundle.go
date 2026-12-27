@@ -98,6 +98,7 @@ var bundleSkipTables = map[string]bool{
 	"security_audit_log":   true,
 	"scope_target_members": true,
 	"custom_workflows":     true,
+	"assistant_events":     true,
 }
 
 // bundleDeniedTables are instance-global, credential, filesystem-path, or operator-auth tables that
@@ -125,6 +126,7 @@ var bundleDeniedTables = map[string]bool{
 	"security_audit_log":   true,
 	"scope_target_members": true,
 	"custom_workflows":     true,
+	"assistant_events":     true,
 }
 
 // isBundleDeniedTable reports whether a table name is explicitly barred from .rs0n bundle import.

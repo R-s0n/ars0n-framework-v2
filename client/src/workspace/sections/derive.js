@@ -69,8 +69,9 @@ export function displayIndex(section, workflowDef) {
 
 /**
  * Compute guide-line segments for an ordered list of tree nodes.
- * Each item must have `{ id, parent }`. Returns a Map of id -> { depth, guides }
- * where guides is an array of 'v' | 'sp' | 't' | 'e' strings of length `depth`.
+ * Each item must have `{ id, parent }`. Returns a Map of id -> { depth, guides, hasChildren }
+ * where guides is an array of 'v' | 'sp' | 't' | 'e' strings of length `depth`, and hasChildren says
+ * whether a child row is in the list (so the row needs a stem down to it).
  */
 export function computeTreeGuides(items = []) {
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -107,7 +108,7 @@ export function computeTreeGuides(items = []) {
     if (depth > 0) {
       guides.push(isLastSibling(item.id) ? 'e' : 't');
     }
-    result.set(item.id, { depth, guides });
+    result.set(item.id, { depth, guides, hasChildren: childrenMap.has(item.id) });
   }
   return result;
 }

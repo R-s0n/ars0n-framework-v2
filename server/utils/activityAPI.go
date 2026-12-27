@@ -46,6 +46,8 @@ type ActivityResponse struct {
 	RunningCount  int            `json:"running_count"`
 	NeedsOKCount  int            `json:"needs_ok_count"`
 	Items         []ActivityItem `json:"items"`
+	// Assistant is set while an AI assistant has used the framework in the last minute.
+	Assistant *AssistantPresence `json:"assistant"`
 }
 
 // ActivityItem describes one running or recently finished scan run (4.4.5).
@@ -289,16 +291,27 @@ func isActivityLiveState(state string) bool {
 	}
 }
 
-func activityArmForKind(k ScanKind, singleRun bool) string {
+// activityArmMode says which runs one arm of the activity UNION returns.
+type activityArmMode int
+
+const (
+	activityArmWindow activityArmMode = iota // live runs, plus those finished within $1 seconds when $2
+	activityArmSingle                        // the run with id $1
+	activityArmIDs                           // the runs whose id is in $1
+)
+
+func activityArmForKind(k ScanKind, mode activityArmMode) string {
 	if k.Key == "waf_probe_run" {
 		where := "WHERE t.run_id IS NOT NULL"
 		having := fmt.Sprintf(
 			"HAVING BOOL_OR(t.status IN (%s)) OR ($2 AND MAX(t.finished_at) >= NOW() - make_interval(secs => $1))",
 			activityLiveStatusListSQL,
 		)
-		if singleRun {
-			where = "WHERE t.run_id = $1::uuid"
-			having = ""
+		switch mode {
+		case activityArmSingle:
+			where, having = "WHERE t.run_id = $1::uuid", ""
+		case activityArmIDs:
+			where, having = "WHERE t.run_id = ANY($1::uuid[])", ""
 		}
 		return fmt.Sprintf(`SELECT
 			'waf_probe_run'::text AS kind,
@@ -379,9 +392,12 @@ func activityArmForKind(k ScanKind, singleRun bool) string {
 	}
 
 	var where string
-	if singleRun {
+	switch mode {
+	case activityArmSingle:
 		where = fmt.Sprintf("WHERE t.%s = $1::uuid", k.idCol())
-	} else {
+	case activityArmIDs:
+		where = fmt.Sprintf("WHERE t.%s = ANY($1::uuid[])", k.idCol())
+	default:
 		cond := fmt.Sprintf(
 			"(t.%s IN (%s) OR ($2 AND t.finished_at >= NOW() - make_interval(secs => $1)))",
 			k.statusCol(), activityLiveStatusListSQL,
@@ -475,13 +491,13 @@ func buildActivityQuerySQL() (string, int) {
 		if k.MemoryOnly || k.Table == "" || k.Key == "ffuf" {
 			continue
 		}
-		arms = append(arms, activityArmForKind(k, false))
+		arms = append(arms, activityArmForKind(k, activityArmWindow))
 	}
 	return wrapActivityOuterSQL(strings.Join(arms, "\nUNION ALL\n")), len(arms)
 }
 
 func buildSingleKindStateSQL(k ScanKind) string {
-	return wrapActivityOuterSQL(activityArmForKind(k, true)) + "\nLIMIT 1"
+	return wrapActivityOuterSQL(activityArmForKind(k, activityArmSingle)) + "\nLIMIT 1"
 }
 
 func buildAutoScanLiveChildSQL() string {
@@ -1117,6 +1133,7 @@ func GetActivity(w http.ResponseWriter, r *http.Request) {
 		RunningCount:  len(live),
 		NeedsOKCount:  len(waiting),
 		Items:         items,
+		Assistant:     loadAssistantPresence(ctx, user),
 	}
 	payload, err := json.Marshal(resp)
 	if err != nil {

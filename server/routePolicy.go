@@ -39,6 +39,9 @@ type RoutePolicy struct {
 	Child     utils.ChildTargetLookup
 	ExtScope  string // non-empty only for routes reachable by scoped Chrome Extension tokens
 	Write     bool   // overrides HTTP-method inference for legacy mutating GETs (e.g. /consolidate-*)
+	// ReadScope lets a read-only Bearer token use a POST that only writes the caller's own log line.
+	// The handler must not touch anything else.
+	ReadScope bool
 }
 
 var vectorCategories = map[string]bool{
@@ -125,6 +128,8 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/workflows/{id}":            {Kind: PolicyAuth},
 	"/scope-target-metrics":      {Kind: PolicyAuth},
 	"/activity":                  {Kind: PolicyAuth},
+	"/activity/history":          {Kind: PolicyAuth},
+	"/assistant/events":          {Kind: PolicyAuth, ReadScope: true},
 	"/methodology":               {Kind: PolicyAuth},
 	"/methodology/{step}":        {Kind: PolicyAuth},
 	"/attack-vector-model":       {Kind: PolicyAuth},
@@ -583,6 +588,7 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 		// Enforce scoped Bearer token capabilities.
 		writeReq := isWriteMethod(r.Method, policy.Write)
 		if user.AuthMethod == "token" {
+			scopeWrite := writeReq && !policy.ReadScope
 			switch user.TokenClientType {
 			case "extension":
 				if policy.ExtScope == "" || !utils.HasTokenScope(user, policy.ExtScope) {
@@ -595,7 +601,7 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 						utils.WriteError(w, http.StatusForbidden, "insufficient_scope", "MCP token requires admin role and mcp:secrets scope")
 						return
 					}
-				} else if writeReq {
+				} else if scopeWrite {
 					if !utils.HasTokenScope(user, "mcp:hunt") {
 						utils.WriteError(w, http.StatusForbidden, "insufficient_scope", "MCP token requires mcp:hunt scope for write/scan actions")
 						return
@@ -605,11 +611,11 @@ func authAndRBACMiddleware(next http.Handler) http.Handler {
 					return
 				}
 			default:
-				if writeReq && !utils.HasTokenScope(user, "api:write") {
+				if scopeWrite && !utils.HasTokenScope(user, "api:write") {
 					utils.WriteError(w, http.StatusForbidden, "insufficient_scope", "API token requires api:write scope")
 					return
 				}
-				if !writeReq && !utils.HasTokenScope(user, "api:read") {
+				if !scopeWrite && !utils.HasTokenScope(user, "api:read") {
 					utils.WriteError(w, http.StatusForbidden, "insufficient_scope", "API token requires api:read scope")
 					return
 				}

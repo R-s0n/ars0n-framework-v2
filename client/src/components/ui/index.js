@@ -31,4 +31,5 @@ export { default as OverflowMenu } from './OverflowMenu';
 export { default as MetricGrid } from './MetricGrid';
 export { default as RunStrip } from './RunStrip';
 export { default as StepList } from './StepList';
+export { default as TreeGuides } from './TreeGuides';
 export { default as ActionBar, VERB_BUSY, FRAMEWORK_ACTIONS, planActionBarFold, busyLabelFor } from './ActionBar';
