@@ -227,6 +227,8 @@ func preflightFailureText(err error) string {
 		return "the request timed out"
 	case errors.Is(err, context.Canceled):
 		return "the request was cancelled by the framework, not by the target"
+	case errors.Is(err, ErrBlockedDestination):
+		return "the framework does not send requests to this address"
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
@@ -253,6 +255,7 @@ func preflightTarget(base string) ffufPreflight {
 	client := &http.Client{
 		Timeout: 20 * time.Second,
 		Transport: &http.Transport{
+			DialContext:     TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return nil },

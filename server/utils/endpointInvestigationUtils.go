@@ -553,6 +553,7 @@ func investigateEndpointCtx(ctx context.Context, endpointID, canonicalURL, probe
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
+			DialContext: TargetEgressDialContext(nil),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},
