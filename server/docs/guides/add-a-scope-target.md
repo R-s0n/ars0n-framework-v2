@@ -17,6 +17,7 @@ summary: A company, a wildcard or a single URL.
    - **Company:** Enter the organization name (for example `Northwind Group`).
    - **Wildcard:** Enter the wildcard domain (for example `*.northwind.example`).
    - **URL:** Enter the full web application or API origin (for example `https://app.northwind.example`).
+     A URL also covers the other hosts of its domain. If you may test only this one host, add the rule `=app.northwind.example` right after you create the target. See [Set scope rules](./set-scope-rules.md).
    Cards marked **Under construction** are planned future target types and cannot be created yet.
 3. Optional: choose a custom workflow in the **Workflow** dropdown if you have created one for that target type. Leave the default built-in workflow if you are not sure.
 4. Choose target visibility:
