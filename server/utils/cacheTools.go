@@ -170,13 +170,10 @@ func init() {
 			Runs:    []string{"cd", "cp"},
 			Compose: ComposeCacheBoom,
 			Parse:   parseCacheBoomOutput,
-			// Short, and a timeout is the NORMAL end of a deception run: CacheBoom's cd mode blocks on
-			// task_queue.join() forever, because its workers return on the found flag without calling
-			// task_done() for the items still queued. It prints its finding and then never exits.
-			// Three minutes, not thirty. CacheBoom's work is BOUNDED: 55 extensions for deception and
-			// 17 headers for poisoning, paced at one request per 1/threads of a second. It is only the
-			// join() afterwards that never returns, so every second past the work is dead waiting, paid
-			// once per URL. Measured: the deception run prints its findings within about ten seconds.
+			// What it proved before a time limit counts. A run that printed no conclusion does not.
+			Incomplete: cacheBoomIncomplete,
+			// Three minutes, not thirty. CacheBoom's work is BOUNDED: about 120 probes for deception and
+			// 17 headers for poisoning, paced at one request per 1/threads of a second.
 			Timeout:         3 * time.Minute,
 			TimeoutIsNormal: true,
 			Limitation: "CacheBoom's poisoning mode tries 17 headers and no parameters, and its check is " +
@@ -261,12 +258,10 @@ func ComposeCacheBoom(v VectorInput, settings map[string]any, reportPath string)
 
 	// -u UNBUFFERED, and this is load bearing rather than tidiness.
 	//
-	// CacheBoom's deception mode never exits: it blocks on task_queue.join() after its workers have
-	// returned. So the runner always kills it. Python block-buffers stdout when it is a pipe rather
-	// than a terminal, and a killed process never flushes, so everything it printed dies in the
-	// buffer. Measured on a target with a real deception bug: 0 bytes captured buffered, 1570 bytes
-	// and five findings with -u. Its findings only exist on stdout, so without this the tool reports
-	// clean every single time and nothing anywhere says why.
+	// Python block-buffers stdout when it is a pipe rather than a terminal, and a run stopped at its
+	// time limit never flushes, so everything it printed dies in the buffer. Measured on a target with
+	// a real deception bug: 0 bytes captured buffered, 1570 bytes and five findings with -u. Its
+	// findings only exist on stdout.
 	args := []string{"-u", "/opt/CacheBoom/cacheboom.py", "-u", cacheURLKey(v), "-m", mode}
 	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
 	args = append(args, "-s")
