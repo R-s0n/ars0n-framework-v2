@@ -10,8 +10,8 @@ Every file format Ars0n Framework v2 imports, exports, or reads from disk:
 
 | Format / extension | Direction | Where in the app | Size / format rules | What it contains |
 | --- | --- | --- | --- | --- |
-| **`.rs0n`** (`rs0n-export-<stamp>.rs0n`) | Read and write (`admin`) | **Settings > Data** (Export / Import) | Gzip-compressed archive; max upload **2 GB** (`2048 MB` on Caddy). Supports `1.0` and `2.0`. | Portable target database export: scope targets, `parent_id` links, workflow assignments, scans, subdomains, live servers, screenshots, endpoints, attack vectors, request flows, notes, goals, and threat models. Saved target tokens/passwords are redacted to `[REDACTED]` by default. Never contains global API keys, Master KEK, or user accounts. |
-| **CSV bundle** (`ars0n-csv-export-<stamp>.zip`) | Write (`admin`) | **Settings > Data > Export data** | Standard ZIP of UTF-8 CSV files; optional **Curated only** mode. | Spreadsheet-ready exports of target subdomains, live web servers, endpoints, and scan results. |
+| **`.rs0n`** (`rs0n-export-<stamp>.rs0n`) | Read and write (`admin`) | **Settings > Data** (Export / Import) | Gzip-compressed archive; max upload **2 GB** (`2048 MB` on Caddy). Supports `1.0` and `2.0`. | Portable target database export: scope targets, `parent_id` links, workflow assignments, scans, subdomains, live servers, screenshots, endpoints, attack vectors, request flows, notes, goals, and threat models. Tokens, cookies and passwords are replaced with `[REDACTED-...]` marks by default, also inside recorded requests and responses. Never contains global API keys, Master KEK, or user accounts. |
+| **CSV bundle** (`ars0n-csv-export-<stamp>.zip`) | Write (`admin`) | **Settings > Data > Export data** | Standard ZIP of UTF-8 CSV files; optional **Curated only** mode. | Spreadsheet-ready exports of target subdomains, live web servers, endpoints, and scan results. Tokens, cookies and passwords are replaced with marks. |
 | **HackerOne scope CSV** (`.csv`) | Read | **Scope targets > Import CSV** | Standard HackerOne program scope CSV. | In-scope Wildcard and URL targets plus out-of-scope exclusion rules. Unsupported asset types are skipped cleanly. |
 | **Custom workflow JSON** (`<slug>.workflow.json`) | Read and write | **Workflows** catalog and workflow editor | UTF-8 JSON (`ars0n-workflow` v1 schema); validated strictly on import. | Custom workflow `name`, `base` (`company`, `wildcard`, `url`), step order, `parent` links, disabled tool IDs (`off_tools`), and nested workflow selections. |
 | **OpenAPI / Swagger** (`.json`, `.yaml`, `.yml`) | Read | **Tools > OpenAPI / Swagger** | OpenAPI 3.x or Swagger 2.0 JSON or YAML parsed via `js-yaml`. | API paths, HTTP methods, parameters, and request schemas used to seed Burp Suite (`admin`, local mode only). |
@@ -24,7 +24,7 @@ Every file format Ars0n Framework v2 imports, exports, or reads from disk:
 ## Notes
 
 - **Security boundaries on import:** `.rs0n` uploads enforce a strict table allowlist, gzip expansion checks, SSRF filtering on URL imports, and quiet import behavior (never auto-starting scans or session keepers).
-- **Safe self-reimport:** Importing a redacted `.rs0n` export back into the install it came from never overwrites existing live credentials with `[REDACTED]`.
+- **Safe self-reimport:** Importing a redacted `.rs0n` export back into the install it came from never overwrites existing live credentials with `[REDACTED-...]` marks.
 
 ## Related pages
 
