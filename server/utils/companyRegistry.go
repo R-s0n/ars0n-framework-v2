@@ -194,10 +194,9 @@ func init() {
 				"script's GitHub query becomes the literal string `\"acmeinc.\"` - the token plus a stray full " +
 				"stop - because tldextract returns an empty suffix and the script joins with a dot. Reproduced in " +
 				"the container.\n\n" +
-				"2. AN INVALID TOKEN IS A CLEAN ZERO. Running the installed script with a syntactically valid but " +
-				"invalid token produced exit code 0, zero bytes on stdout AND zero bytes on stderr, which the " +
-				"runner stores as status 'success' with no domains. An exhausted rate limit takes the identical " +
-				"path. A MISSING key does fail loudly; it is only an invalid one that goes quiet.\n\n" +
+				"2. A RATE LIMIT IS A CLEAN ZERO. The script exits 0 and prints nothing when GitHub limits its " +
+				"searches, which the runner stores as status 'success' with no domains. A missing or refused " +
+				"token fails loudly: the runner checks it before the script starts.\n\n" +
 				"3. A STRAY exit() CAPS THE SCRIPT AT ONE PAGE. The pagination loop and the three-pass sort " +
 				"strategy are both dead code, and GitHub's total_count is in the response and never read.\n\n" +
 				"CONSOLIDATION COMPATIBILITY: BROKEN, exactly as for securitytrails_company. github_recon stores " +
