@@ -2622,9 +2622,10 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var keyValues struct {
-			APIKey    string `json:"api_key"`
-			AppID     string `json:"app_id"`
-			AppSecret string `json:"app_secret"`
+			APIKey         string `json:"api_key"`
+			OrganizationID string `json:"organization_id"`
+			AppID          string `json:"app_id"`
+			AppSecret      string `json:"app_secret"`
 		}
 		// A key that cannot be read is listed too, without its values. It is still there, and its name is taken.
 		unreadable := false
@@ -2638,26 +2639,12 @@ func getAPIKeys(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Mask sensitive values
-		if keyValues.APIKey != "" {
-			if len(keyValues.APIKey) > 4 {
-				keyValues.APIKey = strings.Repeat("*", len(keyValues.APIKey)-4) + keyValues.APIKey[len(keyValues.APIKey)-4:]
-			} else {
-				keyValues.APIKey = strings.Repeat("*", len(keyValues.APIKey))
+		for _, value := range []*string{&keyValues.APIKey, &keyValues.OrganizationID, &keyValues.AppID, &keyValues.AppSecret} {
+			shown := ""
+			if len(*value) > 4 {
+				shown = (*value)[len(*value)-4:]
 			}
-		}
-		if keyValues.AppID != "" {
-			if len(keyValues.AppID) > 4 {
-				keyValues.AppID = strings.Repeat("*", len(keyValues.AppID)-4) + keyValues.AppID[len(keyValues.AppID)-4:]
-			} else {
-				keyValues.AppID = strings.Repeat("*", len(keyValues.AppID))
-			}
-		}
-		if keyValues.AppSecret != "" {
-			if len(keyValues.AppSecret) > 4 {
-				keyValues.AppSecret = strings.Repeat("*", len(keyValues.AppSecret)-4) + keyValues.AppSecret[len(keyValues.AppSecret)-4:]
-			} else {
-				keyValues.AppSecret = strings.Repeat("*", len(keyValues.AppSecret))
-			}
+			*value = strings.Repeat("*", len(*value)-len(shown)) + shown
 		}
 
 		apiKeys = append(apiKeys, map[string]interface{}{
@@ -2685,9 +2672,8 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 		ToolName  string `json:"tool_name"`
 		KeyName   string `json:"api_key_name"`
 		KeyValues struct {
-			APIKey    string `json:"api_key"`
-			AppID     string `json:"app_id"`
-			AppSecret string `json:"app_secret"`
+			APIKey         string `json:"api_key"`
+			OrganizationID string `json:"organization_id,omitempty"`
 		} `json:"key_values"`
 	}
 
@@ -2708,18 +2694,15 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate key values based on tool type
-	if request.ToolName == "Censys" {
-		if request.KeyValues.AppID == "" || request.KeyValues.AppSecret == "" {
-			log.Printf("[ERROR] Missing Censys credentials - App ID: %v, App Secret: %v", request.KeyValues.AppID == "", request.KeyValues.AppSecret == "")
-			http.Error(w, "Missing Censys credentials", http.StatusBadRequest)
-			return
-		}
-	} else {
-		if request.KeyValues.APIKey == "" {
-			log.Printf("[ERROR] Missing API key for tool: %s", request.ToolName)
-			http.Error(w, "Missing API key", http.StatusBadRequest)
-			return
-		}
+	if request.KeyValues.APIKey == "" {
+		log.Printf("[ERROR] Missing API key for tool: %s", request.ToolName)
+		http.Error(w, "Missing API key", http.StatusBadRequest)
+		return
+	}
+	if request.ToolName == "Censys" && request.KeyValues.OrganizationID == "" {
+		log.Printf("[ERROR] Missing Censys organization ID")
+		http.Error(w, "Missing organization ID. Censys gives one to paid plans, and a search needs it.", http.StatusBadRequest)
+		return
 	}
 
 	// Convert key_values to JSON string and encrypt at rest with row-bound AAD
@@ -2740,10 +2723,19 @@ func createAPIKey(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[DEBUG] Storing API key in database: tool=%s key_name=%s", request.ToolName, request.KeyName)
 
 	// The first key of a tool is chosen at once, so adding a second one later does not switch the scans to it.
-	_, err = dbPool.Exec(context.Background(), `
-		INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected)
-		VALUES ($1, $2::text, $3, $4, NOT EXISTS (SELECT 1 FROM api_keys WHERE tool_name = $2::text))
-	`, rowID, request.ToolName, request.KeyName, encKeyValue)
+	// They do switch if the key they use now cannot work, such as an App ID and secret of Censys.
+	replace := !utils.ToolKeyUsable(r.Context(), request.ToolName)
+	err = pgx.BeginFunc(r.Context(), dbPool, func(tx pgx.Tx) error {
+		if replace {
+			if _, err := tx.Exec(r.Context(), `UPDATE api_keys SET is_selected = FALSE WHERE tool_name = $1 AND is_selected`, request.ToolName); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(r.Context(), `
+			INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected)
+			VALUES ($1, $2, $3, $4, $5)`, rowID, request.ToolName, request.KeyName, encKeyValue, replace)
+		return err
+	})
 
 	if err != nil {
 		// Check if this is a unique constraint violation

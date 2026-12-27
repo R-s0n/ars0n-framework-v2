@@ -10,37 +10,6 @@ import (
 	"github.com/gorilla/mux"
 )
 
-func fakeGitHub(t *testing.T, status int) *[]string {
-	t.Helper()
-	seen := &[]string{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*seen = append(*seen, r.URL.Path+" "+r.Header.Get("Authorization"))
-		w.WriteHeader(status)
-	}))
-	prev := gitHubAPIBase
-	gitHubAPIBase = server.URL
-	t.Cleanup(func() {
-		gitHubAPIBase = prev
-		server.Close()
-	})
-	return seen
-}
-
-func TestGitHubRejectsTokenOnlyOn401(t *testing.T) {
-	for status, want := range map[int]bool{200: false, 401: true, 403: false, 429: false, 500: false} {
-		seen := fakeGitHub(t, status)
-		got, err := gitHubRejectsToken(t.Context(), "test-token")
-		if err != nil || got != want {
-			t.Errorf("HTTP %d: rejected = %v, %v; want %v", status, got, err, want)
-		}
-		assertStrings(t, *seen, []string{"/user Bearer test-token"}, "requests")
-	}
-	gitHubAPIBase = "http://127.0.0.1:1"
-	if rejected, err := gitHubRejectsToken(t.Context(), "test-token"); rejected || err == nil {
-		t.Errorf("no answer: rejected = %v, %v", rejected, err)
-	}
-}
-
 func TestGitHubReconSaysWhyItFailed(t *testing.T) {
 	ctx := companyTestDB(t)
 	target := companyTestTarget(t, ctx)
@@ -56,11 +25,11 @@ func TestGitHubReconSaysWhyItFailed(t *testing.T) {
 		t.Errorf("without a key: %q", got)
 	}
 
-	fakeGitHub(t, http.StatusUnauthorized)
+	fakeKeyedAPI(t, &gitHubAPIBase, always(http.StatusUnauthorized, `{"message":"Bad credentials"}`))
 	keyID := uuid.New().String()
 	companyMustExec(t, ctx, `INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value) VALUES ($1, 'GitHub', $2, '{"api_key":"test-token"}')`, keyID, "test "+keyID[:8])
 	t.Cleanup(func() { dbPool.Exec(ctx, `DELETE FROM api_keys WHERE id = $1`, keyID) })
-	if got := run(); !strings.HasPrefix(got, "error: GitHub rejected the token.") {
+	if got := run(); !strings.HasPrefix(got, "error: GitHub rejected the token (401).") {
 		t.Errorf("with a rejected token: %q", got)
 	}
 }
@@ -68,7 +37,7 @@ func TestGitHubReconSaysWhyItFailed(t *testing.T) {
 func TestCompanyScansUseTheSelectedKey(t *testing.T) {
 	ctx := companyTestDB(t)
 	target := companyTestTarget(t, ctx)
-	seen := fakeGitHub(t, http.StatusUnauthorized)
+	seen := fakeKeyedAPI(t, &gitHubAPIBase, always(http.StatusUnauthorized, `{"message":"Bad credentials"}`))
 	addKey := func(value string) string {
 		t.Helper()
 		id := uuid.New().String()
@@ -83,7 +52,10 @@ func TestCompanyScansUseTheSelectedKey(t *testing.T) {
 		scan := uuid.New().String()
 		companyMustExec(t, ctx, `INSERT INTO github_recon_scans (scan_id, scope_target_id, company_name, status) VALUES ($1, $2, 'Example', 'pending')`, scan, target)
 		ExecuteGitHubReconScan(scan, "Example")
-		return strings.TrimPrefix(strings.Join(*seen, ", "), "/user Bearer ")
+		if len(*seen) != 1 {
+			t.Fatalf("GitHub was asked %d times", len(*seen))
+		}
+		return strings.TrimPrefix((*seen)[0].Auth, "Bearer ")
 	}
 	choose := func(id string) int {
 		t.Helper()
@@ -117,13 +89,25 @@ func TestCompanyScansUseTheSelectedKey(t *testing.T) {
 func TestLoadToolAPIKeyNeedsEveryValue(t *testing.T) {
 	ctx := companyTestDB(t)
 	id := uuid.New().String()
-	companyMustExec(t, ctx, `INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected) VALUES ($1, 'Censys', $1::uuid::text, '{"app_id":"app","app_secret":""}', TRUE)`, id)
+	companyMustExec(t, ctx, `INSERT INTO api_keys (id, tool_name, api_key_name, api_key_value, is_selected) VALUES ($1, 'Censys', $1::uuid::text, '{}', TRUE)`, id)
 	t.Cleanup(func() { dbPool.Exec(ctx, `DELETE FROM api_keys WHERE id = $1`, id) })
-	if _, err := loadToolAPIKey(ctx, "Censys"); err == nil || !strings.Contains(err.Error(), "Censys API key is empty") {
-		t.Errorf("without a secret: %v", err)
-	}
-	companyMustExec(t, ctx, `UPDATE api_keys SET api_key_value = '{"app_id":"app","app_secret":"secret"}' WHERE id = $1`, id)
-	if key, err := loadToolAPIKey(ctx, "Censys"); err != nil || key.AppID != "app" || key.AppSecret != "secret" {
-		t.Errorf("with both values: %+v, %v", key, err)
+	for value, want := range map[string]string{
+		`{"api_key":" ","organization_id":"org"}`:       "Censys API key is empty",
+		`{"api_key":"token","organization_id":""}`:      "no organization ID",
+		`{"app_id":"app","app_secret":"secret"}`:        "no longer accepts an App ID and secret",
+		`{"api_key":" token ","organization_id":"org"}`: "",
+	} {
+		companyMustExec(t, ctx, `UPDATE api_keys SET api_key_value = $2 WHERE id = $1`, id, value)
+		key, err := loadToolAPIKey(ctx, "Censys")
+		if want == "" {
+			if err != nil || key.APIKey != "token" || key.OrganizationID != "org" {
+				t.Errorf("with both values: %+v, %v", key, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", value, err, want)
+		}
+		if ToolKeyUsable(ctx, "Censys") != (want == "") {
+			t.Errorf("%s: usable = %v", value, want != "")
+		}
 	}
 }

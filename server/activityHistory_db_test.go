@@ -310,3 +310,48 @@ func TestAssistantEventsAreRecordedAndLimitedByAccess(t *testing.T) {
 		}
 	}
 }
+
+// A session refresh that ran to its end without a new value left the session as dead as before.
+func TestActivityShowsAFruitlessSessionRefreshAsFailed(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	adminID, targetID := uuid.New().String(), uuid.New().String()
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, targetID)
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, adminID)
+	})
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	mustExec(`INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Refresh Admin', 'admin')`, adminID, "refresh-"+adminID[:8]+"@test.local")
+	mustExec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, created_by) VALUES ($1, 'URL', 'Passive', 'https://refresh.example', false, $2)`, targetID, adminID)
+	tokenID := uuid.New().String()
+	mustExec(`INSERT INTO session_tokens (id, scope_target_id, name, token_type) VALUES ($1, $2, 'sid', 'cookie')`, tokenID, targetID)
+	want := map[string]string{}
+	for _, run := range []struct {
+		outcome string
+		value   bool
+		state   string
+	}{{"refreshed", true, "completed"}, {"replay_failed", false, "failed"}, {"no_token_found", false, "failed"}} {
+		id := uuid.New().String()
+		mustExec(`INSERT INTO session_refresh_runs (id, token_id, scope_target_id, status, outcome_status, outcome_detail, new_value_set)
+			VALUES ($1, $2, $3, 'completed', $4, $5, $6)`, id, tokenID, targetID, run.outcome, "why "+run.outcome, run.value)
+		want[id] = run.state
+	}
+	req := httptest.NewRequest(http.MethodGet, "/activity/history?scope_target_id="+targetID, nil)
+	req = req.WithContext(utils.WithAuthUser(req.Context(), &utils.AuthUser{ID: adminID, Role: "admin", AuthMethod: "session", CSRFToken: "tok"}))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	var out utils.ActivityHistoryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != len(want) {
+		t.Fatalf("history = %d items, %v: %s", len(out.Items), err, rec.Body.String())
+	}
+	for _, it := range out.Items {
+		if it.State != want[it.RunID] {
+			t.Errorf("run %s (%s) is shown as %q, want %q", it.RunID, it.RawStatus, it.State, want[it.RunID])
+		}
+	}
+}

@@ -20,6 +20,8 @@ A Company scope target (for example `Northwind Group`). No prior step is require
 2. Start the tools (**SecurityTrails**, **GitHub Recon Tools**, **Shodan CLI / API**, **Censys**) and watch progress on the cards or in **Activity**.
 3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
 
+Every page of results costs a query or a credit of your plan, so **SecurityTrails**, **Shodan CLI / API** and **Censys** read up to 5 pages for each search. If there is more, the card shows **Partial data** with the number of results that were read. To read more, raise the number of pages under **Configure**. Shodan runs four searches, so a scan can use up to 20 credits.
+
 ## What good looks like
 
 The step records non-empty results and unlocks downstream steps that depend on it. Empty results mean either nothing matched or a prerequisite or API key needs attention.

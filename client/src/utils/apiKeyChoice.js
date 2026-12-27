@@ -11,10 +11,16 @@ export function keyInUse(keys, toolName) {
   return own.find((key) => key.is_selected) || newest(own);
 }
 
+const has = (key, field) => String(key.key_values?.[field] ?? '').trim() !== '';
+
 export function isUsableKey(key) {
   if (!key) return false;
-  const fields = key.tool_name === 'Censys' ? ['app_id', 'app_secret'] : ['api_key'];
-  return fields.every((field) => String(key.key_values?.[field] ?? '').trim() !== '');
+  return has(key, 'api_key') && (key.tool_name !== 'Censys' || has(key, 'organization_id'));
+}
+
+/** An App ID and secret, which Censys stopped accepting in 2026. */
+export function isRetiredCensysKey(key) {
+  return key.tool_name === 'Censys' && has(key, 'app_id') && !has(key, 'api_key');
 }
 
 /** Makes `key` the one its tool uses and returns the list with that choice in it. */

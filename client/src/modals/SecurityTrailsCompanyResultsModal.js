@@ -3,7 +3,7 @@ import {
   AppModal,
   DataTable,
   EmptyState,
-  ErrorBanner,
+  RunErrorNote,
   RunHistorySheet,
   OlderRunNote,
   StatusPill,
@@ -42,12 +42,6 @@ export const SecurityTrailsCompanyResultsModal = ({ show, handleClose, scan }) =
     ],
     []
   );
-
-  const friendlyError = scan?.error
-    ? scan.error.includes('rate limit exceeded')
-      ? 'SecurityTrails API rate limit exceeded. Try again later or check your API plan.'
-      : scan.error
-    : null;
 
   const leadParts = [];
   if (scan?.company_name) leadParts.push(scan.company_name);
@@ -91,7 +85,7 @@ export const SecurityTrailsCompanyResultsModal = ({ show, handleClose, scan }) =
             </div>
           </div>
 
-          {friendlyError && <ErrorBanner error={friendlyError} />}
+          <RunErrorNote run={scan} />
 
           <DataTable
             tableId="securitytrails-company-domains"

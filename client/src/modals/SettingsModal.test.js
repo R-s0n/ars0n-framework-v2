@@ -126,6 +126,42 @@ describe('SettingsModal (4-A9)', () => {
     expect(await screen.findByRole('heading', { name: /Add API key/i })).toBeInTheDocument();
   });
 
+  it('says what to do with an App ID and secret of Censys, and asks for a token and an organization', async () => {
+    const base = buildFetchMock({
+      reconKeys: [{
+        id: 'k-old', tool_name: 'Censys', api_key_name: 'Old key', key_values: { app_id: '**1234', app_secret: '**5678' },
+        created_at: '2026-01-02T10:00:00Z', is_selected: true,
+      }],
+    });
+    const saved = [];
+    window.fetch = vi.fn(async (input, init) => {
+      if (init?.method !== 'POST') return base(input, init);
+      saved.push(JSON.parse(init.body));
+      return jsonResponse({}, 201);
+    });
+    const onApiKeySelected = vi.fn();
+    render(
+      <AuthProvider>
+        <SettingsModal show handleClose={() => {}} initialTab="api-keys" onApiKeySelected={onApiKeySelected} />
+      </AuthProvider>
+    );
+    expect(await screen.findByText(/no longer accepts an App ID and secret.*then delete Old key/)).toBeInTheDocument();
+    expect(onApiKeySelected).toHaveBeenCalledWith(false, 'censys');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Censys key' }));
+    const dialog = (await screen.findByRole('heading', { name: /Add API key/i })).closest('[role="dialog"]');
+    expect(within(dialog).getByText(/Censys only lets paid plans search/)).toBeInTheDocument();
+    const submit = within(dialog).getByRole('button', { name: 'Add API key' });
+    fireEvent.change(within(dialog).getByLabelText('Key name'), { target: { value: 'New key' } });
+    fireEvent.change(within(dialog).getByLabelText('Personal access token'), { target: { value: 'token' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Organization ID'), { target: { value: 'org' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(saved).toEqual([
+      { tool_name: 'Censys', api_key_name: 'New key', key_values: { api_key: 'token', organization_id: 'org' } },
+    ]));
+  });
+
   it('lists a key that cannot be read, and replaces it in place', async () => {
     const calls = [];
     const base = buildFetchMock({
