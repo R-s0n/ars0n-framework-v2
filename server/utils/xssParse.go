@@ -202,52 +202,113 @@ func parseDomdigJSON(stdout, report string, vector vectorRow) []VectorFinding {
 
 // parseXSSFuzzOutput reads xssFuzz's plain text.
 //
-// xssFuzz has no machine readable format at all: -o writes the same lines it prints. The two that
-// carry a result are the parameter verdict and the payload verdict, and they are matched on their
-// literal wording because there is nothing else to match on.
+// xssFuzz has no machine readable format at all: -o writes the same lines it prints. The three that
+// carry a result are the parameter verdict, the payload that came back whole and the payload that
+// raised an alert, and they are matched on their literal wording because there is nothing else to
+// match on. One parameter is one finding, holding the strongest of the three.
 func parseXSSFuzzOutput(stdout, report string, vector vectorRow) []VectorFinding {
 	var findings []VectorFinding
-	seen := map[string]bool{}
+	at := map[string]int{}
+	add := func(param, line string) *VectorFinding {
+		at[param] = len(findings)
+		findings = append(findings, VectorFinding{
+			VectorID: vector.ID, Tool: "xssfuzz", Kind: "R", Severity: "medium",
+			// Deliberately not called a vulnerability. Without -V, xssFuzz has established that a
+			// dangerous character survived, not that anything executed.
+			Confidence:     "reflected, dangerous characters unfiltered",
+			InsertionPoint: vector.InsertionPoint,
+			Param:          param,
+			Method:         vector.Method,
+			// The fixed probe behind the parameter verdict, until a whole payload replaces it.
+			Payload:         xssFuzzProbe,
+			URL:             withQueryParam(vector.toInput().TargetURL(), param, xssFuzzProbe),
+			Evidence:        line,
+			DetectionMethod: "reflection",
+		})
+		return &findings[len(findings)-1]
+	}
 
 	for _, line := range strings.Split(stdout, "\n") {
 		line = strings.TrimSpace(stripANSI(line))
 		switch {
 		case strings.Contains(line, "not handling dangerous characters properly"):
 			param := betweenWords(line, "Parameter ", " not handling")
-			key := "param:" + param
-			if param == "" || seen[key] {
+			if _, seen := at[param]; param != "" && !seen {
+				add(param, line)
+			}
+		case strings.Contains(line, "XSS Validated ") || strings.Contains(line, "Got Something! "):
+			param, payload, proof := xssFuzzProof(line, vector.Parameters, vector.EvidenceURL)
+			if param == "" {
 				continue
 			}
-			seen[key] = true
-			findings = append(findings, VectorFinding{
-				VectorID: vector.ID, Tool: "xssfuzz", Kind: "R", Severity: "medium",
-				// Deliberately not called a vulnerability. Without -V, xssFuzz has established that a
-				// dangerous character survived, not that anything executed.
-				Confidence:      "reflected, dangerous characters unfiltered",
-				InsertionPoint:  vector.InsertionPoint,
-				Param:           param,
-				Method:          vector.Method,
-				URL:             vector.EvidenceURL,
-				Evidence:        line,
-				DetectionMethod: "reflection",
-			})
-		case strings.Contains(line, "XSS Found") || strings.Contains(line, "Vulnerable URL"):
-			if seen["poc:"+line] {
+			i, seen := at[param]
+			if !seen {
+				add(param, line)
+				i = at[param]
+			}
+			f := &findings[i]
+			validated := strings.Contains(line, "XSS Validated ")
+			// The first payload is enough, and the browser's word beats the text match.
+			if f.Kind == "V" || (f.Payload != xssFuzzProbe && !validated) {
 				continue
 			}
-			seen["poc:"+line] = true
-			findings = append(findings, VectorFinding{
-				VectorID: vector.ID, Tool: "xssfuzz", Kind: "V", Severity: "high",
-				Confidence:      "validated in a browser",
-				InsertionPoint:  vector.InsertionPoint,
-				Method:          vector.Method,
-				URL:             lastURLIn(line),
-				Evidence:        line,
-				DetectionMethod: "browser-execution",
-			})
+			f.Payload, f.URL, f.Evidence = payload, proof, line
+			if validated {
+				f.Kind, f.Severity = "V", "high"
+				f.Confidence, f.DetectionMethod = "validated in a browser", "browser-execution"
+			}
 		}
 	}
 	return findings
+}
+
+// xssFuzzProbe is the string xssFuzz's first request looks for in the page.
+const xssFuzzProbe = "><randomstring"
+
+// xssFuzzProof reads the address xssFuzz printed. The payload in it is not encoded and can hold spaces
+// and ampersands, so it is cut out by position and the address is rebuilt with it encoded.
+func xssFuzzProof(line string, params []string, observed string) (param, payload, proof string) {
+	_, address, found := strings.Cut(line, "http")
+	if !found {
+		return "", "", ""
+	}
+	address = "http" + address
+	for _, name := range params {
+		for _, before := range []string{"?", "&"} {
+			head, value, found := strings.Cut(address, before+name+"=")
+			if !found {
+				continue
+			}
+			// Every generated payload starts with this word. A payload file of the user's own has no such
+			// mark, and then only a vector with one parameter says which value was replaced.
+			if !strings.HasPrefix(value, "randomstring") && len(params) > 1 {
+				continue
+			}
+			rest := ""
+			others := append([]string{}, params...)
+			for other := range observedQueryValues(observed) {
+				others = append(others, other)
+			}
+			for _, other := range others {
+				if i := strings.Index(value, "&"+other+"="); i >= 0 {
+					value, rest = value[:i], value[i:]+rest
+				}
+			}
+			return name, value, withQueryParam(head+before+name+"=x"+rest, name, value)
+		}
+	}
+	return "", "", ""
+}
+
+// xssFuzzIncomplete reads the one line xssFuzz prints when an exception ends the run. It exits 0 all the
+// same, so without this a lost connection or a browser that did not start is a clean result.
+func xssFuzzIncomplete(stdout, report string) string {
+	for _, line := range strings.Split(stripANSI(stdout), "\n") {
+		if why, found := strings.CutPrefix(strings.TrimSpace(line), "[-] Error: "); found {
+			return "xssFuzz ended early with: " + why
+		}
+	}
+	return ""
 }
 
 // dalfoxIncomplete reads the meta line that parseDalfoxJSONL deliberately skips, and reports whether

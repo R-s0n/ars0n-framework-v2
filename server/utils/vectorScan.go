@@ -1513,15 +1513,6 @@ func betweenWords(line, prefix, suffix string) string {
 	return strings.TrimSpace(value)
 }
 
-func lastURLIn(line string) string {
-	fields := strings.Fields(line)
-	for i := len(fields) - 1; i >= 0; i-- {
-		if strings.HasPrefix(fields[i], "http://") || strings.HasPrefix(fields[i], "https://") {
-			return fields[i]
-		}
-	}
-	return ""
-}
 
 // exitDescription renders an exec error for the operator. The success text has to keep starting with
 // "0 (success": trace retention and the client both read it.
