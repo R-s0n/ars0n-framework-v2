@@ -71,8 +71,12 @@ function Get-NewestTag {
 }
 
 # Is $New newer than $Old? An empty $Old is a beta-0.1 install, which has no VERSION file.
+# The main branch carried the number 2.0.0-rc.1 before the first v2 release, and that version was never
+# published, so any published one is newer.
 function Test-Newer {
     param([string]$New, [string]$Old)
+    if ($New -ceq $Old) { return $false }
+    if ($Old -ceq "v2.0.0-rc.1") { $Old = "" }
     return [bool]($New -and ($New -cne $Old) -and ((Get-NewestTag @($New, $Old)) -ceq $New))
 }
 
