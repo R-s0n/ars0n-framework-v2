@@ -198,8 +198,7 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 				// an empty result set with no message. Saying so here is the difference between an
 				// operator choosing this deliberately and one waiting for a result that cannot come.
 				if strings.EqualFold(g.Verb, "GET") {
-					p.Note += " WARNING: x8 4.3.1 does not implement --invert for GET. This pass will " +
-						"make two requests and report nothing, whatever the endpoint accepts."
+					p.Note += " x8 cannot do this for GET requests, so this pass sends two requests and finds nothing."
 				}
 			}
 		}
