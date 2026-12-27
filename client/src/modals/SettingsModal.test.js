@@ -129,6 +129,49 @@ describe('SettingsModal (4-A9)', () => {
     expect(await screen.findByRole('heading', { name: /Add API key/i })).toBeInTheDocument();
   });
 
+  it('lists a key that cannot be read, and replaces it in place', async () => {
+    const calls = [];
+    const base = buildFetchMock({
+      reconKeys: [
+        { id: 'k1', tool_name: 'Shodan', api_key_name: 'Primary Shodan', unreadable: true },
+        { id: 'k2', tool_name: 'GitHub', api_key_name: 'Fine' },
+      ],
+      aiKeys: [{ id: 'k3', provider: 'anthropic', api_key_name: 'Claude Main', unreadable: true }],
+    });
+    window.fetch = vi.fn(async (input, init = {}) => {
+      if (init.method === 'PUT') {
+        calls.push([String(input), JSON.parse(init.body)]);
+        return jsonResponse({ message: 'ok' });
+      }
+      return base(input, init);
+    });
+    render(
+      <AuthProvider>
+        <SettingsModal show={true} handleClose={() => {}} initialTab="api-keys" />
+      </AuthProvider>
+    );
+
+    const replace = async (name) => {
+      const row = (await screen.findByText(name)).closest('tr');
+      expect(within(row).getByText('Cannot be read')).toBeInTheDocument();
+      fireEvent.click(within(row).getByRole('button', { name: /actions/i }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Replace key' }));
+      const dialog = (await screen.findByRole('heading', { name: /^Replace/ })).closest('.modal-content');
+      expect(within(dialog).getByLabelText('Key name')).toHaveValue(name);
+      expect(within(dialog).queryByRole('radiogroup')).not.toBeInTheDocument();
+      fireEvent.change(within(dialog).getByLabelText(/^API key/i), { target: { value: 'new-value' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Replace key' }));
+      await screen.findByText(new RegExp(`Replaced .* key "${name}"`));
+    };
+    await replace('Primary Shodan');
+    await replace('Claude Main');
+    expect(calls).toEqual([
+      ['/api/api/api-keys/k1', { api_key_name: 'Primary Shodan', api_key_value: '{"api_key":"new-value"}' }],
+      ['/api/api/ai-api-keys/k3', { provider: 'Anthropic', api_key_name: 'Claude Main', key_values: { api_key: 'new-value' } }],
+    ]);
+    expect(within(screen.getByText('Fine').closest('tr')).queryByText('Cannot be read')).not.toBeInTheDocument();
+  });
+
   it('saves the chosen key on the server and takes over the choice of this browser', async () => {
     const key = (name, day) => ({
       id: `k-${name}`, tool_name: 'GitHub', api_key_name: name, key_values: { api_key: '****' },
