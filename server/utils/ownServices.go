@@ -21,7 +21,10 @@ var ownServices = []string{"api", "client", "db", "docker-broker", "mcp-server",
 // ownAPIPort is where main.go listens. Nothing else on this machine can have it.
 const ownAPIPort = "8443"
 
-const ownServiceAddrsMaxAge = 5 * time.Second
+const (
+	ownServiceAddrsMaxAge = 5 * time.Second
+	ownServiceAddrsTooOld = time.Minute
+)
 
 var lookupOwnService = func(ctx context.Context, name string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
@@ -29,8 +32,9 @@ var lookupOwnService = func(ctx context.Context, name string) ([]netip.Addr, err
 
 var ownServiceAddrs struct {
 	sync.Mutex
-	byName map[string][]netip.Addr
-	loaded time.Time
+	byName     map[string][]netip.Addr
+	loaded     time.Time
+	refreshing bool
 }
 
 func isOwnServiceName(host string) bool {
@@ -43,33 +47,53 @@ func isOwnServiceName(host string) bool {
 	return false
 }
 
+func lookupOwnServices(known map[string][]netip.Addr) map[string][]netip.Addr {
+	// Not the context of the request: one that is cancelled early must not leave the list empty.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	found := make([][]netip.Addr, len(ownServices))
+	var wg sync.WaitGroup
+	for i, name := range ownServices {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			addrs, err := lookupOwnService(ctx, name)
+			var dnsErr *net.DNSError
+			if err != nil && !(errors.As(err, &dnsErr) && dnsErr.IsNotFound) {
+				addrs = known[name] // The lookup failed, so keep what was known.
+			}
+			found[i] = addrs
+		}()
+	}
+	wg.Wait()
+	byName := make(map[string][]netip.Addr, len(ownServices))
+	for i, name := range ownServices {
+		byName[name] = found[i]
+	}
+	return byName
+}
+
+// loadOwnServiceAddrs makes sure the list is there before a scan. A lookup during a dial uses up the
+// dial's own timeout, and an open port would then be missed.
+func loadOwnServiceAddrs() { isOwnServiceAddr(netip.Addr{}) }
+
 func isOwnServiceAddr(addr netip.Addr) bool {
 	ownServiceAddrs.Lock()
 	defer ownServiceAddrs.Unlock()
-	if time.Since(ownServiceAddrs.loaded) > ownServiceAddrsMaxAge {
-		// Not the context of the request: one that is cancelled early must not leave the list empty.
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		found := make([][]netip.Addr, len(ownServices))
-		var wg sync.WaitGroup
-		for i, name := range ownServices {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				addrs, err := lookupOwnService(ctx, name)
-				var dnsErr *net.DNSError
-				if err != nil && !(errors.As(err, &dnsErr) && dnsErr.IsNotFound) {
-					addrs = ownServiceAddrs.byName[name] // The lookup failed, so keep what was known.
-				}
-				found[i] = addrs
-			}()
-		}
-		wg.Wait()
-		ownServiceAddrs.byName = make(map[string][]netip.Addr, len(ownServices))
-		for i, name := range ownServices {
-			ownServiceAddrs.byName[name] = found[i]
-		}
+	switch age := time.Since(ownServiceAddrs.loaded); {
+	case age > ownServiceAddrsTooOld:
+		ownServiceAddrs.byName = lookupOwnServices(ownServiceAddrs.byName)
 		ownServiceAddrs.loaded = time.Now()
+	case age > ownServiceAddrsMaxAge && !ownServiceAddrs.refreshing:
+		// In the background, so that the thousands of dials of a port scan do not wait for it.
+		ownServiceAddrs.refreshing = true
+		known := ownServiceAddrs.byName
+		go func() {
+			byName := lookupOwnServices(known)
+			ownServiceAddrs.Lock()
+			defer ownServiceAddrs.Unlock()
+			ownServiceAddrs.byName, ownServiceAddrs.loaded, ownServiceAddrs.refreshing = byName, time.Now(), false
+		}()
 	}
 	for _, addrs := range ownServiceAddrs.byName {
 		for _, own := range addrs {
