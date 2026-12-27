@@ -1995,6 +1995,19 @@
   font-size: var(--font-size-13);
 }
 
+.af-config-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success-text);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-medium);
+}
+
+.af-config-saved--warn {
+  color: var(--warning-text);
+}
+
 .af-config-consumes-label {
   font-size: var(--font-size-13);
   font-weight: var(--font-weight-semibold);
