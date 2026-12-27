@@ -261,9 +261,11 @@ func collectChildMetricsAndStatus(ctx context.Context, childType string, targetI
 			`SELECT scope_target_id::text, count(*)::int FROM target_urls WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 1`)
 
 		if rows, err := dbPool.Query(ctx, `
-			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, result
+			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, result,
+			       bool_or(status = 'success') OVER (PARTITION BY scope_target_id)
 			  FROM nuclei_scans
-			 WHERE scope_target_id = ANY($1::uuid[]) AND status = 'success'
+			 WHERE scope_target_id = ANY($1::uuid[])
+			   AND (status = 'success' OR (status = 'cancelled' AND COALESCE(result, '') <> ''))
 			 ORDER BY scope_target_id, created_at DESC`, targetIDs); err != nil {
 			log.Printf("[CHILDREN] latest nuclei scans: %v", err)
 		} else {
@@ -271,8 +273,10 @@ func collectChildMetricsAndStatus(ctx context.Context, childType string, targetI
 			for rows.Next() {
 				var id string
 				var res sql.NullString
-				if rows.Scan(&id, &res) == nil {
-					finished[id] = true
+				var completed bool
+				if rows.Scan(&id, &res, &completed) == nil {
+					// A cancelled scan keeps the findings it saved, but it did not finish.
+					finished[id] = completed
 					if res.Valid && res.String != "" {
 						total, impactful := nucleiSeverityCounts(res.String)
 						addCount(id, "findings", total)

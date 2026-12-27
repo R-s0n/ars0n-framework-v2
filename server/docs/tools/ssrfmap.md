@@ -72,5 +72,5 @@ Press **Results** or the count on the **SSRFmap** card when the run finishes. Yo
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/results` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/redirect-ssrf/{scope_target_id}/{tool}/runs` | Target viewer, editor, owner, or admin (api:read) |
 
-**AI assistant:** Call `manage_redirect_ssrf` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
+**AI assistant:** Call `manage_redirect` (see [Assistant tool reference](../assistants/assistant-tool-reference.md)).
 <!-- /generated -->

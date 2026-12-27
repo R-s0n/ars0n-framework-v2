@@ -3792,22 +3792,31 @@ func getCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(config)
 }
 
+// cloudEnumConfigJSON reads the settings from either body the route takes: the settings screen sends
+// a form, because it can carry wordlist files, and an assistant sends plain JSON.
+func cloudEnumConfigJSON(w http.ResponseWriter, r *http.Request) (string, error) {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		return string(body), err
+	}
+	if err := r.ParseMultipartForm(10 << 20); err != nil { // 10 MB limit
+		return "", err
+	}
+	return r.FormValue("config"), nil
+}
+
 func saveCloudEnumConfig(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scopeTargetID := vars["scope_target_id"]
 
 	log.Printf("[CLOUD-ENUM-CONFIG] Saving configuration for scope target: %s", scopeTargetID)
 
-	// Parse multipart form
-	err := r.ParseMultipartForm(10 << 20) // 10 MB limit
+	configJSON, err := cloudEnumConfigJSON(w, r)
 	if err != nil {
-		log.Printf("[CLOUD-ENUM-CONFIG] Error parsing multipart form: %v", err)
+		log.Printf("[CLOUD-ENUM-CONFIG] Error reading the request: %v", err)
 		http.Error(w, "Error parsing form", http.StatusBadRequest)
 		return
 	}
-
-	// Get config JSON
-	configJSON := r.FormValue("config")
 	if configJSON == "" {
 		http.Error(w, "Config is required", http.StatusBadRequest)
 		return
@@ -4984,13 +4993,32 @@ func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	templates, directories := parseNucleiTemplateList(string(output))
+
+	nucleiTemplateCache.mu.Lock()
+	nucleiTemplateCache.templates = templates
+	nucleiTemplateCache.directories = directories
+	nucleiTemplateCache.fetchedAt = time.Now()
+	nucleiTemplateCache.mu.Unlock()
+
+	log.Printf("[INFO] Found %d Nuclei templates in %d directories", len(templates), len(directories))
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"templates":   templates,
+		"directories": directories,
+		"cached":      false,
+	})
+}
+
+// parseNucleiTemplateList turns the output of nuclei -tl into the templates and their directories.
+func parseNucleiTemplateList(output string) (templates, directories []map[string]interface{}) {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
 	dirMap := make(map[string]int)
-	var templates []map[string]interface{}
 
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		// The scanner prints its banner and update notices around the list.
+		if !strings.HasSuffix(line, ".yaml") && !strings.HasSuffix(line, ".yml") {
 			continue
 		}
 
@@ -5020,27 +5048,13 @@ func listNucleiTemplates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var directories []map[string]interface{}
 	for dir, count := range dirMap {
 		directories = append(directories, map[string]interface{}{
 			"path":  dir,
 			"count": count,
 		})
 	}
-
-	nucleiTemplateCache.mu.Lock()
-	nucleiTemplateCache.templates = templates
-	nucleiTemplateCache.directories = directories
-	nucleiTemplateCache.fetchedAt = time.Now()
-	nucleiTemplateCache.mu.Unlock()
-
-	log.Printf("[INFO] Found %d Nuclei templates in %d directories", len(templates), len(directories))
-
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"templates":   templates,
-		"directories": directories,
-		"cached":      false,
-	})
+	return templates, directories
 }
 
 func getWildcardNucleiTargets(w http.ResponseWriter, r *http.Request) {

@@ -33,7 +33,7 @@ If you use OAuth 2.1 over HTTPS, select the exact scopes on the `/oauth/authoriz
 
 Even with `mcp:hunt`, an assistant runs as your user account and obeys every target visibility rule:
 
-- If a target is `restricted`, non-admin users (and their assistants) can only read or mutate it according to their per-target role (`viewer`, `editor`, or `owner`).
+- If a target is `restricted`, non-admin users (and their assistants) can only read or mutate it according to their per-target role (`viewer`, `editor`, or `owner`). Lists, searches and totals across all targets leave it out for everybody else.
 - Every Streamable HTTP `Mcp-Session-Id` and SSE `sessionId` is bound strictly to the `userId` that opened it.
 - Direct SQL queries inside `mcp-server` run under the read-only `ars0n_mcp_ro` database role and block access to `users`, `auth_sessions`, `webauthn_credentials`, `invite_tokens`, `api_tokens`, `extension_pair_codes`, `security_audit_log`, `api_keys`, `ai_api_keys`, `oob_webhook_settings`, and `framework_secrets`.
 

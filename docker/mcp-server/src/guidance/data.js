@@ -68,13 +68,12 @@ module.exports = {
 
   search_all: {
     step: S_CONSOLIDATE,
-    tool: 'Substring search across four stored corpora at once: consolidated subdomains, target ' +
-      'URLs, company domains and nuclei results. The cheap way to answer "have we seen this string ' +
+    tool: 'Substring search across four stored corpora at once: consolidated subdomains, the pages ' +
+      'of the target, company domains and nuclei results. The cheap way to answer "have we seen this string ' +
       'anywhere" before opening any single section.',
-    lies: 'Each of the four queries is wrapped in its own try/catch and a category that errors is ' +
-      'simply omitted, so a missing key means "that query failed or matched nothing" and the two ' +
-      'are indistinguishable. It also searches only these four tables, so a hit living in captures, ' +
-      'endpoints or vector findings will not appear.',
+    lies: 'A category without a match is left out, and one that could not be read is named in ' +
+      'unreadable. It searches only these four tables, so a hit living in captures, request bodies ' +
+      'or vector findings will not appear.',
     next: 'search_global, query_endpoints, or replay_request action:"search_captures"',
     derived: true,
   },

@@ -44,7 +44,8 @@ module.exports = {
     tool: 'Lists the scope targets this install holds with their type, mode and which one is active. '
       + 'Every other tool in the framework needs a target_id from here.',
     lies: 'A row proves a target was created, nothing more: it carries no evidence that any scan ran '
-      + 'against it. A long list is not a worked engagement.',
+      + 'against it. A long list is not a worked engagement. One page is returned: total says how '
+      + 'many targets match, and search finds one by name.',
     next: 'get_target_summary, activate_target, get_scope_overview',
     derived: false,
   },
@@ -142,9 +143,9 @@ module.exports = {
     step: S_PRE,
     tool: 'The three most recent scan rows per scan table for one target, so you can see what ran, '
       + 'when, and how long it took.',
-    lies: 'A table with no rows is omitted entirely and a table that cannot be read is skipped in '
-      + 'silence, so a tool missing from the response either never ran or could not be queried. '
-      + 'get_target_summary is the call that tells those two apart.',
+    lies: 'success says a scan finished, not that it tested anything. Only the newest runs are listed, '
+      + 'and only for the workflow of this target type: never_ran names the scans that have no run, '
+      + 'and unreadable the ones that could not be checked.',
     next: 'check_scan_status, get_tool_output, get_target_summary',
     derived: false,
   },
@@ -189,9 +190,8 @@ module.exports = {
     step: S_PRE,
     tool: 'The web servers a Company IP and port scan found behind the target\'s network ranges, with '
       + 'status, title, server header and detected technologies.',
-    lies: 'live_web_servers has no scope_target_id and joins to its target through ip_port_scans, so '
-      + 'code that filters on the column directly throws. This estate swallowed that error into "0 '
-      + 'live servers" on every target of every type, and it was never once a measurement.',
+    lies: 'Only the Company IP and port scan fills this, so an empty answer for a Wildcard or URL '
+      + 'target says nothing about it. query_target_urls holds their pages.',
     next: 'query_company_enumeration, populate_burp, query_technologies',
     derived: false,
   },
@@ -199,10 +199,10 @@ module.exports = {
   query_target_urls: {
     step: S_PRE,
     tool: 'The live URLs of a Wildcard or Company target with ROI score, SSL flags, technologies and '
-      + 'whether a screenshot exists, ordered by ROI.',
-    lies: 'A URL scope target has no rows here at all, because nothing in the URL workflow writes '
-      + 'target_urls: empty means wrong table, not empty surface. has_screenshot is a boolean, so '
-      + 'fetch the image separately.',
+      + 'whether a screenshot exists, ordered by ROI. For a URL target it returns the consolidated '
+      + 'endpoints with their status codes instead.',
+    lies: 'A URL target has no ROI scores, certificates or technologies, so those filters answer '
+      + 'applicable:false there. has_screenshot is a boolean, so fetch the image separately.',
     next: 'get_target_url_screenshot, update_roi_score, add_target',
     derived: false,
   },
@@ -245,7 +245,7 @@ module.exports = {
 
   get_scope_overview: {
     step: S_PRE,
-    tool: 'Every scope target in the install with global asset totals and how many scans are running '
+    tool: 'Every scope target you have access to, with asset totals and how many scans are running '
       + 'right now.',
     rule: NO_EXHAUSTED_RULE,
     lies: 'running_scans polls five tables only (amass, subfinder, httpx, nuclei, metadata), so a '
@@ -402,9 +402,9 @@ module.exports = {
   enrich_company_assets: {
     step: S_PRE,
     tool: 'investigate_fqdns resolves DNS, SSL, whois and HTTP across the consolidated attack-surface '
-      + 'FQDNs; build_wordlist derives the keyword list the brute-force stages consume.',
-    lies: 'Both answer as soon as the work is queued, so a prompt reply is not a finished enrichment. '
-      + 'A wordlist built before consolidation runs is built from nothing and still reports success.',
+      + 'FQDNs; build_wordlist returns a wordlist made from the domains found so far.',
+    lies: 'investigate_fqdns answers as soon as the work is queued, so a prompt reply is not a '
+      + 'finished enrichment. A wordlist built before consolidation holds only the standard words.',
     next: 'query_attack_surface_assets, manage_wordlists, run_scan',
     derived: true,
     actions: {
@@ -414,7 +414,8 @@ module.exports = {
         next: 'query_attack_surface_assets',
       },
       build_wordlist: {
-        tool: 'Derives a target-specific keyword wordlist from every domain already discovered.',
+        tool: 'Merges the words in every domain already discovered into the standard wordlist and '
+          + 'returns it. Nothing is saved.',
         lies: 'A list tailored to the target finds more with fewer requests than a generic million '
           + 'line list, but this one is only as good as the domains discovered so far.',
         next: 'manage_wordlists, manage_fuzz',
@@ -640,20 +641,20 @@ module.exports = {
 
   manage_mcp_config: {
     step: S_PRE,
-    tool: 'Reads and changes this MCP server\'s own row caps, truncation length, port and whether it '
-      + 'runs at all.',
+    tool: 'Reads and changes how many rows and how much scan output this MCP server returns by '
+      + 'default, and whether it answers assistants at all.',
     lies: 'update merges over the current config because the handler REPLACES the row: a partial post '
-      + 'sent directly would blank everything it did not name. Changing enabled or port cuts the '
-      + 'connection the call arrived on, which is why they need confirm_disruptive.',
+      + 'sent directly would blank everything it did not name. Turning enabled off refuses every '
+      + 'later call, this client included, which is why it needs confirm_disruptive.',
     next: 'get_settings, update_settings',
     derived: true,
     actions: {
       get: { tool: 'The MCP server\'s current settings.', next: 'manage_mcp_config action:\"update\"' },
       update: {
-        tool: 'Changes the row caps and truncation length, or the port and enabled flag with explicit '
+        tool: 'Changes the default row count and output length, or the enabled flag with explicit '
           + 'confirmation.',
-        lies: 'Raising max_results does not make a tool return more than its own hard cap, and '
-          + 'lowering truncation silently shortens fields you will read as short.',
+        lies: 'These are defaults: a call that passes its own max_results or max_chars still gets '
+          + 'that. Lowering them shortens answers, so read truncated before you call a list complete.',
         next: 'get_settings',
       },
     },

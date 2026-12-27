@@ -20,6 +20,14 @@ summary: Address, tokens and limits.
 
 Create scoped API tokens (`mcp:read`, `mcp:hunt`, `mcp:secrets`) under **Account security**, **API tokens**.
 
+An admin can change these under **Settings**, **MCP server**. A change takes effect within ten seconds.
+
+- **MCP server enabled:** When it is off, every request from an assistant is refused. The app itself keeps working.
+- **Results per query:** How many rows a tool returns when the assistant does not ask for a number.
+- **Length of scan output, in characters:** How much of a long scan output a tool returns when the assistant does not ask for a length.
+
+A session that nobody uses for two hours is closed. The assistant connects again by itself.
+
 ## Related pages
 
 - [Connect Claude Code](../assistants/connect-claude-code.md)

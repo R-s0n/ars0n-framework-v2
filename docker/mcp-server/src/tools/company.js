@@ -1,6 +1,8 @@
 const { z } = require('zod');
 const { apiGet, apiPost, apiDelete } = require('../api');
 const { limitResults, clampLimit } = require('../utils/truncate');
+const { clip } = require('../utils/clip');
+const { defaultChars } = require('../mcpSettings');
 
 // The Company workflow's read and CRUD surface, which was almost entirely unreachable.
 //
@@ -219,11 +221,12 @@ async function queryCompanyEnumeration(params) {
 const enrichCompanyAssetsSchema = z.object({
   action: z.enum(['investigate_fqdns', 'build_wordlist']).describe(
     'investigate_fqdns: resolve DNS, SSL, whois and HTTP for the consolidated attack-surface FQDNs. ' +
-    'build_wordlist: derive a keyword wordlist from every domain already discovered for this ' +
-    'target, which is what feeds the brute-force stages.'),
+    'build_wordlist: merge the words in every domain already discovered for this target into the ' +
+    'standard Cloud Enum wordlist and return it. It is not saved anywhere.'),
   target_id: z.string().uuid().describe('The Company scope target UUID'),
-  wordlist_type: z.string().optional()
-    .describe('build_wordlist: which wordlist to build, as the UI names it.'),
+  wordlist_type: z.enum(['mutations', 'brute']).optional().describe(
+    'build_wordlist: what Cloud Enum would use it for. brute (the default) is the brute-force pass, ' +
+    'mutations are the words it adds to each keyword.'),
 });
 
 async function enrichCompanyAssets(params) {
@@ -231,8 +234,17 @@ async function enrichCompanyAssets(params) {
     return apiPost(`/investigate-fqdns/${params.target_id}`, {});
   }
   if (params.action === 'build_wordlist') {
-    const type = params.wordlist_type || 'default';
-    return apiPost(`/api/build-wordlist/${params.target_id}/${encodeURIComponent(type)}`, {});
+    const type = params.wordlist_type || 'brute';
+    const answer = await apiPost(`/api/build-wordlist/${params.target_id}/${type}`, {});
+    const words = String(answer.message || '').split('\n').filter(Boolean);
+    return {
+      wordlist_type: type,
+      saved: false,
+      entries: words.length,
+      words: clip(words.join('\n'), defaultChars(3000)),
+      note: 'This list is not saved. To scan with it, open the Cloud Enum settings of this target in the '
+        + 'app and build the list there, or upload your own words with manage_wordlists for ffuf.',
+    };
   }
   return { error: `unknown action: ${params.action}` };
 }

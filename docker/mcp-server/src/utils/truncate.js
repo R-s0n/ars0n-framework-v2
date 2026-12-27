@@ -1,10 +1,11 @@
-const DEFAULT_MAX_RESULTS = 50;
+const { defaultRows } = require('../mcpSettings');
+
 const MAX_LIMIT = 1000;
 
 // limitResults is for a set the caller ALREADY HOLDS IN FULL. Only then is rows.length the total,
 // and only then does reporting it as "total" tell the truth.
 function limitResults(rows, maxResults) {
-  const limit = maxResults || DEFAULT_MAX_RESULTS;
+  const limit = maxResults || defaultRows();
   const total = rows.length;
   const truncated = total > limit;
   return {
@@ -36,13 +37,13 @@ function limitFetched(rows, limit, total = null) {
   return out;
 }
 
-// Clamp a user-supplied max_results into [1, MAX_LIMIT], defaulting to DEFAULT_MAX_RESULTS.
+// Clamp a user-supplied max_results into [1, MAX_LIMIT], defaulting to the limit in Settings.
 // Used to build a safe SQL `LIMIT <n>` so tools fetch a bounded set from Postgres instead of
 // pulling every row into the MCP process and slicing in memory. The return value is a validated
 // integer, so it is safe to interpolate directly into the SQL LIMIT clause.
-function clampLimit(maxResults, def = DEFAULT_MAX_RESULTS) {
+function clampLimit(maxResults, def) {
   const n = parseInt(maxResults, 10);
-  if (!Number.isFinite(n) || n <= 0) return def;
+  if (!Number.isFinite(n) || n <= 0) return defaultRows(def);
   return Math.min(n, MAX_LIMIT);
 }
 

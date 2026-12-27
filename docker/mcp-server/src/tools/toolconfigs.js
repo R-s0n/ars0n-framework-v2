@@ -219,8 +219,6 @@ const KATANA_FIELDS = {
   automaticFormFill: 'Fill and submit forms found while crawling.',
   headless: 'Crawl with a real browser. Slower, and the only way to see a client-rendered route.',
   xhrExtraction: 'Record XHR requests the page makes, which is where the API surface of an SPA is.',
-  cache_bust: 'Append a cache-busting parameter. The probe sets this when it finds a cache in front of the target.',
-  reuse_session: 'Keep one connection across requests.',
   proxy: 'Upstream proxy.',
   headers: 'Extra headers as [{name, value}].',
   useFFUFAuth: 'Send the target\'s saved FFUF headers and cookie so the crawler sees the application rather than its login page.',
@@ -250,8 +248,6 @@ const GOSPIDER_FIELDS = {
   proxy: 'Upstream proxy.',
   headers: 'Extra headers as [{name, value}].',
   useFFUFAuth: 'Send the target\'s saved FFUF headers and cookie.',
-  cache_bust: 'Append a cache-busting parameter.',
-  reuse_session: 'Keep one connection across requests.',
 };
 
 const LINKFINDER_FIELDS = {
@@ -283,10 +279,8 @@ const PROBE_FIELDS = {
   nuclei: ['advanced_config.rate_limit', 'advanced_config.concurrency', 'advanced_config.bulk_size',
            'advanced_config.timeout', 'advanced_config.retries', 'advanced_config.max_host_error',
            'advanced_config.custom_headers'],
-  katana: ['rateLimit', 'concurrency', 'baseUrl', 'cache_bust', 'reuse_session', 'timeout',
-           'delay', 'headers', 'method'],
-  gospider: ['delay', 'concurrent', 'baseUrl', 'cache_bust', 'reuse_session', 'timeout', 'headers',
-             'method'],
+  katana: ['rateLimit', 'concurrency', 'baseUrl', 'timeout', 'delay', 'headers', 'method'],
+  gospider: ['delay', 'concurrent', 'baseUrl', 'timeout', 'headers', 'method'],
   linkfinder: ['requestDelayMs', 'inputSource', 'baseUrl', 'timeout', 'headers', 'method'],
 };
 
@@ -378,15 +372,15 @@ const CLOUD_ENUM_FIELDS = {
   keywords: 'Brute-force keywords, usually the company and brand names. Array.',
   threads: 'Concurrent workers.',
   enabled_platforms: 'Which clouds to enumerate, as an object keyed aws / azure / gcp with boolean values.',
-  selected_services: 'Which service types within those clouds to try. Array.',
-  selected_regions: 'Regions to try. Array.',
-  mutations_file_path: 'Mutation wordlist applied to each keyword.',
-  brute_file_path: 'Wordlist used for the brute-force pass.',
+  selected_services: 'Which service types to try, as an object with one array per cloud, e.g. {"aws": ["s3"]}.',
+  selected_regions: 'Regions to try, as an object with one array per cloud.',
+  mutations_file_path: 'Mutation wordlist applied to each keyword. Read only: it is set by an upload in the app.',
+  brute_file_path: 'Wordlist used for the brute-force pass. Read only: it is set by an upload in the app.',
   dns_resolver_mode: 'How DNS is resolved during enumeration.',
   custom_dns_server: 'A specific resolver to use.',
-  additional_resolvers: 'Extra resolvers. Array.',
+  additional_resolvers: 'Extra resolvers, as one string.',
   resolver_config: 'Resolver configuration blob.',
-  resolver_file_path: 'Path to a resolver list.',
+  resolver_file_path: 'Path to a resolver list. Read only: it is set by an upload in the app.',
 };
 
 
