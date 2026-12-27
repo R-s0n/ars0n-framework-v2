@@ -44,7 +44,7 @@ A pasted address with a path becomes a rule for that path, never for the whole h
 
 - **Every tool that sends requests to the target** leaves out what is out of scope, and the run says how many addresses that were. Crawlers also leave denied links alone.
 - **Redirects:** A tool follows a redirect only on the same host. Some tools cannot be stopped from following. They do not test an address that redirects to another host, and say so.
-- **Logout:** Crawlers and scans of your endpoints also leave out paths that sign you out or delete something, without a rule.
+- **Logout:** Crawlers leave out pages that sign you out, also without a rule. The check of your endpoint list leaves out addresses that delete something too.
 - **The repeater** warns you before it sends a request that is out of scope. You can still send it, because you typed it.
 - **Lookups in public sources**, such as Subfinder, still list names that are out of scope. No tool visits them.
 - **The browser extension and the session keeper** follow the same rules. The session keeper also opens the hosts that a sign-in needs.
