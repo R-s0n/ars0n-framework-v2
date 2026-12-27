@@ -134,15 +134,16 @@ function renderAuthorizePage({ client, clientId, redirectUri, state, codeChallen
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Connect an assistant to Ars0n Framework</title>
   <style>
-    body { background: #0b0b0c; color: #f2f2f2; font-family: system-ui, -apple-system, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 16px; }
-    .card { background: #151518; border: 1px solid #2c2c34; border-radius: 10px; max-width: 440px; width: 100%; padding: 24px; }
-    h1 { color: #dc3545; font-size: 1.25rem; margin: 0 0 8px; }
-    p { color: #a7a7b3; font-size: 0.9rem; margin: 0 0 16px; }
-    label { display: block; font-size: 0.82rem; color: #c7c7d1; margin: 10px 0 4px; }
-    input[type="email"], input[type="password"], input[type="text"] { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 6px; border: 1px solid #353540; background: #0e0e11; color: #fff; }
-    .scopes { margin: 12px 0; padding: 10px; background: #0e0e11; border-radius: 6px; border: 1px solid #2b2b33; font-size: 0.85rem; }
-    .err { background: rgba(220,53,69,0.15); border: 1px solid #dc3545; color: #ff8b94; padding: 8px 10px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 12px; }
-    button { margin-top: 16px; width: 100%; padding: 10px; border: 0; border-radius: 6px; background: #dc3545; color: #fff; font-weight: 600; cursor: pointer; }
+    body { background: #202020; color: #f2f2f2; font-family: system-ui, -apple-system, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 16px; }
+    .card { background: #272727; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; max-width: 440px; width: 100%; padding: 24px; }
+    h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 8px; }
+    p { color: #a6a6a6; font-size: 0.9rem; margin: 0 0 16px; }
+    label { display: block; font-size: 0.82rem; color: #f2f2f2; margin: 10px 0 4px; }
+    input[type="email"], input[type="password"], input[type="text"] { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 6px; border: 1px solid #707070; background: #202020; color: #f2f2f2; }
+    .scopes { margin: 12px 0; padding: 10px; background: #202020; border-radius: 6px; font-size: 0.85rem; }
+    .err { background: #3b2020; color: #ffb4b4; padding: 8px 10px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 12px; }
+    button { margin-top: 16px; width: 100%; padding: 10px; border: 0; border-radius: 6px; background: #f2f2f2; color: #202020; font-weight: 600; cursor: pointer; }
+    input:focus-visible, button:focus-visible { outline: 2px solid #f2f2f2; outline-offset: 2px; }
   </style>
 </head>
 <body>
