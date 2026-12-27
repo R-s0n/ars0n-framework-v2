@@ -1709,7 +1709,6 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
             error: selectionSaved ? `Targets saved. Settings were refused: ${msg}` : msg,
           };
         }
-        if (body && body.settings) draft.setValue('cfg', body.settings);
         setValidation((body && body.validation) || null);
         setRetired((body && body.retired_classes) || []);
         setRenewalGate((body && body.renewal_gate) || null);
@@ -1719,6 +1718,7 @@ function AttackVectorConfigureModal({ show, handleClose, activeTarget }) {
             : 0;
         return {
           ok: true,
+          values: body && body.settings ? { cfg: body.settings } : undefined,
           notice: `Saved. ${enabledNow} ${enabledNow === 1 ? 'class' : 'classes'} will run.`,
         };
       }

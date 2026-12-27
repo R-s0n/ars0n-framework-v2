@@ -470,6 +470,9 @@ test('save PUTs the whole document and reports what would run', async () => {
   // value. Dropping it would be a partial write to a full-document endpoint.
   expect(sent.settings.classes.onerisk).toEqual({ enabled: true, tier: 'reduced', max_risk: 'R0' });
   await waitFor(() => expect(screen.getByText(/Saved\. 2 classes will run\./)).toBeInTheDocument());
+
+  // The server's normalised document is the new baseline, so a saved form is a clean form.
+  expect(screen.queryByText(/has unsaved changes/)).not.toBeInTheDocument();
 });
 
 test('a refused save keeps the typed document and puts each problem on its control', async () => {
