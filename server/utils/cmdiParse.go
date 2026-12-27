@@ -85,12 +85,14 @@ func parseSSTImapOutput(stdout, report string, row vectorRow) []VectorFinding {
 		return nil
 	}
 
-	engine, technique, context, capabilities, point := "", "", "", "", ""
+	engine, technique, context, capabilities, point, payload := "", "", "", "", "", ""
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(trimmed, "Engine:"):
 			engine = strings.TrimSpace(strings.TrimPrefix(trimmed, "Engine:"))
+		case strings.HasPrefix(trimmed, "Injection:"):
+			payload = sstimapPayload(strings.TrimPrefix(trimmed, "Injection:"))
 		case strings.HasPrefix(trimmed, "Technique:"):
 			technique = strings.TrimSpace(strings.TrimPrefix(trimmed, "Technique:"))
 		case strings.HasPrefix(trimmed, "Context:"):
@@ -115,6 +117,9 @@ func parseSSTImapOutput(stdout, report string, row vectorRow) []VectorFinding {
 	if capabilities != "" {
 		evidence += ". Capabilities: " + capabilities
 	}
+	if technique != "" {
+		evidence += ". Technique: " + technique
+	}
 
 	return []VectorFinding{{
 		VectorID: row.ID,
@@ -126,13 +131,23 @@ func parseSSTImapOutput(stdout, report string, row vectorRow) []VectorFinding {
 		Confidence:      "confirmed by SSTImap, engine " + engine,
 		InsertionPoint:  row.InsertionPoint,
 		Param:           point,
-		Payload:         technique,
+		Payload:         payload,
 		Method:          row.Method,
 		URL:             row.EvidenceURL,
 		Evidence:        evidence,
 		DetectionMethod: "sstimap " + technique,
 		InjectType:      engine,
 	}}
+}
+
+// sstimapPayload turns the injection SSTImap reports, which has a * where the code goes, into one that
+// renders 49 on the page. SSTImap does not print the payloads it sent.
+func sstimapPayload(injection string) string {
+	injection = strings.ReplaceAll(strings.TrimSpace(injection), `\n`, "\n")
+	if strings.Count(injection, "*") != 1 {
+		return ""
+	}
+	return strings.Replace(injection, "*", "7*7", 1)
 }
 
 // tinjaReport is one line of TInjA's JSONL. The first line is a run summary and carries no id or
@@ -159,7 +174,33 @@ type tinjaReport struct {
 			Preceding      string `json:"Preceding"`
 			Subsequent     string `json:"Subsequent"`
 		} `json:"reflections"`
+		Requests []tinjaRequest `json:"requests"`
 	} `json:"parameters"`
+}
+
+// tinjaRequest is one payload TInjA sent, with the exchange it caused.
+type tinjaRequest struct {
+	Conclusion string `json:"conclusion"`
+	Polyglot   string `json:"polyglot"`
+	Request    string `json:"request"`
+	Response   string `json:"response"`
+}
+
+// tinjaProof picks the exchange that shows the injection best. Once TInjA has named the engine that is
+// its last payload, which is written for that engine. Otherwise it is the first one the page changed
+// by more than HTML encoding it.
+func tinjaProof(requests []tinjaRequest, engine string) tinjaRequest {
+	var proof tinjaRequest
+	named := engine != "" && engine != "unknown"
+	for _, r := range requests {
+		if !strings.Contains(r.Conclusion, "rendered in a modified way") {
+			continue
+		}
+		if named || (proof.Polyglot == "" && !strings.Contains(r.Conclusion, "(HTML encoded)")) {
+			proof = r
+		}
+	}
+	return proof
 }
 
 // parseTInjAReport reads TInjA's JSONL report, one finding per vulnerable parameter.
@@ -192,6 +233,7 @@ func parseTInjAReport(stdout, report string, row vectorRow) []VectorFinding {
 			if len(p.Reflections) > 0 {
 				context = " reflected in the " + strings.ToLower(p.Reflections[0].ReflectionType)
 			}
+			proof := tinjaProof(p.Requests, p.IdentifiedEngine)
 			findings = append(findings, VectorFinding{
 				VectorID:       row.ID,
 				Tool:           "tinja",
@@ -200,7 +242,7 @@ func parseTInjAReport(stdout, report string, row vectorRow) []VectorFinding {
 				Confidence:     p.Certainty + " certainty, engine " + engine,
 				InsertionPoint: row.InsertionPoint,
 				Param:          p.Name,
-				Payload:        strings.Join(p.DefaultValues, ","),
+				Payload:        proof.Polyglot,
 				Method:         row.Method,
 				URL:            doc.URL,
 				Evidence: "TInjA identified " + engine + " in the " + strings.ToLower(p.Type) +
@@ -216,12 +258,10 @@ func parseTInjAReport(stdout, report string, row vectorRow) []VectorFinding {
 				// Request". Because RawRequest was non-empty, withFindingEvidence returned early and
 				// no reconstruction was ever composed, so the finding could not be triaged at all.
 				//
-				// TInjA's report carries no per-finding request, so the honest answer is to store
-				// NOTHING here and let the framework compose a request from the vector and mark it
-				// COMPOSED. A composed request an operator can send beats a captured one that is
-				// about a different request.
-				RawRequest:  "",
-				RawResponse: "",
+				// So only an exchange that carried a payload is stored. Without one this stays empty
+				// and the framework composes a request from the vector and marks it COMPOSED.
+				RawRequest:  proof.Request,
+				RawResponse: proof.Response,
 			})
 		}
 	}

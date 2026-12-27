@@ -571,7 +571,8 @@ func TestDalfoxTellsEveryPathVectorItCannotBeAimed(t *testing.T) {
 			Method: "GET", Scheme: "http", Domain: "shop.example.com", Path: "/search",
 			InsertionPoint: point, Parameters: []string{"q"},
 		}
-		if _, w := ComposeDalfox(aimed, map[string]any{}, "/tmp/r.jsonl"); len(w) != 0 {
+		_, w := ComposeDalfox(aimed, map[string]any{}, "/tmp/r.jsonl")
+		if strings.Contains(strings.Join(w, " "), "cannot be aimed") {
 			t.Errorf("%s vectors are aimed with -p and need no path caveat, got %v", point, w)
 		}
 	}

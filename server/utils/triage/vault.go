@@ -840,6 +840,10 @@ type PlanCtx struct {
 	Budget TriageBudget
 	OOB    OOBConfig
 	Round  int // 0 for the first batch
+	// Refused holds the probes this class already asked for on this slot and the runner will not
+	// send, with the reason. A ladder steps over them; without it one rung above the run's depth is
+	// planned again every round and nothing below it is ever sent.
+	Refused map[ProbeID]string
 }
 
 // ClassifyCtx is PlanCtx at scoring time, plus the post-baseline.

@@ -36,8 +36,8 @@ func ComposeSqlmap(v VectorInput, settings map[string]any, reportPath string) ([
 	if method != "" && method != "GET" {
 		args = append(args, "--method", method)
 	}
-	if v.InsertionPoint == "body" {
-		args = append(args, "--data", vectorBodyFor(v))
+	if body := vectorRequestBody(v); body != "" {
+		args = append(args, "--data", body)
 	}
 
 	// -p names the parameter to test, which stops sqlmap wandering into every other parameter on the
@@ -46,24 +46,11 @@ func ComposeSqlmap(v VectorInput, settings map[string]any, reportPath string) ([
 		args = append(args, "-p", strings.Join(v.Parameters, ","))
 	}
 
-	suppressedHeader := ""
-	authCookies := stringifySetting(settings["cookie"])
-
-	switch v.InsertionPoint {
-	case "cookie":
-		name := markableParam(v)
-		args = append(args, "--cookie", mergeCookieHeader(authCookies, name, v.valueFor(name)))
-	case "header":
-		name := markableParam(v)
-		suppressedHeader = strings.ToLower(name)
-		args = append(args, "-H", name+": "+sqliMarkedValue(v.valueFor(name)))
-		if authCookies != "" {
-			args = append(args, "--cookie", authCookies)
-		}
-	default:
-		if authCookies != "" {
-			args = append(args, "--cookie", authCookies)
-		}
+	target, suppressedHeader, creds := sqliTargetAndCredentials(v, settings)
+	args = append(args, target...)
+	warnings = append(warnings, cmdiCredentialWarnings("sqlmap", creds)...)
+	for _, header := range creds.Headers {
+		args = append(args, "-H", header)
 	}
 
 	args = append(args, composeVectorSettings(tool, settings, suppressedHeader,
@@ -89,6 +76,30 @@ func ComposeSqlmap(v VectorInput, settings map[string]any, reportPath string) ([
 	return args, warnings
 }
 
+// sqliTargetAndCredentials builds what sqlmap and ghauri share: the marked cookie or header this
+// vector is about, next to the credentials every request needs. target is the header under test, in
+// lower case, or empty.
+func sqliTargetAndCredentials(v VectorInput, settings map[string]any) (args []string, target string,
+	creds cmdiCredentials) {
+
+	name := markableParam(v)
+	if v.InsertionPoint == "header" {
+		target = strings.ToLower(name)
+	}
+	creds = cmdiCredentialsFor(v, settings, target)
+	cookies := strings.Join(creds.Cookies, "; ")
+	switch v.InsertionPoint {
+	case "cookie":
+		cookies = mergeCookieHeader(cookies, name, v.valueFor(name))
+	case "header":
+		args = append(args, "-H", name+": "+sqliMarkedValue(v.valueFor(name)))
+	}
+	if cookies != "" {
+		args = append(args, "--cookie", cookies)
+	}
+	return args, target, creds
+}
+
 // ComposeGhauri builds the ghauri argv. Same marker rules as sqlmap, verified separately on ghauri
 // 1.4.3 rather than assumed from the shared heritage.
 func ComposeGhauri(v VectorInput, settings map[string]any, reportPath string) ([]string, []string) {
@@ -97,35 +108,37 @@ func ComposeGhauri(v VectorInput, settings map[string]any, reportPath string) ([
 
 	args := []string{"-u", sqliTargetURL(v)}
 
-	if v.InsertionPoint == "body" {
-		args = append(args, "--data", vectorBodyFor(v))
+	if body := vectorRequestBody(v); body != "" {
+		args = append(args, "--data", body)
 	}
 	if v.InsertionPoint == "query" && len(v.Parameters) > 0 {
 		args = append(args, "-p", strings.Join(v.Parameters, ","))
 	}
 
-	suppressedHeader := ""
-	authCookies := stringifySetting(settings["cookie"])
+	target, targetHeader, creds := sqliTargetAndCredentials(v, settings)
+	args = append(args, target...)
+	warnings = append(warnings, cmdiCredentialWarnings("Ghauri", creds)...)
 
-	switch v.InsertionPoint {
-	case "cookie":
-		name := markableParam(v)
-		args = append(args, "--cookie", mergeCookieHeader(authCookies, name, v.valueFor(name)))
-	case "header":
-		name := markableParam(v)
-		suppressedHeader = strings.ToLower(name)
-		args = append(args, "-H", name+": "+sqliMarkedValue(v.valueFor(name)))
-		if authCookies != "" {
-			args = append(args, "--cookie", authCookies)
+	// One --headers value and never a second -H: ghauri keeps only the last -H it is given, so an
+	// operator's own header used to replace the marked one and the header under test was never sent.
+	var headers []string
+	for _, item := range settingValues(settings["header"]) {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
 		}
-	default:
-		if authCookies != "" {
-			args = append(args, "--cookie", authCookies)
+		if targetHeader != "" && headerNameOf(item) == targetHeader {
+			warnings = append(warnings, "Left your own "+targetHeader+" header out, because this vector "+
+				"is testing that header.")
+			continue
 		}
+		headers = append(headers, item)
+	}
+	if headers = append(headers, creds.Headers...); len(headers) > 0 {
+		args = append(args, "--headers", strings.Join(headers, `\n`))
 	}
 
-	args = append(args, composeVectorSettings(tool, settings, suppressedHeader,
-		map[string]bool{"cookie": true}, &warnings)...)
+	args = append(args, composeVectorSettings(tool, settings, "",
+		map[string]bool{"cookie": true, "header": true}, &warnings)...)
 
 	// ghauri has no machine-readable report, so findings are read from stdout. --batch is what stops
 	// it prompting "keep testing the others?" and blocking forever.
@@ -150,56 +163,36 @@ func ComposeSQLiDetector(v VectorInput, settings map[string]any, reportPath stri
 	var warnings []string
 
 	args := []string{"/opt/SQLiDetector/sqlidetector.py", "-f", reportPath + ".urls"}
-	args = append(args, composeVectorSettings(tool, settings, "", nil, &warnings)...)
+
+	// It has no cookie option, but its -H takes any header, one per line, and Cookie is a header.
+	creds := cmdiCredentialsFor(v, settings, "")
+	warnings = append(warnings, cmdiCredentialWarnings("SQLiDetector", creds)...)
+	var headers []string
+	if own := stringifySetting(settings["header"]); own != "" {
+		headers = append(headers, own)
+	}
+	headers = append(headers, creds.Headers...)
+	if len(creds.Cookies) > 0 {
+		headers = append(headers, "Cookie: "+strings.Join(creds.Cookies, "; "))
+	}
+	if len(headers) > 0 {
+		args = append(args, "-H", strings.Join(headers, `\n`))
+	}
+	args = append(args, composeVectorSettings(tool, settings, "",
+		map[string]bool{"header": true}, &warnings)...)
 	args = append(args, "-o", reportPath)
 	return args, warnings
 }
 
 // sqliTargetURL builds the URL, marking a path segment when the vector is a path vector.
 //
-// The marker goes on the LAST non-empty segment, because that is the segment the consolidation
-// templated as an identifier. Measured: with the marker, sqlmap reports Parameter: #1* (URI).
+// The value stays in front of the marker: a payload appended to a real id reaches the query, and one
+// that replaces it is answered 404. Measured: with the marker, sqlmap reports Parameter: #1* (URI).
 func sqliTargetURL(v VectorInput) string {
-	base := v.TargetURL()
 	if v.InsertionPoint != "path" {
-		return base
+		return v.TargetURL()
 	}
-
-	// Edited as TEXT rather than through net/url. url.URL.String() percent-encodes the marker to
-	// %2A, and sqlmap looks for a literal asterisk: it would find no custom injection point, fall
-	// back to testing whatever query parameters happened to be there, and report clean for the path.
-	// That is the same silent-miss this whole file exists to prevent, and the test for it is the only
-	// reason it was noticed.
-	pathPart, queryPart, hasQuery := strings.Cut(base, "?")
-	scheme, rest, hasScheme := strings.Cut(pathPart, "://")
-	if !hasScheme {
-		return base
-	}
-	host, path, hasPath := strings.Cut(rest, "/")
-	if !hasPath {
-		return base
-	}
-
-	segments := strings.Split(path, "/")
-	for i := len(segments) - 1; i >= 0; i-- {
-		if segments[i] == "" {
-			continue
-		}
-		// A templated segment carries no concrete value to inject into, so the canary stands in for
-		// one. /users/{uuid} would otherwise be marked as /users/{uuid}* and the tool would spend the
-		// scan testing the literal string {uuid}.
-		if strings.HasPrefix(segments[i], "{") && strings.HasSuffix(segments[i], "}") {
-			segments[i] = VectorCanary
-		}
-		segments[i] += "*"
-		break
-	}
-
-	out := scheme + "://" + host + "/" + strings.Join(segments, "/")
-	if hasQuery {
-		out += "?" + queryPart
-	}
-	return out
+	return v.markPathSegment("*", false)
 }
 
 // parseSqlmapReport reads sqlmap's --report-json.

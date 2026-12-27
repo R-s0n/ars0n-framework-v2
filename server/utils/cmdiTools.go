@@ -338,6 +338,7 @@ func init() {
 			Groups: tinjaGroups, Options: tinjaOptions, OwnedFlags: tinjaOwned,
 			InsertionPoints: []string{"query", "body", "header"},
 			UsesReportFile:  true,
+			VectorEligible:  vectorMethodEligible("TInjA", true),
 			Compose:         ComposeTInjA,
 			Parse:           parseTInjAReport,
 			SkipReason:      tinjaSkipReason,
