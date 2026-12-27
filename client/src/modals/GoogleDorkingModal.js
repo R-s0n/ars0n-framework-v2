@@ -2,15 +2,19 @@ import React, { useMemo, useState } from 'react';
 import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout, MasterDetail, PanelHead } from '../components/ui';
 
-/** The words of a company name as they can stand in a domain: no spaces, signs or accents. */
+const LEGAL_FORM = /^(inc|incorporated|llc|llp|ltd|limited|corp|corporation|co|plc|gmbh|ag|sa|srl|sarl|bv|nv|ab|pty)$/;
+
+/** The words of a company name as they stand in its domain: no signs or accents, and no "Inc" at the end. */
 function domainWords(name) {
-  return name
+  const words = name
     .toLowerCase()
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
     .split(/[\s-]+/)
     .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ''))
     .filter(Boolean);
+  while (words.length > 1 && LEGAL_FORM.test(words.at(-1))) words.pop();
+  return words;
 }
 
 export default function GoogleDorkingModal({
