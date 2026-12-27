@@ -828,20 +828,22 @@ func pointerAttackPath(p Pointer) PointerAttackPath {
 	deliverable := pointerDeliverable(p.AttackClass, p.InsertionPoint)
 	note := pointerDeliveryNote(p.AttackClass, p.NextTool, p.InsertionPoint)
 
-	where := strings.TrimSpace(p.InsertionPoint)
-	if where == "" {
-		where = "an unrecorded insertion point"
-	}
 	named := strings.TrimSpace(p.Parameter)
 	if named == "" {
 		named = strings.TrimSpace(p.SlotKey)
 	}
-	entry := fmt.Sprintf("An attacker controls the %s value", where)
+	entry := "The insertion point is not recorded. An attacker controls a value"
+	if where := strings.TrimSpace(p.InsertionPoint); where != "" {
+		entry = fmt.Sprintf("An attacker controls the %s value", where)
+	}
 	if named != "" {
 		entry += " " + named
 	}
-	entry += fmt.Sprintf(" on %s %s.", strings.ToUpper(firstNonEmpty(p.Method, "GET")),
-		firstNonEmpty(p.URL, p.Path, "the attack vector below"))
+	if address := firstNonEmpty(p.URL, p.Path); address != "" {
+		entry += fmt.Sprintf(" on %s %s.", strings.ToUpper(firstNonEmpty(p.Method, "GET")), address)
+	} else {
+		entry += " on the attack vector below."
+	}
 	// A composed URL in a sentence about what the attacker controls reads as a captured request,
 	// and an operator who spends an hour reproducing an inferred URL has been misled by this file.
 	switch p.URLOrigin {
@@ -1338,7 +1340,7 @@ func pointerSourceLabel(source string) string {
 	case PointerSourceReflection:
 		return "reflection probe"
 	case PointerSourceFinding:
-		return "prior finding"
+		return "earlier finding"
 	case PointerSourceTriage:
 		return "triage"
 	case PointerSourceAuthz:
