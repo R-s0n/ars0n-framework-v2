@@ -61,8 +61,7 @@ func wildcardWireCompose(toolKey string, stored map[string]any) (extra []string,
 
 	tool, ok := WildcardToolByKey(toolKey)
 	if !ok {
-		return nil, nil, []string{"No Wildcard workflow tool called " + toolKey +
-			", so its stored settings were ignored and the hardcoded command line was used."}
+		return nil, nil, []string{"There is no Wildcard tool called " + toolKey + ", so its settings were not used."}
 	}
 
 	// The second line of defence. The save endpoint refuses all three of these, so a row that
@@ -71,25 +70,22 @@ func wildcardWireCompose(toolKey string, stored map[string]any) (extra []string,
 	safe := make(map[string]any, len(stored))
 	for key, value := range stored {
 		if why, owned := tool.OwnedFlags[key]; owned {
-			notes = append(notes, key+" was NOT put on the command line: the framework sets it. "+why)
+			notes = append(notes, key+" was left out, because the framework sets it. "+why)
 			continue
 		}
 		meta, known := tool.Options[key]
 		if !known {
-			notes = append(notes, "Nothing reads "+key+" for "+tool.Name+" any more, so it was NOT put on the "+
-				"command line. It was stored before the option vocabulary changed.")
+			notes = append(notes, key+" was left out, because "+tool.Name+" no longer has this setting.")
 			continue
 		}
 		if meta.Flag != "" {
 			if why, owned := tool.OwnedFlags[meta.Flag]; owned {
-				notes = append(notes, key+" was NOT put on the command line: "+meta.Flag+
-					" is set by the framework. "+why)
+				notes = append(notes, key+" was left out, because the framework sets "+meta.Flag+". "+why)
 				continue
 			}
 		}
 		if problem := validateWildcardValue(key, meta, value); problem != "" {
-			notes = append(notes, key+" was NOT put on the command line, because its stored value is no "+
-				"longer acceptable: "+problem)
+			notes = append(notes, key+" was left out, because its value is no longer accepted: "+problem)
 			continue
 		}
 		safe[key] = value

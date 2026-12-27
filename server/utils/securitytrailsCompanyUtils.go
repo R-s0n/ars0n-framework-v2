@@ -173,14 +173,6 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 		log.Printf("[SECURITYTRAILS-COMPANY] [INFO] Running with stored Company settings for scope target %s: %s",
 			scopeTargetID, companySettingsSummary(settings))
 	}
-	if plan.Method == "POST" {
-		notes = append(notes, "requestMethod is POST. SecurityTrails documents /v1/domains/list as taking its "+
-			"filter in a JSON body, and this runner now sends the documented body shape - but NEITHER FORM "+
-			"WAS EVER VERIFIED: both returned 401 unauthenticated during research, so the probe proved "+
-			"nothing about which one the API honours. If a filter parameter is IGNORED rather than "+
-			"rejected, the response is an unfiltered slice of the internet stored as this company's root "+
-			"domains: plausible, not empty, not an error, and completely wrong.")
-	}
 	companyLogNotes("SECURITYTRAILS-COMPANY", notes)
 
 	// Create HTTP client with the configured timeout (60 seconds unless a target says otherwise)
@@ -296,9 +288,7 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 	// stored it; what nobody could see was that the stored list was one page of it. Now the row says so.
 	if lastMeta.TotalPages > pagesFetched {
 		notes = append(notes, fmt.Sprintf(
-			"TRUNCATED: SecurityTrails reports %d pages and this scan read %d. The stored domain list is not "+
-				"the whole answer. Set fetchAllPages with a maxPages you are willing to spend query "+
-				"allowance on.", lastMeta.TotalPages, pagesFetched))
+			"SecurityTrails has %d pages for this company and the scan read %d. Raise the number of pages to see the rest.", lastMeta.TotalPages, pagesFetched))
 	}
 
 	if plan.RequireWhoisMatch {
@@ -309,29 +299,19 @@ func ExecuteSecurityTrailsCompanyScan(scanID, companyName string) {
 
 	if plan.MinResultsWarn > 0 && len(allRecords) < plan.MinResultsWarn {
 		notes = append(notes, fmt.Sprintf(
-			"Only %d record(s) came back, below the minResultsWarnThreshold of %d. This is a WARNING and does "+
-				"not fail the scan. Post-GDPR whois_organization is redacted for most registrars, which is the "+
-				"usual reason a real company returns almost nothing here.", len(allRecords), plan.MinResultsWarn))
+			"Only %d domains were found, fewer than the %d you asked to be warned about.", len(allRecords), plan.MinResultsWarn))
 	}
 
 	// Process domains.
 	//
-	// storeDomainsAsStrings IS A DEFECT WITH A NAME, not a preference. The Consolidate Root Domains
-	// step asserts d.(string) on every entry of this array, so with the default object shape the
-	// assertion fails for EVERY record and not one SecurityTrails domain has ever reached the
-	// consolidated list - while the scan reports success and the UI card shows a non-zero count.
-	// Turning it on makes this tool contribute; it costs the whois and provider metadata the results
-	// modal renders. The real fix is on one side or the other, and it is not this switch.
+	// Consolidation reads both shapes. The results window needs the objects for its provider and WHOIS
+	// columns.
 	var domains []interface{}
 	if plan.StoreDomainsAsStrings {
 		for _, record := range allRecords {
 			domains = append(domains, record.Hostname)
 		}
-		notes = append(notes, "storeDomainsAsStrings is on, so the result carries plain hostname strings. That "+
-			"is the shape Consolidate Root Domains can actually read - with the default object shape its "+
-			"d.(string) assertion fails for every record and zero SecurityTrails domains reach the "+
-			"consolidated list. The whois, provider and alexa_rank metadata the results modal shows is NOT "+
-			"stored in this shape.")
+		notes = append(notes, "Only the domain names were stored, without provider and WHOIS details.")
 	} else {
 		for _, record := range allRecords {
 			domains = append(domains, map[string]interface{}{

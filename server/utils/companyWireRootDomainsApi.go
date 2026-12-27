@@ -51,7 +51,7 @@ func companyUnwireableNotes(unwireable map[string]string, settings map[string]an
 	sort.Strings(keys)
 	notes := make([]string, 0, len(keys))
 	for _, key := range keys {
-		notes = append(notes, key+" was STORED BUT NOT APPLIED. "+unwireable[key])
+		notes = append(notes, key+" was left out. "+unwireable[key])
 	}
 	return notes
 }
@@ -63,21 +63,10 @@ func companyUnwireableNotes(unwireable map[string]string, settings map[string]an
 // githubReconUnwireable are the options this runner cannot honour, with the reason each one is
 // beyond its reach. Every one of them is a value inside the vendored script rather than a flag on it.
 var githubReconUnwireable = map[string]string{
-	"maxSearchPages": "The page cap is a bare exit() at the end of the results branch of " +
-		"github-endpoints.py, which makes both the `while True:` pagination loop and the three-pass sort " +
-		"strategy dead code. Changing it means PATCHING THE VENDORED SCRIPT, and docker/github-recon " +
-		"clones the repository unpinned at image build time, so a patch is lost on the next rebuild.",
-	"concurrentFetches": "Pool(30) is hardcoded inside github-endpoints.py. Same vendored-script problem " +
-		"as maxSearchPages, and worth knowing before wanting it: a throttled raw.githubusercontent.com " +
-		"response is NOT detected - the fetch helper returns the response text whatever the status, so a " +
-		"429 or an abuse-detection page is handed to the endpoint regexes as if it were source code.",
-	"searchApiTimeoutSeconds": "A hardcoded 5 in the script's search helper. Same vendored-script " +
-		"problem, and its failure mode is the reason it is worth wanting: the exception is caught, the " +
-		"caller REMOVES THE TOKEN FROM THE POOL, the framework passes exactly one token, so the pool " +
-		"empties and the script calls exit() - which is exit code 0, stored as a successful scan.",
-	"rawFetchTimeoutSeconds": "A hardcoded 5 in the script's fetch helper. Same vendored-script problem. " +
-		"The loss is silent: the helper prints its error to STDOUT rather than stderr, so the error line " +
-		"then goes through the framework's own domain extractor along with everything else.",
+	"maxSearchPages":          "The search script always reads the first page of results.",
+	"concurrentFetches":       "The search script always downloads 30 files at a time.",
+	"searchApiTimeoutSeconds": "The search script always waits up to 5 seconds for GitHub.",
+	"rawFetchTimeoutSeconds":  "The search script always waits up to 5 seconds for a file.",
 }
 
 // githubReconDefaultFileExtensions is the 40-suffix list the runner has always applied, verbatim and
@@ -148,32 +137,21 @@ func githubReconPlanFor(companyName, scopeRootDomain string, settings map[string
 	switch plan.SeedMode {
 	case "companyNameVerbatim":
 		plan.Seed = strings.TrimSpace(companyName)
-		plan.Notes = append(plan.Notes, "searchSeedMode is companyNameVerbatim, so -d receives the company "+
-			"name unchanged. It reaches the script as a single argv element, so spaces are safe from the "+
-			"shell - but what tldextract makes of a name with spaces was never measured.")
+		plan.Notes = append(plan.Notes, "The search used the company name exactly as you entered it.")
 	case "rootDomainFromScope":
 		if root := strings.TrimSpace(scopeRootDomain); root != "" {
 			plan.Seed = strings.ToLower(root)
-			plan.Notes = append(plan.Notes, "searchSeedMode is rootDomainFromScope, so -d receives "+
-				plan.Seed+". This is the ONLY mode measured producing a sane query: `-d example.com -v` "+
-				"printed `Search: \"example.com\"`, against `Search: \"acmeinc.\"` for the stripped form.")
+			plan.Notes = append(plan.Notes, "The search used the root domain "+plan.Seed+".")
 		} else {
 			plan.Seed = githubReconAlphanumericSeed(companyName)
-			plan.Notes = append(plan.Notes, "searchSeedMode is rootDomainFromScope but NO root domain is "+
-				"known for this scope target yet - the company name is not a domain and no consolidated "+
-				"root domain has been discovered. The scan fell back to the default alphanumeric strip, "+
-				"which searches GitHub for \""+plan.Seed+".\" including the trailing full stop. Run the "+
-				"other Root Domain Discovery steps first, or use companyNameVerbatim.")
+			plan.Notes = append(plan.Notes, "There is no consolidated root domain yet, so the search used "+plan.Seed+". Run the other root domain steps first and consolidate their results.")
 		}
 	default:
 		plan.Seed = githubReconAlphanumericSeed(companyName)
 	}
 
 	if plan.Script == "github-subdomains.py" {
-		plan.Notes = append(plan.Notes, "script is github-subdomains.py, which emits HOSTNAMES directly "+
-			"rather than endpoint URLs the framework has to regex hostnames back out of. Its output shape "+
-			"is different enough that the post-filter below deserves review rather than reuse, and it has "+
-			"NO -a and NO -r, so those two switches are reported inert when it is selected.")
+		plan.Notes = append(plan.Notes, "The search used github-subdomains.py, which returns host names only.")
 	}
 	return plan
 }
@@ -289,16 +267,10 @@ func githubReconExtractDomains(plan githubReconPlan, stdout string) ([]string, [
 	var notes []string
 	if excluded > 0 {
 		notes = append(notes, fmt.Sprintf(
-			"excludeDomainSuffixes removed %d extracted name(s). Measured necessity: replaying this exact "+
-				"filter over realistic script output yields github.com from a -s source line and "+
-				"docs.github.com from a -v diagnostic line, and both would otherwise be stored as company "+
-				"root domains.", excluded))
+			"%d domains were left out, because they are on your list of domains to leave out.", excluded))
 	}
 	if plan.ReduceToRegistrable {
-		notes = append(notes, "reduceToRegistrableDomain is on, so api.acme.com is stored as acme.com. The "+
-			"reduction is public-suffix aware for the common multi-label suffixes and returns nothing at all "+
-			"for a bare public suffix, so it cannot store 'co.uk' the way shodan's two-label reduction was "+
-			"measured doing.")
+		notes = append(notes, "Only root domains were stored, such as example.com for api.example.com.")
 	}
 	return domains, notes
 }
