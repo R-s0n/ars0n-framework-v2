@@ -335,8 +335,7 @@ func TestWildcardValueValidation(t *testing.T) {
 		wantBad  bool
 		mustSay  string
 	}{
-		// 0 is amass's "no wall-clock cap at all", and the runner uses plain exec.Command with no
-		// context deadline, so nothing else would ever stop the scan.
+		// 0 is amass's "no wall-clock cap at all", which would leave only the run limit to stop it.
 		{"amass timeout 0 is refused", amass, map[string]any{"timeoutMinutes": float64(0)}, true, "at least 1"},
 		{"amass timeout 60 is fine", amass, map[string]any{"timeoutMinutes": float64(60)}, false, ""},
 		{"amass timeout must be a number", amass, map[string]any{"timeoutMinutes": "an hour"}, true, "number"},

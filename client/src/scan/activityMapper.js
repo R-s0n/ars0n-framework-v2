@@ -240,7 +240,7 @@ export function mapServerActivityItem(
     resultSummary,
     error: item.error || null,
     unrecognizedStatus: item.unrecognized_status || null,
-    partialReason: null,
+    partialReason: status === 'partial' ? item.error || null : null,
     stop,
     startedBy: item.started_by || null,
     canCancel: Boolean(item.cancel?.allowed),
