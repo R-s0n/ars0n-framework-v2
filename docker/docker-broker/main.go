@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -152,26 +151,27 @@ func handleExec(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cmd := exec.CommandContext(r.Context(), "docker", vc.Args...)
+	release, aerr := acquireToolSlot(r.Context(), vc.Args)
+	if aerr != nil {
+		return // The caller went away while waiting for a free slot.
+	}
+	defer release()
+
+	cmd := dockerCommand(r.Context(), vc.Args...)
 	if len(stdinBytes) > 0 {
 		cmd.Stdin = bytes.NewReader(stdinBytes)
+	}
+	if wantsStream(r) {
+		streamCommand(w, cmd)
+		return
 	}
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
 
-	runErr := cmd.Run()
-	exitCode := 0
-	if runErr != nil {
-		var ee *exec.ExitError
-		if errors.As(runErr, &ee) {
-			exitCode = ee.ExitCode()
-		} else {
-			exitCode = 1
-			if stderrBuf.Len() == 0 {
-				stderrBuf.WriteString(runErr.Error())
-			}
-		}
+	exitCode, startErr := exitCodeOf(cmd.Run())
+	if startErr != nil && stderrBuf.Len() == 0 {
+		stderrBuf.WriteString(startErr.Error())
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -207,14 +207,6 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[BROKER][WARN] %v", aerr)
 	}
 
-	tmpDir, err := os.MkdirTemp("", "broker-cp-*")
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "tempdir_failed"})
-		return
-	}
-	defer os.RemoveAll(tmpDir)
-	tmpFile := filepath.Join(tmpDir, "payload")
-
 	switch req.Direction {
 	case "to_container":
 		raw, derr := base64.StdEncoding.DecodeString(req.DataB64)
@@ -222,14 +214,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_data_b64"})
 			return
 		}
-		// Use 0644 on the staged file (inside the 0700 tmpDir) so non-root scanner containers
-		// can read files copied via `docker cp` regardless of container UID.
-		if werr := os.WriteFile(tmpFile, raw, 0644); werr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write_failed"})
-			return
-		}
 		var stderrBuf bytes.Buffer
-		cmd := exec.CommandContext(r.Context(), "docker", "cp", tmpFile, req.Container+":"+req.ContainerPath)
+		cmd := dockerCommand(r.Context(), copyInArgs(req.Container, req.ContainerPath)...)
+		cmd.Stdin = bytes.NewReader(raw)
 		cmd.Stderr = &stderrBuf
 		if cerr := cmd.Run(); cerr != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -241,8 +228,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"exit_code": 0})
 
 	case "from_container":
-		var stderrBuf bytes.Buffer
-		cmd := exec.CommandContext(r.Context(), "docker", "cp", req.Container+":"+req.ContainerPath, tmpFile)
+		var stdoutBuf, stderrBuf bytes.Buffer
+		cmd := dockerCommand(r.Context(), copyOutArgs(req.Container, req.ContainerPath)...)
+		cmd.Stdout = &stdoutBuf
 		cmd.Stderr = &stderrBuf
 		if cerr := cmd.Run(); cerr != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -251,14 +239,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		raw, rerr := os.ReadFile(tmpFile)
-		if rerr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "read_failed"})
-			return
-		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"exit_code": 0,
-			"data_b64":  base64.StdEncoding.EncodeToString(raw),
+			"data_b64":  base64.StdEncoding.EncodeToString(stdoutBuf.Bytes()),
 		})
 
 	default:

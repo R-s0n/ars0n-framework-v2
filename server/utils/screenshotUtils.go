@@ -259,6 +259,9 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 	}
 
 	argv, settingNotes := buildNucleiScreenshotCommandWithList(urlsPath, customUserAgent, customHeader, screenshotTool, screenshotSettings)
+	shots := newNucleiScreenshotRun(scanID)
+	defer shots.cleanup(ctx)
+	argv = append(argv, shots.templateArgs()...)
 	for _, note := range settingNotes {
 		log.Printf("[INFO] Nuclei screenshot settings: %s", note)
 	}
@@ -291,7 +294,7 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 			scanID,
 			"error",
 			stdout.String(),
-			fmt.Sprintf("Command failed: %v\nStderr: %s", err, stderr.String()),
+			fmt.Sprintf("Nuclei stopped: %s\n%s", nucleiFailureReason(err, stderr.String()), stderr.String()),
 			cmd.String(),
 			time.Since(startTime).String(),
 		)
@@ -305,91 +308,15 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		log.Printf("[INFO] Nuclei screenshot scan %s stopped; salvaging screenshots already written", scanID)
 	}
 
-	// Read and process screenshot files (RC3 housekeeping context so salvage works after cancel)
-	var results []string
-	lsCtx, lsCancel := scanHousekeepingCtx(ctx)
-	screenshotFiles, err := exec.CommandContext(lsCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "ls", "/app/screenshots/").Output()
-	lsCancel()
+	results, err := shots.collect(ctx, scopeTargetID, urls)
 	if err != nil {
 		if isCancelled {
 			UpdateNucleiScreenshotScanStatus(scanID, "cancelled", "", stderr.String(), cmd.String(), time.Since(startTime).String())
 			return
 		}
-		log.Printf("[ERROR] Failed to list screenshot files for scan ID %s: %v", scanID, err)
-		UpdateNucleiScreenshotScanStatus(
-			scanID,
-			"error",
-			"",
-			fmt.Sprintf("Failed to list screenshot files: %v", err),
-			cmd.String(),
-			time.Since(startTime).String(),
-		)
+		log.Printf("[ERROR] Screenshots of scan %s: %v", scanID, err)
+		UpdateNucleiScreenshotScanStatus(scanID, "error", "", err.Error(), cmd.String(), time.Since(startTime).String())
 		return
-	}
-
-	log.Printf("[DEBUG] Found screenshot files: %s", string(screenshotFiles))
-	fileList := strings.Split(string(screenshotFiles), "\n")
-	log.Printf("[DEBUG] Processing %d screenshot files", len(fileList))
-
-	for _, file := range fileList {
-		if file == "" || !strings.HasSuffix(file, ".png") {
-			log.Printf("[DEBUG] Skipping invalid file: %s", file)
-			continue
-		}
-
-		log.Printf("[DEBUG] Processing screenshot file: %s", file)
-
-		// Read the screenshot file
-		catCtx, catCancel := scanHousekeepingCtx(ctx)
-		imgData, err := exec.CommandContext(catCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "cat", "/app/screenshots/"+file).Output()
-		catCancel()
-		if err != nil {
-			log.Printf("[WARN] Failed to read screenshot file %s: %v", file, err)
-			continue
-		}
-		log.Printf("[DEBUG] Read screenshot file, size: %d bytes", len(imgData))
-
-		// Convert the URL-safe filename back to a real URL
-		url := strings.TrimSuffix(file, ".png")
-		url = strings.ReplaceAll(url, "__", "://")
-		url = strings.ReplaceAll(url, "_", ".")
-
-		// Normalize the URL
-		url = NormalizeURL(url)
-
-		// Skip URLs with encoded characters that are nuclei test paths
-		if strings.Contains(url, "%") {
-			log.Printf("[DEBUG] Skipping nuclei test URL with encoded characters: %s", url)
-			continue
-		}
-
-		log.Printf("[DEBUG] Processing screenshot for URL: %s", url)
-
-		// Update target URL with screenshot scoped to this target
-		screenshot := base64.StdEncoding.EncodeToString(imgData)
-		log.Printf("[DEBUG] Base64 encoded screenshot size: %d bytes", len(screenshot))
-		if err := UpdateTargetURLFromScreenshot(scopeTargetID, url, screenshot); err != nil {
-			log.Printf("[WARN] Failed to update target URL screenshot for %s: %v", url, err)
-		}
-
-		// Create the result object for the scan results
-		result := struct {
-			Matched    string `json:"matched"`
-			Screenshot string `json:"screenshot"`
-			Timestamp  string `json:"timestamp"`
-		}{
-			Matched:    url,
-			Screenshot: screenshot,
-			Timestamp:  time.Now().Format(time.RFC3339),
-		}
-
-		// Convert to JSON and add to results
-		jsonResult, err := json.Marshal(result)
-		if err != nil {
-			log.Printf("[WARN] Failed to marshal screenshot result for %s: %v", url, err)
-			continue
-		}
-		results = append(results, string(jsonResult))
 	}
 
 	finalStatus := "success"
@@ -405,11 +332,6 @@ func ExecuteAndParseNucleiScreenshotScan(scanID, domain string) {
 		cmd.String(),
 		time.Since(startTime).String(),
 	)
-
-	// Clean up screenshots in the container without relying on shell glob expansion.
-	cleanCtx, cleanCancel := scanHousekeepingCtx(ctx)
-	_ = exec.CommandContext(cleanCtx, "docker", "exec", "ars0n-framework-v2-nuclei-1", "find", "/app/screenshots", "-mindepth", "1", "-delete").Run()
-	cleanCancel()
 }
 
 // UpdateNucleiScreenshotScanStatus updates the status of a Nuclei screenshot scan

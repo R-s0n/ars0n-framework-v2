@@ -189,7 +189,9 @@ func autoScanToolRequest(tool string, r *autoScanRun) (http.HandlerFunc, interfa
 	case "subdomainizer":
 		return RunSubdomainizerScan, fqdnBody, "/subdomainizer/run", nil
 	case "metadata":
-		return RunMetaDataScan, fqdnBody, "/metadata/run", nil
+		// The one handler here that finds its target by id. With the fqdn body it answered 400 and the
+		// step never ran.
+		return RunMetaDataScan, map[string]interface{}{"scope_target_id": r.targetID, "auto_scan_session_id": session}, "/metadata/run", nil
 	}
 	return nil, nil, "", nil
 }

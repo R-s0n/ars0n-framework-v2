@@ -248,6 +248,17 @@ func TestGitManifestCountsWhatEachToolActuallyLeaves(t *testing.T) {
 	if !strings.Contains(got[0].Evidence, "9 files") {
 		t.Errorf("the count belongs in the evidence: %q", got[0].Evidence)
 	}
+
+	// Nothing but the fixed file names came back. A real HEAD means .git is exposed; a page of HTML
+	// means the site answers every path, and is not a finding.
+	const noObjects = "## FILES\n## FILECOUNT\n4\n## OBJECTS\n0\n## HEAD\n%s\n## COMMITS\n## SECRETS\n"
+	got = parseGitManifest("", strings.Replace(noObjects, "%s", "ref: refs/heads/main", 1), row, "gittools")
+	if len(got) != 1 || got[0].Severity != "medium" || strings.Contains(got[0].Confidence, "reconstructed") {
+		t.Errorf("a readable HEAD without objects is exposure, not a recovered repository: %+v", got)
+	}
+	if got := parseGitManifest("", strings.Replace(noObjects, "%s", "<!doctype html>", 1), row, "gittools"); len(got) != 0 {
+		t.Errorf("a catch-all page is not an exposed repository: %+v", got)
+	}
 }
 
 // A credential in the HISTORY is the finding, and it outranks the repository being exposed.

@@ -5,9 +5,12 @@
 # Pinned to a commit on the canonical repository. No pip packages are installed: Finder/gitfinder.py
 # uses only the standard library (urllib), although its requirements.txt lists requests.
 #
+# gitdumper.sh follows object hashes with `strings` and `file`. Without them it fetched the fixed file
+# names only and no objects, and still ended normally.
+#
 # The .git directory Dumper downloads belongs to the scanned host and GitTools does not sanitize its
-# config. The GIT_CONFIG_* variables below are applied by git at command-line precedence, so they beat
-# anything in that config, for Dumper/Extractor's git ls-tree / cat-file and for the framework's
+# config, so the framework replaces it before the first git command (leakCompose.go). The GIT_*
+# variables below are the second layer: they beat anything in a repository's config, for Dumper/Extractor's git ls-tree / cat-file and for the framework's
 # manifest commands (git log, rev-list) that docker exec runs here afterwards.
 ARG ARS0N_BASE_PYTHON311=ars0n-base-python311:v2
 FROM ${ARS0N_BASE_PYTHON311}
@@ -16,8 +19,9 @@ FROM ${ARS0N_BASE_PYTHON311}
 # emSign ECC Root CA - G3 and Comodo AAA roots) and DSA-6549-1 (liblzma5). The upgrade brings both in
 # from the signed trixie-security repository, and the checks fail the build if a stale mirror did not.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl wget \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get install -y --no-install-recommends curl wget binutils file \
+    && rm -rf /var/lib/apt/lists/* \
+    && command -v strings && command -v file
 
 # Nothing is pip installed, but the base image's pip 24.0 carries advisories and a CA bundle that
 # trusts emSign ECC Root CA - G3, so it is replaced with the hash-pinned one rather than left in the
@@ -59,7 +63,9 @@ ENV HOME=/home/ars0n \
     GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
     GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
     GIT_CONFIG_KEY_2=protocol.allow GIT_CONFIG_VALUE_2=never \
-    GIT_CONFIG_KEY_3=log.showSignature GIT_CONFIG_VALUE_3=false
+    GIT_CONFIG_KEY_3=log.showSignature GIT_CONFIG_VALUE_3=false \
+    GIT_ALLOW_PROTOCOL=none \
+    GIT_NO_LAZY_FETCH=1
 WORKDIR /opt/GitTools
 USER ars0n
 ENTRYPOINT ["python", "/opt/GitTools/Finder/gitfinder.py"]

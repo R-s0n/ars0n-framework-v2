@@ -69,6 +69,15 @@ func ComposeGitDumper(v VectorInput, settings map[string]any, reportPath string)
 	return []string{"-c", command}, warnings
 }
 
+// replaceDownloadedGitConfig swaps the scanned host's .git/config for a minimal one before any git
+// command runs: git executes programs named in several config keys. git-dumper does the same itself
+// (docker/git-dumper/harden_sanitize.py).
+func replaceDownloadedGitConfig(repoDir string) string {
+	config := shellQuote(repoDir + "/.git/config")
+	return "[ -f " + config + " ] && mv " + config + " " + shellQuote(repoDir+"/.git/config.downloaded") +
+		` ; [ -d ` + shellQuote(repoDir+"/.git") + ` ] && printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n' > ` + config
+}
+
 // gitManifestScript writes everything the parser needs about a recovered repository.
 //
 // The repository itself is not the finding; what is inside it is. So the manifest records how much
@@ -100,6 +109,11 @@ func gitManifestScript(repoDir, extraDir, reportPath string) string {
 		"find " + roots + " -type f -not -path '*/.git/*' 2>/dev/null | head -200 >> " + out,
 		"echo '## FILECOUNT' >> " + out,
 		"find " + roots + " -type f 2>/dev/null | wc -l >> " + out,
+		// Whether the object store came back. HEAD and config alone are readable files, not a repository.
+		"echo '## OBJECTS' >> " + out,
+		"find " + repo + "/.git/objects -type f -not -path '*/info/*' 2>/dev/null | wc -l >> " + out,
+		"echo '## HEAD' >> " + out,
+		"head -c 200 " + repo + "/.git/HEAD 2>/dev/null >> " + out + " ; echo >> " + out,
 		"echo '## COMMITS' >> " + out,
 		"git -C " + repo + " log --all --oneline 2>/dev/null | head -100 >> " + out,
 		"echo '## SECRETS' >> " + out,
@@ -147,7 +161,7 @@ func ComposeGitTools(v VectorInput, settings map[string]any, reportPath string) 
 
 	script := "mkdir -p " + shellQuote(dumped) + " ; " +
 		"bash /opt/GitTools/Dumper/gitdumper.sh " + shellQuote(gitURL) + " " + shellQuote(dumped) +
-		" </dev/null"
+		" </dev/null ; " + replaceDownloadedGitConfig(dumped)
 
 	extracted := ""
 	if truthySetting(settings["extractCommits"]) {

@@ -133,7 +133,7 @@ func ParseAndStoreResults(scanID, domain, result string) {
 		if matches := patterns["subdomain"].FindAllString(line, -1); len(matches) > 0 {
 			log.Printf("[DEBUG] Found potential subdomain matches: %v", matches)
 			for _, subdomain := range matches {
-				if strings.Contains(subdomain, domain) {
+				if hostWithinDomain(subdomain, domain) {
 					log.Printf("[DEBUG] Valid subdomain found: %s", subdomain)
 					InsertSubdomain(scanID, subdomain)
 				} else if IsCloudDomain(subdomain) {
