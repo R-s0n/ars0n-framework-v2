@@ -535,6 +535,15 @@ func TestAddingAHostAsATargetDoesNotOpenItHere(t *testing.T) {
 	}
 }
 
+// The screens and the extension walk the list, so a new target has to answer an empty one and not null.
+func TestANewTargetHasAnEmptyHostList(t *testing.T) {
+	ctx := triageTestDB(t)
+	code, got := callAs(t, nil, GetManualCrawlHosts, urlFlowTarget(t, ctx, "https://fresh.example.com"), "", nil)
+	if hosts, ok := got["hosts"].([]any); code != http.StatusOK || !ok || len(hosts) != 0 {
+		t.Errorf("a target without recordings answers %d with hosts %v", code, got["hosts"])
+	}
+}
+
 // A data file from before recordings said which pages were opened must not leave its target with less
 // than the same target has after an update in place. A newer file says it itself.
 func TestImportedRecordingsKeepTheirOpenedPages(t *testing.T) {

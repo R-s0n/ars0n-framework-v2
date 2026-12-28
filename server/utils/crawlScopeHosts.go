@@ -306,7 +306,7 @@ func loadCrawlHosts(scopeTargetID string, scope *ScanScope) ([]CrawlHost, error)
 	}
 	defer rows.Close()
 
-	var out []CrawlHost
+	out := []CrawlHost{} // a list also when it is empty: the screens and the extension walk it
 	for rows.Next() {
 		var h CrawlHost
 		var hasHTTPS bool
@@ -621,7 +621,8 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The new targets are as visible as the one the hosts were seen from, or a restricted target's
-	// hosts would show up in everyone's list. They also belong below the same Wildcard, so its rules hold for them.
+	// hosts would show up in everyone's list. They also belong below the same Wildcard, so its rules hold
+	// for them.
 	var visibility, parentID, parentDomain string
 	if err := dbPool.QueryRow(ctx, `
 		SELECT COALESCE(t.visibility, 'workspace'), COALESCE(p.id::text, ''), COALESCE(p.scope_target, '')
