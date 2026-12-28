@@ -37,7 +37,7 @@ export const CRAWLER_SETTINGS = Object.freeze({
     { group: 'Sources', key: 'robots', label: 'Crawl robots.txt', type: 'bool', defaultValue: true, help: 'Reads robots.txt for disallowed or listed paths.' },
     { group: 'Sources', key: 'js', label: 'Parse JavaScript', type: 'bool', defaultValue: true, help: 'Extracts links and subdomains from JS files.' },
     { group: 'Sources', key: 'otherSource', label: 'Third-party sources (-a)', type: 'bool', defaultValue: true, help: 'Includes URLs from third-party archives.' },
-    { group: 'Sources', key: 'includeSubs', label: 'Include subdomains from third parties', type: 'bool', defaultValue: false, help: 'Keeps subdomains returned by third-party sources.' },
+    { group: 'Sources', key: 'includeSubs', label: 'Include subdomains from third parties', type: 'bool', defaultValue: false, help: 'Keeps subdomains returned by third-party sources. Hosts that are not in scope yet are listed for you to allow, not crawled.' },
     { group: 'Sources', key: 'includeOtherSource', label: 'Crawl third-party URLs too (-r)', type: 'bool', defaultValue: false, help: 'Actively crawls URLs returned from archives.' },
     { group: 'Scope', key: 'blacklist', label: 'Blacklist regex', type: 'text', defaultValue: '', help: 'Regex of URLs to skip.' },
     { group: 'Scope', key: 'whitelist', label: 'Whitelist regex', type: 'text', defaultValue: '', help: 'Regex of URLs to keep.' },
@@ -54,12 +54,12 @@ export const CRAWLER_SETTINGS = Object.freeze({
     { group: 'Behaviour', key: 'includeRelative', label: 'Keep relative endpoints', type: 'bool', defaultValue: true, help: 'Retains relative paths found inside scripts.' },
   ],
   waybackurls: [
-    { group: 'Query', key: 'includeSubdomains', label: 'Include subdomains of each host', type: 'bool', defaultValue: false, help: 'Queries Wayback Machine across all subdomains.' },
+    { group: 'Query', key: 'includeSubdomains', label: 'Include subdomains of each host', type: 'bool', defaultValue: false, help: 'Queries Wayback Machine across all subdomains. Hosts that are not in scope yet are listed for you to allow, and no tool requests them.' },
     { group: 'Query', key: 'timeoutMinutes', label: 'Timeout per host (minutes)', type: 'number', defaultValue: 10, min: 1, max: 60, help: 'Maximum runtime per host.' },
   ],
   gau: [
     { group: 'Providers', key: 'providers', label: 'Providers', type: 'list', defaultValue: ['wayback', 'commoncrawl', 'otx', 'urlscan'], help: 'Archive providers to query; empty uses all four.' },
-    { group: 'Query', key: 'includeSubdomains', label: 'Include subdomains of each host (--subs)', type: 'bool', defaultValue: false, help: 'Queries archives across subdomains.' },
+    { group: 'Query', key: 'includeSubdomains', label: 'Include subdomains of each host (--subs)', type: 'bool', defaultValue: false, help: 'Queries archives across subdomains. Hosts that are not in scope yet are listed for you to allow, and no tool requests them.' },
     { group: 'Query', key: 'threads', label: 'Threads', type: 'number', defaultValue: 5, min: 1, max: 50, help: 'Concurrent provider queries.' },
     { group: 'Query', key: 'timeoutSeconds', label: 'HTTP timeout (seconds)', type: 'number', defaultValue: 45, min: 1, max: 600, help: 'Per-request timeout to archive APIs.' },
     { group: 'Query', key: 'retries', label: 'Retries', type: 'number', defaultValue: 2, min: 0, max: 10, help: 'Retry attempts on transient errors.' },

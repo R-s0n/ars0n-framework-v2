@@ -1,10 +1,8 @@
 package utils
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -97,8 +95,6 @@ func (o outsideScope) hosts() map[string]int {
 
 func leftOutHost(address string) string { return firstNonEmpty(hostOf(address), address) }
 
-const leftOutHostsNamed = 5
-
 // note is the one line that says so: how many, on which hosts, and what to do about it.
 func (o outsideScope) note(scope *ScanScope, noun string) string {
 	switch len(o) {
@@ -119,34 +115,14 @@ func (o outsideScope) nothingLeft(scope *ScanScope, noun string) error {
 }
 
 func (o outsideScope) hostsAndAdvice(scope *ScanScope) string {
-	counts := o.hosts()
-	// Hosts of the target's own domain come first. The others are mostly services that somebody else runs.
-	domain := ""
-	if scope != nil {
-		domain = WholeDomainOf(scope.primary)
-	}
-	foreign := func(host string) int {
-		if domain != "" && hostWithinDomain(host, domain) {
-			return 0
-		}
-		return 1
-	}
-	hosts := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
-		return cmp.Or(foreign(a)-foreign(b), counts[b]-counts[a], strings.Compare(a, b))
-	})
-	named := make([]string, 0, leftOutHostsNamed+1)
-	for _, host := range hosts[:min(len(hosts), leftOutHostsNamed)] {
-		named = append(named, fmt.Sprintf("%s (%d)", host, counts[host]))
-	}
-	if more := len(hosts) - leftOutHostsNamed; more > 0 {
-		named = append(named, "and "+plural(more, "more host"))
-	}
-	// The advice is the one for the first host.
+	counts := hostsLeftOut(o.hosts())
+	first := counts.ranked(scope)[0]
+	// The advice is the one for the first host. A rule can be about one path, so it goes by an address.
 	var examples []string
 	for _, address := range o {
-		if leftOutHost(address) == hosts[0] {
+		if leftOutHost(address) == first {
 			examples = append(examples, address)
 		}
 	}
-	return strings.Join(named, ", ") + ". " + scope.HowToAllow(slices.Min(examples))
+	return counts.names(scope) + ". " + scope.HowToAllow(slices.Min(examples))
 }

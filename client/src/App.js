@@ -1111,6 +1111,7 @@ function App() {
   // A refused run is not a failure to report to the console. The message names the budget that is
   // short and the value that would clear it, which is only useful on screen.
   const [wafProbeRunError, setWafProbeRunError] = useState('');
+  const [wafProbeRunNote, setWafProbeRunNote] = useState('');
   // How many endpoints are currently SELECTED to be scanned, read from the saved config rather than
   // from any scan. It is the only one of the four card numbers that describes intent instead of
   // history, which is why it is not derived from wafProbeScans.
@@ -2388,6 +2389,7 @@ function App() {
     setDnsxCompanyDnsRecords([]);
     setKatanaCompanyCloudAssets([]);
     setWafProbeRunError('');
+    setWafProbeRunNote('');
     setWafProbeTargetCount(null);
     setArchiveHostCounts({ waybackurls: null, gau: null, katana: null, gospider: null });
     setToolEndpointCounts({});
@@ -4747,6 +4749,7 @@ function App() {
 
   const startWAFProbeScan = (configOverride = null) => {
     setWafProbeRunError('');
+    setWafProbeRunNote('');
     return initiateWAFProbeScan(
       activeTarget,
       setIsWAFProbeScanning,
@@ -4754,7 +4757,8 @@ function App() {
       setMostRecentWAFProbeScan,
       setMostRecentWAFProbeScanStatus,
       configOverride,
-      setWafProbeRunError
+      setWafProbeRunError,
+      setWafProbeRunNote
     );
   };
 
@@ -8126,6 +8130,7 @@ function App() {
     verdictCount,
     wafProbeCard,
     wafProbeRunError,
+    wafProbeRunNote,
     wafProbeScans,
     wafProbeTargetCount,
     wildfireProgress,

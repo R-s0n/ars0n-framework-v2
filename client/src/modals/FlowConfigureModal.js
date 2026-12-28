@@ -81,7 +81,7 @@ const SKIP_REASONS = {
   method: 'Verb not selected for this run',
   over_budget: 'Past the request budget',
   unusable_url: 'Row does not parse to an http(s) URL',
-  host_excluded: 'Host not in scope for this target',
+  host_excluded: 'Host switched off for this target',
   out_of_scope: 'Host not in scope for this target',
   deselected: 'Deselected in the Endpoints section',
 };
@@ -180,7 +180,7 @@ function rowKey(raw, url, method) {
 
 const LOCK_BY_REASON = {
   exclusion: { kind: LOCK_EXCLUSION, label: 'EXCLUDED' },
-  host_excluded: { kind: LOCK_SCOPE, label: 'NOT IN SCOPE' },
+  host_excluded: { kind: LOCK_SCOPE, label: 'SWITCHED OFF' },
   out_of_scope: { kind: LOCK_SCOPE, label: 'NOT IN SCOPE' },
 };
 
@@ -1107,7 +1107,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             r.lock
               ? r.lock.kind === LOCK_EXCLUSION
                 ? 'Excluded by a safety rule. Not a checkbox: remove it in Detection run.'
-                : 'This host is not in scope. Allow it in the results of Manual crawling, under Hosts.'
+                : 'No tool requests this host. You can allow it in the results of Manual crawling, under Hosts.'
               : true
           }
           renderLockedCheck={(r, reason) => (
@@ -1212,7 +1212,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                           {r.lock.reason ||
                             (isExcl
                               ? 'No reason was recorded with this rule.'
-                              : 'This host is not in scope for this target.')}
+                              : 'No tool requests this host. You can allow it in the results of Manual crawling, under Hosts.')}
                         </span>
                       </div>
                     </div>

@@ -273,6 +273,7 @@ export function CrawlerResultsTable({
           </div>
         </div>
       )}
+      {scan?.status === 'success' && scan.result && <div className="af-option-note mb-3">{scan.result}</div>}
 
       {showHostSummary && <ArchiveHostSummary scan={scan} />}
 

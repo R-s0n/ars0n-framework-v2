@@ -27,13 +27,13 @@ Active detection sends real requests to the endpoints already discovered on this
 
 A flow can carry both labels. When active detection reaches a flow that passive reconstruction already found, it is marked as found by both, and that agreement is information: the route is real and reachable without a browser session driving it. A flow marked active only is the more interesting kind, because nobody browsed it, which often means nobody hardened it either.
 
-Because it sends traffic, it is fenced. A host marked out of scope is never contacted, on the original endpoint and again on every redirect destination, and no setting on the run overrides that. Exclusions you wrote with a reason are enforced the same way. The verb filter runs against the verb each endpoint was observed with, so a GET-only run never invents a GET for something only ever seen as a POST. And the dry run is there to tell you what would go out, in what order, how many requests, and what is being skipped and why, before anything is sent.
+Because it sends traffic, it is fenced. A host that is not in scope is never contacted, on the original endpoint and again on every redirect destination, and no setting on the run overrides that. Exclusions you wrote with a reason are enforced the same way. The verb filter runs against the verb each endpoint was observed with, so a GET-only run never invents a GET for something only ever seen as a POST. And the dry run is there to tell you what would go out, in what order, how many requests, and what is being skipped and why, before anything is sent.
 
 ### Key points
 
 - Active detection is the only part of this card that puts traffic on the target
 - Passive only, active only, and both are three different statements about a flow
-- Out of scope is enforced on the endpoint and on every redirect destination
+- The scope is enforced on the endpoint and on every redirect destination
 - The verb selection is yours; the scope boundary is not
 
 ## Practical tips

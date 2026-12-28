@@ -285,7 +285,7 @@ func adviseOnState(s TargetState) []AdvisorFinding {
 	}
 
 	if n := len(s.WaitingHosts); n > 0 {
-		named := s.WaitingHosts[:min(n, leftOutHostsNamed)]
+		named := s.WaitingHosts[:min(n, 5)]
 		more := ""
 		if n > len(named) {
 			more = fmt.Sprintf(" and %s", plural(n-len(named), "more host"))

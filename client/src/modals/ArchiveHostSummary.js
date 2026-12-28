@@ -18,7 +18,7 @@ export function parseArchiveHostRows(scan) {
     status: r.status || 'completed',
     urls: Number(r.urls || 0),
     elapsed: r.elapsed || '',
-    error: r.error || '',
+    details: r.error || r.note || '',
   }));
 }
 
@@ -32,7 +32,7 @@ export const ArchiveHostSummary = ({ scan }) => {
       { key: 'status', label: 'Status', type: 'state', width: '120px' },
       { key: 'urls', label: 'URLs', type: 'count', width: '90px' },
       { key: 'elapsed', label: 'Duration', type: 'text', mono: true, width: '100px' },
-      { key: 'error', label: 'Error', type: 'text', wrap: true },
+      { key: 'details', label: 'Details', type: 'text', wrap: true },
     ],
     []
   );

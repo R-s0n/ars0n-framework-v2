@@ -30,6 +30,7 @@ const TITLES = {
 export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSaved }) => {
   const [probe, setProbe] = useState(null);
   const [hostTargets, setHostTargets] = useState([]);
+  const [hostNote, setHostNote] = useState('');
 
   const endpoint = `${tool}-url-config`;
   const isArchiveTool = tool === 'waybackurls' || tool === 'gau';
@@ -61,8 +62,10 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
       if (hostsRes?.ok) {
         const hostData = await hostsRes.json();
         setHostTargets(Array.isArray(hostData.targets) ? hostData.targets : []);
+        setHostNote(hostData.note || '');
       } else {
         setHostTargets([]);
+        setHostNote('');
       }
 
       return {
@@ -434,6 +437,7 @@ export const CrawlerConfigModal = ({ show, handleClose, activeTarget, tool, onSa
               ? 'Frozen to the hosts checked below. Hosts discovered by later crawls will not be added automatically.'
               : 'Read when the scan starts: your target and every host you opened or allowed by then.'}
           </div>
+          {hostNote && <Callout tone="info" compact>{hostNote}</Callout>}
           {customHosts ? (
             <PickerTable
               tableId={`crawler-hosts-${tool}`}

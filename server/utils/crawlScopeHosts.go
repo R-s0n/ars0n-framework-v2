@@ -647,6 +647,7 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 	for _, raw := range req.Hosts {
 		host := normalizeScopeHost(raw)
 		if host == "" {
+			failed[raw] = "This is not a host name."
 			continue
 		}
 		if _, ok := existing[host]; ok {

@@ -605,3 +605,40 @@ func TestImportedRecordingsKeepTheirOpenedPages(t *testing.T) {
 		})
 	}
 }
+
+// A Wildcard target covers what it always did, and nothing next to it, also for the keeper's browser.
+func TestAWildcardTargetIsUntouchedByTheHostRules(t *testing.T) {
+	scope := scopeOfTarget("Wildcard", "*.eu.example.com", nil)
+	if got := strings.Join(scope.KeeperHosts().all(), " "); got != "*.eu.example.com eu.example.com" {
+		t.Errorf("the keeper of a Wildcard target may reach %s", got)
+	}
+	if got := scope.HowToAllow("app.example.com"); strings.Contains(got, "Manual crawling") {
+		t.Errorf("a Wildcard target has no host list, but the advice is %q", got)
+	}
+}
+
+func TestSavedLoginsKeepTheirHost(t *testing.T) {
+	ctx := triageTestDB(t)
+	target := urlFlowTarget(t, ctx, "https://app.example.com")
+	flow := uuid.New().String()
+	testExec(t, ctx, `INSERT INTO auth_flows (id, scope_target_id, name, category, base_url)
+		VALUES ($1, $2, 'login', 'login', '')`, flow, target)
+	big := "POST /signin HTTP/1.1\r\nCookie: " + strings.Repeat("a=b; ", 3000) + "\r\nHost: login.example.com\r\n\r\n"
+	testExec(t, ctx, `INSERT INTO auth_flow_steps (auth_flow_id, step_order, raw_request, recorded_origin)
+		VALUES ($1, 1, $2, '')`, flow, big)
+	// Switching off the bare domain above the target is about that one name.
+	testExec(t, ctx, `INSERT INTO scope_target_scope_hosts (scope_target_id, host, in_scope, auth_host)
+		VALUES ($1, 'example.com', FALSE, FALSE)`, target)
+	hosts, err := AuthHosts(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hosts["login.example.com"]; !ok {
+		t.Errorf("the host of a saved login is not one to sign in on: %v", hosts)
+	}
+	// With the whole domain included the host is simply in scope, so the keeper sends it the program header.
+	testExec(t, ctx, `UPDATE scope_targets SET whole_domain = TRUE WHERE id = $1`, target)
+	if got := LoadScanScope(target).KeeperHosts().auth; len(got) != 0 {
+		t.Errorf("hosts that are in scope are listed as sign-in only: %v", got)
+	}
+}

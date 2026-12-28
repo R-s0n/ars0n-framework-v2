@@ -131,14 +131,12 @@ func AuthHosts(scopeTargetID string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, off := map[string]bool{}, map[string]bool{}
+	out, off := map[string]bool{}, hostsSwitchedOff(target.host, decisions)
 	domain := WholeDomainOf(target.host)
 	for _, d := range decisions {
 		if d.authHost {
 			// On the target's own domain a mark opens that one host and not the sister hosts next to it.
 			out[d.host] = domain == "" || !hostWithinDomain(d.host, domain)
-		} else if !d.inScope {
-			off[d.host] = true
 		}
 	}
 	if domain == "" {
@@ -146,7 +144,7 @@ func AuthHosts(scopeTargetID string) (map[string]bool, error) {
 	}
 
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT left(s.raw_request, 8192), s.recorded_origin, COALESCE(f.base_url, '')
+		SELECT left(s.raw_request, 65536), s.recorded_origin, COALESCE(f.base_url, '')
 		  FROM auth_flow_steps s JOIN auth_flows f ON f.id = s.auth_flow_id
 		 WHERE f.scope_target_id = $1
 		 UNION ALL

@@ -588,8 +588,9 @@ module.exports = {
         tool: 'Every vector this tool has, with selected, eligible and the reason when it is not. '
           + 'Read it before running a scan and before reporting coverage to anyone.',
         lies: 'deselected_by_operator:false with eligible:false means the TOOL cannot reach that '
-          + 'insertion point or a setting has it off, which this action cannot change. Fix it '
-          + 'through the section\'s save_settings, or use a tool that reaches the point.',
+          + 'insertion point, a setting has it off, or its host is not in scope, which this action '
+          + 'cannot change. The reason field says which. Fix a setting through the section\'s '
+          + 'save_settings, use a tool that reaches the point, or ask the user to allow the host.',
         next: 'manage_vector_selection, manage_xss',
       },
       deselect: {

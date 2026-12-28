@@ -1790,13 +1790,13 @@ func triageCredExhaustionLine(runUUID, host string, st triageFreshCredStatus) st
 		return fmt.Sprintf("[TRIAGE-CRED] %s: NOTHING THIS RUN HOLDS FOR %s HAS A LIFETIME IT CAN READ. %s. "+
 			"What remains may still be accepted and nothing this source reads can say either way, so from here "+
 			"on the authentication state of this scan is UNMEASURED rather than known. Nothing here will mint a "+
-			"credential: the host that issues it is out of scope. Open a browser session and let the manual "+
+			"credential: the host that issues it is not in scope. Open a browser session and let the manual "+
 			"crawl capture one, or read every remaining result on this host as unmeasured.",
 			runUUID, host, triageCredUnmeasuredClause(st))
 	}
 	return fmt.Sprintf("[TRIAGE-CRED] %s: NO FRESH CREDENTIAL IS ARRIVING FOR %s. "+
 		"This run was authenticating with material last seen at %s and now has none (%s). "+
-		"Nothing here will mint one: the host that issues it is out of scope. "+
+		"Nothing here will mint one: the host that issues it is not in scope. "+
 		"Open a browser session and let the manual crawl capture it, or every remaining probe "+
 		"measures the authentication wall.",
 		runUUID, host, st.LastFreshAt.UTC().Format(time.RFC3339), st.Note)

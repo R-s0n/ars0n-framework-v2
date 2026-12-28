@@ -47,6 +47,8 @@ type ScanScope struct {
 	// two usually redirects to the other.
 	primary string
 	twin    string
+	// urlTarget tells a URL target, which covers single hosts, from a Wildcard or Company target.
+	urlTarget bool
 	// Domains whose subdomains are in scope: that of a Wildcard target, or of a URL target that includes
 	// its whole domain.
 	domains map[string]bool
@@ -178,6 +180,7 @@ func scopeOfTarget(targetType, host string, rules []ScopeRule) *ScanScope {
 	case "Wildcard":
 		// *.eu.example.com is eu.example.com and what is below it, not all of example.com.
 		s := newScanScope(strings.TrimPrefix(host, "*."), nil, rules)
+		s.urlTarget, s.twin = false, ""
 		s.coverDomain(s.primary)
 		return s
 	}
@@ -206,6 +209,7 @@ func newScanScope(primaryHost string, hosts []string, rules []ScopeRule) *ScanSc
 		}
 	}
 	s.primary = primaryHost
+	s.urlTarget = true
 	s.twin = wwwTwin(primaryHost)
 	for _, h := range hosts {
 		if h = strings.ToLower(strings.Trim(strings.TrimSpace(h), ".")); h != "" && !s.isOwnHost(h) {
@@ -364,9 +368,9 @@ func LeftOutOfScope(leftOut int) string {
 	case 0:
 		return ""
 	case 1:
-		return "1 address was left out because it is out of scope."
+		return "1 address was left out because it is not in scope."
 	}
-	return fmt.Sprintf("%d addresses were left out because they are out of scope.", leftOut)
+	return fmt.Sprintf("%d addresses were left out because they are not in scope.", leftOut)
 }
 
 // NothingInScope is what a run says when scope leaves it nothing to do.
@@ -384,7 +388,7 @@ func (s *ScanScope) WhyNot(address string) string {
 		return "the scope rule is: " + RenderScopeRule(*verdict.Rule) + verdict.Rule.setOn()
 	case s.HasAllowRules():
 		return "no scope rule allows it"
-	case s != nil && s.primary != "" && !s.refuseAll && len(s.domains) == 0:
+	case s != nil && s.urlTarget && !s.refuseAll && len(s.domains) == 0:
 		return "it was not opened while recording and nobody allowed it yet"
 	}
 	return "it is outside the scope boundary: " + s.Describe()
@@ -396,7 +400,7 @@ func (s *ScanScope) HowToAllow(address string) string {
 	if verdict.Allowed {
 		return ""
 	}
-	if s != nil && s.primary != "" && !s.refuseAll && !s.HasAllowRules() &&
+	if s != nil && s.urlTarget && !s.refuseAll && !s.HasAllowRules() &&
 		(verdict.Reason != "rule_deny" || verdict.Rule.From == fromHostList) {
 		return "If your program covers it, allow the host in the results of Manual crawling, under Hosts."
 	}
@@ -434,7 +438,7 @@ type keeperHosts struct {
 	// The keeper is "using" the IdP, not testing it. A host that is in scope too (a first-party SSO host)
 	// is left out here, so it gets the header.
 	auth []string
-	// page is the target's own domain. The keeper opens one page of the application the way the user's
+	// page is the own domain of a URL target. The keeper opens one page of the application the way the user's
 	// browser does, and that page has to reach its own API to stay signed in.
 	page []string
 }
@@ -493,13 +497,11 @@ func (s *ScanScope) KeeperHosts() (hosts keeperHosts) {
 		}
 		add(authSet, ScopeRule{Kind: kind, Value: h})
 	}
-	if domain := WholeDomainOf(s.primary); domain != "" && !s.HasAllowRules() {
+	if domain := WholeDomainOf(s.primary); s.urlTarget && domain != "" && !s.HasAllowRules() {
 		hosts.page = []string{"*." + domain, domain}
 	}
-	for h := range allowSet {
-		delete(authSet, h)
-	}
 	hosts.inScope = slices.Sorted(maps.Keys(allowSet))
+	maps.DeleteFunc(authSet, func(h string, _ bool) bool { return allowSet[h] || hostAllowed(h, hosts.inScope) })
 	hosts.auth = slices.Sorted(maps.Keys(authSet))
 	return hosts
 }

@@ -13,7 +13,9 @@ export const initiateWAFProbeScan = async (
   configOverride = null,
   // Surfaces a refusal to the operator. Without it the backend's explanation of which budget is
   // short and by how much only reaches the console.
-  onError = null
+  onError = null,
+  // Gets the sentence about saved endpoints that this run leaves out.
+  onNote = null
 ) => {
   if (!activeTarget) {
     console.error('No active target provided for WAF probe scan');
@@ -68,6 +70,8 @@ export const initiateWAFProbeScan = async (
     await throwIfRefused(response);
 
     const result = await response.json();
+
+    if (typeof onNote === 'function') onNote(result.note || '');
 
     if (isMulti) {
       monitorProbeRun(

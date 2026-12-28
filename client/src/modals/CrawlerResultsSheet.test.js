@@ -64,9 +64,11 @@ describe('CrawlerResultsSheet (BUILD-SPEC 3.13.3, check 23)', () => {
         onHide={() => {}}
         activeTarget={{ id: 'target-42', scope_target: 'https://app.example.com' }}
         tool={tool}
-        scan={{ status: 'success', execution_time: '12s', created_at: new Date().toISOString() }}
+        scan={{ status: 'success', execution_time: '12s', created_at: new Date().toISOString(), result: 'Found 2 direct endpoints. 1 host was not queried.' }}
       />
     );
+
+    expect(screen.getByText('Found 2 direct endpoints. 1 host was not queried.')).toBeInTheDocument();
 
     expect(screen.getByText(expectedTitle)).toBeInTheDocument();
     await waitFor(() => {

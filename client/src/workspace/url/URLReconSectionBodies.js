@@ -179,7 +179,7 @@ export function URLStartingPointBody({ ws }) {
               onConfigure={() => ws.setShowWAFProbeConfigModal(true)}
               resultsDisabledOverride={!hasWafResults}
             >
-              {(postureLead || wafDetails.length > 0 || ws.wafProbeRunError) && (
+              {(postureLead || wafDetails.length > 0 || ws.wafProbeRunError || ws.wafProbeRunNote) && (
                 <div className="af-waf-posture">
                   {postureLead && (
                     <div className={`af-waf-posture-lead${postureDanger ? ' is-danger' : ''}`}>
@@ -194,6 +194,7 @@ export function URLStartingPointBody({ ws }) {
                       {ws.wafProbeRunError}
                     </Callout>
                   )}
+                  {ws.wafProbeRunNote && <Callout tone="info" compact>{ws.wafProbeRunNote}</Callout>}
                 </div>
               )}
             </UrlScanCard>

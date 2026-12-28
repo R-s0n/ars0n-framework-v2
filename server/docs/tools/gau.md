@@ -31,7 +31,7 @@ This table is generated directly from the application registries so names, defau
 | Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
 | Providers | `wayback, commoncrawl, otx, urlscan` | list | Archive providers to query; empty uses all four. |
-| Include subdomains of each host (--subs) | `Off` | On or off | Queries archives across subdomains. |
+| Include subdomains of each host (--subs) | `Off` | On or off | Queries archives across subdomains. Hosts that are not in scope yet are listed for you to allow, and no tool requests them. |
 | Threads | `5` | 1 to 50 | Concurrent provider queries. |
 | HTTP timeout (seconds) | `45` | 1 to 600 | Per-request timeout to archive APIs. |
 | Retries | `2` | 0 to 10 | Retry attempts on transient errors. |

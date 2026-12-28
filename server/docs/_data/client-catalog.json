@@ -3486,7 +3486,7 @@
         "label": "Include subdomains from third parties",
         "type": "bool",
         "defaultValue": false,
-        "help": "Keeps subdomains returned by third-party sources."
+        "help": "Keeps subdomains returned by third-party sources. Hosts that are not in scope yet are listed for you to allow, not crawled."
       },
       {
         "group": "Sources",
@@ -3605,7 +3605,7 @@
         "label": "Include subdomains of each host",
         "type": "bool",
         "defaultValue": false,
-        "help": "Queries Wayback Machine across all subdomains."
+        "help": "Queries Wayback Machine across all subdomains. Hosts that are not in scope yet are listed for you to allow, and no tool requests them."
       },
       {
         "group": "Query",
@@ -3638,7 +3638,7 @@
         "label": "Include subdomains of each host (--subs)",
         "type": "bool",
         "defaultValue": false,
-        "help": "Queries archives across subdomains."
+        "help": "Queries archives across subdomains. Hosts that are not in scope yet are listed for you to allow, and no tool requests them."
       },
       {
         "group": "Query",

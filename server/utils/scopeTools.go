@@ -743,7 +743,7 @@ func namesLeftOut(leftOut int) string {
 	case 0:
 		return ""
 	case 1:
-		return "1 name in the wordlist was left out because it is out of scope."
+		return "1 name in the wordlist was left out because it is not in scope."
 	}
-	return fmt.Sprintf("%d names in the wordlist were left out because they are out of scope.", leftOut)
+	return fmt.Sprintf("%d names in the wordlist were left out because they are not in scope.", leftOut)
 }

@@ -58,7 +58,7 @@ const REASON_LABEL = {
   'unverified.budget_exhausted': 'The run stopped before reaching it',
   'skipped.static_asset': 'Static asset, not measured',
   'skipped.destructive_heuristic': 'Requesting it would change state on the target',
-  'skipped.out_of_scope': 'On another host, outside this scope target, so never requested',
+  'skipped.out_of_scope': 'Its host is not in scope, so it was never requested',
 };
 
 const CONFIDENCE_META = {

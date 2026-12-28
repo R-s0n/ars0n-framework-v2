@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -226,6 +227,10 @@ func looksLikeJSONDocument(text string) bool {
 // usage_error would send an operator to fix flags that were already right.
 var toolOutputUsagePrefixes = []string{"usage:", "usage :"}
 
+// leftOutNote is what a run that went well says about addresses that are not in scope (LeftOutOfScope).
+// Several tools have no other column to say it in.
+var leftOutNote = regexp.MustCompile(`^\d+ \w+ (was|were) left out because`)
+
 // discoveryDiagnosisFrom is the shared rule, taking whatever text the caller could afford to look at.
 //
 // The listing passes the command preview and a boolean, because it never pulls stdout; the single-run
@@ -281,7 +286,7 @@ func discoveryDiagnosisFrom(status, errText, searchable string, anyOutput bool) 
 		case "success", "completed", "complete", "partial":
 			successful = true
 		}
-		if !(successful && looksLikeJSONDocument(errTrimmed)) {
+		if !successful || !looksLikeJSONDocument(errTrimmed) && !leftOutNote.MatchString(errTrimmed) {
 			return "failed"
 		}
 	}
