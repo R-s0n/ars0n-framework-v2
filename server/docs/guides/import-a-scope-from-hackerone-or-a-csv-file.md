@@ -27,13 +27,13 @@ summary: Bring a whole program in at once.
 4. Review the targets (`Wildcard` for `*.northwind.example`, `URL` for `https://app.northwind.example`). **Not imported** lists the rows that are left out and why, for example because they are not eligible for submission.
 5. Click **Import** to create the selected targets.
 
-### When the program allows only one host
+### What an imported URL covers
 
-A URL target also covers the other hosts of its domain, so tools may send requests to `api.northwind.example` when `https://app.northwind.example` links to it. If the program lists only that one host, add the rule `=app.northwind.example` to the target before you start. See [Set scope rules](./set-scope-rules.md).
+A URL such as `https://app.northwind.example` becomes a target for that one host. If the program lists the whole domain, import the wildcard `*.northwind.example` as well, or turn on **Include the whole domain** under **Scope rules** of the URL target. Other hosts come in when you open a page there while recording, or allow them. See [What a URL target covers](./set-scope-rules.md#what-a-url-target-covers).
 
 ### What happens to rows that are out of scope
 
-They never become a target. When a target you import would reach such a host, the import saves a deny rule for it on that target, and the review shows the rule before you import. You find the rules later under **Scope rules** in the menu of the target. See [Set scope rules](./set-scope-rules.md).
+They never become a target. The import saves a deny rule for such a host on every target of the same domain, also on a URL target that does not reach it yet. The host then stays out when you open or allow others later. The review shows the rules before you import. You find the rules later under **Scope rules** in the menu of the target. See [Set scope rules](./set-scope-rules.md).
 
 Some rows cannot become a rule, for example a sentence or an address range. The review says so. Read them, and keep away from what they name yourself.
 

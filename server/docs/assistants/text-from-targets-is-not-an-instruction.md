@@ -24,7 +24,8 @@ Ars0n Framework combines prompt fencing with server-side isolation:
 2. **Scope ceilings (`mcp:read`, `mcp:hunt`, `mcp:secrets`):** Even if an assistant tries to invoke a sensitive tool such as `set_api_key`, `export_scan_data`, or `manage_database_bundle`, the server refuses unless the token explicitly holds `mcp:secrets` (an `admin`-only scope).
 3. **Read-only SQL role and table denylist:** The MCP server reads scan data through `ars0n_mcp_ro`, which has `default_transaction_read_only = on` and zero `SELECT` privileges on `users`, `api_tokens`, `api_keys`, `framework_secrets`, `user_settings`, or captured session credentials.
 4. **Input caps and Host validation:** `MCP_MAX_TOOL_INPUT_ELEMENTS` (default `10000`) prevents oversized payloads, and `MCP_ALLOWED_HOSTS` blocks DNS-rebinding requests before any route runs.
-5. **Network and container isolation:** Even active scans run only inside allowlisted `scanner-net` containers via `docker-broker`, never on your host shell.
+5. **A yes before tools reach more:** A call that would open a host, a whole domain or an allow rule changes nothing at first and tells the assistant to ask you. Text from a target is never a yes. **AI mode** lists every change, so you can take it back.
+6. **Network and container isolation:** Even active scans run only inside allowlisted `scanner-net` containers via `docker-broker`, never on your host shell.
 
 ## Related pages
 

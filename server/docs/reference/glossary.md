@@ -28,6 +28,7 @@ Common security and Ars0n Framework terms used across the app and documentation:
 | **Pointer** | A ranked investigative lead in the URL workflow combining an attack vector with evidence strength (`delta_checked`, `tool_reported`, `probe_observed`, `prior_finding`, `passive_echo`). |
 | **ROI score** | Return-on-Investment score computed at **Decision point** in the Wildcard workflow to rank live web servers worth manual testing first. |
 | **Scope target** | A top-level or nested engagement target in Ars0n Framework: **Company**, **Wildcard**, or **URL**. |
+| **Scope of a URL target** | The hosts that tools may request: the target itself, the hosts of its domain where you opened a page while recording, the hosts you allowed, and the whole domain if you include it. See [What a URL target covers](../guides/set-scope-rules.md#what-a-url-target-covers). |
 | **Session Keeper (`session-keeper`)** | The isolated headless Chromium container that keeps short-lived target OAuth/JWT tokens refreshed while scans run. |
 | **Sink** | A dangerous function or operation in target code (such as `innerHTML`, a SQL query, a shell call, or a server-side HTTP fetch) where untrusted input can cause a vulnerability. |
 | **Slowburn** | Continuous Global scans mode that pulls authorized HackerOne wildcard programs and runs Auto scan on them one by one until cancelled. |

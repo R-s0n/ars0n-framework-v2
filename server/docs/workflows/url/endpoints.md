@@ -18,6 +18,8 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 2. Start the tools (**Endpoint investigation**) and watch progress on the cards or in **Activity**.
 3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
 
+**Consolidate** leaves out addresses on hosts that are not in scope, and says how many. If an API is missing, its host probably waits for you. Click **Results** on **Manual crawling**, open **Hosts**, allow what your program covers, and consolidate again.
+
 ## What good looks like
 
 The step records non-empty results and unlocks downstream steps that depend on it. Empty results mean either nothing matched or a prerequisite or API key needs attention.

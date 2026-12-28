@@ -1235,7 +1235,8 @@ function apiError(err) {
 // A headless-browser keeper holds the IdP session, reloads the unmodified SPA so the app re-mints its
 // own short-lived bearer, and harvests it into the session-token store on a loop - so a short bearer
 // does not force the operator to paste a token every few minutes. The keeper only ever runs the app's
-// own traffic and is egress-locked to {in-scope} UNION {classified auth hosts}; it never scans. The
+// own traffic and is egress-locked to {in-scope} UNION {hosts for signing in} UNION {the target's own
+// domain, which its page loads from}; it never scans. The
 // operator must have captured the session cookies first (the keeper seeds from them); when the
 // long-lived IdP cookie finally dies, the keeper parks as needs_recapture and the operator re-captures.
 const manageSessionKeeperSchema = z.object({
@@ -1270,8 +1271,8 @@ const manageSessionKeeperSchema = z.object({
     'keep it inside the bearer lifetime (e.g. 600 for a 15-minute bearer).'),
   enabled: z.boolean().optional().describe('update: enable or disable the keeper.'),
   login_url: z.string().optional().describe(
-    'configure_login: the login page URL the headless browser navigates to. Must be inside the target ' +
-    'scope; the keeper aborts any host not on its egress allowlist.'),
+    'configure_login: the login page URL the headless browser navigates to. It has to be on the domain ' +
+    'of the target. A login page elsewhere needs its host allowed for signing in first.'),
   fill_sequence: z.array(z.object({
     selector: z.string().describe('CSS selector for the element this step acts on.'),
     action: z.enum(['type', 'click', 'waitFor', 'submit']).describe(

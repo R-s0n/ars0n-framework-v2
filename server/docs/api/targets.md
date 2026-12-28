@@ -86,6 +86,7 @@ Total endpoints in this group: **65** (from 813 registered API bindings).
 | `scope_target` | String | Required. A company name, `*.northwind.example`, or a URL. |
 | `mode` | `Passive` or `Active` | Optional. Defaults to `Passive`. |
 | `visibility` | `workspace` or `restricted` | Optional. Defaults to `workspace`. |
+| `whole_domain` | `true` or `false` | Optional, for a `URL` only. `true` lets tools request every host of its domain. Defaults to `false`. |
 
 ## Examples
 

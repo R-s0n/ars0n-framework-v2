@@ -364,8 +364,8 @@ function projectPlan(plan, params) {
   out.skip_reason_codes = {
     deselected: 'taken out of the selection on the Configure screen (manage_flow_config)',
     exclusion: 'matched an operator exclusion rule; pattern and detail say which and why',
-    host_excluded: 'the host is marked in_scope=false on this target',
-    out_of_scope: 'the host is outside the target boundary',
+    host_excluded: 'the host was switched off for this target',
+    out_of_scope: 'the host is not in scope: a rule keeps it out, or nobody allowed it yet',
     method: 'the endpoint\'s verb is not one this run is sending',
     unusable_url: 'the stored row does not parse into an http(s) URL',
     over_budget: 'max_requests was reached before this endpoint\'s turn',

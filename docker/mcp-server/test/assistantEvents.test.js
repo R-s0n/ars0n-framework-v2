@@ -80,6 +80,37 @@ test('the summary never holds secrets or free text', () => {
   assert.strictEqual(describeCall('list_targets', undefined), '');
 });
 
+test('the summary says which host, rule or domain was changed and to what', () => {
+  const hosts = ['api.example.com', 'https://cdn.example.com/x?token=SECRET'];
+  const crawl = (p) => describeCall('manage_manual_crawl', { action: 'set_host_scope', hosts, ...p });
+  assert.strictEqual(crawl({ in_scope: true }), 'api.example.com, cdn.example.com · allowed');
+  assert.strictEqual(crawl({ in_scope: false, auth_host: true }), 'api.example.com, cdn.example.com · tools keep away · for signing in');
+  assert.strictEqual(crawl({ clear: true }), 'api.example.com, cdn.example.com · decision forgotten');
+  assert.strictEqual(describeCall('manage_manual_crawl', { action: 'promote_hosts', hosts: ['a.test', 'b.test', 'c.test', 'd.test', 'e.test', 'f.test'] }),
+    'a.test, b.test, c.test, d.test and 2 more · added as targets');
+  assert.strictEqual(describeCall('manage_scope_rules', { action: 'add', typed: '!=off.example.com' }), '!=off.example.com');
+  assert.strictEqual(describeCall('manage_scope_rules', { action: 'set_whole_domain', whole_domain: true, confirm_whole_domain: 'example.com' }), 'example.com · whole domain on');
+  assert.strictEqual(describeCall('manage_scope_rules', { action: 'set_whole_domain', whole_domain: false }), 'whole domain off');
+  assert.strictEqual(describeCall('add_target', { type: 'URL', scope_target: 'https://app.example.com', whole_domain: true }), 'URL · app.example.com · whole domain on');
+  assert.strictEqual(describeCall('add_target', { type: 'URL', scope_target: 'https://app.example.com' }), 'URL · app.example.com');
+});
+
+test('a change that waits for the user is not shown as done, and a rule is read before it is deleted', async () => {
+  const sent = [];
+  const order = [];
+  const post = async (_headers, event) => {
+    await new Promise((r) => setImmediate(r));
+    order.push(event.status);
+    sent.push(event);
+  };
+  const waits = { content: [{ type: 'text', text: JSON.stringify({ changed: false, needs_confirmation: true, reason: 'x' }) }] };
+  await runWithPrincipal(principal, () => recordCalls('manage_scope_rules', async () => { order.push('call'); return waits; }, post)({ action: 'remove', rule_id: 'r1' }, {}));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual(order, ['running', 'call', 'error']);
+  assert.strictEqual(sent[0].rule_id, 'r1');
+  assert.strictEqual(sent[1].error, 'Nothing was changed. The assistant has to ask you first.');
+});
+
 test('sign-in metadata names the address the client connects to', async () => {
   const app = express();
   registerOAuthRoutes(app);

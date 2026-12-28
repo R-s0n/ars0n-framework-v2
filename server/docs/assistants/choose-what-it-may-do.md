@@ -18,7 +18,7 @@ Every MCP token and OAuth 2.1 grant enforces three least-privilege scopes:
 | Scope | Who can grant it | What the assistant can do |
 | --- | --- | --- |
 | `mcp:read` | `member` or `admin` | Read targets, subdomains, live servers, endpoints, Nuclei findings, scan results, threat models, Knowledge base articles, in-app docs (`search_docs`, `read_docs`), playbooks, and read-only `manage_*` queries. |
-| `mcp:hunt` | `member` or `admin` | Add or activate targets, start or cancel scans and workflows, replay requests, configure WAF probes, record or replay auth flows, and update notes and goals. |
+| `mcp:hunt` | `member` or `admin` | Add or activate targets, start or cancel scans and workflows, replay requests, configure WAF probes, record or replay auth flows, change scope rules and hosts, and update notes and goals. What lets tools reach more hosts needs your yes first. |
 | `mcp:secrets` | `admin` only | Manage sensitive global configuration: `set_api_key`, `delete_api_key`, `set_ai_api_key`, `delete_ai_api_key`, `manage_oob_webhook`, `update_settings`, `manage_database_bundle`, `export_scan_data`, `populate_burp`, `manage_mcp_config`, and `manage_wordlists`. |
 
 ### 2. Create a scoped token or approve OAuth scopes

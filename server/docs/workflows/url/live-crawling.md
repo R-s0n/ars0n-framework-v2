@@ -18,6 +18,8 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 2. Start the tools (**Katana**, **GoSpider**) and watch progress on the cards or in **Activity**.
 3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
 
+The crawlers visit the target and the other hosts in scope. Links to hosts that you did not open or allow are kept, but not followed. You find these hosts under **Hosts** in the results of **Manual crawling**. See [What a URL target covers](../../guides/set-scope-rules.md#what-a-url-target-covers).
+
 ## What good looks like
 
 Scans finish cleanly without rate-limit or credential errors, and the findings or records appear in the card results window.

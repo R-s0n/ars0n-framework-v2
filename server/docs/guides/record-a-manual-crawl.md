@@ -7,7 +7,7 @@ summary: Use the app yourself while the requests are saved.
 ## Before you start
 
 - Install and pair the browser extension. See [Install and pair the browser extension](./install-and-pair-the-browser-extension.md).
-- Select an active **URL** scope target (for example `https://app.northwind.example`) and review its [Scope rules](./set-scope-rules.md) so only in-scope hosts are recorded.
+- Select an active **URL** scope target (for example `https://app.northwind.example`) and review its [Scope rules](./set-scope-rules.md). Deny what must not be touched, such as `!/logout`.
 
 ## Steps
 
@@ -19,6 +19,16 @@ summary: Use the app yourself while the requests are saved.
    - Submit forms, trigger client-side API calls, edit records, and visit error states.
 5. Watch the captured request counter in the popup. Requests flush in batches to your Ars0n Framework instance automatically.
 6. When you finish exploring, click **Stop Capture** in the popup. When capturing is stopped, the extension closes its capture hooks and holds zero idle keepalive ports.
+7. In Ars0n Framework, click **Results** on the **Manual crawling** card, choose **Hosts**, and allow the hosts under **Found, not in scope yet** that your program covers.
+
+### What a recording puts in scope
+
+- The whole domain of the target is recorded, but tools request only the hosts in scope.
+- **A page that you open** puts its host in scope, when the host belongs to the domain of the target. So open only pages that your program covers.
+- **A host that only the scripts of a page call** waits until you allow it. That is often the API, so look at **Hosts** before you start the tools.
+- **Hosts of other sites**, such as a payment page or a font service, are not recorded. They are listed, and you can allow one if your program names it. Record again after that to get its requests.
+
+[What a URL target covers](./set-scope-rules.md#what-a-url-target-covers) shows this with an example.
 
 ## Check that it worked
 
@@ -28,7 +38,8 @@ summary: Use the app yourself while the requests are saved.
 
 ## If something goes wrong
 
-- **Zero requests captured:** Check that the domain you are browsing matches the target's in-scope rules in the popup. Out-of-scope domains and third-party CDNs are dropped client-side before anything leaves Chrome.
+- **Zero requests captured:** Check that the page you are browsing belongs to the domain of the target you selected in the popup, and that no scope rule shuts it out. Requests to other sites are dropped before anything leaves Chrome.
+- **The API is recorded, but no tool scans it:** Its host waits for you. Open **Hosts** in the results and click **Allow**.
 - **Missing response bodies:** Standard capture uses `webRequest` metadata only. Enable **Deep Capture** in the popup and approve Chrome's `debugger` prompt to capture full response bodies.
 - **Requests fail to flush:** Confirm your framework instance is reachable and your `ars0n_ext_...` token has not been revoked under **Account security**.
 

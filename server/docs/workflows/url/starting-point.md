@@ -18,6 +18,8 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 2. Start the tools (**Manual crawling**, **Routing and WAF probe**) and watch progress on the cards or in **Activity**.
 3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
 
+After the crawl, open **Results** on **Manual crawling** and choose **Hosts**. A page that you opened put its host in scope. A host that only the scripts called, often the API, waits until you allow it.
+
 ## What good looks like
 
 Scans finish cleanly without rate-limit or credential errors, and the findings or records appear in the card results window.
