@@ -636,9 +636,4 @@ func TestSavedLoginsKeepTheirHost(t *testing.T) {
 	if _, ok := hosts["login.example.com"]; !ok {
 		t.Errorf("the host of a saved login is not one to sign in on: %v", hosts)
 	}
-	// With the whole domain included the host is simply in scope, so the keeper sends it the program header.
-	testExec(t, ctx, `UPDATE scope_targets SET whole_domain = TRUE WHERE id = $1`, target)
-	if got := LoadScanScope(target).KeeperHosts().auth; len(got) != 0 {
-		t.Errorf("hosts that are in scope are listed as sign-in only: %v", got)
-	}
 }

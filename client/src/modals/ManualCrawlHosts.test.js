@@ -119,11 +119,11 @@ test.each([
 test('a host that stays out after Allow says why', async () => {
   onPost = (body) => {
     list = { ...list, hosts: list.hosts.map((h) => (h.host === 'api.example.com' ? { ...h, state: 'denied', decided: true } : h)) };
-    return answer(200, { hosts: body.hosts.map((name) => ({ host: name, state: 'denied', in_scope: false, reason: 'the scope rule is: DENY *.example.com' })) });
+    return answer(200, { hosts: body.hosts.map((name) => ({ host: name, state: 'denied', in_scope: false, reason: 'a scope rule keeps it out: DENY *.example.com' })) });
   };
   await show();
   fireEvent.click(screen.getByRole('button', { name: 'Allow api.example.com' }));
-  expect(await screen.findByText('Still not in scope: the scope rule is: DENY *.example.com.')).toBeInTheDocument();
+  expect(await screen.findByText('Still not in scope, because a scope rule keeps it out: DENY *.example.com.')).toBeInTheDocument();
   expect(rowOf('api.example.com')).toHaveTextContent('Denied by a rule');
 });
 
@@ -142,7 +142,7 @@ test('a decision can be taken back, the target itself has none, and a refusal is
 });
 
 test('adding a host as a target does not allow it here, and a refused one says why', async () => {
-  onPost = () => answer(200, { created: [], created_count: 0, skipped: [], failed: { 'old.example.com': 'It is excluded: the scope rule is: DENY old.example.com.' } });
+  onPost = () => answer(200, { created: [], created_count: 0, skipped: [], failed: { 'old.example.com': 'It is excluded: a scope rule keeps it out: DENY old.example.com.' } });
   await show();
   await menu('old.example.com', 'Add as URL target');
   expect(await screen.findByText(/old\.example\.com was not added\. It is excluded/)).toBeInTheDocument();

@@ -202,11 +202,11 @@ section('scope: what a decision did not change');
 {
   const note = (decision, state, inScope, reason) => decisionNote(decision, { host: 'a.example.com', state, in_scope: inScope, reason });
   check('allowed', note('allow', 'allowed', true), '');
-  check('allowed, but a rule keeps it out', note('allow', 'denied', false, 'the scope rule is: DENY a.example.com'),
-    'a.example.com is still not in scope: the scope rule is: DENY a.example.com.');
+  check('allowed, but a rule keeps it out', note('allow', 'denied', false, 'a scope rule keeps it out: DENY a.example.com'),
+    'a.example.com is still not in scope, because a scope rule keeps it out: DENY a.example.com.');
   check('for signing in', note('signIn', 'sign_in', false), '');
   check('for signing in, but a rule denies it', note('signIn', 'denied', false, 'no scope rule allows it'),
-    'a.example.com is still not in scope: no scope rule allows it.');
+    'a.example.com is still not in scope, because no scope rule allows it.');
   check('undone', note('undo', 'waiting', false, 'nobody allowed it yet'), '');
   check('undone, but a page was opened there', note('undo', 'visited', true), 'a.example.com stays in scope because you opened a page there.');
 }

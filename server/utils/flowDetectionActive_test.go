@@ -17,7 +17,7 @@ import (
 
 func flowDetectScope(primary string, extra ...string) *ScanScope {
 	s := &ScanScope{
-		primary: primary,
+		primary: primary, urlTarget: true,
 		domains: map[string]bool{RegistrableDomain(primary): true},
 		extra:   map[string]bool{},
 		refused: map[string]int{},

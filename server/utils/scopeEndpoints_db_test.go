@@ -59,19 +59,19 @@ func TestTheLineAboutWhatWasLeftOut(t *testing.T) {
 	left := outsideScope{"1": "https://api.example.com/a", "2": "https://api.example.com/b", "3": "https://img.example.com/",
 		"4": "https://cdn.other.test/1", "5": "https://cdn.other.test/2", "6": "https://cdn.other.test/3"}
 	const advice = " If your program covers it, allow the host in the results of Manual crawling, under Hosts."
-	want := "6 endpoints were left out because they are not in scope: api.example.com (2), img.example.com (1), cdn.other.test (3)." + advice
+	want := "6 endpoints were left out because they are not in scope: api.example.com (2), img.example.com, cdn.other.test (3)." + advice
 	if got := left.note(scope, "endpoint"); got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 	one := outsideScope{"1": "https://api.example.com/a"}
-	if got, want := one.note(scope, "endpoint"), "1 endpoint was left out because it is not in scope: api.example.com (1)."+advice; got != want {
+	if got, want := one.note(scope, "endpoint"), "1 endpoint was left out because it is not in scope: api.example.com."+advice; got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 	many := outsideScope{}
 	for i := range 9 {
 		many[fmt.Sprint(i)] = fmt.Sprintf("https://h%d.example.com/", i)
 	}
-	wantText(t, "the note about nine hosts", many.note(scope, "endpoint"), "h4.example.com (1), and 4 more hosts.")
+	wantText(t, "the note about nine hosts", many.note(scope, "endpoint"), "h2.example.com and 6 more.")
 	wantText(t, "a run with nothing else", many.nothingLeft(scope, "endpoint").Error(), "None of the 9 endpoints is in scope, so nothing was sent")
 
 	ruled := newScanScope("app.example.com", nil, scopeRulesFor(t, "app.example.com"))
@@ -110,7 +110,7 @@ func TestVectorsAreOnlyBuiltForHostsInScope(t *testing.T) {
 	if !slices.Equal(hosts, []string{"app.example.com"}) {
 		t.Errorf("there are vectors on %v", hosts)
 	}
-	wantText(t, "the summary", fmt.Sprint(answer["summary"]), "left out because they are not in scope: api.example.com (", "allow the host")
+	wantText(t, "the summary", fmt.Sprint(answer["summary"]), "left out because they are not in scope: api.example.com.", "allow the host")
 	if left, _ := answer["not_in_scope"].(map[string]any); left["api.example.com"] == nil {
 		t.Errorf("not_in_scope is %v", answer["not_in_scope"])
 	}
@@ -131,7 +131,7 @@ func TestWhatIsAddedByHandIsKeptAndSaysThatNothingIsSentYet(t *testing.T) {
 	if answer["added"] != 2.0 {
 		t.Errorf("added %v endpoints, want 2", answer["added"])
 	}
-	wantText(t, "the answer for an endpoint", fmt.Sprint(answer["note"]), "Nothing is sent there yet", "api.example.com (1)", "allow the host")
+	wantText(t, "the answer for an endpoint", fmt.Sprint(answer["note"]), "Nothing is sent there yet", "api.example.com", "allow the host")
 	_, answer = callAs(t, nil, AddManualEndpoint, target, "", map[string]string{"urls": "/own2"})
 	if answer["note"] != "" {
 		t.Errorf("an endpoint in scope got the note %v", answer["note"])
@@ -165,7 +165,7 @@ func TestInvestigateLeavesOutAWaitingHostAndKeepsItsResults(t *testing.T) {
 	if status != "completed" {
 		t.Fatalf("the reflection probe ended as %q: %s", status, message)
 	}
-	const left = "1 attack vector was left out because it is not in scope: api.example.test (1)."
+	const left = "1 attack vector was left out because it is not in scope: api.example.test."
 	wantText(t, "the reflection probe", message, left, "allow the host")
 	var stored string
 	if err := dbPool.QueryRow(target.ctx, `SELECT string_agg(status, ',') FROM vector_reflection_probes WHERE vector_id = $1 AND probed_at < NOW() - INTERVAL '1 hour'`, waiting).Scan(&stored); err != nil || stored != "reflected_raw" {
@@ -206,7 +206,7 @@ func TestEndpointValidationKeepsTheVerdictOfAWaitingHost(t *testing.T) {
 	if pre.Total != 2 {
 		t.Errorf("the run counts %d endpoints, want 2", pre.Total)
 	}
-	const left = "1 endpoint was left out because it is not in scope: api.example.test (1)."
+	const left = "1 endpoint was left out because it is not in scope: api.example.test."
 	wantText(t, "the start", pre.LeftOut, left, "allow the host")
 
 	executeEndpointScan(runID, targetID, limitTestProbe(200), pre.Total)

@@ -118,7 +118,7 @@ export default function ManualCrawlHosts({
         tone: out.length > 0 ? 'warning' : 'info',
         text: [
           done.length > 0 && `${nameOf(done)} ${choice.done(done.length === 1)}`,
-          out.length === 1 && `${outNames[0]} is still not in scope: ${out[0].reason}.`,
+          out.length === 1 && `${outNames[0]} is still not in scope, because ${out[0].reason}.`,
           out.length > 1 && `${nameOf(outNames)} are still not in scope. The reason stands next to each.`,
         ].filter(Boolean).join(' '),
         // An earlier choice is not brought back by forgetting this one.
@@ -168,7 +168,7 @@ export default function ManualCrawlHosts({
         <span className={`af-a2-badge ${h.in_scope ? 'is-success' : 'is-muted'}`}>
           {STATES[h.state] || (h.in_scope ? 'In scope' : STATES.waiting)}
         </span>
-        {!h.in_scope && stillOut[h.host] && <span className="af-option-note">Still not in scope: {stillOut[h.host]}.</span>}
+        {!h.in_scope && stillOut[h.host] && <span className="af-option-note">Still not in scope, because {stillOut[h.host]}.</span>}
       </span>
     ),
   };

@@ -195,7 +195,7 @@ export function decisionNote(decision, outcome) {
   }
   if (decision === 'signIn' && inScope) return `${host} stays in scope because it is the target itself.`;
   if (inScope || state === 'sign_in') return '';
-  return `${host} is still not in scope${reason ? `: ${reason}` : ''}.`;
+  return `${host} is still not in scope${reason ? `, because ${reason}` : ''}.`;
 }
 
 /* ------------------------------------------------------------------ hosts of older versions */

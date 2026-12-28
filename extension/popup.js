@@ -483,7 +483,7 @@ function renderScope() {
   if (view) line = view.line;
   else if (error && recording) line = 'The scope of this target could not be read.';
   else if (error) line = 'The scope of this target is not known, so a recording cannot start.';
-  else if (targetId) line = 'Reading the scope...';
+  else if (targetId || currentScopeTargetId()) line = 'Reading the scope...';
 
   // Only rebuilt when something changed, or the poll would replace a button under the pointer.
   const signature = JSON.stringify([line, view, problem, scopeNote]);

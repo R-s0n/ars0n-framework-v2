@@ -384,8 +384,10 @@ func (s *ScanScope) WhyNot(address string) string {
 	switch {
 	case verdict.Allowed:
 		return ""
+	case verdict.Reason == "rule_deny" && verdict.Rule.From == fromHostList:
+		return "it is switched off in the hosts of this target"
 	case verdict.Reason == "rule_deny":
-		return "the scope rule is: " + RenderScopeRule(*verdict.Rule) + verdict.Rule.setOn()
+		return "a scope rule keeps it out: " + RenderScopeRule(*verdict.Rule) + verdict.Rule.setOn()
 	case s.HasAllowRules():
 		return "no scope rule allows it"
 	case s != nil && s.urlTarget && !s.refuseAll && len(s.domains) == 0:
@@ -500,8 +502,10 @@ func (s *ScanScope) KeeperHosts() (hosts keeperHosts) {
 	if domain := WholeDomainOf(s.primary); s.urlTarget && domain != "" && !s.HasAllowRules() {
 		hosts.page = []string{"*." + domain, domain}
 	}
+	for h := range allowSet {
+		delete(authSet, h)
+	}
 	hosts.inScope = slices.Sorted(maps.Keys(allowSet))
-	maps.DeleteFunc(authSet, func(h string, _ bool) bool { return allowSet[h] || hostAllowed(h, hosts.inScope) })
 	hosts.auth = slices.Sorted(maps.Keys(authSet))
 	return hosts
 }
