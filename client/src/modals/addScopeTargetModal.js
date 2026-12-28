@@ -3,6 +3,7 @@ import { Form } from 'react-bootstrap';
 import { AppModal, Button, Callout } from '../components/ui';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES, targetTypeById } from '../data/targetTypes';
 import { PRACTICE_TARGETS, PRACTICE_TARGETS_DOC } from '../data/practiceTargets';
+import { wholeDomainChoice } from '../utils/wholeDomain';
 
 /**
  * AddScopeTargetModal (BUILD-SPEC 3.15.1 row 3, 3.20.2 + Boards 10 & 11).
@@ -68,6 +69,7 @@ export default function AddScopeTargetModal({
     setPlannedNotice('');
     handleSelect?.('type', typeId);
     handleSelect?.('workflowId', '');
+    handleSelect?.('wholeDomain', false);
   };
 
   const announcePlanned = (rec) => {
@@ -152,7 +154,9 @@ export default function AddScopeTargetModal({
 
   const typed = String(selections.inputText || '').trim() !== '' && !practiceSite;
   const isRestricted = selections.visibility === 'restricted';
-  const combinedBannerError = duplicateError || errorMessage;
+  const choice = selectedTypeId === 'URL' ? wholeDomainChoice(selections.inputText) : null;
+  const refusal = choice && selections.wholeDomain && /no domain of its own/.test(errorMessage) ? errorMessage : '';
+  const combinedBannerError = duplicateError || (refusal ? '' : errorMessage);
 
   return (
     <AppModal
@@ -271,6 +275,29 @@ export default function AddScopeTargetModal({
             <div className="af-a5-hint mt-1">{practiceSite ? practiceSite.rule : selectedRec.inputHint}</div>
           )}
         </Form.Group>
+
+        {choice && (
+          <div>
+            <Form.Check
+              type="checkbox"
+              id="scopeTargetWholeDomain"
+              className="af-a5-muted"
+              label={choice.domain ? `Include the whole domain ${choice.domain}` : 'Include the whole domain'}
+              checked={Boolean(selections.wholeDomain)}
+              isInvalid={Boolean(refusal)}
+              aria-invalid={Boolean(refusal)}
+              aria-describedby="scopeTargetWholeDomainHint"
+              onChange={(e) => handleSelect?.('wholeDomain', e.target.checked)}
+            />
+            <div
+              id="scopeTargetWholeDomainHint"
+              className={refusal ? 'invalid-feedback d-block' : 'af-a5-hint mt-1'}
+              role={refusal ? 'alert' : undefined}
+            >
+              {refusal || `Without it, tools request only ${choice.host} and the hosts you open while recording.`}
+            </div>
+          </div>
+        )}
 
         <div className="af-practice">
           <Button

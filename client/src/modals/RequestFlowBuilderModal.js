@@ -1864,7 +1864,7 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
         {((preview && !preview.in_scope) || step.error || problems > 0 || loops.length > 0 || (vars && vars.broken > 0)) && (
           <div className="af-rq-line">
             {preview && !preview.in_scope && (
-              <span title={preview.refusal || undefined}><StatusPill label="Out of scope" tone="warning" /></span>
+              <span title={preview.refusal || undefined}><StatusPill label="Not in scope" tone="warning" /></span>
             )}
             {vars && vars.broken > 0 && (
               <StatusPill label={`${countOf(vars.broken, 'values')} missing`} tone="warning" />
@@ -2734,7 +2734,8 @@ export const RequestFlowBuilderModal = ({ show, handleClose, activeTarget, initi
       ),
       lastRun && lastRun.refused_hosts.length > 0 && (
         <Callout key="refused" tone="warning" compact>
-          Not sent, because these hosts are out of scope: {lastRun.refused_hosts.join(', ')}.
+          Not sent, because these hosts are not in scope: {lastRun.refused_hosts.join(', ')}. Allow them in the results of
+          Manual crawling, under Hosts, if your program covers them.
         </Callout>
       ),
       variableModel.brokenSteps > 0 && (

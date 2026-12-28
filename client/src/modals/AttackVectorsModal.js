@@ -14,6 +14,7 @@ import {
 } from '../components/ui';
 import ReflectionResultsPanel, { survivedSummary } from './ReflectionResultsPanel';
 import ReflectionTag from '../components/ReflectionTag';
+import { NotInScopeTag, useNotInScope } from '../components/NotInScope';
 import { insertionPointLabel } from '../workspace/shared/threatHelpers';
 import {
   reflectionBadge,
@@ -233,6 +234,7 @@ export function VectorDetail({ vector, request, note, onNoteChange, onSaveNote, 
 }
 
 function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
+  const notInScope = useNotInScope(activeTarget?.id, show);
   const [vectors, setVectors] = useState([]);
   const [tab, setTab] = useState('vectors');
   const [reloadKey, setReloadKey] = useState(0);
@@ -430,6 +432,12 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         label: 'Host',
         type: 'host',
         accessor: (v) => v.domain || '',
+        render: (v) => (
+          <span>
+            <span className="af-mono">{v.domain}</span>
+            {notInScope(v.domain) && <NotInScopeTag />}
+          </span>
+        ),
       },
       {
         key: 'path',
@@ -511,7 +519,7 @@ function AttackVectorsModal({ show, handleClose, activeTarget, onChanged }) {
         ),
       },
     ],
-    []
+    [notInScope]
   );
 
   const rowActions = useMemo(

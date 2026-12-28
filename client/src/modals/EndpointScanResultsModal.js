@@ -10,6 +10,7 @@ import {
   Tabs,
   standardRowActions,
 } from '../components/ui';
+import { NotInScopeTag, useNotInScope } from '../components/NotInScope';
 import { countOf, formatBytes, formatCount, formatTimestamp } from '../utils/formatters';
 
 const STATUS_META = {
@@ -115,7 +116,7 @@ function describeCalibration(cal) {
       ok: true,
       text: `Requests were confined to ${cal.scope}` +
         (cal.out_of_scope_hosts
-          ? `. ${countOf(cal.out_of_scope_hosts, 'other hosts')} found in the results, but no request was sent there.`
+          ? `. ${countOf(cal.out_of_scope_hosts, 'other hosts')} found in the results, but no request was sent there. To test one, allow it in the results of Manual crawling, under Hosts.`
           : '.'),
     });
   }
@@ -175,6 +176,11 @@ const SignalCard = ({ signal }) => (
 
 const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
   const [data, setData] = useState(null);
+  const notInScope = useNotInScope(scopeTargetId, show);
+  const byHost = {
+    key: (r) => r.__host,
+    label: (host, rows) => <>{`${host} (${formatCount(rows.length)})`}{notInScope(host) && <NotInScopeTag />}</>,
+  };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState('validate');
@@ -453,10 +459,7 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
             error={error}
             onRetry={load}
             rowKey={(r) => r.__key}
-            groupBy={{
-              key: (r) => r.__host,
-              label: (host, grpRows) => `${host} (${formatCount(grpRows.length)})`,
-            }}
+            groupBy={byHost}
             filter={{
               preset: 'triage',
               placeholder: 'Filter URLs, methods, reasons or titles\u2026 (-term to exclude)',
@@ -578,10 +581,7 @@ const EndpointScanResultsModal = ({ show, handleClose, scopeTargetId }) => {
             error={error}
             onRetry={load}
             rowKey={(r) => r.__key}
-            groupBy={{
-              key: (r) => r.__host,
-              label: (host, grpRows) => `${host} (${formatCount(grpRows.length)})`,
-            }}
+            groupBy={byHost}
             expandable={{
               isExpandable: (r) =>
                 r.__signals.length > 0 || r.__technologies.length > 0 || r.__missingHeaders.length > 0

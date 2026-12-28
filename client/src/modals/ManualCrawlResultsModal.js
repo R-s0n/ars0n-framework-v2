@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppModal,
   Button,
@@ -10,8 +10,11 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
-import ScopeRules, { useScopeRules } from '../components/ScopeRules';
-import { countOf, formatCount, formatTimestamp } from '../utils/formatters';
+import { NotInScopeTag } from '../components/NotInScope';
+import { useScopeRules } from '../components/ScopeRules';
+import ManualCrawlHosts from './ManualCrawlHosts';
+import { countOf, formatTimestamp } from '../utils/formatters';
+import { throwIfRefused } from '../utils/scanPolling';
 
 function getParameterSignature(capture) {
   const getParamNames = capture.get_params
@@ -134,35 +137,42 @@ function buildCurl(capture) {
   return parts.join(' \\\n');
 }
 
-const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
+const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId, initialTab = 'endpoints' }) => {
   const [sessions, setSessions] = useState([]);
   const [captures, setCaptures] = useState([]);
   const [openedCaptures, setOpenedCaptures] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState('endpoints');
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [allSessions, setAllSessions] = useState([]);
   const [scopeFilter, setScopeFilter] = useState('all');
-  const [hosts, setHosts] = useState([]);
-  const [scopeDescription, setScopeDescription] = useState('');
-  const [hostsBusy, setHostsBusy] = useState(false);
-  const [hostNotice, setHostNotice] = useState('');
+  const [hostList, setHostList] = useState({ hosts: [] });
+  const [hostsStatus, setHostsStatus] = useState('loading');
+  const [hostsError, setHostsError] = useState('');
+  // The hosts that were only found, not recorded, take the server longer. They are read once their tab opens.
+  const [withFound, setWithFound] = useState(initialTab === 'hosts');
+  const hostsAsked = useRef(0);
   const [scopeRules, loadScopeRules] = useScopeRules(scopeTargetId);
-  const hasAllowRules = Boolean(scopeRules?.allow_rules_present);
   const [footerMeta, setFooterMeta] = useState('');
 
   const loadHosts = useCallback(async () => {
     if (!scopeTargetId) return;
+    hostsAsked.current += 1;
+    const asked = hostsAsked.current;
     try {
-      const response = await fetch(`/api/manual-crawl/hosts/${scopeTargetId}`);
-      if (!response.ok) return;
+      const response = await fetch(`/api/manual-crawl/hosts/${scopeTargetId}${withFound ? '?found=1' : ''}`);
+      await throwIfRefused(response);
       const data = await response.json();
-      setHosts(data.hosts || []);
-      setScopeDescription(data.scope || '');
-    } catch {
-      // Non-blocking
+      if (asked !== hostsAsked.current) return;
+      setHostList({ ...data, hosts: data.hosts || [] });
+      setHostsError('');
+      setHostsStatus('ready');
+    } catch (err) {
+      if (asked !== hostsAsked.current) return;
+      setHostsError(err.message);
+      setHostsStatus('error');
     }
-  }, [scopeTargetId]);
+  }, [scopeTargetId, withFound]);
 
   const loadSessions = useCallback(async () => {
     if (!scopeTargetId) return;
@@ -215,9 +225,8 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
     loadSessions();
     loadAllSessions();
     loadAllCaptures();
-    loadHosts();
     loadScopeRules();
-  }, [loadSessions, loadAllSessions, loadAllCaptures, loadHosts, loadScopeRules]);
+  }, [loadSessions, loadAllSessions, loadAllCaptures, loadScopeRules]);
 
   useEffect(() => {
     if (show && scopeTargetId) {
@@ -225,59 +234,20 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
     }
   }, [show, scopeTargetId, handleRefresh]);
 
-  const setHostScope = async (hostList, inScope) => {
-    if (!hostList.length) return;
-    setHostsBusy(true);
-    setHostNotice('');
-    try {
-      const response = await fetch(`/api/manual-crawl/hosts/${scopeTargetId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hosts: hostList, in_scope: inScope }),
-      });
-      if (!response.ok) {
-        setError('Failed to update scope');
-        return;
-      }
-      await loadHosts();
-      setHostNotice(
-        `${hostList.length} host${hostList.length === 1 ? '' : 's'} ${inScope ? 'included in' : 'excluded from'} scope.`
-      );
-    } catch (err) {
-      setError(`Error updating scope: ${err.message}`);
-    } finally {
-      setHostsBusy(false);
+  useEffect(() => {
+    if (show) loadHosts();
+  }, [show, loadHosts]);
+
+  const openTab = (tab) => {
+    setActiveTab(tab);
+    if (tab === 'hosts' && !withFound) {
+      setHostsStatus('loading');
+      setWithFound(true);
     }
   };
 
-  const promoteHosts = async (hostList) => {
-    if (!hostList.length) return;
-    setHostsBusy(true);
-    setHostNotice('');
-    try {
-      const response = await fetch(`/api/manual-crawl/hosts/${scopeTargetId}/promote`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hosts: hostList }),
-      });
-      if (!response.ok) {
-        setError('Failed to add scope targets');
-        return;
-      }
-      const data = await response.json();
-      await loadHosts();
-      const parts = [];
-      if (data.created_count) parts.push(`${data.created_count} URL target${data.created_count === 1 ? '' : 's'} added`);
-      if ((data.skipped || []).length) parts.push(`${data.skipped.length} already in your target list`);
-      const failedCount = Object.keys(data.failed || {}).length;
-      if (failedCount) parts.push(`${failedCount} failed`);
-      setHostNotice(parts.join(', ') || 'Nothing to add.');
-    } catch (err) {
-      setError(`Error adding scope targets: ${err.message}`);
-    } finally {
-      setHostsBusy(false);
-    }
-  };
+  const { hosts } = hostList;
+  const closedHosts = useMemo(() => new Set(hosts.filter((h) => !h.in_scope).map((h) => h.host)), [hosts]);
 
   const loadOpenedCapture = useCallback(async (captureId) => {
     if (!captureId) return;
@@ -317,24 +287,6 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
     [scopeFilter, directCaptures, adjacentCaptures, captures]
   );
 
-  const droppedHosts = useMemo(() => {
-    return sessions.reduce((acc, session) => {
-      Object.entries(session.observed_out_of_scope || {}).forEach(([host, count]) => {
-        acc[host] = (acc[host] || 0) + count;
-      });
-      return acc;
-    }, {});
-  }, [sessions]);
-
-  const promotableHosts = useMemo(
-    () => hosts.filter((h) => !h.is_direct && !h.existing_target_id).map((h) => h.host),
-    [hosts]
-  );
-  const excludedHosts = useMemo(
-    () => hosts.filter((h) => !h.within_target_domain && !h.in_scope).map((h) => h.host),
-    [hosts]
-  );
-
   const endpointColumns = useMemo(
     () => [
       { key: 'method', label: 'Method', type: 'method', accessor: (c) => c.method || 'GET' },
@@ -354,6 +306,14 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
         label: 'Endpoint',
         type: 'url',
         accessor: (c) => (c.is_direct ? c.endpoint : `${c.__host}${c.endpoint}`),
+        render: (c) => (
+          <span>
+            <span className="af-mono" style={{ overflowWrap: 'anywhere' }} title={c.url}>
+              {c.is_direct ? c.endpoint : `${c.__host}${c.endpoint}`}
+            </span>
+            {closedHosts.has(c.__host) && <NotInScopeTag />}
+          </span>
+        ),
         searchValue: (c) => `${c.method || ''} ${c.url || ''} ${c.endpoint || ''} ${c.__host || ''} ${c.paramSignature || ''}`,
       },
       {
@@ -387,7 +347,7 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
         accessor: (c) => c.timestamp || '',
       },
     ],
-    []
+    [closedHosts]
   );
 
   const endpointDetail = useMemo(
@@ -467,33 +427,6 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
     [openedCaptures]
   );
 
-  const hostColumns = useMemo(
-    () => [
-      { key: 'host', label: 'Host', type: 'host', accessor: (h) => h.host },
-      { key: 'requests', label: 'Requests', type: 'count', accessor: (h) => h.requests ?? 0 },
-      { key: 'endpoints', label: 'Endpoints', type: 'count', accessor: (h) => h.endpoints ?? 0 },
-      {
-        key: 'relation',
-        label: 'Relation',
-        type: 'text',
-        accessor: (h) => (h.is_direct ? 'Direct' : 'Adjacent'),
-        render: (h) => <span className="af-a2-badge is-muted">{h.is_direct ? 'Direct' : 'Adjacent'}</span>,
-      },
-      {
-        key: 'scope',
-        label: 'Scope',
-        type: 'text',
-        accessor: (h) => (h.within_target_domain ? 'always in scope' : (h.in_scope ? 'in scope' : 'excluded')),
-        render: (h) => (
-          <span className={`af-a2-badge ${h.within_target_domain || h.in_scope ? 'is-success' : 'is-danger'}`}>
-            {h.within_target_domain ? 'Always in scope' : (h.in_scope ? 'In scope' : 'Excluded')}
-          </span>
-        ),
-      },
-    ],
-    []
-  );
-
   const sessionColumns = useMemo(
     () => [
       {
@@ -521,8 +454,6 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
     { key: 'sessions', label: 'Sessions', count: sessions.length },
   ];
 
-  const droppedCount = Object.keys(droppedHosts).length;
-
   return (
     <AppModal
       show={show}
@@ -538,37 +469,18 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
           aria-label="Refresh manual crawl results"
           title="Refresh manual crawl results"
           disabled={loading}
-          onClick={handleRefresh}
+          onClick={() => {
+            handleRefresh();
+            loadHosts();
+          }}
         />
       }
-      tabs={<Tabs tabs={tabs} active={activeTab} onChange={setActiveTab} />}
+      tabs={<Tabs tabs={tabs} active={activeTab} onChange={openTab} />}
       closeInFooter
       footerMeta={footerMeta}
     >
       <div className="d-flex flex-column gap-3">
         {error && <Callout tone="danger" compact>{error}</Callout>}
-
-        {droppedCount > 0 && (
-          <details className="af-a2-card">
-            <summary style={{ cursor: 'pointer', fontSize: 'var(--font-size-13)', color: 'var(--warning-text)' }}>
-              Traffic was seen on {formatCount(droppedCount)} out-of-scope host{droppedCount === 1 ? '' : 's'} and not captured
-            </summary>
-            <div className="mt-2 d-flex flex-column gap-2">
-              <div style={{ fontSize: 'var(--font-size-12)', color: 'var(--text-secondary)' }}>
-                If the application API is among these hosts, add it in the extension popup under Scope and record again.
-              </div>
-              <div className="d-flex flex-wrap gap-2" style={{ maxHeight: '14rem', overflow: 'auto' }}>
-                {Object.entries(droppedHosts)
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([host, count]) => (
-                    <span key={host} className="af-a2-badge is-warning">
-                      {host} ({count})
-                    </span>
-                  ))}
-              </div>
-            </div>
-          </details>
-        )}
 
         {activeTab === 'endpoints' && (
           <div className="d-flex flex-column gap-3">
@@ -621,91 +533,16 @@ const ManualCrawlResultsModal = ({ show, onHide, scopeTargetId }) => {
         )}
 
         {activeTab === 'hosts' && (
-          <div className="d-flex flex-column gap-3">
-            {scopeDescription && !hasAllowRules && (
-              <div style={{ fontSize: 'var(--font-size-13)', color: 'var(--text-secondary)' }}>
-                Current scan boundary: <code className="af-mono" style={{ color: 'var(--text)' }}>{scopeDescription}</code>
-              </div>
-            )}
-
-            <details className="af-a2-card">
-              <summary style={{ cursor: 'pointer', fontSize: 'var(--font-size-13)', fontWeight: 'var(--font-weight-semibold)' }}>
-                Scope rules ({(scopeRules?.rules.length || 0) + (scopeRules?.inherited_rules.length || 0)})
-              </summary>
-              <div className="mt-3 d-flex flex-column gap-2">
-                {hasAllowRules && (
-                  <Callout tone="warning" compact>
-                    The allow rules decide what is in scope. The host list below is not used while there is one.
-                  </Callout>
-                )}
-                <ScopeRules
-                  scopeTargetId={scopeTargetId}
-                  scope={scopeRules}
-                  onChanged={async () => { await loadScopeRules(); await loadHosts(); }}
-                />
-              </div>
-            </details>
-
-            {hostNotice && <Callout tone="info" compact>{hostNotice}</Callout>}
-
-            <div className="d-flex flex-wrap gap-2">
-              <Button
-                tier="secondary"
-                size="sm"
-                disabled={hostsBusy || promotableHosts.length === 0}
-                onClick={() => promoteHosts(promotableHosts)}
-              >
-                Add all adjacent as URL targets ({promotableHosts.length})
-              </Button>
-              <Button
-                tier="secondary"
-                size="sm"
-                disabled={hostsBusy || hasAllowRules || excludedHosts.length === 0}
-                onClick={() => setHostScope(excludedHosts, true)}
-              >
-                Include all in scope ({excludedHosts.length})
-              </Button>
-            </div>
-
-            <DataTable
-              tableId="manual-crawl-hosts"
-              noun={{ one: 'host', many: 'hosts' }}
-              rows={hosts}
-              columns={hostColumns}
-              columnCap={5}
-              density="user"
-              rowKey={(h) => h.host}
-              rowActions={(h) => {
-                const items = [
-                  { key: 'copy', label: 'Copy value', icon: 'bi-clipboard', copyText: h.host },
-                ];
-                if (!h.within_target_domain && !hasAllowRules) {
-                  items.push({
-                    key: 'toggle-scope',
-                    label: h.in_scope ? 'Exclude from scope' : 'Include in scope',
-                    icon: h.in_scope ? 'bi-dash-circle' : 'bi-plus-circle',
-                    onSelect: () => setHostScope([h.host], !h.in_scope),
-                  });
-                }
-                if (!h.existing_target_id) {
-                  items.push({
-                    key: 'promote',
-                    label: 'Add as URL target',
-                    icon: 'bi-bullseye',
-                    onSelect: () => promoteHosts([h.host]),
-                  });
-                }
-                return items;
-              }}
-              copyAccessor={(h) => h.host}
-              exportFilename="manual-crawl-hosts"
-              onFooterMetaChange={setFooterMeta}
-              empty={{
-                title: 'No hosts recorded yet',
-                description: 'Record a session with the browser extension first.',
-              }}
-            />
-          </div>
+          <ManualCrawlHosts
+            scopeTargetId={scopeTargetId}
+            list={hostList}
+            status={hostsStatus}
+            error={hostsError}
+            onReload={loadHosts}
+            scopeRules={scopeRules}
+            onRulesChanged={async () => { await loadScopeRules(); await loadHosts(); }}
+            onFooterMetaChange={setFooterMeta}
+          />
         )}
 
         {activeTab === 'sessions' && (

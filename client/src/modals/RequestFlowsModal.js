@@ -2211,7 +2211,7 @@ export const RequestFlowsModal = ({
     <p className="af-rq-meta">
       {builtPlan.willSend} of {countOf(builtPlan.total, 'steps')} would be sent
       {builtPlan.hosts.length > 0 && ` to ${builtPlan.hosts.join(', ')}`}.
-      {builtPlan.skipped > 0 && ` ${builtPlan.skipped} skipped: turned off, out of scope or refused by a rule.`}
+      {builtPlan.skipped > 0 && ` ${builtPlan.skipped} skipped: turned off, not in scope or refused by a rule.`}
     </p>
   );
 
@@ -2350,7 +2350,7 @@ export const RequestFlowsModal = ({
                   <span className="af-rq-end af-rq-line is-tight">
                     {step.enabled === false && <span className="af-tag" title="Turned off, so a run skips it.">Off</span>}
                     {pv.in_scope === false && (
-                      <span title="A run does not send this step."><StatusPill label="Out of scope" tone="warning" /></span>
+                      <span title="A run does not send this step."><StatusPill label="Not in scope" tone="warning" /></span>
                     )}
                   </span>
                 </span>

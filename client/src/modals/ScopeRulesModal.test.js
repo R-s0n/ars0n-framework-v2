@@ -60,3 +60,73 @@ test('a rule that shuts out the target is stored only after a second look', asyn
   await waitFor(() => expect(posted).toEqual(['', '!example.com']));
   await waitFor(() => expect(input.value).toBe(''));
 });
+
+describe('A URL target', () => {
+  const URL_TARGET = { id: 't-2', type: 'URL', scope_target: 'https://app.example.com' };
+  const covers = (more) => ({
+    rules: [], inherited_rules: [], boundary: 'app.example.com, www.app.example.com, api.example.com',
+    legacy_hosts: ['api.example.com', 'www.app.example.com'],
+    target_boundary: { host: 'app.example.com', www_host: 'www.app.example.com', whole_domain: false, domain: 'example.com', rules_decide: false },
+    ...more,
+  });
+  const row = (label) => screen.getByText(label).parentElement;
+
+  test('shows what it covers and switches the whole domain', async () => {
+    let state = covers();
+    const sent = [];
+    global.fetch = vi.fn(async (url, init) => {
+      if (init?.method === 'PUT') {
+        sent.push([url, JSON.parse(init.body)]);
+        state = covers({ target_boundary: { ...state.target_boundary, whole_domain: true } });
+        return answer(200, {});
+      }
+      return answer(200, state);
+    });
+    render(<ScopeRulesModal target={URL_TARGET} onHide={() => {}} />);
+    const toggle = await screen.findByRole('checkbox', { name: 'Include the whole domain example.com' });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription('Other hosts of example.com wait until you open them while recording or allow them.');
+    expect(row('Your target')).toHaveTextContent('app.example.com');
+    expect(row('With www')).toHaveTextContent('www.app.example.com');
+    expect(row('Opened or allowed')).toHaveTextContent(/^Opened or allowedapi\.example\.com$/);
+    expect(screen.queryByText('Whole domain')).toBeNull();
+    // An allow rule would replace the hosts above, so it is not the example here.
+    expect(screen.getByRole('textbox', { name: 'New scope rule' }).placeholder).not.toMatch(/=/);
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(sent).toEqual([['/api/scope-rules/t-2/whole-domain', { whole_domain: true }]]);
+    expect(row('Whole domain')).toHaveTextContent('example.com and every host below it');
+  });
+
+  test('says that the hosts and the switch do not count while allow rules decide', async () => {
+    global.fetch = vi.fn(async () => answer(200, covers({
+      rules: [rule('r-1', '=api.example.com', { effect: 'allow' })], boundary: 'authored scope rules: =api.example.com',
+      target_boundary: { ...covers().target_boundary, rules_decide: true },
+    })));
+    render(<ScopeRulesModal target={URL_TARGET} onHide={() => {}} />);
+    expect(await screen.findByText(/The allow rules below decide what is in scope/)).toHaveTextContent(/do not count until those rules are gone/);
+    expect(screen.getByText('authored scope rules: =api.example.com')).toBeInTheDocument();
+  });
+
+  test('a target without a domain of its own has no switch, and a refusal is shown', async () => {
+    let state = covers({ target_boundary: { host: '192.0.2.10', whole_domain: false, rules_decide: false }, legacy_hosts: [] });
+    global.fetch = vi.fn(async (url, init) => (init?.method === 'PUT' ? answer(403, { message: 'You can only view this target.' }) : answer(200, state)));
+    const { unmount } = render(<ScopeRulesModal target={URL_TARGET} onHide={() => {}} />);
+    expect(await screen.findByText('192.0.2.10')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    unmount();
+    state = covers();
+    render(<ScopeRulesModal target={URL_TARGET} onHide={() => {}} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /whole domain/ }));
+    expect(await screen.findByText('You can only view this target.')).toBeInTheDocument();
+  });
+
+  test('a Wildcard target shows none of it', async () => {
+    global.fetch = vi.fn(async () => answer(200, covers({ boundary: 'example.com, *.example.com' })));
+    render(<ScopeRulesModal target={TARGET} onHide={() => {}} />);
+    expect(await screen.findByText('example.com, *.example.com')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText('Your target')).toBeNull();
+  });
+});

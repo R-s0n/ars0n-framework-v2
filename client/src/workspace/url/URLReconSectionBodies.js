@@ -49,6 +49,15 @@ function UrlScanCard({
   );
 }
 
+/** Hosts that were found and that no tool requests until the user decides. Shown on both cards that find them. */
+function WaitingHosts({ ws }) {
+  return (
+    <Callout tone="info" compact action={{ label: 'Review hosts', onClick: ws.handleReviewHosts }}>
+      {countOf(ws.waitingHostCount, 'hosts')} found that no tool requests yet
+    </Callout>
+  );
+}
+
 export function URLStartingPointBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
   const wafScan = useScanState('waf-probe');
@@ -129,7 +138,9 @@ export function URLStartingPointBody({ ws }) {
                   { label: 'Set up extension', onClick: ws.handleOpenExtensionInstallModal },
                 ],
               }}
-            />
+            >
+              {ws.waitingHostCount > 0 && <WaitingHosts ws={ws} />}
+            </ToolCard>
           ),
         },
         {
@@ -669,10 +680,15 @@ export function URLEndpointsBody({ ws }) {
                 ],
               }}
             >
-              {ws.endpointWorkflowError && (
-                <Callout tone="warning" compact onDismiss={() => ws.setEndpointWorkflowError('')}>
-                  {ws.endpointWorkflowError}
-                </Callout>
+              {(ws.endpointWorkflowError || ws.waitingHostCount > 0) && (
+                <>
+                  {ws.endpointWorkflowError && (
+                    <Callout tone="warning" compact onDismiss={() => ws.setEndpointWorkflowError('')}>
+                      {ws.endpointWorkflowError}
+                    </Callout>
+                  )}
+                  {ws.waitingHostCount > 0 && <WaitingHosts ws={ws} />}
+                </>
               )}
             </ToolCard>
           ),
