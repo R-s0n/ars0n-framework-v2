@@ -201,9 +201,7 @@ func ExecuteX8Scan(scanID, scopeTargetID string) {
 					"enable at least one.", all.Total))
 			return
 		}
-		UpdateX8ScanStatus(scanID, "error", "", "No valid endpoints to scan. Parameter "+
-			"enumeration runs against endpoints Validate confirmed as valid, so run Consolidate "+
-			"and Investigate first. Scope: "+sel.Scope)
+		UpdateX8ScanStatus(scanID, "error", "", sel.emptyReason())
 		return
 	}
 
@@ -473,7 +471,7 @@ func followX8Redirects(ctx context.Context, g VerbGroup, headers []map[string]st
 		if ctx.Err() != nil {
 			break
 		}
-		page, _ := crawlStart(ctx, t.RequestURL(), scope, func(host string) crawlAuth {
+		page, _, _ := crawlStart(ctx, t.RequestURL(), scope, func(host string) crawlAuth {
 			if strings.EqualFold(host, g.Host) {
 				return auth
 			}

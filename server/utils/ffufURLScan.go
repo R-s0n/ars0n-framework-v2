@@ -418,15 +418,17 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 	cfg := loadFFUFConfig(scopeTargetID)
 
 	scope := LoadScanScope(scopeTargetID)
+	redirectNote := ""
 	if !scope.AllowsURL(targetURL) {
-		UpdateFFUFURLScanStatus(scanID, "error", "", scope.NothingInScope(), "", time.Since(startTime).String())
+		UpdateFFUFURLScanStatus(scanID, "error", "", "No request was sent. "+targetURL+" is "+scope.notInScope(targetURL),
+			"", time.Since(startTime).String())
 		return
 	}
 	// ffuf cannot check where a redirect leads, or what a folder it found holds.
 	if cfg.followRedirects() {
 		follow := false
 		cfg.FollowRedirects = &follow
-		targetURL = siteInScope(runCtx, targetURL, scope)
+		targetURL, redirectNote = siteAndNote(runCtx, targetURL, scope)
 	}
 	if cfg.Recursion && scope.hasPathRules(extractDomain(targetURL)) {
 		cfg.Recursion = false
@@ -539,7 +541,7 @@ func ExecuteAndParseFFUFURLScan(scanID, targetURL, scopeTargetID string) {
 			}
 			return out
 		}(),
-		"diagnosis": diagnoseFFUF(results, pre, cfg, phaseErrors),
+		"diagnosis": strings.TrimSpace(redirectNote + " " + diagnoseFFUF(results, pre, cfg, phaseErrors)),
 		// How each phase separated a finding from the target's catch-all, so an operator can check
 		// the filter rather than trust it.
 		"calibration": func() map[string]string {

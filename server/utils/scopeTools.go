@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -60,16 +61,134 @@ func NoteLeftOut(kindKey, runID string, leftOut int) {
 }
 
 func noteOnRun(kindKey, runID, note string) {
+	addNote(kindKey, runID, note, "%[1]s = "+withNote("%[1]s"))
+}
+
+// noteOnResult is noteOnRun for a run whose result is a sentence. A text in the error column makes a run
+// that went well read as failed, so the note goes there only when the run has no result.
+func noteOnResult(kindKey, runID, note string) {
+	addNote(kindKey, runID, note, "result = CASE WHEN COALESCE(result, '') = '' THEN result ELSE "+withNote("result")+" END, "+
+		"%[1]s = CASE WHEN COALESCE(result, '') = '' THEN "+withNote("%[1]s")+" ELSE %[1]s END")
+}
+
+// withNote is SQL for the text of a column with the sentence $1 after it.
+func withNote(column string) string {
+	return `TRIM(REGEXP_REPLACE(COALESCE(` + column + `, ''), '([^.!?\s])\s*$', '\1.') || ' ' || $1)`
+}
+
+// addNote runs an update of one run, in which %[1]s stands for the column its errors go to.
+func addNote(kindKey, runID, note, set string) {
 	kind, ok := ScanKindByKey(kindKey)
 	if note == "" || !ok || kind.Table == "" || dbPool == nil {
 		return
 	}
-	column := kind.errorCol()
 	if _, err := dbPool.Exec(context.Background(), fmt.Sprintf(
-		`UPDATE %s SET %s = TRIM(REGEXP_REPLACE(COALESCE(%s, ''), '([^.!?\s])\s*$', '\1.') || ' ' || $1) WHERE %s::text = $2`,
-		kind.Table, column, column, kind.idCol()), note, runID); err != nil {
+		`UPDATE `+kind.Table+` SET `+set+` WHERE `+kind.idCol()+`::text = $2`, kind.errorCol()), note, runID); err != nil {
 		log.Printf("[SCOPE] %s %s: could not record what was left out: %v", kindKey, runID, err)
 	}
+}
+
+// hostsLeftOut counts, for each host that is not in scope, what a run left out because of that. A host that
+// somebody shut out or keeps for signing in is not counted: nobody has to decide about it again.
+type hostsLeftOut map[string]int
+
+func (h hostsLeftOut) add(scope *ScanScope, address string) {
+	if host := hostOf(address); !scope.AllowsURL(address) && scope.undecided(host) {
+		h[host]++
+	}
+}
+
+// undecided reports whether host is out of scope only because nobody opened or allowed it, or because no
+// allow rule names it.
+func (s *ScanScope) undecided(host string) bool {
+	if s.RefusesAll() || host == "" {
+		return false
+	}
+	state := s.HostState(host)
+	return state == hostStateWaiting || state == hostStateOutsideRules
+}
+
+func (s *ScanScope) sameDomain(host string) bool {
+	return s.describeHost(CrawlHost{Host: host}).SameDomain
+}
+
+// ranked lists the hosts, those of the target's own domain first and then the ones with the most.
+func (h hostsLeftOut) ranked(scope *ScanScope) []string {
+	hosts := slices.Sorted(maps.Keys(h))
+	own := map[string]bool{}
+	for _, host := range hosts {
+		own[host] = scope.sameDomain(host)
+	}
+	slices.SortStableFunc(hosts, func(a, b string) int {
+		if own[a] != own[b] {
+			if own[a] {
+				return -1
+			}
+			return 1
+		}
+		return h[b] - h[a]
+	})
+	return hosts
+}
+
+// sentence is what a run says about them. what names one of the things and done says what did not happen to
+// it: "3 scripts were not read because their host is not in scope: static.example.com. ..."
+func (h hostsLeftOut) sentence(scope *ScanScope, what, done string) string {
+	hosts, total := h.ranked(scope), 0
+	if len(hosts) == 0 {
+		return ""
+	}
+	for _, count := range h {
+		total += count
+	}
+	verb, reason := "were", "their hosts are"
+	switch {
+	case total == 1:
+		verb, reason = "was", "its host is"
+	case len(hosts) == 1:
+		reason = "their host is"
+	}
+	if strings.HasSuffix(what, "host") {
+		reason = strings.NewReplacer("its host is", "it is", "their hosts are", "they are").Replace(reason)
+	}
+	if total != 1 {
+		what += "s"
+	}
+	return fmt.Sprintf("%d %s %s %s because %s not in scope: %s. %s", total, what, verb, done, reason,
+		h.names(scope), scope.HowToAllow(hosts[0]))
+}
+
+// names lists the first three hosts, each with its count when that says something.
+func (h hostsLeftOut) names(scope *ScanScope) string {
+	hosts := h.ranked(scope)
+	var names []string
+	for _, host := range hosts[:min(3, len(hosts))] {
+		if len(hosts) > 1 && h[host] > 1 {
+			host = fmt.Sprintf("%s (%d)", host, h[host])
+		}
+		names = append(names, host)
+	}
+	if more := len(hosts) - len(names); more > 0 {
+		return fmt.Sprintf("%s and %d more", strings.Join(names, ", "), more)
+	}
+	return strings.Join(names, ", ")
+}
+
+// redirectNote is what a run says when a page sends it to an address that scope refuses.
+func (s *ScanScope) redirectNote(from, refused string) string {
+	if refused == "" {
+		return ""
+	}
+	to := hostOf(refused)
+	if to == hostOf(from) {
+		to = untilQuery(refused)
+	}
+	return hostOf(from) + " redirects to " + to + ", which is " + s.notInScope(refused)
+}
+
+// notInScope ends a sentence about an address that scope refuses: why, and what the user can do.
+func (s *ScanScope) notInScope(address string) string {
+	return "not in scope, because " + strings.TrimSuffix(s.WhyNot(address), ".") + ". " + s.HowToAllow(address)
 }
 
 // LiveWebServersInScope is LatestLiveWebServers for a tool that sends requests to them.
@@ -252,20 +371,27 @@ func ffufWordlistInScope(ctx context.Context, scope *ScanScope, fuzzURL, keyword
 // siteInScope is address on the scheme and host its first page redirects to, when that is in scope. It is
 // for a tool that must not follow redirects, because it cannot check them against the scope.
 func siteInScope(ctx context.Context, address string, scope *ScanScope) string {
-	start, _ := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
+	site, _ := siteAndNote(ctx, address, scope)
+	return site
+}
+
+// siteAndNote is siteInScope with what the run has to say when the first page leads out of scope.
+func siteAndNote(ctx context.Context, address string, scope *ScanScope) (site, note string) {
+	start, _, refused := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
+	note = scope.redirectNote(start, refused)
 	from, err := url.Parse(address)
 	if err != nil {
-		return address
+		return address, note
 	}
 	to, err := url.Parse(start)
 	if err != nil || (to.Scheme == from.Scheme && to.Host == from.Host) {
-		return address
+		return address, note
 	}
 	from.Scheme, from.Host = to.Scheme, to.Host
 	if !scope.AllowsURL(from.String()) {
-		return address
+		return address, note
 	}
-	return from.String()
+	return from.String(), note
 }
 
 // requestPatterns is the scope as two patterns for a tool that checks every address itself.
@@ -298,15 +424,15 @@ func repeaterScope(scopeTargetID, rawRequest, baseURL string, confirmed bool) (w
 	scope := LoadScanScope(scopeTargetID)
 	_, first := replayRequestTarget(rawRequest, replayEffectiveOrigin(rawRequest, baseURL))
 	if !confirmed && !scope.AllowsForAuth(first) {
-		warning = fmt.Sprintf("Not sent: %s is out of scope, because %s. Sending it can break the rules of the program.",
+		warning = fmt.Sprintf("Not sent: %s is not in scope, because %s. Sending it can break the rules of the program.",
 			untilQuery(first), strings.TrimSuffix(scope.WhyNot(first), "."))
 	}
 	return warning, func(address string) string {
 		if scope.AllowsForAuth(address) || (confirmed && extractDomain(address) == extractDomain(first)) {
 			return ""
 		}
-		return "This redirect leads out of scope, because " + strings.TrimSuffix(scope.WhyNot(address), ".") +
-			", so the chain stops here"
+		return "The chain stops here, because this redirect leads to an address that is " +
+			strings.TrimSuffix(scope.notInScope(address), ".")
 	}
 }
 
@@ -492,8 +618,10 @@ func goSpiderScopeArgs(argv []string, seedURL string, scope *ScanScope) []string
 	auth := crawlAuth{}
 	allow, _, exact := scope.URLPatterns()
 	narrowed := typed.Whitelist != "" || typed.WhitelistDomain != ""
-	cfg := confineGoSpider(typed, seedURL, &auth, scope)
-	if !narrowed && exact {
+	cfg, _ := confineGoSpider(typed, seedURL, &auth, scope)
+	if narrowed {
+		cfg.Whitelist, cfg.WhitelistDomain = typed.Whitelist, typed.WhitelistDomain
+	} else if exact {
 		// Nothing secret is sent, so the crawl may go on to the other hosts of the target.
 		cfg.Whitelist = allow
 	}

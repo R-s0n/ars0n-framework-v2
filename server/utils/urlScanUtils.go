@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1210,10 +1211,15 @@ func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 	UpdateKatanaURLScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadKatanaURLConfig(scopeTargetID)
-	targets, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
+	targets, leftOut, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
 	if err != nil {
 		UpdateKatanaURLScanStatus(scanID, "error", "", err.Error(), "", "0s")
 		return
+	}
+	scope := LoadScanScope(scopeTargetID)
+	// Without a choice the run already names the hosts whose links it did not follow.
+	if cfg.HostMode == ArchiveHostModeCustom {
+		defer noteOnResult("katana_url", scanID, unscannedHostsNote(scope, cfg.HostMode, leftOut, "crawled"))
 	}
 	selected := SelectedScanHosts(targets)
 	if len(selected) == 0 {
@@ -1222,12 +1228,15 @@ func ExecuteAndParseKatanaURLScan(scanID, targetURL, scopeTargetID string) {
 		return
 	}
 	log.Printf("[INFO] Katana crawling %d host(s) one at a time", len(selected))
-	scope := LoadScanScope(scopeTargetID)
 
 	executeCrawlerScan(ctx, "katana_url", "katana", "katana_url_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL, cfg.Headers, "",
 		func(seedURL string, t ScanHostTarget, auth *crawlAuth) []string {
 			hostCfg, scopeArgs := confineKatana(cfg, seedURL, *auth, scope)
+			// Without this Katana says nothing about the links it may not follow.
+			if !slices.Contains(scopeArgs, "-do") {
+				scopeArgs = append(scopeArgs, "-do")
+			}
 			hostCfg.Headers = auth.TypedHeaders
 			return append(buildKatanaCommand(seedURL, hostCfg, *auth), scopeArgs...)
 		},
@@ -1462,6 +1471,41 @@ func discoveredJSURLs(scopeTargetID string, limit int) []string {
 	return out
 }
 
+// scriptsLeftOut counts the scripts among urls whose host is not in scope. A site often serves its own
+// JavaScript from a host next to it, and then a run without them has read none of the application.
+func scriptsLeftOut(scope *ScanScope, urls []string) hostsLeftOut {
+	left := hostsLeftOut{}
+	for _, u := range dedupeStrings(urls) {
+		left.add(scope, u)
+	}
+	return left
+}
+
+// recordedScripts lists every script address that was found or recorded, whatever its host.
+func recordedScripts(scopeTargetID string) []string {
+	if dbPool == nil {
+		return nil
+	}
+	rows, err := dbPool.Query(context.Background(), `
+		SELECT split_part(url, '?', 1) FROM discovered_endpoints WHERE scope_target_id = $1 AND url ~* '\.js($|\?)'
+		UNION
+		SELECT split_part(url, '?', 1) FROM manual_crawl_captures WHERE scope_target_id = $1 AND url ~* '\.js($|\?)'`,
+		scopeTargetID)
+	if err != nil {
+		log.Printf("[WARN] LinkFinder could not count the recorded scripts: %v", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var u string
+		if rows.Scan(&u) == nil {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 // linkFinderJSPlan says how many of the available JavaScript files a run would actually read.
 //
 // Kept separate from the handler so the rule is testable without a database, because the rule has
@@ -1501,8 +1545,10 @@ func GetLinkFinderJSFiles(w http.ResponseWriter, r *http.Request) {
 	cfg := LoadLinkFinderURLConfig(scopeTargetID)
 	available := len(discoveredJSURLs(scopeTargetID, 0))
 	scanned, limit := linkFinderJSPlan(available, cfg.MaxJSFiles, cfg.InputSource)
+	scope := LoadScanScope(scopeTargetID)
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
+		"note":         scriptsLeftOut(scope, recordedScripts(scopeTargetID)).sentence(scope, "script", "left out"),
 		"available":    available,
 		"scanned":      scanned,
 		"max_js_files": limit,
@@ -1689,13 +1735,22 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 
 	scope := LoadScanScope(scopeTargetID)
 	if !scope.AllowsURL(scanURL) {
-		UpdateLinkFinderURLScanStatus(scanID, "error", "",
-			scanURL+" is outside this target's scope, so no request was sent. Check the scope rules and the base URL in Config.",
-			"", time.Since(startTime).String())
+		why := "No request was sent. " + scanURL + " is " + scope.notInScope(scanURL)
+		if scanURL != targetURL {
+			why += " Or change the base URL in Config."
+		}
+		UpdateLinkFinderURLScanStatus(scanID, "error", "", why, "", time.Since(startTime).String())
 		return
 	}
 
 	inputs := linkFinderInputs(scanURL, scopeTargetID, cfg)
+	var scripts []string
+	if cfg.InputSource == "discovered_js" || cfg.InputSource == "both" {
+		scripts = recordedScripts(scopeTargetID)
+	}
+	defer func() {
+		noteOnResult("linkfinder_url", scanID, scriptsLeftOut(scope, scripts).sentence(scope, "script", "left out"))
+	}()
 	if len(inputs) == 0 {
 		UpdateLinkFinderURLScanStatus(scanID, "error", "",
 			"No inputs to scan. With inputSource set to discovered_js, run Katana or GoSpider first "+
@@ -1816,7 +1871,9 @@ func ExecuteAndParseLinkFinderURLScan(scanID, targetURL, scopeTargetID string) {
 
 		cleanURLs = append(cleanURLs, links...)
 		if cfg.DomainMode && !in.isJSFile {
-			for _, script := range linkFinderPageScripts(links) {
+			pageScripts := linkFinderPageScripts(links)
+			scripts = append(scripts, pageScripts...)
+			for _, script := range pageScripts {
 				if !queued[script] && scope.AllowsURL(script) {
 					queued[script] = true
 					inputs = append(inputs, linkFinderInput{url: script, isJSFile: true})
@@ -2049,11 +2106,12 @@ func ExecuteAndParseWaybackURLsScan(scanID, targetURL, scopeTargetID string) {
 	UpdateWaybackURLsScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadWaybackURLsURLConfig(scopeTargetID)
-	targets, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
+	targets, leftOut, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
 	if err != nil {
 		UpdateWaybackURLsScanStatus(scanID, "error", "", err.Error(), "", "0s")
 		return
 	}
+	defer noteOnResult("waybackurls", scanID, unscannedHostsNote(LoadScanScope(scopeTargetID), cfg.HostMode, leftOut, "queried"))
 	selected := SelectedScanHosts(targets)
 	if len(selected) == 0 {
 		// Refused rather than run as a green zero. A custom selection that matches nothing is an
@@ -2208,11 +2266,12 @@ func ExecuteAndParseGAUURLScan(scanID, targetURL, scopeTargetID string) {
 	UpdateGAUURLScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadGAUURLConfig(scopeTargetID)
-	targets, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
+	targets, leftOut, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
 	if err != nil {
 		UpdateGAUURLScanStatus(scanID, "error", "", err.Error(), "", "0s")
 		return
 	}
+	defer noteOnResult("gau_url", scanID, unscannedHostsNote(LoadScanScope(scopeTargetID), cfg.HostMode, leftOut, "queried"))
 	selected := SelectedScanHosts(targets)
 	if len(selected) == 0 {
 		UpdateGAUURLScanStatus(scanID, "error", "",
@@ -2744,10 +2803,15 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 	UpdateGoSpiderURLScanStatus(scanID, "running", "", "", "", "")
 
 	cfg := LoadGoSpiderURLConfig(scopeTargetID)
-	targets, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
+	targets, leftOut, err := ResolveScanHosts(scopeTargetID, cfg.HostMode, cfg.SelectedHosts)
 	if err != nil {
 		UpdateGoSpiderURLScanStatus(scanID, "error", "", err.Error(), "", "0s")
 		return
+	}
+	scope := LoadScanScope(scopeTargetID)
+	// Without a choice the run already names the hosts whose links it did not follow.
+	if cfg.HostMode == ArchiveHostModeCustom {
+		defer noteOnResult("gospider_url", scanID, unscannedHostsNote(scope, cfg.HostMode, leftOut, "crawled"))
 	}
 	selected := SelectedScanHosts(targets)
 	if len(selected) == 0 {
@@ -2756,7 +2820,8 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 		return
 	}
 	log.Printf("[GOSPIDER-URL] Crawling %d host(s) one at a time", len(selected))
-	scope := LoadScanScope(scopeTargetID)
+	whitelistNote := ""
+	defer func() { noteOnResult("gospider_url", scanID, whitelistNote) }()
 
 	executeCrawlerScan(ctx, "gospider_url", "gospider", "gospider_url_scans", scanID, targetURL, scopeTargetID,
 		selected, time.Duration(cfg.TimeoutMinutes)*time.Minute, cfg.UseFFUFAuth, cfg.BaseURL, cfg.Headers, cfg.Cookie,
@@ -2770,7 +2835,10 @@ func ExecuteAndParseGoSpiderURLScan(scanID, targetURL, scopeTargetID string) {
 				hostCfg.Whitelist = ""
 				hostCfg.WhitelistDomain = ""
 			}
-			hostCfg = confineGoSpider(hostCfg, seedURL, auth, scope)
+			hostCfg, note := confineGoSpider(hostCfg, seedURL, auth, scope)
+			if note != "" {
+				whitelistNote = note
+			}
 			hostCfg.Headers, hostCfg.Cookie = auth.TypedHeaders, auth.TypedCookie
 			return buildGoSpiderCommand(seedURL, hostCfg, *auth)
 		},

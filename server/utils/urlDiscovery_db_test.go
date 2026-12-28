@@ -188,7 +188,7 @@ func discoveredURLs(t *testing.T, ctx context.Context, targetID string) []string
 }
 
 // A crawl of one host that reached its time limit used to throw away everything it had found, and
-// nothing out of scope may be requested or kept on the way.
+// nothing out of scope may be requested on the way.
 func TestACrawlThatRunsOutOfTimeKeepsWhatItFound(t *testing.T) {
 	ctx := triageTestDB(t)
 	srv, hits := hitServer(t)
@@ -200,7 +200,8 @@ func TestACrawlThatRunsOutOfTimeKeepsWhatItFound(t *testing.T) {
 	if got.status != "partial" || !strings.Contains(got.errText, "time limit") || !strings.Contains(got.errText, "The 2 URL(s)") {
 		t.Errorf("run finished as %+v, want partial with the count it kept", got)
 	}
-	if found := strings.Join(discoveredURLs(t, ctx, target), " "); found != srv.URL+"/a "+srv.URL+"/b" {
+	// The link to another host is kept, so somebody can allow the host. It is not requested.
+	if found := strings.Join(discoveredURLs(t, ctx, target), " "); found != srv.URL+"/a "+srv.URL+"/b http://localhost"+port+"/elsewhere" {
 		t.Errorf("stored %q", found)
 	}
 	if h := strings.Join(hits(), " "); h != "127.0.0.1/ 127.0.0.1/a 127.0.0.1/b" {
@@ -259,7 +260,7 @@ func TestResolveScanHostsUsesTheTargetsOwnAddress(t *testing.T) {
 		"http://app.example.test":            "http://app.example.test",
 		"https://app.example.test":           "https://app.example.test",
 	} {
-		targets, err := ResolveScanHosts(urlFlowTarget(t, ctx, address), "", nil)
+		targets, _, err := ResolveScanHosts(urlFlowTarget(t, ctx, address), "", nil)
 		if err != nil || len(targets) != 1 {
 			t.Fatalf("%s: got %v, %v", address, targets, err)
 		}

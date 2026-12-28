@@ -67,7 +67,6 @@ func GetParamEnumTargets(w http.ResponseWriter, r *http.Request) {
 	if !includeScripts {
 		where += paramEnumScriptExclusion
 	}
-	where += "\n  AND " + scope.InScopeHostSQL(InvestigationHostExpr)
 
 	// A scalar subquery rather than a LEFT JOIN, so the eligibility predicate can be used verbatim.
 	// Joining would put a second `id` and `scope_target_id` in scope and force the shared const to
@@ -90,6 +89,7 @@ func GetParamEnumTargets(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	byVerb := map[string][]paramEnumEndpointRow{}
+	leftOut := hostsLeftOut{}
 	total, enabled := 0, 0
 	for rows.Next() {
 		var e paramEnumEndpointRow
@@ -104,7 +104,8 @@ func GetParamEnumTargets(w http.ResponseWriter, r *http.Request) {
 		if paramEnumSkippedVerbs[e.Method] {
 			continue
 		}
-		if !scope.AllowsURL((ParamTarget{URL: e.URL, ObservedURL: e.RequestURL}).RequestURL()) {
+		if requested := (ParamTarget{URL: e.URL, ObservedURL: e.RequestURL}).RequestURL(); !scope.AllowsURL(requested) {
+			leftOut.add(scope, requested)
 			continue
 		}
 		e.Enabled = true
@@ -160,6 +161,8 @@ func GetParamEnumTargets(w http.ResponseWriter, r *http.Request) {
 		"enabled":         enabled,
 		"total_runs":      totalRuns,
 		"scope":           scope.Describe(),
+		"left_out":        leftOut,
+		"note":            leftOut.sentence(scope, "endpoint", "left out"),
 		"include_scripts": includeScripts,
 		"predicate": "Valid endpoints from Consolidate and Investigate" +
 			map[bool]string{true: "", false: ", excluding JavaScript bundles"}[includeScripts],
