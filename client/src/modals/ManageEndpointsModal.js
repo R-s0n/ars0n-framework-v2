@@ -9,6 +9,7 @@ import {
   Tabs,
   standardRowActions,
 } from '../components/ui';
+import { NotInScopeTag, useNotInScope } from '../components/NotInScope';
 import { showToast } from '../components/ui/ToastProvider';
 import { countOf, formatCount, formatTimestamp } from '../utils/formatters';
 
@@ -458,6 +459,7 @@ function EndpointExpandedDetail({ endpoint, showOrigin, investigation }) {
 }
 
 export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scopeTargetUrl }) {
+  const notInScope = useNotInScope(scopeTargetId, show);
   const [endpoints, setEndpoints] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -831,6 +833,7 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
               {ep.domain}
               {ep.path}
             </code>
+            {notInScope(ep.domain) && <NotInScopeTag />}
           </div>
         ),
       },
@@ -888,7 +891,7 @@ export default function ManageEndpointsModal({ show, onHide, scopeTargetId, scop
         accessor: (ep) => ep.request_count || 0,
       },
     ],
-    []
+    [notInScope]
   );
 
   const rowActions = useMemo(

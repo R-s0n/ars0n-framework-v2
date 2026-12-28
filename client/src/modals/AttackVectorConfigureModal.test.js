@@ -1120,7 +1120,7 @@ test('a refusal to send is reported as a refusal and the control stays unavailab
   const panel = document.querySelector('[data-testid="refresh-proof-tok-1"]');
   expect(panel.getAttribute('data-proof-code')).toBe('mint_out_of_scope');
   expect(panel.textContent).toContain('NOTHING WAS SENT');
-  expect(panel.textContent).toContain('out of scope');
+  expect(panel.textContent).toContain('which is not in scope');
   expect(screen.getByLabelText('Renew the session automatically during a run')).toBeDisabled();
 });
 

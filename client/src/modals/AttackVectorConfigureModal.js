@@ -597,7 +597,7 @@ const SessionRenewalSection = ({ gate, value, onChange, fieldIndex, onProve, pro
           {proof.mint_hosts && proof.mint_hosts.length > 0 && (
             <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-12)' }}>
               The new session comes from {proof.mint_hosts.join(', ')}
-              {proof.mint_in_scope ? ', which is in scope' : ', which is out of scope'}.
+              {proof.mint_in_scope ? ', which is in scope' : ', which is not in scope'}.
             </div>
           )}
         </div>

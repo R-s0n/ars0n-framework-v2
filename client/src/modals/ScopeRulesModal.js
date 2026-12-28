@@ -19,7 +19,7 @@ export default function ScopeRulesModal({ target, onHide }) {
       title="Scope rules"
       lead={`They hold for ${target?.scope_target}${HOLDS_FOR[target?.type] || ''}. Every tool obeys them, and a deny rule always wins.`}
     >
-      <ScopeRules scopeTargetId={target?.id} scope={scope} onChanged={load} />
+      <ScopeRules urlTarget={target?.type === 'URL'} scopeTargetId={target?.id} scope={scope} onChanged={load} />
     </AppModal>
   );
 }

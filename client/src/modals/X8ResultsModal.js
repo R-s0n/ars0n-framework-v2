@@ -9,10 +9,12 @@ import {
   Tabs,
   standardRowActions,
 } from '../components/ui';
+import { NotInScopeTag, useNotInScope } from '../components/NotInScope';
 import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
 
 export const X8ResultsModal = ({ show, handleClose, activeTarget, mostRecentX8Scan }) => {
   const [results, setResults] = useState([]);
+  const notInScope = useNotInScope(activeTarget?.id, show);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -225,6 +227,7 @@ export const X8ResultsModal = ({ show, handleClose, activeTarget, mostRecentX8Sc
             label: (groupId, groupRows) => (
               <>
                 <span className="af-mono">{groupId}</span>
+                {notInScope(groupRows[0]?.endpoint_url) && <NotInScopeTag />}
                 {' \u00b7 '}
                 <span style={{ color: 'var(--text-tertiary)' }}>
                   {formatCount(groupRows.length)} {groupRows.length === 1 ? 'parameter' : 'parameters'}
