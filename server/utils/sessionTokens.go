@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // Session tokens: the credential a scan carries, and the two questions an operator actually has
@@ -1504,9 +1505,12 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 	// The auth flow already contains a better probe. Its final step is, by construction, a request
 	// that only succeeds once the flow has authenticated: the page the login redirects to, or the
 	// API call the token was minted for. Replaying that URL asks the question directly.
+	//
+	// Only an address in scope can be asked: a refused request says nothing about the session.
+	scope := LoadScanScope(token.ScopeTargetID)
 	target := base + "/"
 	probeSource := "base_url"
-	if flowProbe := authFlowProbeURL(token.AuthFlowID); flowProbe != "" {
+	if flowProbe := authFlowProbeURL(token.AuthFlowID, scope); flowProbe != "" {
 		target = flowProbe
 		probeSource = "auth_flow_last_step"
 	} else if epProbe := authRequiredProbeURL(token.ScopeTargetID, host); epProbe != "" {
@@ -1516,6 +1520,10 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 		// produced false not_honoured verdicts on every static CDN and SPA shell.
 		target = epProbe
 		probeSource = "validated_auth_required_endpoint"
+	} else if !scope.AllowsURL(target) {
+		return tokenStatusError, fmt.Sprintf(
+			"The session was not checked. The sign-in has no page in scope, and %s is not in scope either, because %s. %s",
+			target, strings.TrimSuffix(scope.WhyNot(target), "."), scope.HowToAllow(target)), evidence
 	}
 	evidence["probe_url"] = target
 	evidence["probe_source"] = probeSource
@@ -1540,11 +1548,8 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 	// authenticated request received into the control request, the control would stop being
 	// anonymous, and every token on every target would come back looking honoured.
 	//
-	// SCOPED, and the comment that used to sit here was false. It said "the only URL this ever
-	// requests is the scope target's own base URL, which it builds itself, so there is nothing for
-	// a host boundary to protect against". It does not build it: authFlowProbeURL and
-	// authRequiredProbeURL read a URL out of the CORPUS with no host filter, and the corpus holds
-	// every host the crawls ever saw.
+	// SCOPED, although the URL was already chosen from scope: authFlowProbeURL and authRequiredProbeURL
+	// read it out of the CORPUS, and the corpus holds every host the crawls ever saw.
 	//
 	// MEASURED on the engaged target: 5 distinct auth-required hosts, and the ORDER BY url LIMIT 1
 	// picks api-wallet-partnerx.staging-v2.northwind.example, which is explicitly OUT OF SCOPE on that
@@ -1556,7 +1561,7 @@ func runSessionTokenValidation(token SessionToken) (string, string, map[string]i
 	// excluded host. The boundary belongs here rather than at the call sites, which is the same
 	// lesson ScanClient.Do's own header records about this having leaked twice before.
 	client := NewScanClient(budget, 20*time.Second, "", nil).
-		WithScope(LoadScanScope(token.ScopeTargetID))
+		WithScope(scope)
 
 	// Companions go on BOTH arms, which is the whole point of separating them from credentials.
 	//
@@ -2572,8 +2577,7 @@ func authRequiredProbeURL(scopeTargetID, host string) string {
 	// an anonymous control gets 401/403. A route whose authed arm was itself 403 is an object owned by
 	// someone else (the IDOR-protected-object trap) and refuses the owner too, so it cannot grade the
 	// session. http_status is the authenticated status, because validation runs with the active token.
-	var url string
-	err := dbPool.QueryRow(context.Background(), `
+	rows, err := dbPool.Query(context.Background(), `
 		SELECT url FROM endpoint_validation_results
 		WHERE scope_target_id = $1
 		  AND status = 'valid'
@@ -2581,14 +2585,22 @@ func authRequiredProbeURL(scopeTargetID, host string) string {
 		  AND COALESCE(method,'GET') IN ('GET','HEAD')
 		  AND lower(split_part(url,'/',3)) = lower($2)
 		ORDER BY (CASE WHEN http_status BETWEEN 200 AND 299 THEN 0 ELSE 1 END), url
-		LIMIT 1`, scopeTargetID, host).Scan(&url)
+		LIMIT 50`, scopeTargetID, host)
 	if err != nil {
 		return ""
 	}
-	return url
+	urls, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(urls) == 0 {
+		return ""
+	}
+	// A rule may have shut some of them out since they were checked.
+	if inScope, _ := LoadScanScope(scopeTargetID).Keep(urls); len(inScope) > 0 {
+		return inScope[0]
+	}
+	return ""
 }
 
-func authFlowProbeURL(authFlowID string) string {
+func authFlowProbeURL(authFlowID string, scope *ScanScope) string {
 	if strings.TrimSpace(authFlowID) == "" {
 		return ""
 	}
@@ -2600,10 +2612,12 @@ func authFlowProbeURL(authFlowID string) string {
 	if err != nil {
 		return ""
 	}
-	return probeURLFromSteps(steps, baseURL)
+	return probeURLFromSteps(steps, baseURL, scope)
 }
 
-func probeURLFromSteps(steps []AuthFlowStep, baseURL string) string {
+// probeURLFromSteps skips what is not in scope: a sign-in often ends on, or passes through, a host that may
+// be used for signing in and for nothing else.
+func probeURLFromSteps(steps []AuthFlowStep, baseURL string, scope *ScanScope) string {
 	// Preferred: the place the flow ended up. A password login answers 302 and sends the browser to
 	// the account page, and that page is by construction something only an authenticated caller
 	// sees. The placeholder guard below deliberately does NOT apply here: a recorded Location is a
@@ -2613,7 +2627,7 @@ func probeURLFromSteps(steps []AuthFlowStep, baseURL string) string {
 	// signed in or out, so it is never used as the test page, here or below.
 	for i := len(steps) - 1; i >= 0; i-- {
 		headers, _ := json.Marshal(steps[i].ResponseHeaders)
-		if dest := recordedRedirectTarget(headers, stepURL(steps[i], baseURL)); dest != "" && !LooksLikeAuthRedirect(dest) {
+		if dest := recordedRedirectTarget(headers, stepURL(steps[i], baseURL)); dest != "" && !LooksLikeAuthRedirect(dest) && scope.AllowsURL(dest) {
 			return dest
 		}
 	}
@@ -2630,7 +2644,7 @@ func probeURLFromSteps(steps []AuthFlowStep, baseURL string) string {
 		if len(authFlowVarNames(s.RawRequest)) > 0 || parseRawRequestParts(s.RawRequest).Method != http.MethodGet {
 			continue
 		}
-		if u := stepURL(s, baseURL); u != "" && !LooksLikeAuthRedirect(u) {
+		if u := stepURL(s, baseURL); u != "" && !LooksLikeAuthRedirect(u) && scope.AllowsURL(u) {
 			return u
 		}
 	}
@@ -2736,8 +2750,9 @@ func sessionFlowProbeURL(scopeTargetID string) string {
 		}
 	}
 
+	scope := LoadScanScope(scopeTargetID)
 	for _, id := range flowIDs {
-		if u := authFlowProbeURL(id); u != "" {
+		if u := authFlowProbeURL(id, scope); u != "" {
 			return u
 		}
 	}

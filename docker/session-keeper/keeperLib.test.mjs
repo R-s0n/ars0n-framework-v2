@@ -6,17 +6,21 @@ import assert from 'assert';
 import {
   hostMatches, hostOf, toPuppeteerCookie, accessTokenFromBody, stripBearer, validateLoginConfig,
   buildLoginPlan, loginUrlAllowed, reloadIntervalMs, setCookieLine, needsReseed, isLoginURL, isAppHost,
-  judgeReload, loginAllowedAt, MAX_LOGINS_PER_HOUR, deniedByScope,
+  judgeReload, loginAllowedAt, MAX_LOGINS_PER_HOUR, deniedByScope, cookieAllowed, onOwnDomain,
+  getsProgramHeader, blockedNote,
 } from './keeperLib.mjs';
 
 let pass = 0;
 const ok = (label, cond) => { assert.ok(cond, label); pass++; };
 
 // --- egress allowlist match ---
-const allow = ['app.staging-v2.northwind.example', 'northwind.example', 'cognito-idp.us-east-1.amazonaws.com'];
+const allow = ['app.staging-v2.northwind.example', '*.northwind.example', 'cognito-idp.us-east-1.amazonaws.com'];
 ok('exact in-scope host allowed', hostMatches('app.staging-v2.northwind.example', allow));
-ok('subdomain of an allowed suffix allowed', hostMatches('x.northwind.example', allow));
+ok('a "*." entry allows what is below the name', hostMatches('x.northwind.example', allow) && hostMatches('a.b.northwind.example', allow));
+ok('and not the name itself', !hostMatches('northwind.example', allow));
 ok('exact auth host allowed', hostMatches('cognito-idp.us-east-1.amazonaws.com', allow));
+ok('a single host allows nothing below it', !hostMatches('x.cognito-idp.us-east-1.amazonaws.com', allow));
+ok('an entry without a name allows nothing', !hostMatches('a.test', ['*', '*.', '']));
 ok('unrelated host REFUSED', !hostMatches('evil.example.com', allow));
 ok('label-boundary: notnorthwind.example is NOT inside northwind.example', !hostMatches('notnorthwind.example', allow));
 ok('a lookalike suffix is refused', !hostMatches('northwind.example.evil.com', allow));
@@ -146,8 +150,30 @@ ok('a hash route is a login page', isLoginURL('https://app.example.com/#/sign-in
 ok('a normal page is not', !isLoginURL('https://app.example.com/catalogin/loginhistory', '', 'https://app.example.com/me'));
 ok('a login form on the page the keeper loads is not told by its address',
   !isLoginURL('https://app.example.com/', 'https://app.example.com/', 'https://app.example.com/'));
-const desired = { target_url: 'https://app.example.com', in_scope_hosts: ['example.com'], auth_hosts: ['login.example.com'] };
+const desired = {
+  target_url: 'https://app.example.com', in_scope_hosts: ['app.example.com', 'shop.example.com', 'login.example.com'],
+  page_hosts: ['*.example.com', 'example.com'], auth_hosts: ['login.example.com', 'login.other.test'],
+};
 ok('the app host', isAppHost('api.example.com', desired) && !isAppHost('login.example.com', desired) && !isAppHost('', desired));
+
+// --- the target's own domain, which the page needs and nothing scans ---
+ok('a bearer sent to the API next to the target is the app\'s own', onOwnDomain('api.example.com', desired));
+ok('one sent to a login service on another domain is not', !onOwnDomain('login.other.test', desired));
+ok('the program header goes to what the target scans', getsProgramHeader('app.example.com', desired) && getsProgramHeader('shop.example.com', desired));
+ok('and not to the rest of its domain or a login host',
+  !['api.example.com', 'example.com', 'login.example.com', 'login.other.test'].some((h) => getsProgramHeader(h, desired)));
+
+// --- cookies of a parent domain ---
+const single = ['app.example.com', 'login.other.test'];
+ok('a cookie for the whole domain belongs to the allowed host below it', cookieAllowed('.example.com', single) && cookieAllowed('.other.test', single));
+ok('so does one for the host itself', cookieAllowed('.app.example.com', single) && cookieAllowed('app.example.com', single));
+ok('a cookie that never reaches an allowed host does not',
+  !['example.com', 'api.example.com', '.api.example.com', '.ample.com', '.example.org', '.', ''].some((d) => cookieAllowed(d, single)));
+ok('a "*." entry covers the cookies below it', ['.example.com', 'api.example.com', '.api.example.com'].every((d) => cookieAllowed(d, ['*.example.com'])));
+
+// --- a page the keeper may not open ---
+ok('the status names the host and what to do', /did not open login\.other\.test,.*mark the host for signing in/.test(blockedNote(new Set(['login.other.test']))));
+ok('nothing blocked, nothing said', blockedNote(new Set()) === '' && blockedNote([]) === '');
 
 // --- is the session alive ---
 const page = { httpStatus: 200, onAppHost: true };

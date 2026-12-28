@@ -121,8 +121,8 @@ func AdoptKeeperCookiesHandler(w http.ResponseWriter, r *http.Request) {
 //	"success_probe": {kind,value}, "auto_login_enabled": bool }
 //
 // This is the NON-secret half of auto-login. Enabling is validated LOUDLY here (validate, do not warn):
-// the login host must be in scope (the keeper refuses to navigate off its egress allowlist) and the
-// fill sequence + stored credentials must be present. The response returns the keeper via
+// the keeper must be allowed to open the login page (it refuses to navigate off its egress allowlist) and
+// the fill sequence + stored credentials must be present. The response returns the keeper via
 // sessionKeeperCols, so it never carries the password.
 func SetSessionKeeperLoginConfigHandler(w http.ResponseWriter, r *http.Request) {
 	id := mux.Vars(r)["id"]
@@ -180,8 +180,9 @@ func SetSessionKeeperLoginConfigHandler(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// Enabling has extra preconditions: credentials stored and the login host in scope.
-	if body.AutoLoginEnabled != nil && *body.AutoLoginEnabled {
+	// Enabling has extra preconditions: credentials stored and a login page the keeper may open.
+	enabling := body.AutoLoginEnabled != nil && *body.AutoLoginEnabled
+	if enabling {
 		if len(effSteps) == 0 {
 			writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{
 				"error": "auto-login needs a login fill sequence (record the login or enter the selector steps) before it can be enabled"})
@@ -192,11 +193,10 @@ func SetSessionKeeperLoginConfigHandler(w http.ResponseWriter, r *http.Request) 
 				"error": "auto-login needs stored credentials (set a username and password) before it can be enabled"})
 			return
 		}
-		lh := hostOfURL(effURL)
-		scope := LoadScanScope(k.ScopeTargetID)
-		if lh == "" || !hostAllowed(lh, scope.KeeperHosts().all()) || !scope.AllowsForAuth(effURL) {
-			writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{
-				"error": "the login host is not in scope; add it to the scope (in-scope or as an auth host) so the keeper is allowed to navigate to it"})
+	}
+	if enabling || (body.AutoLoginEnabled == nil && k.AutoLoginEnabled && body.LoginURL != nil) {
+		if why := keeperLoginRefusal(LoadScanScope(k.ScopeTargetID), effURL); why != "" {
+			writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{"error": why})
 			return
 		}
 	}

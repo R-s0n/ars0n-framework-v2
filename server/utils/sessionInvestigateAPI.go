@@ -1736,8 +1736,9 @@ func investigationNotes(report SessionInvestigation, eligible []int) []string {
 			plural(available, "credential")))
 	}
 	if outOfScope > 0 {
-		notes = append(notes, fmt.Sprintf("A host outside this engagement issues %s, so automatic renewal is not allowed there. "+
-			"You can still sign in again by hand in a browser.",
+		notes = append(notes, fmt.Sprintf("Renewing %s needs a host that this target does not allow, so it is not renewed "+
+			"automatically. If only signing in needs the host, mark it for signing in. You can also sign in again by hand "+
+			"in a browser.",
 			plural(outOfScope, "credential")))
 	}
 	return notes

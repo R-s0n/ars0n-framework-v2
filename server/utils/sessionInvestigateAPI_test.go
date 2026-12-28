@@ -506,7 +506,7 @@ func TestRefreshStatusReachesTheScreenUnflattened(t *testing.T) {
 	}
 	found := false
 	for _, n := range report.Notes {
-		if strings.Contains(n, "outside this engagement") {
+		if strings.Contains(n, "a host that this target does not allow") && strings.Contains(n, "sign in again by hand") {
 			found = true
 		}
 	}

@@ -2,16 +2,26 @@
 // tested with plain node. keeper.mjs imports these; the egress match and the cookie/token shaping are
 // the parts most worth pinning, since a bug in the egress match is a scope-safety failure.
 
-// hostMatches is the fail-closed egress predicate: a host is allowed only if it equals, or is a
-// subdomain of, one of the allowlist suffixes. A label-boundary test, never a bare suffix, so
-// "notexample.com" is not treated as inside "example.com".
-export function hostMatches(host, suffixes) {
+// hostMatches is the fail-closed egress predicate, the same as hostAllowed in sessionKeeper.go:
+// "app.example.com" is that one host, "*.example.com" is what is below example.com and not example.com
+// itself. A label-boundary test, never a bare suffix, so "notexample.com" is not inside "*.example.com".
+export function hostMatches(host, entries) {
   host = String(host || '').toLowerCase();
   if (!host) return false;
-  return (suffixes || []).some((s) => {
-    s = String(s || '').toLowerCase();
-    return s !== '' && (host === s || host.endsWith('.' + s));
+  return (entries || []).some((entry) => {
+    entry = String(entry || '').toLowerCase();
+    return entry.startsWith('*.') ? entry.length > 2 && host.endsWith(entry.slice(1)) : host === entry;
   });
+}
+
+// cookieAllowed reports whether a browser cookie belongs to an allowed host. The cookie of a parent domain
+// (Domain=example.com, which the browser writes as ".example.com") is sent to app.example.com, so it is
+// part of the session also when only app.example.com is allowed.
+export function cookieAllowed(domain, entries) {
+  domain = String(domain || '').toLowerCase();
+  if (!domain.startsWith('.')) return hostMatches(domain, entries);
+  return domain.length > 1 && (hostMatches(domain.slice(1), entries) ||
+    (entries || []).some((entry) => ('.' + String(entry || '').toLowerCase().replace(/^\*\./, '')).endsWith(domain)));
 }
 
 // deniedByScope reports whether a scope rule shuts an address out. The pattern comes from the server and
@@ -131,11 +141,30 @@ export function isLoginURL(pageURL, loginURL, targetURL) {
   return (page.pathname + page.hash.split('?')[0]).split(/[/#]/).some((part) => LOGIN_PATH_RE.test(part));
 }
 
+// onOwnDomain covers what the target scans and the rest of its own domain. The page needs its API there and
+// sends it the bearer token, although nothing scans that host.
+export function onOwnDomain(host, desired) {
+  return hostMatches(host, desired.in_scope_hosts) || hostMatches(host, desired.page_hosts);
+}
+
+// getsProgramHeader: only what the target scans gets the header, and never a login host among it.
+export function getsProgramHeader(host, desired) {
+  return hostMatches(host, desired.in_scope_hosts) && !hostMatches(host, desired.auth_hosts);
+}
+
 // isAppHost reports whether a host is the application rather than its login provider. A login host can
 // be a subdomain of an in-scope domain, so the auth side is excluded unless the keeper loads it itself.
 export function isAppHost(host, desired) {
   if (host && host === hostOf(desired.target_url)) return true;
-  return hostMatches(host, desired.in_scope_hosts) && !hostMatches(host, desired.auth_hosts);
+  return onOwnDomain(host, desired) && !hostMatches(host, desired.auth_hosts);
+}
+
+// blockedNote names the pages the keeper was not allowed to open, because a sign-in that needs one of them
+// looks like an expired session otherwise.
+export function blockedNote(hosts) {
+  const names = [...(hosts || [])].filter(Boolean).slice(0, 3).join(', ');
+  return names && ` The keeper did not open ${names}, because the scope of this target does not allow it. ` +
+    'If signing in needs it, mark the host for signing in.';
 }
 
 // judgeReload decides what one reload showed: live, dead (log in again or re-capture), waiting (nothing
@@ -146,7 +175,7 @@ export function judgeReload(seen) {
     passwordField = false, sawBearer = false, usesBearer = false, missedBearers = 0, probePassed = false } = seen;
   if (blocked) {
     return { state: 'error', detail: 'The keeper blocked this address. A private address needs ' +
-      'ARS0N_ALLOW_PRIVATE_TARGETS=true, and any other host has to be in scope.' };
+      'ARS0N_ALLOW_PRIVATE_TARGETS=true, and any other host has to be allowed for this target.' };
   }
   if (httpStatus === 401) return { state: 'dead', detail: 'The page answered 401.' };
   if (httpStatus >= 400) return { state: 'error', detail: `The page answered ${httpStatus}, so no session could be checked.` };
@@ -270,8 +299,8 @@ export function loginAllowedAt(times, now) {
 }
 
 // loginUrlAllowed is the fail-closed egress check for the login navigation: the login_url host must be
-// on the SAME allowlist ({in-scope} UNION {auth hosts}) that bounds every other keeper request, so the
-// keeper can never be pointed at a credential-stealing page off scope. Pure; reuses hostMatches.
+// on the SAME allowlist that bounds every other keeper request, so the keeper can never be pointed at a
+// credential-stealing page off scope. Pure; reuses hostMatches.
 export function loginUrlAllowed(cfg, allowlist) {
   return hostMatches(hostOf(cfg && cfg.login_url), allowlist || []);
 }

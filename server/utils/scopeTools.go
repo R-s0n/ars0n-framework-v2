@@ -410,8 +410,34 @@ func replayRefusal(scope *ScanScope, rawRequest, baseURL string) string {
 	if scope.AllowsForAuth(address) {
 		return ""
 	}
-	return fmt.Sprintf("Not sent: %s is out of scope, because %s. If signing in needs this host, mark it as "+
-		"an auth host in the scope of this target.", untilQuery(address), strings.TrimSuffix(scope.WhyNot(address), "."))
+	return fmt.Sprintf(replayRefused+"%s is not in scope, because %s. %s",
+		untilQuery(address), strings.TrimSuffix(scope.WhyNot(address), "."), scope.howToSignIn(address))
+}
+
+// replayRefused starts the error of a step that scope did not let out, as opposed to one that failed.
+const replayRefused = "Not sent: "
+
+// howToSignIn says what the user can do when a sign-in may not use an address, to put after WhyNot.
+func (s *ScanScope) howToSignIn(address string) string {
+	verdict := s.Decide(address)
+	switch {
+	case s.RefusesAll() || (verdict.Reason == "rule_deny" && verdict.Rule.From != fromHostList):
+		return s.HowToAllow(address)
+	case s.authHosts == nil:
+		return "If signing in needs this host, add a sign-in rule for it to the scope of this target."
+	}
+	return "If only signing in needs this host, mark it for signing in. " + s.HowToAllow(address)
+}
+
+// signsInOnceSaved reports whether saving a login on this address is enough to sign in there, the way
+// AuthHosts decides it: it is on the target's own domain, and nobody denied the host or switched it off.
+func (s *ScanScope) signsInOnceSaved(address string) bool {
+	if s.RefusesAll() || s.authHosts == nil {
+		return false
+	}
+	domain, host := WholeDomainOf(s.primary), hostOf(address)
+	return domain != "" && hostWithinDomain(host, domain) && IsValidHostname(host) &&
+		s.Decide(address).Reason != "rule_deny"
 }
 
 // repeaterScope checks what a person sends by hand. warning is set when the request leaves the scope of the

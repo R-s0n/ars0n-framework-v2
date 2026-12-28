@@ -41,7 +41,7 @@ func loginFailureIn(steps []AuthFlowStep) (int, string) {
 		name := stepRequestLine(s)
 		switch {
 		case s.Error != "":
-			return login, fmt.Sprintf("%s could not be sent: %s.", name, strings.TrimSuffix(s.Error, "."))
+			return login, stepNotSent(s, s.Error)
 		case s.ResponseStatus != nil && *s.ResponseStatus >= 400:
 			return login, fmt.Sprintf("%s answered %d.", name, *s.ResponseStatus)
 		case s.ResponseStatus != nil && *s.ResponseStatus < 300 && looksLikeLoginBody(s.ResponseBody):
@@ -69,6 +69,12 @@ func stepSendsCredentials(raw string) bool {
 	return authSecretFieldPattern.MatchString(req.Body) ||
 		strings.Contains(strings.ToLower(req.Body), "refresh_token") ||
 		strings.Contains(raw, "{{token:")
+}
+
+// stepNotSent is one sentence about a step that did not go out, given its error.
+func stepNotSent(s AuthFlowStep, why string) string {
+	return fmt.Sprintf("%s could not be sent: %s.", stepRequestLine(s),
+		strings.TrimSuffix(strings.TrimPrefix(why, replayRefused), "."))
 }
 
 func stepRequestLine(s AuthFlowStep) string {
