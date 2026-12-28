@@ -3,7 +3,7 @@
 Built by **Ars0n Security** (`rs0n`) for **Ars0n Framework v2**. Captures authorized HTTP/HTTPS traffic and authentication flows during manual application exploration and streams them straight into your self-hosted Ars0n Framework instance.
 
 ## Key Capabilities
-- **Scoped Manual Crawling:** Captures endpoints, parameters, headers, cookies, and response bodies only for your active target's scope rules.
+- **Scoped Manual Crawling:** Records endpoints, parameters, headers, cookies, and response bodies of your active target's domain and of the hosts you allowed, and leaves out what a scope rule denies. Recording a host does not put it in scope: tools request it only after you opened a page there or allowed it.
 - **Authentication Flow Recording:** Records step-by-step login and session-refresh sequences for authenticated scanning and the durable `session-keeper`.
 - **Opt-In Deep Capture:** Uses Chrome's optional `debugger` permission (requested only if you toggle Deep Capture on) to capture full navigation and subresource response bodies.
 - **1-Click Scoped Pairing:** Connects with a revocable `ars0n_ext_...` Bearer token generated in **Account security** inside the Ars0n Framework web UI. Non-loopback endpoints enforce `https://` by default.

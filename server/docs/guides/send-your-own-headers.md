@@ -41,7 +41,7 @@ These values win over **Settings** for this target. The rate limit is the upper 
 ## If something goes wrong
 
 - **Header rejected on save:** Write a name, a colon and a value on one line, such as `X-Bug-Bounty: your-handle`. The name can have letters, digits and hyphens, but no spaces.
-- **Third-party SSO login rejects your custom header:** Make sure your target's [Scope rules](./set-scope-rules.md) include only the target application host so `session-keeper` does not attach program headers to external identity provider hosts.
+- **Third-party SSO login rejects your custom header:** Only hosts in scope get the header. Choose **Sign-in only** for the login host instead of allowing it: click **Results** on **Manual crawling** and open **Hosts**. See [Set scope rules](./set-scope-rules.md).
 
 ## Related pages
 

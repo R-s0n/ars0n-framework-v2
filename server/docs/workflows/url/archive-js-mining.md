@@ -18,6 +18,8 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 2. Start the tools (**waybackurls**, **LinkFinder**, **GAU**) and watch progress on the cards or in **Activity**.
 3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
 
+Archives and scripts often name hosts that you have not seen yet. Nothing requests them until you allow them under **Hosts** in the results of **Manual crawling**. See [What a URL target covers](../../guides/set-scope-rules.md#what-a-url-target-covers).
+
 ## What good looks like
 
 Scans finish cleanly without rate-limit or credential errors, and the findings or records appear in the card results window.

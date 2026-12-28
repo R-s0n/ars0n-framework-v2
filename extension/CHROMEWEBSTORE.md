@@ -7,12 +7,12 @@ Captures authorized HTTP/HTTPS traffic and login sequences from in-scope bug bou
 
 | Permission | Scope | Justification |
 |---|---|---|
-| `tabs` | Required | Identify active tab URLs against the operator's target scope rules and attach/detach capture overlays only on in-scope target tabs. |
+| `tabs` | Required | Compare active tab URLs with the domain and the scope rules of the operator's target, and attach/detach capture overlays only on the tabs that are recorded. |
 | `storage` | Required | Persist connection settings (framework URL, scoped extension token via `chrome.storage.session` / `local`, scope rules, and capture toggles) across service worker restarts. |
 | `alarms` | Required | Drive periodic flush batches and session heartbeat reconciliation while a capture session is active without keeping an idle persistent background page alive. |
-| `webRequest` | Required | Observe HTTP request/response metadata (methods, URLs, status codes, headers) for in-scope target domains during an active manual crawl or authentication flow recording. |
+| `webRequest` | Required | Observe HTTP request/response metadata (methods, URLs, status codes, headers) for the domain of the target and the hosts the operator allowed during an active manual crawl or authentication flow recording. |
 | `debugger` | **Optional (`optional_permissions`)** | Requested strictly on user click when the operator opts into **Deep Capture** to record full document navigation and subresource response bodies via Chrome DevTools Protocol (`Network.getResponseBody`). Not requested or attached unless explicitly enabled. |
-| `<all_urls>` (`host_permissions`) | Required | Authorized bug bounty and penetration testing targets span arbitrary customer-owned domains chosen dynamically by the operator inside Ars0n Framework v2. Traffic is filtered client-side by the active target's scope rules and never leaves the operator's configured Ars0n Framework endpoint. |
+| `<all_urls>` (`host_permissions`) | Required | Authorized bug bounty and penetration testing targets span arbitrary customer-owned domains chosen dynamically by the operator inside Ars0n Framework v2. Traffic is filtered client-side by the domain and the scope rules of the active target, and never leaves the operator's configured Ars0n Framework endpoint. |
 
 ## Privacy & Data Handling Disclosure
 - **Privacy Policy URL:** `https://ars0nsecurity.com/privacy/extension`

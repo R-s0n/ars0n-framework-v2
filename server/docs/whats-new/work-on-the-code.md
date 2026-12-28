@@ -7,6 +7,7 @@ summary: Set up, test and add a scanner.
 ## Before you start
 
 - Clone the repository and install Go, Node.js 24, Python 3, and Docker with Compose v2.
+- The history of the repository was rewritten on 2026-12-27, so `git pull` fails in an older clone. Clone it again.
 - Never run Go database tests against a live `DATABASE_URL`. Use an isolated test database via `TRIAGE_TEST_DATABASE_URL`.
 - Never run `docker compose up -d --build` across the full stack; always use `./build.sh`, `.\build.ps1`, or single-service rebuilds (`docker compose build <service>`).
 
