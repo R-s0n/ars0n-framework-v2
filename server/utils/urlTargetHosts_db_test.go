@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -531,5 +532,56 @@ func TestAddingAHostAsATargetDoesNotOpenItHere(t *testing.T) {
 	}
 	if failed, _ := got["failed"].(map[string]any); failed["cdn.example.test"] == nil {
 		t.Errorf("an excluded host became a target: %v", got)
+	}
+}
+
+// A data file from before recordings said which pages were opened must not leave its target with less
+// than the same target has after an update in place. A newer file says it itself.
+func TestImportedRecordingsKeepTheirOpenedPages(t *testing.T) {
+	ctx := triageTestDB(t)
+	for name, c := range map[string]struct {
+		extra map[string]interface{}
+		want  bool
+	}{
+		"older file": {nil, true},
+		"newer file": {map[string]interface{}{"page_opened": false}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newQuietBundle(t)
+			session := uuid.New().String()
+			capture := func(url, kind string, status int) map[string]interface{} {
+				row := map[string]interface{}{"id": uuid.New().String(), "session_id": session, "scope_target_id": b.target,
+					"url": url, "endpoint": "/", "method": "GET", "status_code": status, "resource_type": kind,
+					"capture_source": "webrequest", "timestamp": "2025-07-23T18:00:00Z"}
+				for k, v := range c.extra {
+					row[k] = v
+				}
+				return row
+			}
+			data := b.build(t, "2.0", map[string][]map[string]interface{}{
+				"manual_crawl_sessions": {{"id": session, "scope_target_id": b.target, "status": "completed",
+					"target_url": "https://quiet.invalid", "started_at": "2025-07-23T18:00:00Z"}},
+				"manual_crawl_captures": {
+					capture("https://www.quiet.invalid/", "main_frame", 200),
+					capture("https://static.quiet.invalid/a.js", "script", 200),
+					capture("https://old.quiet.invalid/", "main_frame", 302),
+				},
+			})
+			if _, _, _, failed, _, err := importBundleStreamV2(ctx, bytes.NewReader(data)); err != nil || failed != 0 {
+				t.Fatalf("import: %d failed, %v", failed, err)
+			}
+			var opened, total int
+			if err := dbPool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE page_opened), count(*)
+				FROM manual_crawl_captures WHERE scope_target_id = $1`, b.target).Scan(&opened, &total); err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			if c.want {
+				want = 1
+			}
+			if total != 3 || opened != want {
+				t.Errorf("%d of %d recordings count as opened, want %d of 3", opened, total, want)
+			}
+		})
 	}
 }
