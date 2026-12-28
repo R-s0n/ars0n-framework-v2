@@ -462,7 +462,8 @@ func SetManualCrawlHostScope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scope := LoadScanScope(scopeTargetID)
-	var hosts, notAccepted, opens []string
+	var hosts, opens []string
+	notAccepted := []string{}
 	for _, raw := range req.Hosts {
 		host := normalizeScopeHost(raw)
 		if host == "" && scope.isOwnHost(strings.ToLower(strings.TrimSpace(raw))) {

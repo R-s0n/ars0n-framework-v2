@@ -538,9 +538,20 @@ func TestAddingAHostAsATargetDoesNotOpenItHere(t *testing.T) {
 // The screens and the extension walk the list, so a new target has to answer an empty one and not null.
 func TestANewTargetHasAnEmptyHostList(t *testing.T) {
 	ctx := triageTestDB(t)
-	code, got := callAs(t, nil, GetManualCrawlHosts, urlFlowTarget(t, ctx, "https://fresh.example.com"), "", nil)
+	target := urlFlowTarget(t, ctx, "https://fresh.example.com")
+	code, got := callAs(t, nil, GetManualCrawlHosts, target, "", nil)
 	if hosts, ok := got["hosts"].([]any); code != http.StatusOK || !ok || len(hosts) != 0 {
 		t.Errorf("a target without recordings answers %d with hosts %v", code, got["hosts"])
+	}
+
+	// A host that was opened and then switched off is not named as part of the scope.
+	record(t, target, crawlSession(t, ctx, target), page("https://docs.example.com/"))
+	_, got = callAs(t, nil, SetManualCrawlHostScope, target, "", map[string]any{"hosts": []string{"docs.example.com"}, "in_scope": false})
+	if s := got["scope"].(string); strings.Count(s, "docs.example.com") != 1 {
+		t.Errorf("the scope reads %q", s)
+	}
+	if list, ok := got["not_accepted"].([]any); !ok || len(list) != 0 {
+		t.Errorf("not_accepted is %v", got["not_accepted"])
 	}
 }
 

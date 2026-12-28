@@ -142,7 +142,8 @@ func loadScanScopeWith(scopeTargetID string, more ...ScopeRule) *ScanScope {
 	// for signing in. Elsewhere it is the page of a login or a payment service that somebody else runs.
 	domain := WholeDomainOf(host)
 	opened := slices.DeleteFunc(known.opened, func(h string) bool {
-		return domain == "" || !hostWithinDomain(h, domain) || onlyForSigningIn(rules, h)
+		_, off := known.off[h]
+		return off || domain == "" || !hostWithinDomain(h, domain) || onlyForSigningIn(rules, h)
 	})
 	s := newScanScope(host, opened, rules)
 	for _, h := range known.allowed {
