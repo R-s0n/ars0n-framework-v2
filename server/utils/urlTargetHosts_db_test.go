@@ -535,6 +535,24 @@ func TestAddingAHostAsATargetDoesNotOpenItHere(t *testing.T) {
 	}
 }
 
+// The reason is asked for with an address and with a bare host name, and has to be the same for both.
+func TestTheReasonNamesAnotherDomainOnlyForAnotherDomain(t *testing.T) {
+	ctx := triageTestDB(t)
+	scope := LoadScanScope(urlFlowTarget(t, ctx, "https://app.example.com"))
+	for address, want := range map[string]string{
+		"api.example.com":              "it was not opened while recording and nobody allowed it yet",
+		"https://api.example.com/v1":   "it was not opened while recording and nobody allowed it yet",
+		"pay.partner.test":             "it is on another domain and nobody allowed it yet",
+		"https://pay.partner.test/pay": "it is on another domain and nobody allowed it yet",
+		"notexample.com":               "it is on another domain and nobody allowed it yet",
+		"https://app.example.com/":     "",
+	} {
+		if got := scope.WhyNot(address); got != want {
+			t.Errorf("%s: the reason is %q, want %q", address, got, want)
+		}
+	}
+}
+
 // The screens and the extension walk the list, so a new target has to answer an empty one and not null.
 func TestANewTargetHasAnEmptyHostList(t *testing.T) {
 	ctx := triageTestDB(t)

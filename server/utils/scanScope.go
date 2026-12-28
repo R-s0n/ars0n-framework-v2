@@ -391,6 +391,10 @@ func (s *ScanScope) WhyNot(address string) string {
 	case s.HasAllowRules():
 		return "no scope rule allows it"
 	case s != nil && s.urlTarget && !s.refuseAll && len(s.domains) == 0:
+		subject, ok := s.subject(address)
+		if domain := WholeDomainOf(s.primary); ok && domain != "" && !hostWithinDomain(subject.Host, domain) {
+			return "it is on another domain and nobody allowed it yet"
+		}
 		return "it was not opened while recording and nobody allowed it yet"
 	}
 	return "it is outside the scope boundary: " + s.Describe()
