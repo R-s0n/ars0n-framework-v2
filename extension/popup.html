@@ -44,13 +44,6 @@
           </div>
 
           <div class="form-check form-switch mb-2">
-            <input class="form-check-input" type="checkbox" id="includeSubdomains" checked>
-            <label class="form-check-label small" for="includeSubdomains">
-              Include Subdomains
-            </label>
-          </div>
-
-          <div class="form-check form-switch mb-2">
             <input class="form-check-input" type="checkbox" id="captureStatic">
             <label class="form-check-label small" for="captureStatic">
               Capture Static Assets
@@ -93,18 +86,27 @@
             <i class="bi bi-bullseye"></i> Scope
           </h6>
 
+          <div id="scopeProblem" class="d-none alert alert-danger py-1 px-2 mb-2" style="font-size: 11px;"></div>
+
           <div class="mb-2">
-            <div class="text-muted small mb-1">Capturing traffic to:</div>
-            <div id="scopeHostList" class="d-flex flex-wrap gap-1"></div>
+            <div id="scopeLine" class="small mb-1">Select a target to see its scope.</div>
+            <div id="scopeHostList" class="d-flex flex-wrap gap-1" style="max-height: 96px; overflow-y: auto;"></div>
+            <div id="scopeRecorded" class="d-none text-muted mt-1" style="font-size: 11px;"></div>
           </div>
 
           <div id="authHostsBlock" class="mb-2 d-none">
-            <div class="text-muted small mb-1">Auth hosts <span class="text-info">(recorded for refresh, never scanned)</span>:</div>
+            <div class="text-muted small mb-1">Sign-in only <span class="text-info">(recorded, never scanned)</span>:</div>
             <div id="authHostList" class="d-flex flex-wrap gap-1"></div>
           </div>
 
-          <!-- Rules. Allow rules take the place of the host list above, which the banner says out loud
-               rather than leaving the two lists looking like they add together. -->
+          <!-- Both host lists scroll rather than truncate, so a host found late is still reachable. -->
+          <div id="waitingBlock" class="mb-2 d-none">
+            <div class="text-muted small mb-1">Not in scope yet. Allow a host if your program covers it:</div>
+            <div id="waitingList" style="max-height: 172px; overflow-y: auto;"></div>
+          </div>
+
+          <!-- Rules. Allow rules take the place of the hosts above, which the banner says out loud
+               rather than leaving the two looking like they add together. -->
           <div id="scopeRulesBlock" class="mt-2">
             <div class="d-flex align-items-center justify-content-between mb-1">
               <span class="text-muted small">Scope rules</span>
@@ -130,12 +132,9 @@
 
             <div id="scopeRulesActive" class="d-none alert alert-warning py-1 px-2 mb-2"
                  style="font-size: 11px;">
-              The allow rules decide what is recorded. The host list above is <strong>not</strong> used
-              while there is one.
+              The allow rules decide what is in scope and what is recorded. Hosts you opened or allowed do
+              <strong>not</strong> count while there is one.
             </div>
-
-            <div id="scopeRulesDivergence" class="d-none alert alert-danger py-1 px-2 mb-2"
-                 style="font-size: 11px;"></div>
 
             <div id="scopeRuleList" class="mb-2"></div>
 
@@ -143,7 +142,7 @@
                  once (one per line, or comma-separated) instead of adding them one at a time. Enter
                  inserts a newline so a block can be composed; Ctrl/Cmd+Enter or Add applies. -->
             <textarea class="form-control form-control-sm" id="scopeRuleInput" rows="3"
-                      placeholder="One rule per line, or comma-separated. Paste a whole block:&#10;=console.tailspin.example&#10;api.tailspin-cloud.example&#10;!dev.api.tailspin-cloud.example"
+                      placeholder="One rule per line, or comma-separated. Start with ! to keep tools away:&#10;!cdn.example.com&#10;!/logout"
                       autocomplete="off" spellcheck="false"
                       style="font-size: 12px; resize: vertical; white-space: pre; overflow-wrap: normal;"></textarea>
             <div class="d-flex align-items-center justify-content-between mt-1">
@@ -157,18 +156,17 @@
 
           <div id="outOfScopeBlock" class="d-none">
             <div class="text-muted small mb-1 mt-2">
-              Seen but <strong>not</strong> captured. Add any that belong to the target:
+              Seen but <strong>not</strong> recorded. Allow any that belong to the target:
             </div>
-            <!-- Scrolls rather than truncating, so a host discovered late in a session is still
-                 reachable instead of being cut off the bottom of a top-N list. -->
             <div id="outOfScopeList" style="max-height: 172px; overflow-y: auto;"></div>
           </div>
 
           <div class="input-group input-group-sm mt-2">
             <input type="text" class="form-control form-control-sm" id="addHostInput" placeholder="api.example.com">
-            <button class="btn btn-outline-danger btn-sm" id="addHostBtn" type="button">Add</button>
-            <button class="btn btn-outline-info btn-sm" id="addAuthHostBtn" type="button" title="Add as an auth host: recorded for session refresh, never scanned">Auth</button>
+            <button class="btn btn-outline-danger btn-sm" id="addHostBtn" type="button" title="Tools may send requests to this host">Allow</button>
+            <button class="btn btn-outline-info btn-sm" id="addAuthHostBtn" type="button" title="Recorded so the session can be refreshed, never scanned">Sign-in only</button>
           </div>
+          <div id="scopeNote" class="d-none small text-warning mt-1" style="font-size: 11px;"></div>
         </div>
       </div>
 

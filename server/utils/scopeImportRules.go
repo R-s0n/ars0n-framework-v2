@@ -108,6 +108,11 @@ func rulesForExcluded(text string, targets []importTarget) (rules []importRule, 
 	anyBelow := strings.HasPrefix(authority, "*.")
 	name := strings.TrimPrefix(authority, "*.")
 
+	// near says whether a host could come up on a target. A URL target covers only its own host, but its user
+	// may open or allow others of the domain, and an excluded one has to stay out then too.
+	near := func(t importTarget, host string) bool {
+		return t.scope.ownBoundary(host) || t.Type == "URL" && hostWithinDomain(host, RegistrableDomain(t.host))
+	}
 	// reaches says whether a target gets near what the rule names.
 	var rule ScopeRule
 	reaches := func(t importTarget) bool { return true }
@@ -116,7 +121,7 @@ func rulesForExcluded(text string, targets []importTarget) (rules []importRule, 
 		rule, err = ParseScopeRule("!re:" + pattern)
 		rule.Path = path
 		if domain != "" {
-			reaches = func(t importTarget) bool { return t.scope.ownBoundary(domain) }
+			reaches = func(t importTarget) bool { return near(t, domain) }
 		}
 	} else {
 		at, ok := NormalizeAuthority(name, "")
@@ -136,7 +141,7 @@ func rulesForExcluded(text string, targets []importTarget) (rules []importRule, 
 		}
 		rule, err = ParseScopeRule(spelling + name + path)
 		if !at.IsIP { // where an address belongs is not known before a scan
-			reaches = func(t importTarget) bool { return t.scope.ownBoundary(at.Host) }
+			reaches = func(t importTarget) bool { return near(t, at.Host) }
 		}
 	}
 	if err != nil {

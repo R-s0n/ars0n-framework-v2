@@ -330,6 +330,7 @@ export const X8ConfigModal = ({ show, handleClose, activeTarget }) => {
             />
           </div>
 
+          {preview?.note && <Callout tone="info" compact>{preview.note}</Callout>}
           {!preview || !preview.total ? (
             <Callout tone="info" compact>
               No valid endpoints yet. Parameter enumeration runs against endpoints Validate confirmed

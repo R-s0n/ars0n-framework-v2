@@ -69,7 +69,7 @@ func TestAFuzzedHostIsCheckedValueByValue(t *testing.T) {
 		map[string]string{"/tmp/run-p01.txt": "api api"}, 5, "")
 	check("pitchfork keeps its pairs", fuzzHostStep("pitchfork", whole, p("{{p01}}", "/w/hosts"), p("{{p02}}", "/w/paths")),
 		map[string]string{"/tmp/run-p01.txt": "api.example.test", "/tmp/run-p02.txt": "one"}, 2, "")
-	check("nothing left", fuzzHostStep("clusterbomb", whole, p("{{p01}}", "/w/out")), nil, 0, "outside this scope target")
+	check("nothing left", fuzzHostStep("clusterbomb", whole, p("{{p01}}", "/w/out")), nil, 0, "No host in the wordlist of {{p01}} is in scope")
 	check("too large", fuzzHostStep("clusterbomb", whole, p("{{p01}}", "/w/large")), nil, 0, "too large to check")
 	check("two in the host", fuzzHostStep("clusterbomb", "GET / HTTP/1.1\nHost: {{p01}}.{{p02}}\n\n",
 		p("{{p01}}", "/w/names"), p("{{p02}}", "/w/hosts")), nil, 0, "Two positions")
@@ -81,7 +81,7 @@ func TestAFuzzedHostIsCheckedValueByValue(t *testing.T) {
 	resting.RestingValue = "app.example.test"
 	check("sniper", fuzzHostStep("sniper", whole, resting), map[string]string{"/tmp/run-p01.txt": "api.example.test"}, 2, "")
 	resting.RestingValue = "evil.test"
-	check("sniper at rest", fuzzHostStep("sniper", whole, resting), nil, 0, "outside this scope target")
+	check("sniper at rest", fuzzHostStep("sniper", whole, resting), nil, 0, "Nothing was sent to evil.test/{{p02}}, because no scope rule allows it.")
 
 	// A rule for a path makes a position in the path decide too.
 	const inPath = "GET /{{p01}}?next={{p02}} HTTP/1.1\nHost: api.example.test\n\n"

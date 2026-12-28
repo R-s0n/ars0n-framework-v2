@@ -700,3 +700,98 @@ describe('App', () => {
     expect(card).toHaveTextContent('Completed');
   });
 });
+
+describe('Hosts that no tool requests yet', () => {
+  const target = url('t-w', 'https://app.example.com', true);
+  const waiting = (count) => ({
+    hosts: count ? [{ host: 'api.example.com', state: 'waiting', in_scope: false, same_domain: true, found_by: ['katana'] }] : [],
+    waiting_count: count, boundary: { host: 'app.example.com', domain: 'example.com' },
+  });
+  const foundReads = () => fetch.mock.calls.filter(([input]) => String(input).endsWith('/manual-crawl/hosts/t-w?found=1')).length;
+
+  test('the manual crawling card names them and opens their list', async () => {
+    let count = 3;
+    await renderApp([target], '#/url/starting-point', { 'GET /api/manual-crawl/hosts/t-w': () => waiting(count) });
+    expect(await screen.findByText('3 hosts found that no tool requests yet', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(foundReads()).toBe(1);
+    await click(screen.getByRole('button', { name: 'Review hosts' }));
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 4000 });
+    expect(await within(dialog).findByRole('heading', { name: /^Found, not in scope yet/ })).toBeInTheDocument();
+    count = 0;
+    await click(within(dialog).getAllByRole('button', { name: 'Close' })[0]);
+    await waitFor(() => expect(screen.queryByText(/that no tool requests yet/)).toBeNull());
+  });
+
+  test('a finished consolidation asks again, and its card shows the same line', async () => {
+    let count = 0;
+    await renderApp([target], '#/url/endpoints', {
+      'GET /api/manual-crawl/hosts/t-w': () => waiting(count),
+      'POST /api/consolidated-endpoints/t-w/consolidate': { scan_id: 'c-1' },
+      'GET /api/consolidated-endpoints/t-w/status/c-1': () => {
+        count = 1;
+        return { body: { status: 'success', endpoint_count: 5 }, status: 200 };
+      },
+    });
+    const start = await screen.findByRole('button', { name: /^Consolidate/ }, { timeout: 4000 });
+    expect(screen.queryByText(/that no tool requests yet/)).toBeNull();
+    await click(start);
+    expect(await screen.findByText('1 host found that no tool requests yet', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(foundReads()).toBe(2);
+  });
+
+  test('a recording that ended asks again, and the poll in between does not', async () => {
+    let live = true;
+    let count = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const pass = (seconds) => act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000); });
+    await renderApp([target], '#/url/starting-point', {
+      'GET /api/manual-crawl/hosts/t-w': () => waiting(count),
+      'GET /api/manual-crawl/sessions/t-w': () => ({ status: 200, body: [{ id: 's-1', is_live: live }] }),
+    });
+    await pass(31);
+    expect(foundReads()).toBe(1);
+    live = false;
+    count = 2;
+    await pass(15);
+    await pass(4);
+    expect(foundReads()).toBe(2);
+    expect(screen.getByText('2 hosts found that no tool requests yet')).toBeInTheDocument();
+  });
+
+  test('a refused whole domain is explained at its checkbox, and goes away with the choice', async () => {
+    const refusal = 'app.hosting.example has no domain of its own to include. Allow single hosts instead.';
+    await renderApp([A], '#/', {
+      'POST /api/scopetarget/add': { status: 400, body: refusal, headers: { 'content-type': 'text/plain', 'Content-Type': 'text/plain' } },
+    });
+    await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 4000 });
+    await click(within(dialog).getByRole('radio', { name: /^URL/ }));
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'https://app.hosting.example' } });
+    const box = within(dialog).getByRole('checkbox', { name: /^Include the whole domain/ });
+    await click(box);
+    await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+    await waitFor(() => expect(box).toHaveAccessibleDescription(refusal));
+    await click(box);
+    expect(within(dialog).queryByText(refusal)).toBeNull();
+  });
+
+  test('the whole domain is sent only for an address that has one', async () => {
+    await renderApp([A]);
+    const add = async (address) => {
+      await click(screen.getAllByRole('button', { name: 'Add scope target' })[0]);
+      const dialog = await screen.findByRole('dialog', {}, { timeout: 4000 });
+      await click(within(dialog).getByRole('radio', { name: /^URL/ }));
+      const field = within(dialog).getByRole('textbox');
+      fireEvent.change(field, { target: { value: 'https://app.northwind.example' } });
+      await click(within(dialog).getByRole('checkbox', { name: 'Include the whole domain northwind.example' }));
+      fireEvent.change(field, { target: { value: address } });
+      await click(within(dialog).getByRole('button', { name: 'Add scope target' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    await add('https://app.northwind.example');
+    await add('http://192.0.2.10:8080');
+    const sent = writes.filter((w) => w.path === '/api/scopetarget/add').map((w) => [w.body.scope_target, w.body.whole_domain]);
+    expect(sent).toEqual([['https://app.northwind.example', true], ['http://192.0.2.10:8080', undefined]]);
+  });
+});

@@ -310,7 +310,7 @@ func TestFuzzRequestTargetErrorsCatchesScopeEscapes(t *testing.T) {
 // to surface there rather than only in the helper.
 func TestRenderRefusesAmbiguousDestination(t *testing.T) {
 	scope := &ScanScope{}
-	scope.Allow("allowed.test")
+	scope.coverDomains("allowed.test")
 	_ = scope.Allows("allowed.test")
 	step := FuzzStep{
 		Tool: "ffuf", FFUFMode: "clusterbomb", Scheme: "https",
@@ -359,7 +359,7 @@ func TestEvidenceCaptureIsOnByDefaultAndScopedToTheStep(t *testing.T) {
 		Positions:  []FuzzPosition{{Token: "{{p01}}", Wordlist: "builtin-small"}},
 	}
 	scope := &ScanScope{}
-	scope.Allow("allowed.test")
+	scope.coverDomains("allowed.test")
 	on := strings.Join(RenderFuzzStep(context.Background(), step, scope, "/tmp/r", "/tmp/o.json").Args, " ")
 	if !strings.Contains(on, "-od /tmp/o.evidence") {
 		t.Errorf("capture on must emit -od: %s", on)

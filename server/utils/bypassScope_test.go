@@ -66,9 +66,7 @@ func TestBypassScopeHonoursExactHostRule(t *testing.T) {
 // wildcard engagement, which is the reason this consults ScanScope instead of holding a second
 // opinion: for *.fabrikam.example the boundary really is the registrable domain, and it still is.
 func TestBypassScopeStillAdmitsWildcardSubdomains(t *testing.T) {
-	// What LoadScanScope builds for a Wildcard scope target: scope_target is "*.fabrikam.example", so
-	// scopeTargetHost yields that literally and RegistrableDomain widens it to fabrikam.example.
-	scope := newScanScope("*.fabrikam.example", nil, nil)
+	scope := scopeOfTarget("Wildcard", "*.fabrikam.example", nil)
 	judge := bypassScopeJudgeFor(scope, nil)
 
 	for _, in := range []string{
@@ -104,10 +102,10 @@ func TestBypassScopeDenyBeatsAllow(t *testing.T) {
 	}
 
 	// Route two: scope_target_scope_hosts at in_scope=false, with NO authored rules at all, so the
-	// legacy domain boundary would otherwise admit the host. This is the check that is not
-	// redundant with the boundary, and it is the one detectedFlowRun.go makes first.
+	// domain boundary would otherwise admit the host. This is the check that is not redundant with the
+	// boundary, and it is the one detectedFlowRun.go makes first.
 	denied := map[string]bool{"authx.staging-v2.northwind.example": true}
-	legacy := bypassScopeJudgeFor(newScanScope("app.staging-v2.northwind.example", nil, nil), denied)
+	legacy := bypassScopeJudgeFor(wholeDomainScope("app.staging-v2.northwind.example", nil), denied)
 	if !legacy.InScope("https://app.staging-v2.northwind.example/x") {
 		t.Fatal("the target's own host is not excluded")
 	}
@@ -122,20 +120,23 @@ func TestBypassScopeDenyBeatsAllow(t *testing.T) {
 	}
 }
 
-// A TARGET WITH NO RULES AND NO EXCLUSIONS MUST NOT REGRESS. The legacy boundary is the scope
-// target's registrable domain, and this change leaves it alone: the fix is that a boundary now
-// EXISTS to consult, not that every target got narrower.
-func TestBypassScopeNoRulesKeepsLegacyBoundary(t *testing.T) {
-	judge := bypassScopeJudgeFor(newScanScope("app.wingtip.example", nil, nil), nil)
+// Without rules a URL target is its own host and the hosts that were opened or allowed, and the whole
+// domain only when it is included.
+func TestBypassScopeWithoutRulesIsTheTargetsBoundary(t *testing.T) {
+	judge := bypassScopeJudgeFor(wholeDomainScope("app.wingtip.example", nil), nil)
+	own := bypassScopeJudgeFor(newScanScope("app.wingtip.example", []string{"api.wingtip.example"}, nil), nil)
 
-	for _, in := range []string{
-		"https://app.wingtip.example/admin",
-		"https://api.wingtip.example/admin",
-		"https://wingtip.example/admin",
-		"https://iam.staging.wingtip.example/admin",
+	for in, ownHosts := range map[string]bool{
+		"https://app.wingtip.example/admin":         true,
+		"https://api.wingtip.example/admin":         true,
+		"https://wingtip.example/admin":             false,
+		"https://iam.staging.wingtip.example/admin": false,
 	} {
 		if !judge.InScope(in) {
-			t.Errorf("%s was offered before this change and must still be offered", in)
+			t.Errorf("%s is in the domain and must be offered", in)
+		}
+		if own.InScope(in) != ownHosts {
+			t.Errorf("%s on a target without its domain: %v, want %v", in, !ownHosts, ownHosts)
 		}
 	}
 	for _, out := range []string{
@@ -241,13 +242,9 @@ func TestBypassScopeAgreesWithScanScope(t *testing.T) {
 	}
 }
 
-// TestNamedHostIsNotAWildcardForTheBypassJudge pins the D1 regression an adversarial review found in
-// the first version of this fix. ScanScope.extra is "Hosts the operator named explicitly", and
-// Allows walks it a second time as a wildcard domain. That promotion is load-bearing for Allows'
-// own callers (dfrScope("example.com") relies on it, and narrowing Allows broke three
-// detected-flow-runner tests), so it stays. AllowsNarrow is the version the bypass judge uses, and
-// this is the difference.
-func TestNamedHostIsNotAWildcardForTheBypassJudge(t *testing.T) {
+// A host that was opened or allowed is that one host. The bypass judge once walked it as a domain, and
+// offered hosts below it that nobody had named.
+func TestNamedHostIsNotAWildcard(t *testing.T) {
 	scope := newScanScope("primary.example.com", []string{"other.example"}, nil)
 
 	if !scope.AllowsNarrow("primary.example.com") {
@@ -256,20 +253,14 @@ func TestNamedHostIsNotAWildcardForTheBypassJudge(t *testing.T) {
 	if !scope.AllowsNarrow("other.example") {
 		t.Fatal("a host the operator named explicitly must still be allowed, exactly")
 	}
-	// The regression: Allows admits all three, because it walks the named host as a domain.
 	for _, host := range []string{"sub.other.example", "never.seen.other.example", "deep.sub.other.example"} {
-		if scope.AllowsNarrow(host) {
-			t.Errorf("AllowsNarrow must not admit %q: a named host is not a wildcard domain", host)
-		}
-		if !scope.Allows(host) {
-			t.Errorf("precondition failed: Allows was expected to still admit %q, so this test is "+
-				"pinning a real difference rather than agreeing with itself", host)
+		if scope.AllowsNarrow(host) || scope.Allows(host) {
+			t.Errorf("%q was admitted: a named host is not a wildcard domain", host)
 		}
 	}
 
 	// The wildcard half must be untouched, or every Wildcard scope target loses its subdomains.
-	wild := newScanScope("example.com", nil, nil)
-	wild.domains["example.com"] = true
+	wild := scopeOfTarget("Wildcard", "*.example.com", nil)
 	if !wild.AllowsNarrow("sub.example.com") {
 		t.Fatal("a registrable domain in `domains` must still admit its subdomains under AllowsNarrow")
 	}

@@ -2053,8 +2053,9 @@ func triageRenewalWhatToDo(options []TriageRenewalOption) string {
 	case seen[TriageRenewalProofStale]:
 		return "The last renewal test is too old. Test the renewal again with the button on this screen."
 	case seen[TriageRenewalMintOutOfScope]:
-		return "The renewal goes to a host outside the scope of this target, so the framework does not use " +
-			"it. Sign in by hand and paste the new value before a long run."
+		return "The renewal goes to a host that is not in scope, so it is not used. If you sign in there, choose " +
+			"\"Sign-in only\" for it in the results of Manual crawling, under Hosts. Or sign in by hand and paste the new " +
+			"value before a long run."
 	case seen[TriageRenewalNeverProven]:
 		return "A way to renew was found but not tested. Test it with the button on this screen. It signs " +
 			"in once and checks that a different working credential comes back."
@@ -2143,8 +2144,9 @@ func triageRenewalOptionFor(c TriageRenewalCredential, runEstimate time.Duration
 				"with the button on this screen."
 		case p.Refresh.Status == RefreshMintOutOfScope:
 			o.Code = TriageRenewalMintOutOfScope
-			o.Reason = fmt.Sprintf("The way to renew (%s at %s) is outside the scope of this target, so the framework does not "+
-				"use it. Sign in by hand and paste the new value before a long run.",
+			o.Reason = fmt.Sprintf("The way to renew (%s at %s) is not in scope, so it is not used. If you sign in there, choose "+
+				"\"Sign-in only\" for the host in the results of Manual crawling, under Hosts. Or sign in by hand and paste "+
+				"the new value before a long run.",
 				triageOrDefault(string(p.Refresh.Mechanism), "a sign-in"), triageOrDefault(p.Refresh.MintHost, "an unknown host"))
 		case p.Refresh.Status == RefreshAvailable:
 			o.Code = TriageRenewalNeverProven

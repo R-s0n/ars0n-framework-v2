@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1276,6 +1277,13 @@ func importBundleBatchSchemaAware(ctx context.Context, tx pgx.Tx, schema *bundle
 		imp, fail, ferr := importBundleBatch(ctx, tx, sqlText, table, g.rows)
 		imported += imp
 		failed += fail
+		if ferr == nil && table == "manual_crawl_captures" && !slices.Contains(g.cols, "page_opened") {
+			// The file is older than that column, so it does not say which hosts the user opened.
+			_, _, ferr = importBundleBatch(ctx, tx, `
+				UPDATE manual_crawl_captures c SET page_opened = TRUE
+				  FROM jsonb_array_elements($1::jsonb) elem
+				 WHERE c.id = (elem ->> 'id')::uuid AND `+openedPageSQL, table+"(opened pages)", g.rows)
+		}
 		if ferr != nil {
 			return imported, failed, ferr
 		}

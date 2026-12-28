@@ -21,6 +21,8 @@ import threading
 import time
 
 import re
+from urllib.parse import urlparse
+
 import requests
 import urllib3
 from requests.adapters import HTTPAdapter
@@ -132,6 +134,7 @@ class Recorder:
         self.scope_allow = re.compile(scope["allow"]) if scope.get("allow") else None
         self.scope_deny = re.compile(scope["deny"]) if scope.get("deny") else None
         self.out_of_scope = 0
+        self.hosts_out_of_scope = set()
         self.redact = cfg.get("reporting", {}).get("redact_credentials", True)
         self.log = []
         self.transcript = []
@@ -291,6 +294,7 @@ class Recorder:
         if not inside:
             with self._lock:
                 self.out_of_scope += 1
+                self.hosts_out_of_scope.add(urlparse(url).hostname or "")
         return inside
 
     def get(self, url, **kw):

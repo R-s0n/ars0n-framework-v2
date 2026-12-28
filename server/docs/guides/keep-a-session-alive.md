@@ -6,7 +6,8 @@ summary: Renew short-lived tokens while a scan runs.
 
 ## Before you start
 
-- Record a working login flow for your URL target (see [Record a login](./record-a-login.md)) and confirm your target's [Scope rules](./set-scope-rules.md) include the app host.
+- Record a working login flow for your URL target (see [Record a login](./record-a-login.md)) and confirm that the page to keep open is on the domain of your target. If you wrote an allow rule, it has to cover that host. See [Set scope rules](./set-scope-rules.md).
+- If the login is on another domain, such as a single sign-on service, mark its host **Sign-in only**: click **Results** on **Manual crawling** and open **Hosts**.
 - Make sure the `session-keeper` container is running (`docker ps --filter name=session-keeper`). It runs by default in the core stack.
 
 ## Steps
@@ -25,7 +26,7 @@ summary: Renew short-lived tokens while a scan runs.
 - **Isolated network and IPC:** `session-keeper` runs on `keeper-egress-net` with zero network path to PostgreSQL or `docker-broker`. The API writes desired state to the shared `session_keeper_ipc` volume (`/run/session-keeper/desired/`), and `session-keeper` writes freshly harvested tokens back to `/run/session-keeper/harvest/`.
 - **Persistent browser profile:** Up to 6 concurrent keepers can run at once, each with its own persistent `userDataDir` so rotated refresh cookies survive container restarts.
 - **Network-layer harvesting:** `session-keeper` reloads the unmodified target app and captures refreshed `Authorization` headers and token-endpoint JSON responses directly from the network layer.
-- **Fail-closed scope and SSRF proxy:** Every outbound browser request passes through `egressProxy.mjs`, which allows only `in-scope hosts` plus `classified auth hosts`, refuses paths that a scope rule denies, attaches custom bug bounty headers only to in-scope app hosts (never to third-party identity providers), and blocks loopback, RFC1918 private IPs, and cloud metadata (`169.254.169.254`) unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is explicitly set.
+- **Fail-closed scope and SSRF proxy:** Every outbound browser request passes through `egressProxy.mjs`, which allows only hosts in scope, the domain of the target and hosts for signing in. The domain is allowed because the page has to reach its own API to stay signed in. With an allow rule, only what the rules name is allowed. The proxy refuses paths that a scope rule denies, attaches custom bug bounty headers only to hosts in scope (never to third-party identity providers), and blocks loopback, RFC1918 private IPs, and cloud metadata (`169.254.169.254`) unless `ARS0N_ALLOW_PRIVATE_TARGETS=true` is explicitly set.
 - **Challenge parking:** Opt-in auto-login is capped at 2 attempts per reload cycle and immediately parks in `needs_recapture` if it sees a CAPTCHA, MFA, or OTP challenge so it never locks out your test account.
 
 ## Check that it worked

@@ -17,8 +17,9 @@ You will take a single web application (`https://app.northwind.example`), captur
 ## Step by step
 
 1. Open **Starting point** on `https://app.northwind.example`.
-   Click **Results** on **Manual crawling**, open **Scope rules**, and confirm `app.northwind.example` is in scope and logout or destructive paths are excluded.
+   Click **Results** on **Manual crawling**, open **Hosts**, and add a rule for every path that must not be touched, such as `!/logout`.
 2. In the Chrome extension, click **Start Capture** (toggle **Deep Capture** on if you want full response bodies) and click through the real user flows of the application. Click **Stop Capture** when done.
+   Then look at **Hosts** in the results again. A host that only the scripts call, such as `api.northwind.example`, waits under **Found, not in scope yet**. Click **Allow** if your program covers it.
 3. Still in **Starting point**, configure and run **Routing and WAF probe** (preview with dry-run first if you want to inspect the exact requests). Note any WAF vendor, blocking rules, and safe request rate.
 4. Open **Authentication** and record a clean login sequence with the extension (**Record Auth Flow**). Open the flow in **Record auth flows** and click **Replay** once to confirm that it produces a session, then click **Save as session**. If the app uses short-lived JWTs or OAuth tokens, add a session keeper. See [Record a login](../guides/record-a-login.md) and [Keep a session alive](../guides/keep-a-session-alive.md).
 5. Open **Archive and JavaScript mining** and run **waybackurls**, **GAU**, and **LinkFinder** to uncover legacy endpoints and API routes referenced inside JavaScript bundles.

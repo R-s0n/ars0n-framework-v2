@@ -2,14 +2,14 @@ package utils
 
 import "testing"
 
-// SuffixesByEffect is what derives the keeper's egress allowlist, so it has to split the in-scope
+// KeeperHosts is what derives the keeper's egress allowlist, so it has to split the in-scope
 // (header-bearing) side from the auth-only side correctly and never let a deny leak into either.
-func TestSuffixesByEffectSplitsInScopeFromAuth(t *testing.T) {
+func TestKeeperHostsSplitsInScopeFromAuth(t *testing.T) {
 	s := &ScanScope{
 		primary:   "app.example.com",
 		domains:   map[string]bool{"example.com": true},
 		extra:     map[string]bool{"api.example.net": true},
-		authHosts: map[string]bool{"cognito-idp.us-east-1.amazonaws.com": true},
+		authHosts: map[string]bool{"cognito-idp.us-east-1.amazonaws.com": true, "login.example.com": false},
 		refused:   map[string]int{},
 		rules: []ScopeRule{
 			{Effect: EffectAuth, Kind: KindSubdomains, Value: "okta.com", Enabled: true},
@@ -19,9 +19,10 @@ func TestSuffixesByEffectSplitsInScopeFromAuth(t *testing.T) {
 			{Effect: EffectAllow, Kind: KindSubtree, Value: "disabled.example.com", Enabled: false},
 		},
 	}
-	allow, auth := s.SuffixesByEffect()
-	open := &ScanScope{primary: s.primary, domains: s.domains, extra: s.extra, rules: s.rules[:1]}
-	ownBoundary, _ := open.SuffixesByEffect()
+	ruled := s.KeeperHosts()
+	allow, auth := ruled.inScope, ruled.auth
+	open := (&ScanScope{primary: s.primary, domains: s.domains, extra: s.extra, rules: s.rules[:1]}).KeeperHosts()
+	ownBoundary := open.inScope
 
 	has := func(list []string, v string) bool {
 		for _, x := range list {
@@ -33,18 +34,26 @@ func TestSuffixesByEffectSplitsInScopeFromAuth(t *testing.T) {
 	}
 
 	// An allow rule replaces the target's own boundary. Without one, that boundary is what is allowed.
-	if !has(allow, "partner.example.org") || has(allow, "example.com") {
+	if !has(allow, "partner.example.org") || !has(allow, "*.partner.example.org") || has(allow, "example.com") {
 		t.Errorf("allow side with an allow rule: %v", allow)
 	}
-	for _, want := range []string{"app.example.com", "example.com", "api.example.net"} {
+	if len(ruled.page) != 0 {
+		t.Errorf("allow rules decide, and the page may still load %v", ruled.page)
+	}
+	for _, want := range []string{"app.example.com", "example.com", "*.example.com", "api.example.net"} {
 		if !has(ownBoundary, want) {
 			t.Errorf("allow side missing %q: %v", want, ownBoundary)
 		}
 	}
-	for _, want := range []string{"okta.com", "cognito-idp.us-east-1.amazonaws.com"} {
+	// "subdomains" is what is below okta.com, and a host of the target's own domain stands for itself alone.
+	for _, want := range []string{"*.okta.com", "cognito-idp.us-east-1.amazonaws.com", "*.cognito-idp.us-east-1.amazonaws.com",
+		"login.example.com"} {
 		if !has(auth, want) {
 			t.Errorf("auth side missing %q: %v", want, auth)
 		}
+	}
+	if has(auth, "okta.com") || has(auth, "*.login.example.com") || has(ownBoundary, "*.api.example.net") {
+		t.Errorf("a single host opened more than itself: %v %v", auth, ownBoundary)
 	}
 	// A deny value must never appear on either side.
 	if has(allow, "cdn.example.com") || has(auth, "cdn.example.com") {
@@ -59,8 +68,25 @@ func TestSuffixesByEffectSplitsInScopeFromAuth(t *testing.T) {
 		t.Error("a disabled rule leaked into the allowlist")
 	}
 	// An auth-only host must not appear on the in-scope (header-bearing) side.
-	if has(allow, "okta.com") || has(allow, "cognito-idp.us-east-1.amazonaws.com") {
+	if has(allow, "*.okta.com") || has(allow, "cognito-idp.us-east-1.amazonaws.com") {
 		t.Error("an auth-only host appeared on the in-scope side; it would wrongly get the attribution header")
+	}
+}
+
+// A URL target covers one host, while the page the keeper opens there needs the API next to it. That may
+// load, and it does not get the header, because the target does not cover it.
+func TestThePageOfAKeeperReachesItsOwnDomain(t *testing.T) {
+	hosts := newScanScope("app.example.com", []string{"shop.example.com"}, nil).KeeperHosts()
+	for host, want := range map[string][2]bool{ // may load, gets the header
+		"app.example.com": {true, true}, "shop.example.com": {true, true}, "api.example.com": {true, false},
+		"example.com": {true, false}, "example.org": {false, false}, "api.shop.example.com": {true, false},
+	} {
+		if got := [2]bool{hostAllowed(host, hosts.all()), hostAllowed(host, hosts.inScope)}; got != want {
+			t.Errorf("%s: may load and header %v, want %v", host, got, want)
+		}
+	}
+	if hosts := (&ScanScope{refuseAll: true, primary: "app.example.com"}).KeeperHosts(); len(hosts.all()) != 0 {
+		t.Errorf("an unreadable scope still lets the browser reach %v", hosts.all())
 	}
 }
 
@@ -146,12 +172,15 @@ func TestBuildKeeperAutoLogin(t *testing.T) {
 
 // hostAllowed is the Go-side fail-closed egress predicate; it must match on a label boundary only.
 func TestHostAllowedLabelBoundary(t *testing.T) {
-	allow := []string{"app.example.com", "example.com"}
+	allow := []string{"app.example.com", "*.example.com", "login.example.org"}
 	if !hostAllowed("app.example.com", allow) {
 		t.Error("an exact host must be allowed")
 	}
 	if !hostAllowed("x.example.com", allow) {
 		t.Error("a subdomain of an allowed suffix must be allowed")
+	}
+	if hostAllowed("example.com", allow) || hostAllowed("a.login.example.org", allow) || hostAllowed("a.test", []string{"*", "*."}) {
+		t.Error("an entry allowed more than it says")
 	}
 	if hostAllowed("notexample.com", allow) {
 		t.Error("a bare-suffix lookalike must be refused")

@@ -10,7 +10,7 @@ The Chrome extension refuses to pair, captures zero requests, drops response bod
 
 ## Why it happens
 
-The extension enforces HTTPS for non-loopback hosts, drops out-of-scope traffic client-side, and keeps `debugger` Deep Capture opt-in. `session-keeper` deliberately parks when an identity provider revokes a refresh cookie, blocks automated login with MFA/CAPTCHA, or resolves to a private IP blocked by SSRF protection.
+The extension enforces HTTPS for non-loopback hosts, records only the domain of the target and the hosts you allowed, and keeps `debugger` Deep Capture opt-in. `session-keeper` deliberately parks when an identity provider revokes a refresh cookie, blocks automated login with MFA/CAPTCHA, or resolves to a private IP blocked by SSRF protection.
 
 ## Fix
 
@@ -25,8 +25,17 @@ Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open *
 ### Manual crawl records zero requests
 
 1. Confirm you selected the right **URL** scope target in the extension popup.
-2. Check the target's [Scope rules](../guides/set-scope-rules.md). Requests that are out of scope or that a deny rule names are dropped before they leave Chrome.
-3. Make sure you clicked **Start Capture** before browsing.
+2. Check that the page belongs to the domain of that target. Requests to other sites and to hosts you excluded are dropped before they leave Chrome.
+3. Check the target's [Scope rules](../guides/set-scope-rules.md). What a deny rule names is not recorded. If there is an allow rule, only what the rules allow is recorded.
+4. Make sure you clicked **Start Capture** before browsing.
+
+### Requests are recorded, but no tool uses the host
+
+The host waits for you. Only a page that you opened puts its host in scope, not a request that a page made. Click **Results** on **Manual crawling**, open **Hosts** and allow the host if your program covers it. See [What a URL target covers](../guides/set-scope-rules.md#what-a-url-target-covers).
+
+### A login on another site cannot be used
+
+A login that you saved on the domain of the target can be replayed and refreshed as it is. For a login page on another domain, choose **Sign-in only** for its host under **Hosts**. The framework may then sign in there, and no tool scans it.
 
 ### Response bodies are missing from captured requests
 

@@ -238,7 +238,7 @@ func executeFuzzFlow(runID, scopeTargetID, flowID string, steps []FuzzStep) {
 		if len(rendered.Errors) > 0 {
 			detail := strings.Join(rendered.Errors, " | ")
 			status := "refused"
-			if strings.Contains(detail, "outside this scope target") {
+			if rendered.OutOfScope {
 				status = "skipped_out_of_scope"
 				scope.Refuse(rendered.Host)
 			}

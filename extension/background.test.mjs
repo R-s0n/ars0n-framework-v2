@@ -50,7 +50,13 @@ globalThis.chrome = {
 
 /* ------------------------------------------------------------------ the framework */
 
-const framework = { token: 'good', stored: [], steps: [], uploads: 0, heartbeats: [], recording: null, replaced: '' };
+const framework = {
+  token: 'good', stored: [], steps: [], uploads: 0, heartbeats: [], recording: null, replaced: '',
+  // The scope: what GET /manual-crawl/hosts/{id} and GET /scope-rules/{id} answer.
+  boundary: { host: 'app.example.test', www_host: 'www.app.example.test', domain: 'example.test', whole_domain: false, rules_decide: false },
+  hosts: [], rules: { rules: [] }, version: 'v1', scopeStatus: 200, scopeReads: 0,
+  decisions: [], sessions: 0, observed: [], stopped: null, beats: 0,
+};
 globalThis.fetch = async (url, init = {}) => {
   const path = new URL(url).pathname.replace('/api', '');
   const body = init.body ? JSON.parse(init.body) : {};
@@ -59,10 +65,32 @@ globalThis.fetch = async (url, init = {}) => {
     if (path.endsWith('/capture/batch') || path === '/auth-recording/capture') framework.uploads += 1;
     return answer(401, { message: 'token expired' });
   }
-  if (path.startsWith('/scope-rules/') && framework.scope) return answer(200, framework.scope);
-  if (path === '/manual-crawl/start') return answer(200, { sessionId: 's1', scopeTargetId: TARGET });
+  if (path.startsWith('/scope-rules/')) return answer(200, framework.rules);
+  if (path === `/manual-crawl/hosts/${TARGET}` && init.method === 'POST') {
+    framework.decisions.push(body);
+    const outcomes = body.hosts.filter((host) => host.includes('.')).map((host) => framework.decide(host, body));
+    return answer(200, { hosts: outcomes, not_accepted: body.hosts.filter((host) => !host.includes('.')) });
+  }
+  if (path === `/manual-crawl/hosts/${TARGET}`) {
+    framework.scopeReads += 1;
+    if (framework.scopeStatus !== 200) return answer(framework.scopeStatus, { error: 'scope_unreadable', message: 'The scope of this target could not be read.' });
+    return answer(200, { hosts: framework.hosts, boundary: framework.boundary, scope_version: framework.version });
+  }
+  if (path === '/manual-crawl/start') {
+    framework.sessions += 1;
+    return answer(200, { sessionId: `s${framework.sessions}`, scopeTargetId: TARGET });
+  }
+  if (path === '/manual-crawl/heartbeat') {
+    framework.beats += 1;
+    return answer(200, { success: true, scopeVersion: framework.version });
+  }
+  if (path === '/manual-crawl/stop') {
+    framework.stopped = body;
+    return answer(200, {});
+  }
   if (path === '/manual-crawl/capture/batch') {
     framework.stored.push(...body.captures);
+    framework.observed.push(body.observedOutOfScope);
     return answer(200, { requestCount: framework.stored.length });
   }
   if (path === `/auth-recording/active/${TARGET}`) return answer(200, { recording: framework.recording });
@@ -75,6 +103,19 @@ globalThis.fetch = async (url, init = {}) => {
     return answer(200, { total: framework.steps.length, status: 'recording' });
   }
   return answer(200, {});
+};
+// Keeps one row per decided host, as the framework does.
+framework.decide = (host, body) => {
+  framework.hosts = framework.hosts.filter((h) => h.host !== host);
+  framework.version += '+';
+  const same = host.endsWith('.example.test');
+  if (body.clear) {
+    if (same) framework.hosts.push({ host, state: 'waiting', in_scope: false, decided: false, same_domain: true, requests: 1 });
+    return { host, state: 'waiting', in_scope: false, reason: 'nobody allowed it yet' };
+  }
+  const state = body.auth_host ? 'sign_in' : 'allowed';
+  framework.hosts.push({ host, state, in_scope: Boolean(body.in_scope), auth_host: Boolean(body.auth_host), decided: true, same_domain: same });
+  return { host, state, in_scope: Boolean(body.in_scope) };
 };
 console.warn = console.error = () => {};
 const log = console.log;
@@ -98,10 +139,10 @@ const page = (message, url) => new Promise((resolve) => {
 const headers = (map) => Object.entries(map).map(([name, value]) => ({ name, value }));
 let nextRequest = 1;
 // hops: [url, method, status, responseHeaders, statusLine]; every hop but the last one redirects to the next.
-function browse(hops, formData) {
+function browse(hops, formData, more) {
   const requestId = String(nextRequest++);
   hops.forEach(([url, method, statusCode, responseHeaders, statusLine], i) => {
-    const base = { requestId, url, method, tabId: 1, type: 'main_frame' };
+    const base = { requestId, url, method, tabId: 1, type: 'main_frame', ...more };
     const answer = { ...base, statusCode, statusLine: statusLine || `HTTP/1.1 ${statusCode} X`, responseHeaders: headers(responseHeaders || {}) };
     chrome.webRequest.onBeforeRequest.fire({ ...base, requestBody: i === 0 && formData ? { formData } : null });
     if (!statusLine) {
@@ -116,15 +157,41 @@ const queued = async () => ((await chrome.storage.session.get(['crawlQueue'])).c
 const state = async () => (await popup({ action: 'getSessionState' })).state;
 const authState = async () => (await popup({ action: 'getAuthRecordingState' })).state;
 const row = (c) => [c.method, c.url, c.statusCode];
+// Lets the keepalive alarm send the next crawl heartbeat, which is not due yet by the clock.
+let ahead = 0;
+const clock = Date.now;
+Date.now = () => clock() + ahead;
+async function beat() {
+  const before = framework.beats;
+  ahead += 60000;
+  chrome.alarms.onAlarm.fire({ name: 'ars0n-crawl-keepalive' });
+  await until(() => framework.beats > before);
+}
 
 /* ------------------------------------------------------------------ a crawl */
 
 const APP = 'https://app.example.test';
-const started = await popup({
-  action: 'startCapture', frameworkUrl: FRAMEWORK,
-  settings: { scopeTargetId: TARGET, targetUrl: APP, includeSubdomains: false },
+const start = () => popup({
+  action: 'startCapture', frameworkUrl: FRAMEWORK, settings: { scopeTargetId: TARGET, targetUrl: APP, captureStatic: true },
 });
-check('the crawl starts', started.success, true);
+
+framework.scopeStatus = 500;
+const unread = await start();
+check('without a scope there is no recording', [unread.success, unread.error, framework.sessions, (await state()).active],
+  [false, 'The scope of this target could not be read.', 0, false]);
+framework.scopeStatus = 200;
+
+const { boundary } = framework;
+framework.boundary = undefined;
+await chrome.storage.local.set({ extraHostsByTarget: { [TARGET]: ['api.example.net', 'off.example.net'], other: ['x.example.net'] } });
+check('an older framework is told apart', [(await start()).error.startsWith('Update the framework.'), framework.sessions, framework.decisions], [true, 0, []]);
+framework.boundary = boundary;
+
+framework.hosts = [{ host: 'off.example.net', state: 'off', in_scope: false, decided: true }];
+check('the crawl starts', (await start()).success, true);
+check('hosts kept by an older version are sent, unless the framework knows better', framework.decisions.map((d) => [d.hosts, d.in_scope]), [[['api.example.net'], true]]);
+check('and leave the browser', chrome.storage.local.data.extraHostsByTarget, { other: ['x.example.net'] });
+framework.decisions = [];
 
 browse([
   [`${APP}/login`, 'POST', 302, { Location: '/me', 'Set-Cookie': 'sid=1' }],
@@ -142,21 +209,97 @@ check('the login keeps its cookie', byPath('/login')[0].responseHeaders['set-coo
 check('and its password', byPath('/login')[0].postData, 'user=a&password=b');
 check('the page after it has its own headers', byPath('/me')[0].headers['x-hop'], '1');
 check('a redirect out of scope says where it went', byPath('/sso')[0].responseHeaders.location, 'https://idp.example.org/start');
+check('a redirect is not a page', framework.stored.map((c) => c.pageOpened), [false, true, false, true]);
+
+/* ------------------------------------------------------------------ pages */
+
+const API = 'https://api.example.test';
+browse([[`${API}/widget`, 'GET', 200]], null, { type: 'sub_frame', frameType: 'sub_frame' });
+browse([[`${API}/data`, 'GET', 200]], null, { type: 'xmlhttprequest', frameType: 'outermost_frame' });
+browse([[`${API}/guessed`, 'GET', 200]], null, { frameType: 'outermost_frame', documentLifecycle: 'prerender' });
+await until(() => byPath('/guessed').length > 0);
+check('the whole domain is recorded, and a frame, a request or a preload is no page',
+  ['/widget', '/data', '/guessed'].map((path) => byPath(path).map((c) => c.pageOpened)), [[false], [false], [false]]);
+chrome.tabs.onUpdated.fire(1, { url: `${API}/other` });
+chrome.tabs.onUpdated.fire(1, { url: `${API}/guessed#top` });
+chrome.tabs.onUpdated.fire(1, { url: `${API}/guessed` });
+await until(() => byPath('/guessed').length > 1);
+check('a preloaded page counts once the tab shows it', byPath('/guessed').map((c) => c.pageOpened), [false, true]);
+
+/* ------------------------------------------------------------------ decisions */
+
+const readScope = () => popup({ action: 'getTargetScope', scopeTargetId: TARGET });
+const decide = (host, decision) => popup({ action: 'decideHost', scopeTargetId: TARGET, host, decision });
+check('a page cannot decide', await page({ action: 'decideHost', scopeTargetId: TARGET, host: 'a.example.test', decision: 'allow' }, APP),
+  { success: false, error: 'Unauthorized message sender' });
+
+browse([['https://partner.example.org/a', 'GET', 200]]);
+browse([['https://off.example.net/a', 'GET', 200]]);
+await until(async () => (await state()).observedOutOfScope['partner.example.org']);
+check('a host that is not recorded is offered, one that is off is not', (await state()).observedOutOfScope, { 'idp.example.org': 1, 'partner.example.org': 1 });
+browse([[`${APP}/tick`, 'GET', 200]]);
+await until(() => byPath('/tick').length > 0);
+check('the framework hears of both with the next batch', framework.observed.at(-1), { 'idp.example.org': 1, 'partner.example.org': 1, 'off.example.net': 1 });
+
+const allowed = await decide('partner.example.org', 'allow');
+check('allowing a host is stored in the framework', framework.decisions.at(-1), { hosts: ['partner.example.org'], in_scope: true });
+check('and the popup gets the new scope', [allowed.success, allowed.note, allowed.scope.inScope.map((h) => h.host)],
+  [true, '', ['api.example.net', 'partner.example.org']]);
+check('the host is no longer offered', (await state()).observedOutOfScope, { 'idp.example.org': 1 });
+await decide('idp.example.org', 'signIn');
+check('sign-in only opens nothing for tools', [framework.decisions.at(-1).in_scope, framework.decisions.at(-1).auth_host], [false, true]);
+browse([['https://partner.example.org/b', 'GET', 200]]);
+browse([['https://idp.example.org/token', 'POST', 200]]);
+await until(() => byPath('/b').length > 0 && byPath('/token').length > 0);
+check('both are recorded from now on', [byPath('/b').length, byPath('/token').length], [1, 1]);
+await decide('partner.example.org', 'undo');
+check('undo clears the decision', framework.decisions.at(-1), { hosts: ['partner.example.org'], clear: true });
+check('what the framework cannot use is said', (await decide('nonsense', 'allow')).note, '"nonsense" is not a usable host name.');
+
+/* ------------------------------------------------------------------ the scope changes in the framework */
+
+let reads = framework.scopeReads;
+await beat();
+await wait(50);
+check('an unchanged scope is not read again', framework.scopeReads, reads);
+framework.hosts = [{ host: 'late.example.net', state: 'allowed', in_scope: true, decided: true }];
+framework.version = 'v2';
+await beat();
+await until(async () => (await state()).scopeVersion === 'v2');
+browse([['https://late.example.net/x', 'GET', 200]]);
+await until(() => byPath('/x').length > 0);
+check('a change elsewhere reaches the recording', byPath('/x').length, 1);
+
+framework.scopeStatus = 500;
+framework.version = 'v3';
+await beat();
+await until(async () => (await state()).scopeError);
+browse([['https://late.example.net/y', 'GET', 200]]);
+await until(() => byPath('/y').length > 0);
+check('a scope that cannot be read again leaves the last one in force, and says so',
+  [byPath('/y').length, (await state()).scopeError, (await readScope()).success],
+  [1, 'The scope of this target could not be read. Until then the last known scope is used.', false]);
+framework.scopeStatus = 200;
+await beat();
+await until(async () => !(await state()).scopeError);
+check('until it can', [(await state()).scopeError, (await state()).scopeVersion], [null, 'v3']);
 
 /* ------------------------------------------------------------------ scope rules */
 
 const rule = (canonical, more) => ({ id: canonical, canonical, enabled: true, ...more });
-framework.scope = { rules: [rule('!/logout')], inherited_rules: [rule('!app.example.test/admin', { level: 1 })] };
-await popup({ action: 'refreshScopeRules' });
+framework.rules = { rules: [rule('!/logout')], inherited_rules: [rule('!app.example.test/admin', { level: 1 })] };
+framework.version = 'v4';
+await readScope();
 browse([[`${APP}/Logout?next=/`, 'GET', 200]]);
 browse([[`${APP}/admin/users`, 'GET', 200]]);
 browse([[`${APP}/after-rules`, 'GET', 200]]);
 await until(() => byPath('/after-rules').length > 0);
-check('denied paths are not recorded, and the host list still holds without an allow rule',
+check('denied paths are not recorded, and the domain still is without an allow rule',
   [byPath('/Logout').length, byPath('/admin/users').length], [0, 0]);
 check('a host with a denied path is not offered as one to add', (await state()).observedOutOfScope['app.example.test'], undefined);
-framework.scope = { rules: [] };
-await popup({ action: 'refreshScopeRules' });
+framework.rules = { rules: [] };
+framework.version = 'v5';
+await readScope();
 
 /* ------------------------------------------------------------------ the token stops working */
 
@@ -174,7 +317,10 @@ await chrome.storage.local.set({ extensionAuthToken: 'renewed' });
 await until(() => byPath('/after-2').length > 0);
 check('a new pairing sends what waited', [byPath('/after-1').length, byPath('/after-2').length, (await queued()).length], [1, 1, 0]);
 check('the badge is back', badge.text, 'REC');
+browse([['https://last.example.org/z', 'GET', 200]]);
+await wait(20);
 await popup({ action: 'stopCapture' });
+check('Stop sends what was seen in the last seconds', framework.stopped.observedOutOfScope['last.example.org'], 1);
 
 /* ------------------------------------------------------------------ a recording opened in the framework */
 

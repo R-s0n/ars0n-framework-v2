@@ -76,7 +76,7 @@ func selectionTestVector(t *testing.T, ctx context.Context, target, point, path 
 // A corpus that derives cleanly: query vectors with named parameters.
 func selectionTestCorpus(t *testing.T, ctx context.Context) (string, []string) {
 	t.Helper()
-	target := triageTestTarget(t, ctx)
+	target := urlFlowTarget(t, ctx, "https://selection-test.invalid")
 	ids := []string{
 		selectionTestVector(t, ctx, target, "query", "/alpha", []string{"q"}, ""),
 		selectionTestVector(t, ctx, target, "query", "/beta", []string{"s"}, ""),

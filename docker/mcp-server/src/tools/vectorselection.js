@@ -277,8 +277,8 @@ async function manageVectorSelection(params) {
           note: 'eligible is what gets sent, selected is what was chosen. Report eligible as coverage. '
             + 'In vectors[], deselected_by_operator:true means you switched it off and select will '
             + 'restore it; deselected_by_operator:false with eligible:false means the tool itself '
-            + 'cannot reach that insertion point or a setting has it off, which this action cannot '
-            + 'change. Fix those through the section tool\'s save_settings, or use a tool that reaches '
+            + 'cannot reach that insertion point, a setting has it off, or its host is not in scope, '
+            + 'which this action cannot change. Fix those through the section tool\'s save_settings, or use a tool that reaches '
             + 'the point. The reason field on each vector says which case it is.',
         };
       }

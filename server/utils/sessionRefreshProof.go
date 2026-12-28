@@ -271,8 +271,9 @@ func proveSessionRefresh(ctx context.Context, tok SessionToken) SessionRefreshPr
 	if outside := hostsOutsideScope(scope, hosts); len(outside) > 0 {
 		out.Code, out.MintInScope = RefreshProofMintOutOfScope, false
 		out.Detail = fmt.Sprintf(
-			"The auth flow %q goes to %s, which is outside the scope of this target, so nothing was "+
-				"sent. Sign in by hand and paste the new value before a long run.", flowName, strings.Join(outside, ", "))
+			"The auth flow %q goes to %s, which this target does not allow, so nothing was sent. %s "+
+				"If signing in does not need it, delete its steps from the flow.",
+			flowName, strings.Join(outside, ", "), scope.howToSignIn(outside[0]))
 		out.Evidence = append(out.Evidence, "the scope is "+scopeDescribe(scope))
 		return finishRefreshProof(out)
 	}

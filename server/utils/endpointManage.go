@@ -59,6 +59,7 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 
 	added, restored := 0, 0
 	var rejected []string
+	scope, outside := LoadScanScope(scopeTargetID), outsideScope{}
 
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
@@ -138,11 +139,19 @@ func AddManualEndpoint(w http.ResponseWriter, r *http.Request) {
 		} else {
 			added++
 		}
+		if !scope.AllowsURL(id.ObservedURL) {
+			outside[id.Key] = id.ObservedURL
+		}
+	}
+	// What is added by hand is kept, but no tool sends anything there as long as scope does not cover it.
+	note := ""
+	if len(outside) > 0 {
+		note = "Nothing is sent there yet, because it is not in scope: " + outside.hostsAndAdvice(scope)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"added": added, "restored": restored, "rejected": rejected,
+		"added": added, "restored": restored, "rejected": rejected, "note": note,
 	})
 }
 

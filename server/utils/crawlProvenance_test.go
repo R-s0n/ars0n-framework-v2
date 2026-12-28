@@ -90,8 +90,8 @@ func TestNormalizeScopeHost(t *testing.T) {
 func TestExtraHostsRespectLabelBoundary(t *testing.T) {
 	s := &ScanScope{
 		primary: "global.cdn.mercury-dev.fabrikam.example",
-		domains: map[string]bool{"fabrikam.example": true},
-		extra:   map[string]bool{"contoso.example": true},
+		domains: map[string]bool{"fabrikam.example": true, "contoso.example": true},
+		extra:   map[string]bool{},
 		refused: map[string]int{},
 	}
 	for _, h := range []string{"mercury-dev-api.contoso.example", "contoso.example", "api.dev.fabrikam.example"} {

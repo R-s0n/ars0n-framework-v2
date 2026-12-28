@@ -325,11 +325,19 @@ func executeNucleiScan(parentCtx context.Context, scanID string, targets []strin
 	}
 
 	scope := LoadScanScope(scopeTargetID)
-	targets, leftOut := scope.Keep(targets)
+	chosen := targets
+	targets, leftOut := scope.Keep(chosen)
+	scopeNote := LeftOutOfScope(leftOut)
+	if readTargetType(ctx, scopeTargetID) == "URL" {
+		scopeNote = nucleiLeftOutNote(ctx, scopeTargetID, scope, chosen, leftOut)
+		if len(targets) == 0 && scopeNote != "" {
+			return "", errors.New("Nothing was sent. " + scopeNote)
+		}
+	}
 	if len(targets) == 0 {
 		return "", nothingInScope{scope}
 	}
-	defer NoteLeftOut("nuclei", scanID, leftOut)
+	defer noteOnRun("nuclei", scanID, scopeNote)
 
 	log.Printf("[DEBUG] Starting Nuclei scan with %d targets", len(targets))
 	log.Printf("[DEBUG] Targets: %v", targets)

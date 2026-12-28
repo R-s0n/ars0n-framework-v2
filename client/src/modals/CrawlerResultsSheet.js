@@ -6,6 +6,7 @@ import {
   StatusPill,
   standardRowActions,
 } from '../components/ui';
+import { NotInScopeTag, useNotInScope } from '../components/NotInScope';
 import { ArchiveHostSummary } from './ArchiveHostSummary';
 import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
 
@@ -107,6 +108,7 @@ export function CrawlerResultsTable({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [hostScope, setHostScope] = useState('all');
+  const notInScope = useNotInScope(activeTarget?.id, show);
   const [selectedStatusClasses, setSelectedStatusClasses] = useState(new Set());
 
   const loadEndpoints = useCallback(async () => {
@@ -199,6 +201,12 @@ export function CrawlerResultsTable({
         wrap: true,
         searchValue: (r) =>
           [r.url, r.domain, r.path, r.normalized_path].filter(Boolean).join(' '),
+        render: (r) => (
+          <span>
+            <span className="af-mono" style={{ overflowWrap: 'anywhere' }}>{r.url}</span>
+            {notInScope(r.url) && <NotInScopeTag />}
+          </span>
+        ),
       },
       {
         key: 'status_code',
@@ -222,7 +230,7 @@ export function CrawlerResultsTable({
         accessor: (r) => (r.is_direct ? 'Direct' : 'Adjacent'),
       },
     ],
-    []
+    [notInScope]
   );
 
   const hostScopeControl = (
@@ -265,6 +273,7 @@ export function CrawlerResultsTable({
           </div>
         </div>
       )}
+      {scan?.status === 'success' && scan.result && <div className="af-option-note mb-3">{scan.result}</div>}
 
       {showHostSummary && <ArchiveHostSummary scan={scan} />}
 

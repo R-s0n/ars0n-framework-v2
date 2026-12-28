@@ -9,6 +9,7 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
 )
 
 // loadScopeRuleTree returns the type of a target and every rule that holds for it: its own and those of
@@ -139,8 +141,9 @@ func GetScopeRules(w http.ResponseWriter, r *http.Request) {
 		"rules": own,
 		// Rules of the targets above this one. They hold here too and are changed there.
 		"inherited_rules": inherited,
-		// The hosts seen while browsing. They stay the boundary until the target has an allow rule.
-		"legacy_hosts":        InScopeCrawlHosts(id),
+		// The hosts that were opened or allowed. They are the boundary until the target has an allow rule.
+		"legacy_hosts":        scope.singleHosts(),
+		"target_boundary":     scope.boundary(),
 		"rules_active":        active,
 		"allow_rules_present": scope.hasOwnAllowRules(),
 		"boundary":            scope.Describe(),
@@ -306,6 +309,9 @@ func confirmationNeeded(ctx context.Context, scopeTargetID string, rule ScopeRul
 	if len(out) > 0 {
 		why = outOfScopeWarning(out)
 	}
+	if fromAssistant(ctx) && rule.Effect != EffectDeny {
+		why = strings.TrimSpace(why + fmt.Sprintf(" %q opens addresses for tools. Ask the user and wait for a yes.", canonical))
+	}
 	if rule.Blast == BlastWide {
 		why = strings.TrimSpace(why + fmt.Sprintf(" %q can admit hosts nobody has seen yet.", canonical))
 		orElse = ", or bound it with \"within <domain>\""
@@ -391,9 +397,84 @@ func CreateScopeRule(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(dtoFor(rule, payload.Note))
 }
 
+// assistantMayTakeAway answers the request and returns false when an assistant would open addresses by
+// removing a rule: one that denies, or the last one that allows, because the target's own boundary counts
+// again after it.
+func assistantMayTakeAway(w http.ResponseWriter, r *http.Request, ruleID, confirmed string) bool {
+	if !fromAssistant(r.Context()) {
+		return true
+	}
+	var canonical string
+	var opens bool
+	err := dbPool.QueryRow(r.Context(), `
+		SELECT canonical, enabled AND (effect = 'deny' OR effect = 'allow' AND NOT EXISTS (
+		         SELECT 1 FROM scope_rules o WHERE o.scope_target_id = r.scope_target_id AND o.id <> r.id
+		            AND o.enabled AND o.effect = 'allow'))
+		  FROM scope_rules r WHERE id = $1`, ruleID).Scan(&canonical, &opens)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "No such rule", http.StatusNotFound)
+		return false
+	}
+	if err != nil {
+		log.Printf("[SCOPE] Failed to read rule %s: %v", ruleID, err)
+		http.Error(w, "Failed to check the rule", http.StatusInternalServerError)
+		return false
+	}
+	if opens && strings.TrimSpace(confirmed) != canonical {
+		http.Error(w, fmt.Sprintf("Without %q, tools can reach addresses that it keeps them away from. Nothing has been "+
+			"changed. Ask the user and wait for a yes, then confirm by sending confirm_wide exactly as %q.",
+			canonical, canonical), http.StatusPreconditionRequired)
+		return false
+	}
+	return true
+}
+
+// SetWholeDomain handles PUT /scope-rules/{scope_target_id}/whole-domain: whether a URL target covers every
+// host of its domain, or only its own host and the ones that were opened or allowed.
+func SetWholeDomain(w http.ResponseWriter, r *http.Request) {
+	id := mux.Vars(r)["scope_target_id"]
+	var payload struct {
+		WholeDomain        *bool  `json:"whole_domain"`
+		ConfirmWholeDomain string `json:"confirm_whole_domain"`
+	}
+	if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.WholeDomain == nil {
+		http.Error(w, "whole_domain is required.", http.StatusBadRequest)
+		return
+	}
+	var targetType, target string
+	err := dbPool.QueryRow(r.Context(), `SELECT type, scope_target FROM scope_targets WHERE id = $1`, id).Scan(&targetType, &target)
+	if err == nil && targetType != "URL" {
+		http.Error(w, "Only a URL target can include its whole domain.", http.StatusBadRequest)
+		return
+	}
+	if err == nil && *payload.WholeDomain && !mayIncludeWholeDomain(w, r, target, payload.ConfirmWholeDomain) {
+		return
+	}
+	if err == nil {
+		_, err = dbPool.Exec(r.Context(), `UPDATE scope_targets SET whole_domain = $2 WHERE id = $1`, id, *payload.WholeDomain)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "No such target", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("[SCOPE] target %s: could not change the whole domain: %v", id, err)
+		http.Error(w, "Failed to save the change", http.StatusInternalServerError)
+		return
+	}
+	scope := LoadScanScope(id)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"target_boundary": scope.boundary(), "boundary": scope.Describe(), "scope_version": scope.version(),
+	})
+}
+
 // DeleteScopeRule handles DELETE /scope-rules/{rule_id}.
 func DeleteScopeRule(w http.ResponseWriter, r *http.Request) {
 	id := mux.Vars(r)["rule_id"]
+	if !assistantMayTakeAway(w, r, id, r.URL.Query().Get("confirm_wide")) {
+		return
+	}
 	tag, err := dbPool.Exec(context.Background(), `DELETE FROM scope_rules WHERE id = $1`, id)
 	if err != nil {
 		http.Error(w, "Failed to delete the rule", http.StatusInternalServerError)
@@ -445,6 +526,8 @@ func SetScopeRuleEnabled(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, why, http.StatusPreconditionRequired)
 			return
 		}
+	} else if !assistantMayTakeAway(w, r, id, payload.ConfirmWide) {
+		return
 	}
 
 	if _, err := dbPool.Exec(context.Background(),

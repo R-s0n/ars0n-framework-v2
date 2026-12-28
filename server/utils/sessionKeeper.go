@@ -18,10 +18,10 @@ package utils
 //	/tmp/session-keeper/status/<id>.json    keeper writes health; Go reads it into the row.
 //
 // SCOPE SAFETY: the keeper only ever runs the unmodified SPA's own requests (using the IdP, not
-// testing it). Its egress allowlist is derived here from the SAME scope the scanners use -
-// SuffixesByEffect over LoadScanScope - so it is exactly {in-scope hosts} UNION {classified auth
-// hosts}, fail-closed. The keeper aborts everything else and never crafts or fuzzes a request. The
-// attribution header is attached only on in-scope app requests, never to an auth host.
+// testing it). Its egress allowlist is derived here from the SAME scope the scanners use - KeeperHosts
+// over LoadScanScope - so it is {in-scope hosts} UNION {hosts to sign in on} UNION {the target's own
+// domain, which its page loads from}, fail-closed. The keeper aborts everything else and never crafts or
+// fuzzes a request. The attribution header is attached only on in-scope app requests.
 //
 // SECURITY NOTE (operator-visible, deliberate v1 choice): the cookie seed can include a long-lived
 // IdP refresh cookie, which is an account-takeover-grade credential for the operator's OWN test
@@ -41,7 +41,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -111,9 +110,10 @@ type keeperDesired struct {
 	KeeperID       string            `json:"keeper_id"`
 	Name           string            `json:"name"`
 	TargetURL      string            `json:"target_url"`
-	Allowlist      []string          `json:"allowlist"`       // egress: in-scope UNION auth hosts
+	Allowlist      []string          `json:"allowlist"`       // egress: everything KeeperHosts names
 	InScopeHosts   []string          `json:"in_scope_hosts"`  // may carry the attribution header
 	AuthHosts      []string          `json:"auth_hosts"`      // auth-only side; the header is NEVER attached here
+	PageHosts      []string          `json:"page_hosts"`      // the target's own domain: loads and sends its bearer, no header
 	DenyPattern    string            `json:"deny_pattern"`    // addresses the scope rules shut out, also on allowed hosts
 	Cookies        []keeperCookie    `json:"cookies"`         // seed for first fill / re-seed
 	CadenceSeconds int               `json:"cadence_seconds"` // reload interval
@@ -125,6 +125,8 @@ type keeperDesired struct {
 	// Present ONLY when auto-login is armed for this keeper; nil (omitempty) otherwise, so a keeper with
 	// auto-login off produces a desired file byte-identical to the pre-feature file (backward-safe).
 	AutoLogin *keeperAutoLogin `json:"auto_login,omitempty"`
+	// Why auto-login is not armed although it is on, when that is because of the login page.
+	AutoLoginBlocked string `json:"auto_login_blocked,omitempty"`
 }
 
 // keeperAutoLogin is the auto-login block in the desired file, present ONLY when auto-login is armed.
@@ -162,6 +164,9 @@ type keeperStatusFile struct {
 	LastHarvestAt       string   `json:"last_harvest_at"`
 	ConsecutiveFailures int      `json:"consecutive_failures"`
 	AbortedSample       []string `json:"aborted_sample"`
+	// BlockedNote names the pages scope kept the keeper from opening, "" when there were none. A login that
+	// failed over one of them is not a wrong password.
+	BlockedNote string `json:"blocked_note"`
 	// Auto-login reporting. login_phase: "" | logging_in | login_ok | login_failed. last_login_attempt_at
 	// (RFC3339) is the timestamp of the most recent login ATTEMPT and is what makes the Go-side failure
 	// count edge-triggered (one increment per NEW attempt, never once per tick). The keeper MUST NOT put
@@ -518,23 +523,49 @@ func AdoptKeeperCookies(ctx context.Context, keeperID string) (claimed int, owne
 	return claimed, owned, k.Name, nil
 }
 
+// markedForSigningIn leaves out the hosts that are only known from a saved login. They are part of the
+// application like the rest of their domain: the header goes there when the target covers them, and a page
+// that ends there is not a lost session.
+func markedForSigningIn(scope *ScanScope, scopeTargetID string, hosts []string) ([]string, error) {
+	_, decisions, err := hostDecisions(scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(hosts, func(entry string) bool {
+		host := strings.TrimPrefix(entry, "*.")
+		_, listed := scope.authHosts[host]
+		return listed && !onlyForSigningIn(scope.rules, host) &&
+			!slices.ContainsFunc(decisions, func(d hostDecision) bool { return d.authHost && d.host == host })
+	}), nil
+}
+
+// keeperLoginRefusal says why a keeper may not open this login page and what to do, or "" when it may.
+func keeperLoginRefusal(scope *ScanScope, loginURL string) string {
+	host := hostOfURL(loginURL)
+	switch {
+	case host == "":
+		return "The login page needs a full address, such as https://login.example.com/."
+	case scope.signsInOnceSaved(loginURL):
+		return ""
+	case !scope.AllowsForAuth(loginURL):
+		return fmt.Sprintf("The keeper may not open %s, because %s. %s",
+			host, strings.TrimSuffix(scope.WhyNot(loginURL), "."), scope.howToSignIn(loginURL))
+	case !hostAllowed(host, scope.KeeperHosts().all()):
+		return fmt.Sprintf("Only a rule about a part of the name covers %s, and the keeper needs the host itself. "+
+			"Add a scope rule for it.", host)
+	}
+	return ""
+}
+
 // keeperDesiredFor builds the desired-state file for one keeper from the live scope + token store.
 func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, error) {
 	scope := LoadScanScope(k.ScopeTargetID)
-	inScope, authSuffixes := scope.SuffixesByEffect()
-
-	allowSet := map[string]bool{}
-	for _, h := range inScope {
-		allowSet[h] = true
+	hosts := scope.KeeperHosts()
+	allow := hosts.all()
+	auth, err := markedForSigningIn(scope, k.ScopeTargetID, hosts.auth)
+	if err != nil {
+		return keeperDesired{}, err
 	}
-	for _, h := range authSuffixes {
-		allowSet[h] = true
-	}
-	allow := make([]string, 0, len(allowSet))
-	for h := range allowSet {
-		allow = append(allow, h)
-	}
-	sort.Strings(allow)
 
 	cookies, err := keeperCookieSeed(ctx, k.ScopeTargetID, k.Name)
 	if err != nil {
@@ -572,8 +603,9 @@ func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, erro
 		Name:           k.Name,
 		TargetURL:      k.TargetURL,
 		Allowlist:      allow,
-		InScopeHosts:   inScope,
-		AuthHosts:      authSuffixes,
+		InScopeHosts:   hosts.inScope,
+		AuthHosts:      auth,
+		PageHosts:      append([]string{}, hosts.page...), // the keeper waits for a file that has this list
 		DenyPattern:    scope.denyPatternWithSignIn(),
 		Cookies:        cookies,
 		CadenceSeconds: cad,
@@ -585,7 +617,9 @@ func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, erro
 	// never held on SessionKeeper and never logged. When not armable, d.AutoLogin stays nil and the
 	// desired file is byte-identical to the pre-feature file (backward-safe).
 	if k.AutoLoginEnabled {
-		if username, password, ok, serr := keeperLoginSecrets(ctx, k.ID); serr == nil && ok {
+		if why := keeperLoginRefusal(scope, k.LoginURL); why != "" {
+			d.AutoLoginBlocked = "Automatic login does not run. " + why
+		} else if username, password, ok, serr := keeperLoginSecrets(ctx, k.ID); serr == nil && ok {
 			d.AutoLogin = buildKeeperAutoLogin(k, allow, username, password)
 		}
 	}
@@ -656,21 +690,21 @@ func keeperLoginSecrets(ctx context.Context, id string) (username, password stri
 }
 
 // hostAllowed is the fail-closed egress predicate on the Go side, mirroring keeperLib.hostMatches: a
-// host is allowed only if it equals, or is a dotted subdomain of, an allowlist suffix (label boundary,
-// never a bare suffix, so "notexample.com" is not inside "example.com"). Used to refuse arming
-// auto-login for a login URL the keeper could not navigate to anyway.
-func hostAllowed(host string, suffixes []string) bool {
+// host is allowed only if it is on the list, or below the name of a "*." entry (label boundary, never a
+// bare suffix, so "notexample.com" is not inside "*.example.com"). Used to refuse arming auto-login for a
+// login URL the keeper could not navigate to anyway.
+func hostAllowed(host string, entries []string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
 		return false
 	}
-	for _, s := range suffixes {
-		s = strings.ToLower(strings.TrimSpace(s))
-		if s != "" && (host == s || strings.HasSuffix(host, "."+s)) {
-			return true
+	return slices.ContainsFunc(entries, func(entry string) bool {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if below, ok := strings.CutPrefix(entry, "*"); ok {
+			return len(below) > 1 && strings.HasSuffix(host, below)
 		}
-	}
-	return false
+		return host == entry
+	})
 }
 
 /* ------------------------------------------------------------------ the loop */
@@ -693,12 +727,13 @@ func StartSessionKeeperLoopWithContext(ctx context.Context, interval time.Durati
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
+			// The first time at once: the desired files an older server left behind mean something else.
+			sweepSessionKeepers()
 			select {
 			case <-ctx.Done():
 				log.Println("[SESSION-KEEPER] Shutdown signal received; stopping keeper loop")
 				return
 			case <-ticker.C:
-				sweepSessionKeepers()
 			}
 		}
 	}()
@@ -890,8 +925,8 @@ func pollKeeperStatus() {
 					WHERE id = $1 AND enabled = TRUE
 					  AND (last_login_attempt_at IS NULL OR last_login_attempt_at < $2)`,
 					st.KeeperID, atu, keeperMaxLoginAttempts,
-					"Auto-login failed (bad credentials or a changed login form) and is now stopped. "+
-						"Re-check the credentials and the login steps, then re-enable the keeper.")
+					joinSentences("Auto-login failed (bad credentials or a changed login form) and is now stopped. "+
+						"Re-check the credentials and the login steps, then re-enable the keeper.", st.BlockedNote))
 			}
 		case "login_ok":
 			// The login episode resolved; clear the failure latch. A harvest write will set live.
@@ -912,8 +947,8 @@ func keeperStatusValid(s string) bool {
 
 func truncateKeeperErr(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) > 500 {
-		return s[:500]
+	if len(s) > 1000 {
+		return s[:1000]
 	}
 	return s
 }

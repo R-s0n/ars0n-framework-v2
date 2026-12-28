@@ -828,8 +828,49 @@ class TestScope(unittest.TestCase):
             self.assertTrue(util.was_refused(resp), url)
         session.request.assert_not_called()
         self.assertEqual(rec.out_of_scope, 2)
+        self.assertEqual(rec.hosts_out_of_scope, {"app.example.test", "other.test"})
         rec.get("https://app.example.test/administration", session=session)
         session.request.assert_called_once()
+
+    def run_with_redirects(self, answers, seeds):
+        """A run against a target whose addresses answer with a redirect, or with 200."""
+        from unittest import mock
+        from probe import runner
+
+        cfg, _ = config.merge_config({"preset": "passive", "target": {
+            "url": "https://app.example.test/",
+            "scope": {"allow": r"(?i)^[a-z]+://(?:www\.)?app\.example\.test(?::[0-9]+)?(?:[/?#]|$)"}}})
+        for tid, test in cfg["tests"].items():
+            test["enabled"] = tid in ("preflight_baseline", "redirect_topology")
+        cfg["tests"]["preflight_baseline"].update(samples=3, interval_ms=0)
+        cfg["tests"]["redirect_topology"]["seeds"] = seeds
+        cfg["global"].update(characterisation_rps=1000, max_rps=1000, cooldown_between_phases_ms=0,
+                             pin_resolved_ip=False)
+        sent = []
+
+        def send(_self, method, url, **_kw):
+            sent.append(url)
+            location = answers.get(url.split("?")[0])
+            return mock.Mock(status_code=302 if location else 200, headers={"location": location} if location else {},
+                             content=b"ok", url=url, history=[], raw=None)
+
+        with mock.patch("requests.Session.request", send):
+            return runner.run(cfg, "scan-1"), sent
+
+    def test_a_redirect_that_scope_refuses_is_said_and_not_followed(self):
+        app, www, login = "https://app.example.test/", "https://www.app.example.test/", "https://login.example.test/"
+        for answers in ({app: login}, {app: www, www: login}):
+            with self.subTest(answers=answers):
+                doc, sent = self.run_with_redirects(answers, ["https_host"])
+                self.assertEqual([u for u in sent if "login" in u], [])
+                self.assertEqual(doc["verdict"]["posture"], "INCONCLUSIVE")
+                self.assertEqual(doc["verdict"]["headline"],
+                                 "The target redirects to login.example.test, which is not in scope. The probe did "
+                                 "not follow it, so the results only describe the redirect.")
+                self.assertIn("allow the host", doc["results"]["redirect_topology"]["note"])
+                self.assertTrue(any("login.example.test" in n for n in doc["notes"]), doc["notes"])
+        doc, _ = self.run_with_redirects({app: www}, ["https_host"])
+        self.assertNotIn("redirects_out_of_scope", [f["id"] for f in doc["findings"]])
 
 
 class TestCanonicalURL(unittest.TestCase):
@@ -839,6 +880,7 @@ class TestCanonicalURL(unittest.TestCase):
         class _Resp:
             def __init__(self, status=0, location=""):
                 self.status = status
+                self.error = ""
                 self.headers = {"location": location} if location else {}
 
         ctx = TestNewCharacterisationTests._Ctx({}, lambda _m, url, _kw: _Resp(*answers.get(url, ())),

@@ -187,7 +187,7 @@ func confineKatana(cfg KatanaURLConfig, seedURL string, auth crawlAuth, scope *S
 
 // katanaInScope is where a crawl that sends no credentials starts, and what keeps it in scope.
 func katanaInScope(ctx context.Context, address string, scope *ScanScope) (start string, args []string) {
-	start, auth := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
+	start, auth, _ := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
 	cfg, args := confineKatana(KatanaURLConfig{FieldScope: "rdn"}, start, auth, scope)
 	return start, append([]string{"-fs", cfg.FieldScope}, args...)
 }
@@ -195,7 +195,7 @@ func katanaInScope(ctx context.Context, address string, scope *ScanScope) (start
 // katanaCompanyInScope does the same for a finished command of the company crawl, whose settings can hold
 // a field scope.
 func katanaCompanyInScope(ctx context.Context, argv []string, address string, scope *ScanScope) []string {
-	start, auth := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
+	start, auth, _ := crawlStart(ctx, address, scope, func(string) crawlAuth { return crawlAuth{} })
 	argv = slices.Clone(argv)
 	argv[slices.Index(argv, "-u")+1] = start
 	cfg := KatanaURLConfig{FieldScope: "rdn"}
@@ -228,23 +228,20 @@ func katanaFieldScope(word, host string) string {
 // confineGoSpider does the same for GoSpider. Its JavaScript reader ignores the host filter unless a
 // whitelist is set, so it requested scripts from, and then links on, any host at all. Every script it
 // sees is still reported, and LinkFinder reads the ones that are in scope.
-func confineGoSpider(cfg GoSpiderURLConfig, seedURL string, auth *crawlAuth, scope *ScanScope) GoSpiderURLConfig {
+//
+// A whitelist from the settings is held to the hosts in scope, and to the ones the credentials are for. note
+// says so when that cannot be done and the crawl stays on its own host instead.
+func confineGoSpider(cfg GoSpiderURLConfig, seedURL string, auth *crawlAuth, scope *ScanScope) (confined GoSpiderURLConfig, note string) {
 	cfg.NoRedirect = true
 	host := extractDomain(seedURL)
-	if cfg.Whitelist == "" && cfg.WhitelistDomain == "" {
-		cfg.Whitelist = scope.HostURLPattern(host)
-	} else if auth.sends() || auth.sendsTyped() {
-		hosts, _ := scopeRuleHostPattern(ScopeRule{Kind: KindSubtree, Value: RegistrableDomain(host)})
-		if auth.HostOnly || isIPLiteralHost(host) {
-			hosts, _ = scopeRuleHostPattern(ScopeRule{Kind: KindHost, Value: host})
-		} else if auth.sendsTyped() {
-			hosts = auth.TypedFor
-		}
-		bound, ok := bindWhitelist([]string{cfg.Whitelist, cfg.WhitelistDomain}, hosts)
-		if ok {
-			cfg.Whitelist, cfg.WhitelistDomain = bound, ""
+	typed := []string{onHost(cfg.Whitelist, host), onHost(cfg.WhitelistDomain, host)}
+	cfg.Whitelist, cfg.WhitelistDomain = scope.HostURLPattern(host), ""
+	if typed[0] != "" || typed[1] != "" {
+		bound, ok := bindWhitelist(typed, goSpiderHosts(host, *auth, scope))
+		if _, everyPath := scope.allowedPathsOn(host); ok && everyPath {
+			cfg.Whitelist = bound
 		} else {
-			*auth = crawlAuth{Withheld: "the whitelist could lead GoSpider to hosts these credentials are not for"}
+			note = "The whitelist in the GoSpider settings can lead to addresses that are not in scope, so the crawl stayed on " + host + "."
 		}
 	}
 	_, deny, _ := scope.URLPatterns()
@@ -252,7 +249,40 @@ func confineGoSpider(cfg GoSpiderURLConfig, seedURL string, auth *crawlAuth, sco
 		deny = eitherPattern(deny, signOutAddress)
 	}
 	cfg.Blacklist = eitherPattern(cfg.Blacklist, deny)
-	return cfg
+	return cfg, note
+}
+
+// goSpiderHosts is a pattern for the hosts a crawl of host may go on to: the ones in scope that its
+// credentials are for. A scope that a pattern cannot say leaves only host itself.
+func goSpiderHosts(host string, auth crawlAuth, scope *ScanScope) string {
+	own, _ := scopeRuleHostPattern(ScopeRule{Kind: KindHost, Value: host})
+	levels, _ := scope.rulesByLevel()
+	if auth.HostOnly || auth.sendsTyped() || len(levels) != 1 {
+		return own
+	}
+	hosts := []string{own}
+	for _, r := range levels[0] {
+		named := r.Kind == KindHost || r.Kind == KindSubtree || r.Kind == KindSubdomains
+		if pattern, exact := scopeRuleHostPattern(r); named && exact && r.Path == "" &&
+			(!auth.sends() || RegistrableDomain(r.Value) == RegistrableDomain(host)) {
+			hosts = append(hosts, pattern)
+		}
+	}
+	return "(?:" + strings.Join(hosts, "|") + ")"
+}
+
+// onHost reads a whitelist that names a domain above host as being about host. GoSpider finds "example.com"
+// in every address of app.example.com, and most hosts below example.com are not in scope.
+func onHost(whitelist, host string) string {
+	name, path, hasPath := strings.Cut(whitelist, "/")
+	name = strings.ReplaceAll(name, `\.`, ".")
+	if !plainHostName.MatchString(name) || !strings.Contains(name, ".") || !hostWithinDomain(host, name) {
+		return whitelist
+	}
+	if hasPath {
+		return host + "/" + path
+	}
+	return host
 }
 
 // eitherPattern matches what one of two patterns matches. An empty one matches nothing.
@@ -337,24 +367,28 @@ func seedAnswer(ctx context.Context, seedURL string, auth crawlAuth) (int, strin
 
 // crawlStart finds the page a crawl begins on when the first address only redirects, since a crawler that
 // does not follow redirects would stop there. Each address is checked against the scope before it is
-// requested, and authFor says what its host may be sent.
-func crawlStart(ctx context.Context, seedURL string, scope *ScanScope, authFor func(host string) crawlAuth) (string, crawlAuth) {
+// requested, and authFor says what its host may be sent. refused is where the last page redirects to when
+// scope forbids that address: the crawl then has a page without links, and the run has to say why.
+func crawlStart(ctx context.Context, seedURL string, scope *ScanScope, authFor func(host string) crawlAuth) (start string, auth crawlAuth, refused string) {
 	seedAuth := authFor(extractDomain(seedURL))
-	start, auth := seedURL, seedAuth
+	start, auth = seedURL, seedAuth
 	for hop := 0; hop < 5; hop++ {
 		_, next, err := seedAnswer(ctx, start, auth)
 		if err != nil {
-			return seedURL, seedAuth
+			return seedURL, seedAuth, ""
 		}
-		if next == "" || next == start || !scope.AllowsURL(next) {
+		if next == "" || next == start {
 			break
+		}
+		if !scope.AllowsURL(next) {
+			return start, auth, next
 		}
 		if host := extractDomain(next); host != extractDomain(start) {
 			auth = authFor(host)
 		}
 		start = next
 	}
-	return start, auth
+	return start, auth, ""
 }
 
 // onlySeedFound reports whether a crawl returned nothing beyond the page it started from.
@@ -432,7 +466,14 @@ func executeCrawlerScan(
 		allStderr   strings.Builder
 		allCommands []string
 		cancelled   bool
+		notFollowed []string
+		redirected  []string
 	)
+	found := func(stdout string) []string {
+		urls, beyond := crawledURLs(tool, stdout, scope)
+		notFollowed = append(notFollowed, beyond...)
+		return urls
+	}
 
 	hostIdx := 0
 	for _, target := range targets {
@@ -451,16 +492,20 @@ func executeCrawlerScan(
 		seedURL := crawlSeedURL(target, baseURLOverride)
 		if !scope.AllowsURL(seedURL) {
 			res.Status = "skipped"
-			res.Error = "out of scope for this target, so no request was sent"
+			res.Error = seedURL + " is " + scope.notInScope(seedURL)
 			results = append(results, res)
 			log.Printf("[INFO] %s skipped out-of-scope host %s", tool, target.Host)
 			ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Host %d of %d", i+1, len(targets)), target.Host)
 			continue
 		}
 
-		startURL, auth := crawlStart(ctx, seedURL, scope, func(host string) crawlAuth {
+		startURL, auth, refused := crawlStart(ctx, seedURL, scope, func(host string) crawlAuth {
 			return resolveCrawlAuth(scopeTargetID, host, useSavedSession).addTyped(targetDomain, host, typedHeaders, typedCookie)
 		})
+		if refused != "" {
+			res.Note = scope.redirectNote(startURL, refused)
+			redirected = append(redirected, refused)
+		}
 		cmdArgs := build(startURL, target, &auth)
 		if auth.Withheld != "" {
 			log.Printf("[INFO] %s crawling %s without all credentials: %s", tool, target.Host, auth.Withheld)
@@ -497,7 +542,7 @@ func executeCrawlerScan(
 		}
 
 		if ScanStopped(ctx, kindKey, scanID) {
-			salvaged := crawledURLs(tool, completeLines(run.Stdout), scope)
+			salvaged := found(completeLines(run.Stdout))
 			if len(salvaged) > 0 {
 				res.URLs = len(salvaged)
 				allURLs = append(allURLs, salvaged...)
@@ -516,7 +561,7 @@ func executeCrawlerScan(
 				// a large site consolidated ZERO endpoints despite thousands of URLs already in its output.
 				// The host still reports "error" because it genuinely did not finish - the status is honest
 				// and the partial discovery is kept.
-				salvaged := crawledURLs(tool, completeLines(run.Stdout), scope)
+				salvaged := found(completeLines(run.Stdout))
 				if len(salvaged) > 0 {
 					res.URLs = len(salvaged)
 					allURLs = append(allURLs, salvaged...)
@@ -534,7 +579,7 @@ func executeCrawlerScan(
 			continue
 		}
 
-		urls := crawledURLs(tool, run.Stdout, scope)
+		urls := found(run.Stdout)
 
 		// The same guard the single-host runs used, applied per host. A crawler that reached its
 		// target writes something, so a completely silent exit 0 means it never got there.
@@ -597,6 +642,17 @@ func executeCrawlerScan(
 		update(scanID, "error", "", firstHostError(results), command, execTime)
 		return
 	}
+
+	// The links that were not followed are stored and never requested, so the hosts they lead to can be allowed.
+	left, counted := hostsLeftOut{}, map[string]bool{}
+	for _, link := range slices.Concat(allURLs, notFollowed) {
+		if !counted[link] && scope.sameDomain(hostOf(link)) {
+			left.add(scope, link)
+		}
+		counted[link] = true
+	}
+	defer noteOnResult(kindKey, scanID, left.sentence(scope, "link", "not followed"))
+	allURLs = slices.Concat(allURLs, someLinksPerHost(scope, notFollowed), redirected)
 
 	var endpoints []DiscoveredEndpoint
 	if len(allURLs) > 0 || !cancelled {
@@ -681,17 +737,48 @@ func crawlerURLsFromOutput(tool, stdout string) []string {
 }
 
 // crawledURLs is what a crawl contributes to the run. Katana is asked to report the links it was not
-// allowed to follow, so the ones that lead out of the target's scope are dropped here.
-func crawledURLs(tool, stdout string, scope *ScanScope) []string {
-	urls := crawlerURLsFromOutput(tool, stdout)
+// allowed to follow, and beyond holds the ones to hosts that nobody decided about yet. GoSpider always
+// reports every link, once for each page it is on.
+func crawledURLs(tool, stdout string, scope *ScanScope) (urls, beyond []string) {
+	all := crawlerURLsFromOutput(tool, stdout)
 	if tool != "katana" {
-		return urls
+		return all, nil
 	}
-	kept := urls[:0]
-	for _, u := range urls {
+	for _, u := range all {
 		if scope.AllowsURL(u) {
-			kept = append(kept, u)
+			urls = append(urls, u)
+		} else if scope.undecided(hostOf(u)) {
+			beyond = append(beyond, u)
 		}
+	}
+	return urls, beyond
+}
+
+// How many of the links that a crawl did not follow are stored. For a host of the target's own domain they
+// can be the only addresses anybody finds there, such as the ones of an api. For any other site a few show
+// what it is, and a large site links to thousands of those.
+const (
+	maxLinksPerSisterHost = 500
+	maxLinksPerOtherHost  = 20
+	maxLinksToOtherHosts  = 1000
+)
+
+func someLinksPerHost(scope *ScanScope, links []string) (kept []string) {
+	perHost, others := map[string]int{}, 0
+	seen := map[string]bool{}
+	for _, link := range links {
+		host := hostOf(link)
+		sister := scope.sameDomain(host)
+		if seen[link] || (sister && perHost[host] >= maxLinksPerSisterHost) ||
+			(!sister && (perHost[host] >= maxLinksPerOtherHost || others >= maxLinksToOtherHosts)) {
+			continue
+		}
+		seen[link] = true
+		perHost[host]++
+		if !sister {
+			others++
+		}
+		kept = append(kept, link)
 	}
 	return kept
 }

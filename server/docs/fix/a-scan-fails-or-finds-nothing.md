@@ -10,7 +10,7 @@ A scan finishes with status **Failed**, shows a red run strip, stops early, or f
 
 ## Why it happens
 
-Most failed or empty scans come from one of six causes: missing prerequisite data from an earlier step, a missing or expired third-party API key, target rate limiting (`429` or WAF blocking), overly tight scope rules, expired target session cookies, or a missing scanner image on a lightweight Compose profile.
+Most failed or empty scans come from one of six causes: missing prerequisite data from an earlier step, a missing or expired third-party API key, target rate limiting (`429` or WAF blocking), hosts that are not in scope yet, expired target session cookies, or a missing scanner image on a lightweight Compose profile.
 
 ## Fix
 
@@ -40,7 +40,13 @@ Most failed or empty scans come from one of six causes: missing prerequisite dat
 - Lower tool rate limits under **Settings > Rate limits** or the tool card's **Configure** dialog. See [Slow down or speed up](../guides/slow-down-or-speed-up.md).
 - For authenticated URL targets, check the **Authentication** step to confirm your session token has not expired (or add a session keeper). See [Keep a session alive](../guides/keep-a-session-alive.md).
 
-### 5. Check container availability and private-IP guards
+### 5. Check which hosts are in scope
+
+- **Addresses were left out, or an API is missing from the results:** A URL target covers its own host and the hosts you opened while recording or allowed. The other hosts of its domain wait. Click **Results** on **Manual crawling**, open **Hosts**, allow what your program covers, then click **Consolidate** in **Target URL endpoints** and start the scan again.
+- **A tool says that nothing is in scope:** An allow rule in **Scope rules** replaces the hosts of the target. Add one for the target itself, or remove the rule.
+- See [What a URL target covers](../guides/set-scope-rules.md#what-a-url-target-covers).
+
+### 6. Check container availability and private-IP guards
 
 - If you started with `docker-compose.profiles.yml` and never built or pulled that scanner's image, pull or build it once so `docker-broker` can start it on demand:
   ```bash

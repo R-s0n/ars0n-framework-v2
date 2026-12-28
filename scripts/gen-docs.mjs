@@ -259,7 +259,8 @@ const API_EXAMPLES = {
 | \`type\` | \`Company\`, \`Wildcard\`, or \`URL\` | Required. Decides which workflow opens. |
 | \`scope_target\` | String | Required. A company name, \`*.northwind.example\`, or a URL. |
 | \`mode\` | \`Passive\` or \`Active\` | Optional. Defaults to \`Passive\`. |
-| \`visibility\` | \`workspace\` or \`restricted\` | Optional. Defaults to \`workspace\`. |`,
+| \`visibility\` | \`workspace\` or \`restricted\` | Optional. Defaults to \`workspace\`. |
+| \`whole_domain\` | \`true\` or \`false\` | Optional, for a \`URL\` only. \`true\` lets tools request every host of its domain. Defaults to \`false\`. |`,
     examples: `\`\`\`tabs:lang
 === cURL
 curl -X POST http://localhost/api/scopetarget/add \\

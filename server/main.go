@@ -1147,6 +1147,7 @@ func buildRouter() *mux.Router {
 	// rule can be rendered as a sentence and checked against already-recorded hosts before it is
 	// allowed to affect anything.
 	r.HandleFunc("/scope-rules/{scope_target_id}", utils.GetScopeRules).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scope-rules/{scope_target_id}/whole-domain", utils.SetWholeDomain).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/scope-rules/preview", utils.PreviewScopeRule).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scope-rules/from-import", utils.ScopeRulesFromImport).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scope-rules", utils.CreateScopeRule).Methods("POST", "OPTIONS")

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppModal, DataTable, StatusPill, standardRowActions } from '../components/ui';
+import { NotInScopeTag, useNotInScope } from '../components/NotInScope';
 import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
 
 export const ArjunResultsModal = ({ show, handleClose, activeTarget, mostRecentArjunScan }) => {
   const [results, setResults] = useState([]);
+  const notInScope = useNotInScope(activeTarget?.id, show);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [footerMeta, setFooterMeta] = useState('');
@@ -130,6 +132,7 @@ export const ArjunResultsModal = ({ show, handleClose, activeTarget, mostRecentA
           label: (groupId, groupRows) => (
             <>
               <span className="af-mono">{groupId}</span>
+              {notInScope(groupRows[0]?.endpoint_url) && <NotInScopeTag />}
               {' \u00b7 '}
               <span style={{ color: 'var(--text-tertiary)' }}>
                 {formatCount(groupRows.length)} {groupRows.length === 1 ? 'parameter' : 'parameters'}

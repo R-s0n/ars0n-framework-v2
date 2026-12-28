@@ -70,10 +70,12 @@ The first public beta of version 2. This is what the framework will look like wh
 - Every slider in Settings > Rate limits works. Before, most of them did nothing.
 
 **Scope**
+- **A URL target covers its own host.** Before, it covered every host of its domain. Other hosts come in when you open a page there while recording, or allow them. The rest is listed under **Hosts** in the results of **Manual crawling** and waits for you. If your program covers the whole domain, turn on **Include the whole domain**. **Targets you already have follow this too:** hosts you opened or allowed stay in scope, the others wait, so look at **Hosts** once for each URL target. [What a URL target covers](server/docs/guides/set-scope-rules.md#what-a-url-target-covers) explains it with an example.
+- An AI assistant cannot allow a host, include a whole domain or add an allow rule in one step. It has to ask you first, and its steps in AI mode show what was changed.
 - Look-alike domains (`dropbox.com` for `box.com`) are no longer taken for subdomains.
 - **Scope rules can name a path.** `!/logout` or `!example.com/billing` keeps every tool that sends requests to your target away from it, and the run says how many addresses were left out. Before, a rule with a path shut out the whole host.
 - The rules of a Company or Wildcard also apply to the targets below it. A rule that would shut out the target itself has to be confirmed.
-- What a HackerOne program or a CSV file lists as out of scope becomes rules when you import it, and you see them first. Rows that are not eligible are listed with the reason.
+- What a HackerOne program or a CSV file lists as out of scope becomes rules when you import it, and you see them first. A URL target gets the rules of its whole domain, so a host that is out of scope stays out when you open or allow others later. Rows that are not eligible are listed with the reason.
 - Attack tools no longer follow a redirect to another host.
 - The same target cannot be added twice by accident. Targets can have a port and use plain http.
 

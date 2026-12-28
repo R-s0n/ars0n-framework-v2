@@ -19,7 +19,29 @@ func scopeFor(primary string, extra ...string) *ScanScope {
 		extra:   map[string]bool{},
 		refused: map[string]int{},
 	}
-	s.Allow(extra...)
+	s.coverDomains(extra...)
+	return s
+}
+
+// coverDomains puts whole domains in scope, the way including the domain of a target does, and addresses the
+// way a user allows them.
+func (s *ScanScope) coverDomains(domains ...string) {
+	if s.domains == nil {
+		s.domains = map[string]bool{}
+	}
+	for _, d := range domains {
+		if isIPLiteralHost(d) {
+			s.extra = map[string]bool{d: true}
+			continue
+		}
+		s.coverDomain(normalizeScopeHost(d))
+	}
+}
+
+// wholeDomainScope is the scope of a target that includes its whole domain.
+func wholeDomainScope(host string, rules []ScopeRule) *ScanScope {
+	s := newScanScope(host, nil, rules)
+	s.coverDomain(RegistrableDomain(host))
 	return s
 }
 

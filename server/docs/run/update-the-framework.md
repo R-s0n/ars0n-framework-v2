@@ -35,6 +35,10 @@ powershell -ExecutionPolicy Bypass -File update.ps1
 
 The same command works for ready-made images, for a build from source and for a server. If you still have Beta 0.1, follow [Upgrade from the beta](./upgrade-from-the-beta.md) instead.
 
+The history of the repository was rewritten on 2026-12-27, so `git pull` fails in an older copy. The update script still works.
+
+Did you update from a version where a URL target covered its whole domain? Then open **Hosts** in the results of **Manual crawling** once for each URL target, and allow the hosts that your program covers. See [What a URL target covers](../guides/set-scope-rules.md#what-a-url-target-covers).
+
 ## Stay on one version
 
 - The update script always goes to the newest version, betas included. Do not run it if you want to stay where you are.

@@ -1,7 +1,9 @@
 package utils
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,11 +19,7 @@ func vectorScopeRefusal(scope *ScanScope, vector vectorRow) string {
 	if scope == nil || vector.IsCanary {
 		return ""
 	}
-	target := vector.EvidenceURL
-	if vector.Domain != "" {
-		in := vector.toInput()
-		target = in.origin() + in.storedPath()
-	}
+	target := vector.address()
 	// A token need not come from a page, and jwt_tool sends its forgeries to an address of its own.
 	if !vector.IsToken || target != "" {
 		if why := scopeRefusalFor(scope, target, vector.Domain); why != "" {
@@ -34,18 +32,32 @@ func vectorScopeRefusal(scope *ScanScope, vector vectorRow) string {
 	return scopeRefusalFor(scope, vector.SentTo, "")
 }
 
+// address is where the requests for this vector go, or "" when nothing says.
+func (v vectorRow) address() string {
+	if v.Domain == "" {
+		return v.EvidenceURL
+	}
+	return v.toInput().baseURL()
+}
+
 func scopeRefusalFor(scope *ScanScope, target, domain string) string {
 	subject, ok := NormalizeAuthority(target, "")
 	host := subject.Host
 	if !ok {
 		host, target = domain, domain
 	}
-	why := scope.WhyNot(target)
+	return notSentTo(scope, firstNonEmpty(host, "this vector"), target)
+}
+
+// notSentTo says that nothing went to a host, why scope refuses the address and what the user can do about
+// it. It is "" for an address in scope.
+func notSentTo(scope *ScanScope, host, address string) string {
+	why := scope.WhyNot(address)
 	if why == "" {
 		return ""
 	}
-	return fmt.Sprintf("Out of scope: nothing was sent to %s because %s. Change the scope rules if this "+
-		"address should be tested.", firstNonEmpty(host, "this vector"), strings.TrimSuffix(why, "."))
+	return fmt.Sprintf("Nothing was sent to %s, because %s. %s", host, strings.TrimSuffix(why, "."),
+		scope.HowToAllow(address))
 }
 
 // stampScopeRefusals records on each row whether scope forbids it.
@@ -53,4 +65,64 @@ func stampScopeRefusals(scope *ScanScope, vectors []vectorRow) {
 	for i := range vectors {
 		vectors[i].ScopeRefusal = vectorScopeRefusal(scope, vectors[i])
 	}
+}
+
+// vectorsInScope leaves out the vectors that nothing may be sent to.
+func vectorsInScope(scope *ScanScope, vectors []vectorRow) (kept []vectorRow, outside outsideScope) {
+	outside = outsideScope{}
+	for _, v := range vectors {
+		if vectorScopeRefusal(scope, v) == "" {
+			kept = append(kept, v)
+		} else {
+			outside[v.ID] = v.address()
+		}
+	}
+	return kept, outside
+}
+
+// outsideScope is what a run or a list left out because scope does not cover it: the address of each thing,
+// by whatever tells two of them apart.
+type outsideScope map[string]string
+
+// hosts counts what was left out on each host.
+func (o outsideScope) hosts() map[string]int {
+	counts := map[string]int{}
+	for _, address := range o {
+		counts[leftOutHost(address)]++
+	}
+	return counts
+}
+
+func leftOutHost(address string) string { return firstNonEmpty(hostOf(address), address) }
+
+// note is the one line that says so: how many, on which hosts, and what to do about it.
+func (o outsideScope) note(scope *ScanScope, noun string) string {
+	switch len(o) {
+	case 0:
+		return ""
+	case 1:
+		return "1 " + noun + " was left out because it is not in scope: " + o.hostsAndAdvice(scope)
+	}
+	return plural(len(o), noun) + " were left out because they are not in scope: " + o.hostsAndAdvice(scope)
+}
+
+// nothingLeft is the reason of a run that has nothing else to do.
+func (o outsideScope) nothingLeft(scope *ScanScope, noun string) error {
+	if len(o) == 1 {
+		return errors.New("The only " + noun + " is not in scope, so nothing was sent: " + o.hostsAndAdvice(scope))
+	}
+	return errors.New("None of the " + plural(len(o), noun) + " is in scope, so nothing was sent: " + o.hostsAndAdvice(scope))
+}
+
+func (o outsideScope) hostsAndAdvice(scope *ScanScope) string {
+	counts := hostsLeftOut(o.hosts())
+	first := counts.ranked(scope)[0]
+	// The advice is the one for the first host. A rule can be about one path, so it goes by an address.
+	var examples []string
+	for _, address := range o {
+		if leftOutHost(address) == first {
+			examples = append(examples, address)
+		}
+	}
+	return counts.names(scope) + ". " + scope.HowToAllow(slices.Min(examples))
 }

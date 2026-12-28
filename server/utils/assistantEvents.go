@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log"
@@ -56,6 +57,7 @@ type assistantEventInput struct {
 	Action        string `json:"action"`
 	Detail        string `json:"detail"`
 	ScopeTargetID string `json:"scope_target_id"`
+	RuleID        string `json:"rule_id"`
 	Status        string `json:"status"`
 	Error         string `json:"error"`
 	DurationMs    *int   `json:"duration_ms"`
@@ -109,12 +111,23 @@ func RecordAssistantEvent(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusServiceUnavailable, "db_unavailable", "Database is not available")
 		return
 	}
+	// A call that switches off or deletes a scope rule names only its id. The list shows what the rule says
+	// and on which target. A rule that is gone by now was looked up when the call started.
+	rule := ""
+	if id, perr := uuid.Parse(in.RuleID); perr == nil {
+		var target string
+		_ = dbPool.QueryRow(ctx, `SELECT canonical, scope_target_id::text FROM scope_rules WHERE id = $1`, id.String()).Scan(&rule, &target)
+		in.ScopeTargetID = cmp.Or(target, in.ScopeTargetID)
+	}
 	// A target the caller cannot open is dropped, not refused: the call itself was still made.
 	var targetID *string
 	if id, perr := uuid.Parse(in.ScopeTargetID); perr == nil {
 		if ok, _, _, aerr := CanAccessScopeTarget(ctx, user, id.String(), false); aerr == nil && ok {
 			targetID = strPtrIfNonEmpty(id.String())
 		}
+	}
+	if targetID != nil {
+		in.Detail = cmp.Or(rule, in.Detail)
 	}
 	finished := in.Status != "running"
 	if in.DurationMs != nil && (*in.DurationMs < 0 || !finished) {

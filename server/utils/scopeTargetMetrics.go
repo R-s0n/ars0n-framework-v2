@@ -56,7 +56,7 @@ var scopeMetricDefinitions = map[string][]scopeMetricDef{
 	// The URL workflow works one host in depth: the domains in its scope, the endpoints it exposes,
 	// the parameters it takes, the leads worth testing, the attack-vector surface, and tool findings.
 	"URL": {
-		{Key: "domains", Label: "Domains", Hint: "The target's own domain (always 1) plus every adjacent host promoted into scope from the manual crawl."},
+		{Key: "domains", Label: "Domains", Hint: "The target's own host plus every other host you opened while recording or allowed."},
 		{Key: "endpoints", Label: "Endpoints", Hint: "Consolidated endpoints currently in scope, excluding deleted ones."},
 		{Key: "parameters", Label: "Parameters", Hint: "Hidden parameters found by Arjun and x8."},
 		{Key: "pointers", Label: "Pointers", Hint: "Prioritised leads from the Investigate Attack Vectors pass: the vectors the evidence says are worth testing, and which tool to aim at each.", Emphasis: true},
@@ -132,11 +132,17 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 	countInto("attack_vectors",
 		`SELECT scope_target_id::text, count(*) FROM attack_vectors
 		 WHERE deleted_at IS NULL GROUP BY 1`)
-	// Adjacent hosts the operator promoted into scope from the manual crawl. The direct domain is
-	// added per URL target below, so the Domains column always starts at 1.
+	// Hosts the operator opened while recording or allowed. The target's own host is added per URL target
+	// below, so the Domains column always starts at 1.
 	countInto("domains",
-		`SELECT scope_target_id::text, count(*) FROM scope_target_scope_hosts
-		 WHERE in_scope = true GROUP BY 1`)
+		`SELECT id::text, count(*) FROM (
+			SELECT scope_target_id AS id, lower(host) AS host FROM scope_target_scope_hosts WHERE in_scope
+			UNION
+			SELECT c.scope_target_id, capture_host(c.url) FROM manual_crawl_captures c
+			 WHERE c.page_opened AND NOT COALESCE(c.is_direct, FALSE)
+			   AND NOT EXISTS (SELECT 1 FROM scope_target_scope_hosts h
+			                    WHERE h.scope_target_id = c.scope_target_id AND lower(h.host) = capture_host(c.url) AND NOT h.in_scope)
+		 ) hosts GROUP BY 1`)
 
 	// A Company target's live servers and cloud assets come from the consolidated attack surface
 	// rather than from target_urls, which is why one "Live Servers" column cannot be one query.

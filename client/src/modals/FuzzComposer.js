@@ -981,7 +981,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
             <div style={{ padding: 'var(--space-3)', borderTop: '1px solid var(--border-hairline)' }}>
               {run && (run.steps || []).some((st) => st.status === 'skipped_out_of_scope') && (
                 <Callout tone="warning" compact className="mb-2">
-                  A step was skipped as out of scope.
+                  A step was skipped, because its host is not in scope.
                 </Callout>
               )}
               <Button

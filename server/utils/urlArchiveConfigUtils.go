@@ -221,33 +221,36 @@ type ScanHostTarget struct {
 	// Requests is what the manual crawl saw, so the picker can rank hosts by how central they were.
 	Requests int `json:"requests"`
 
-	// Skip explains why a selected host will not actually be queried. Populated at run time only,
-	// by planArchiveQuery: an IP literal has no stable archive identity and is refused outright.
+	// Skip explains why a selected host will not actually be queried: the target's own host when its rules
+	// refuse it, and at run time a host that no archive can be asked about, see planArchiveQuery.
 	Skip string `json:"skip,omitempty"`
 }
 
 // ResolveScanHosts returns every host this target's archive tools could be asked about, with
 // the ones the config selects flagged.
 //
-// Candidates are the scope target's own host plus the adjacent hosts the manual crawl observed and
-// the operator left in scope. Out-of-scope hosts are excluded entirely rather than offered and
-// unticked: an archive query does not touch the host, but the scope boundary is the operator's
-// decision about what this engagement covers, and quietly widening it for one tool because that
-// tool happens to be passive is how a boundary stops meaning anything.
+// Candidates are the scope target's own host plus the hosts in scope: the ones the user opened or allowed.
+// Other hosts are excluded entirely rather than offered and unticked: an archive query does not touch the
+// host, but the scope is the operator's decision about what this engagement covers, and quietly widening
+// it for one tool because that tool happens to be passive is how a boundary stops meaning anything.
+//
+// leftOut holds the hosts that would be on the list if somebody allowed them: with a choice of the user the
+// chosen ones, without one the recorded ones of the target's own domain.
 //
 // The direct host is always present and always first, even when no crawl has ever run, so a target
 // with no recording still scans the thing it is named after.
-func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]ScanHostTarget, error) {
+func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) (out []ScanHostTarget, leftOut hostsLeftOut, err error) {
 	primary := strings.ToLower(scopeTargetHost(scopeTargetID))
+	scope := LoadScanScope(scopeTargetID)
+	leftOut = hostsLeftOut{}
 
-	hosts, err := loadCrawlHosts(scopeTargetID)
+	hosts, err := loadCrawlHosts(scopeTargetID, scope)
 	if err != nil {
 		// A crawl that cannot be read must not take the direct host down with it: the tools worked
 		// on one host before this feature existed and they still have to.
 		hosts = nil
 	}
 
-	var out []ScanHostTarget
 	seen := map[string]bool{}
 	add := func(host, scheme string, isDirect bool, requests int) {
 		host = archiveHostKey(host)
@@ -281,14 +284,17 @@ func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]Scan
 		add(primary, scheme, true, 0)
 	}
 	for _, h := range hosts {
-		if !h.InScope && !h.WithinTargetDomain {
+		if !h.InScope {
+			if hostMode != ArchiveHostModeCustom && h.SameDomain && scope.undecided(h.Host) {
+				leftOut[h.Host] = 1
+			}
 			continue
 		}
 		add(h.Host, h.Scheme, strings.EqualFold(h.Host, primary), h.Requests)
 	}
 
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no host to query: this target has no readable host and no in-scope crawl hosts")
+		return nil, leftOut, fmt.Errorf("no host to query: this target has no readable host, and no host was opened or allowed")
 	}
 
 	// Direct first, then busiest. The run follows this order, so the host the operator cares about
@@ -302,22 +308,36 @@ func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]Scan
 	if directBase != "" && out[0].IsDirect {
 		out[0].URL = directBase
 	}
+	if out[0].IsDirect && !scope.AllowsURL(out[0].URL) {
+		out[0].Skip = out[0].Host + " is " + scope.notInScope(out[0].URL)
+	}
 
 	if hostMode != ArchiveHostModeCustom {
 		for i := range out {
 			out[i].Selected = true
 		}
-		return out, nil
+		return out, leftOut, nil
 	}
 
 	want := map[string]bool{}
 	for _, h := range normaliseHostList(selected) {
 		want[h] = true
+		if host := hostOf("https://" + h); !seen[h] && scope.undecided(host) {
+			leftOut[host] = 1
+		}
 	}
 	for i := range out {
 		out[i].Selected = want[out[i].Host]
 	}
-	return out, nil
+	return out, leftOut, nil
+}
+
+// unscannedHostsNote is what a run says about the leftOut of ResolveScanHosts.
+func unscannedHostsNote(scope *ScanScope, hostMode string, leftOut hostsLeftOut, done string) string {
+	if hostMode == ArchiveHostModeCustom {
+		return leftOut.sentence(scope, "chosen host", done)
+	}
+	return leftOut.sentence(scope, "recorded host", done)
 }
 
 // SelectedScanHosts narrows a resolved list to what the run will actually query.
@@ -360,7 +380,7 @@ func GetScanHostCandidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targets, err := ResolveScanHosts(scopeTargetID, mode, selected)
+	targets, leftOut, err := ResolveScanHosts(scopeTargetID, mode, selected)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "no_hosts", err.Error())
 		return
@@ -379,6 +399,7 @@ func GetScanHostCandidates(w http.ResponseWriter, r *http.Request) {
 		"total":          len(targets),
 		"adjacent_count": adjacent,
 		"selected_count": len(SelectedScanHosts(targets)),
+		"note":           unscannedHostsNote(LoadScanScope(scopeTargetID), mode, leftOut, "listed"),
 	})
 }
 

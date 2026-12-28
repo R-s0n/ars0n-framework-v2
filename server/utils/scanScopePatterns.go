@@ -51,19 +51,39 @@ func (s *ScanScope) ownBoundaryRules() []ScopeRule {
 		return []ScopeRule{{Effect: EffectAllow, Kind: KindAny, Value: "*", Enabled: true}}
 	}
 	var out []ScopeRule
-	if s.primary != "" {
-		out = append(out, ScopeRule{Effect: EffectAllow, Kind: KindHost, Value: s.primary, Enabled: true})
+	allow := func(kind ScopeKind, value string) {
+		if value != "" {
+			out = append(out, ScopeRule{Effect: EffectAllow, Kind: kind, Value: value, Enabled: true})
+		}
 	}
-	for d := range s.domains {
-		out = append(out, ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: d, Enabled: true})
+	allow(KindHost, s.primary)
+	allow(KindHost, s.twin)
+	for _, d := range slices.Sorted(maps.Keys(s.domains)) {
+		allow(KindSubtree, d)
 	}
-	for d := range s.extra {
-		out = append(out, ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: d, Enabled: true})
+	for _, h := range slices.Sorted(maps.Keys(s.extra)) {
+		allow(KindHost, h)
 	}
 	return out
 }
 
 func scopeSQLLiteral(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
+
+// scopeSQLHosts is true for these hosts. capture_host and InvestigationHostExpr cut an IPv6 address off at
+// its first colon and leave "[".
+func scopeSQLHosts(column string, hosts []string) string {
+	var in []string
+	for _, h := range hosts {
+		in = append(in, scopeSQLLiteral(h))
+		if strings.Contains(h, ":") && !slices.Contains(in, "'['") {
+			in = append(in, "'['")
+		}
+	}
+	if len(in) == 1 {
+		return fmt.Sprintf("lower(%s) = %s", column, in[0])
+	}
+	return fmt.Sprintf("lower(%s) IN (%s)", column, strings.Join(in, ", "))
+}
 
 func scopeSQLSubdomains(column, domain string) string {
 	like := strings.NewReplacer(`\`, `\\`, "_", `\_`, "%", `\%`, "'", "''").Replace(domain)
@@ -83,7 +103,7 @@ func scopeRuleSQL(r ScopeRule, column string) (string, bool) {
 	case KindAny:
 		cond = "TRUE"
 	case KindHost:
-		cond = fmt.Sprintf("lower(%s) = %s", column, scopeSQLLiteral(r.Value))
+		cond = scopeSQLHosts(column, []string{r.Value})
 	case KindSubtree:
 		cond = scopeSQLSubtree(column, r.Value)
 	case KindSubdomains:
@@ -117,13 +137,20 @@ func (s *ScanScope) InScopeHostSQL(column string) string {
 	allows, denies := s.rulesByLevel()
 	var all []string
 	for _, level := range allows {
-		var any []string
+		var any, hosts []string
 		for _, r := range level {
+			if r.Kind == KindHost && r.Within == "" {
+				hosts = append(hosts, r.Value)
+				continue
+			}
 			cond, ok := scopeRuleSQL(r, column)
 			if !ok {
 				cond = "TRUE"
 			}
 			any = append(any, cond)
+		}
+		if len(hosts) > 0 {
+			any = append(any, scopeSQLHosts(column, hosts))
 		}
 		if len(any) == 0 {
 			return "FALSE"

@@ -17,12 +17,12 @@ import (
 
 func flowDetectScope(primary string, extra ...string) *ScanScope {
 	s := &ScanScope{
-		primary: primary,
+		primary: primary, urlTarget: true,
 		domains: map[string]bool{RegistrableDomain(primary): true},
 		extra:   map[string]bool{},
 		refused: map[string]int{},
 	}
-	s.Allow(extra...)
+	s.coverDomains(extra...)
 	return s
 }
 
@@ -266,8 +266,8 @@ func TestFlowDetectionRefusesDangerousRedirectDestinations(t *testing.T) {
 		want string
 	}{
 		{"https://app.example.com/account/verify", "matched the exclusion"},
-		{"https://analytics.example.com/x", "marked out of scope"},
-		{"https://cdn.thirdparty.net/x", "outside this target's scope boundary"},
+		{"https://analytics.example.com/x", "excluded for this target"},
+		{"https://cdn.thirdparty.net/x", "allow the host"},
 		{"https://app.example.com/dashboard", ""},
 	}
 	for _, c := range cases {

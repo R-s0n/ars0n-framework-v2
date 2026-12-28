@@ -173,6 +173,7 @@ import { addCompanyDomains, describeLeftOut } from './utils/addCompanyDomains';
 import { hackerOnePage, readProgram } from './utils/hackerOne';
 import { assetsOfProgram, readHackerOneAssets } from './utils/scopeImport';
 import { threatControls, threatSteps } from './utils/threatLists';
+import { wholeDomainChoice } from './utils/wholeDomain';
 const lazyNamed = (loader, exportName) => lazy(() => loader().then((m) => ({ default: m[exportName] })));
 const AddScopeTargetModal = lazy(() => import('./modals/addScopeTargetModal.js'));
 const AmassHistoryModal = lazy(() => import('./modals/AmassHistoryModal.js'));
@@ -1110,6 +1111,7 @@ function App() {
   // A refused run is not a failure to report to the console. The message names the budget that is
   // short and the value that would clear it, which is only useful on screen.
   const [wafProbeRunError, setWafProbeRunError] = useState('');
+  const [wafProbeRunNote, setWafProbeRunNote] = useState('');
   // How many endpoints are currently SELECTED to be scanned, read from the saved config rather than
   // from any scan. It is the only one of the four card numbers that describes intent instead of
   // history, which is why it is not derived from wafProbeScans.
@@ -1151,7 +1153,8 @@ function App() {
   const [showThreatModelModal, setShowThreatModelModal] = useState(false);
   const [showFFUFConfigModal, setShowFFUFConfigModal] = useState(false);
   const [showFFUFSettingsModal, setShowFFUFSettingsModal] = useState(false);
-  const [showManualCrawlResultsModal, setShowManualCrawlResultsModal] = useState(false);
+  // The tab the manual crawl results open on, or null while they are closed.
+  const [manualCrawlResultsTab, setManualCrawlResultsTab] = useState(null);
   const [showExtensionInstallModal, setShowExtensionInstallModal] = useState(false);
   const [manualCrawlConnected, setManualCrawlConnected] = useState(false);
   const [manualCrawlLiveSession, setManualCrawlLiveSession] = useState(null);
@@ -1167,6 +1170,8 @@ function App() {
   // each one is a separate application surface the target talks to.
   const [manualCrawlAdjacentHostCount, setManualCrawlAdjacentHostCount] = useState(0);
   const [manualCrawlAuthHostCount, setManualCrawlAuthHostCount] = useState(0);
+  // Hosts of the target's own domain that were found and that nobody decided about yet.
+  const [waitingHostCount, setWaitingHostCount] = useState(0);
   const [showManageEndpointsModal, setShowManageEndpointsModal] = useState(false);
   const [consolidatedEndpointCount, setConsolidatedEndpointCount] = useState(0);
   const [isConsolidatingEndpoints, setIsConsolidatingEndpoints] = useState(false);
@@ -2073,6 +2078,7 @@ function App() {
           active: false,
           visibility: selections.visibility || 'workspace',
           workflow_id: selections.workflowId || undefined,
+          whole_domain: (selections.type === 'URL' && selections.wholeDomain && wholeDomainChoice(selections.inputText) !== null) || undefined,
         });
 
         handleClose();
@@ -2383,6 +2389,7 @@ function App() {
     setDnsxCompanyDnsRecords([]);
     setKatanaCompanyCloudAssets([]);
     setWafProbeRunError('');
+    setWafProbeRunNote('');
     setWafProbeTargetCount(null);
     setArchiveHostCounts({ waybackurls: null, gau: null, katana: null, gospider: null });
     setToolEndpointCounts({});
@@ -2393,6 +2400,7 @@ function App() {
     setManualCrawlAdjacentCount(0);
     setManualCrawlAdjacentHostCount(0);
     setManualCrawlAuthHostCount(0);
+    setWaitingHostCount(0);
     setConsolidatedEndpointCount(0);
     setIsConsolidatingEndpoints(false);
     setEndpointValidation(null);
@@ -4741,6 +4749,7 @@ function App() {
 
   const startWAFProbeScan = (configOverride = null) => {
     setWafProbeRunError('');
+    setWafProbeRunNote('');
     return initiateWAFProbeScan(
       activeTarget,
       setIsWAFProbeScanning,
@@ -4748,7 +4757,8 @@ function App() {
       setMostRecentWAFProbeScan,
       setMostRecentWAFProbeScanStatus,
       configOverride,
-      setWafProbeRunError
+      setWafProbeRunError,
+      setWafProbeRunNote
     );
   };
 
@@ -5060,16 +5070,19 @@ function App() {
   // the Configure modal (Headers/Cookies tabs) and Results modal tabs are in place.
   const handleOpenWAFProbeResultsModal = () => setShowWAFProbeResultsModal(true);
   const handleCloseWAFProbeResultsModal = () => setShowWAFProbeResultsModal(false);
-  const handleOpenManualCrawlResultsModal = async () => {
-    setShowManualCrawlResultsModal(true);
+  const openManualCrawlResults = (tab) => {
+    setManualCrawlResultsTab(tab);
     if (activeTarget) {
       checkManualCrawlConnection();
       loadManualCrawlMetrics();
     }
   };
+  const handleOpenManualCrawlResultsModal = () => openManualCrawlResults('endpoints');
+  const handleReviewHosts = () => openManualCrawlResults('hosts');
   const handleCloseManualCrawlResultsModal = () => {
-    setShowManualCrawlResultsModal(false);
+    setManualCrawlResultsTab(null);
     loadManualCrawlMetrics();
+    loadWaitingHosts();
   };
   
   const handleOpenExtensionInstallModal = () => setShowExtensionInstallModal(true);
@@ -5098,6 +5111,7 @@ function App() {
           if (status.warning) setEndpointWorkflowError(status.warning);
           setIsConsolidatingEndpoints(false);
           loadEndpointValidationSummary();
+          loadWaitingHosts();
         } else if (status.status === 'error') {
           setEndpointWorkflowError(status.error || 'Consolidation failed');
           setIsConsolidatingEndpoints(false);
@@ -5377,6 +5391,18 @@ function App() {
     }
   };
 
+  // The server reads every found address for this, so it is asked when the answer can have changed: when a
+  // target opens, a recording ends, a consolidation is done or the host list closes. Never in the poll below.
+  const loadWaitingHosts = async () => {
+    if (activeTarget?.type !== 'URL') return;
+    try {
+      const response = await targetFetch(`/api/manual-crawl/hosts/${activeTarget.id}?found=1`);
+      if (response.ok) setWaitingHostCount((await response.json())?.waiting_count || 0);
+    } catch (err) {
+      console.error('Error loading the hosts to decide about:', err);
+    }
+  };
+
   const checkManualCrawlConnection = async () => {
     if (!activeTarget) return;
     try {
@@ -5395,7 +5421,10 @@ function App() {
         if (manualCrawlWasLiveRef.current && !hasLive) {
           loadManualCrawlMetrics();
           clearTimeout(manualCrawlRefreshTimeoutRef.current);
-          manualCrawlRefreshTimeoutRef.current = setTimeout(loadManualCrawlMetrics, 3000);
+          manualCrawlRefreshTimeoutRef.current = setTimeout(() => {
+            loadManualCrawlMetrics();
+            loadWaitingHosts();
+          }, 3000);
         }
         manualCrawlWasLiveRef.current = hasLive;
 
@@ -5414,6 +5443,7 @@ function App() {
       loadManualCrawlMetrics();
       if (activeTarget.type === 'URL') {
         checkManualCrawlConnection();
+        loadWaitingHosts();
         // Poll the counts alongside liveness so the card tracks a recording as it happens, not
         // only after the target is switched.
         const interval = setInterval(() => {
@@ -7791,6 +7821,7 @@ function App() {
     handleOpenManageSessionsModal,
     handleOpenManualAuthFlowModal,
     handleOpenManualCrawlResultsModal,
+    handleReviewHosts,
     handleOpenMechanismsModal,
     handleOpenMetaDataModal,
     handleOpenMetabigorCompanyHistoryModal,
@@ -7912,6 +7943,7 @@ function App() {
     manualCrawlConnected,
     manualCrawlLiveSession,
     manualCrawlDirectCount,
+    waitingHostCount,
     metabigorNetworkRanges,
     methodChooserIntent,
     mostRecentAmassEnumCompanyScan,
@@ -8098,6 +8130,7 @@ function App() {
     verdictCount,
     wafProbeCard,
     wafProbeRunError,
+    wafProbeRunNote,
     wafProbeScans,
     wafProbeTargetCount,
     wildfireProgress,
@@ -8849,8 +8882,9 @@ function App() {
         category={possibleAttacksCategory}
       /></Suspense>)}
 
-      {showManualCrawlResultsModal && (<Suspense fallback={null}><ManualCrawlResultsModal
-        show={showManualCrawlResultsModal}
+      {manualCrawlResultsTab && (<Suspense fallback={null}><ManualCrawlResultsModal
+        show
+        initialTab={manualCrawlResultsTab}
         onHide={handleCloseManualCrawlResultsModal}
         scopeTargetId={activeTarget?.id}
       /></Suspense>)}

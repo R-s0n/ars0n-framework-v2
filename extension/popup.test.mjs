@@ -1,8 +1,8 @@
-// Tests for the popup's scope list.
+// Tests for the popup's scope card.
 //
-// The out-of-scope list is a click target that updates every two seconds while traffic is flowing.
-// Rows must keep their position and their DOM identity across re-renders, or the Add button moves
-// (or is replaced) under the pointer. These tests drive the real popup.js against a minimal DOM.
+// The host lists are click targets that update every two seconds while traffic is flowing. Rows must keep
+// their position and their DOM identity across re-renders, or a button moves (or is replaced) under the
+// pointer. These tests drive the real popup.js against a minimal DOM.
 //
 // Run with: node popup.test.mjs
 
@@ -53,7 +53,7 @@ function makeElement(tag = 'div') {
       _set: new Set(),
       add(...c) { c.forEach((x) => this._set.add(x)); },
       remove(...c) { c.forEach((x) => this._set.delete(x)); },
-      toggle(c) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); },
+      toggle(c, on = !this._set.has(c)) { on ? this._set.add(c) : this._set.delete(c); },
       contains(c) { return this._set.has(c); },
     },
     appendChild(child) {
@@ -175,25 +175,25 @@ function withState(context, state) {
   return context.refreshSessionState();
 }
 
-const rowsOf = (context) =>
-  context.elements.get('outOfScopeList').children;
+const rowsOf = (context, list = 'outOfScopeList') =>
+  context.elements.get(list).children;
 
-const hostsOf = (context) =>
-  rowsOf(context).map((row) => row.children[0].textContent);
+const hostsOf = (context, list) =>
+  rowsOf(context, list).map((row) => row.children[0].textContent);
 
 const countsOf = (context) =>
   rowsOf(context).map((row) => row.children[2].textContent);
 
-// Row layout is [label, idp-hint, count, Auth button, Add button].
-const addButtonOf = (row) => row.children[4];
-const authButtonOf = (row) => row.children[3];
+// Row layout is [label, idp-hint, count, Sign-in only button, Allow button].
+const allowButtonOf = (row) => row.children[4];
+const signInButtonOf = (row) => row.children[3];
 
 function baseState(observed) {
   return {
     active: true,
-    scopeHosts: ['app.example.com'],
-    extraHosts: [],
-    authHosts: [],
+    scopeTargetId: 'target-a',
+    scopeVersion: 'v1',
+    scopeError: null,
     observedOutOfScope: observed,
     deepCapture: { enabled: false, attachedTabs: [], errors: [] },
     stats: { requestCount: 1, endpointCount: 1, queuedCount: 0, failedCount: 0, withResponseBody: 0 },
@@ -213,7 +213,7 @@ section('out-of-scope rows keep their order as counts change');
   check('initial order is first-seen order', hostsOf(context), ['api.example.com', 'cdn.example.com', 'analytics.io']);
 
   const firstRow = rowsOf(context)[0];
-  const firstButton = addButtonOf(firstRow);
+  const firstButton = allowButtonOf(firstRow);
 
   // Counts diverge hard: analytics is now by far the busiest.
   await withState(context, baseState({ 'api.example.com': 3, 'cdn.example.com': 47, 'analytics.io': 512 }));
@@ -222,7 +222,7 @@ section('out-of-scope rows keep their order as counts change');
 
   // Identity, not just position: a recreated node is a button that vanishes mid-click.
   check('row DOM node is reused', rowsOf(context)[0] === firstRow, true);
-  check('Add button DOM node is reused', addButtonOf(rowsOf(context)[0]) === firstButton, true);
+  check('Allow button DOM node is reused', allowButtonOf(rowsOf(context)[0]) === firstButton, true);
 }
 
 section('a newly seen host appends without disturbing existing rows');
@@ -269,63 +269,55 @@ section('the count sits in its own cell so the button never shifts');
   const row = rowsOf(context)[0];
   check('host label holds only the host', row.children[0].textContent, 'api.example.com');
   check('count is a separate fixed-width cell', row.children[2].style.width, '38px');
-  check('button is fixed width', addButtonOf(row).style.width, '46px');
+  check('button is fixed width', allowButtonOf(row).style.width, '46px');
 
   await withState(context, baseState({ 'api.example.com': 999999 }));
   check('a much larger count does not touch the label', row.children[0].textContent, 'api.example.com');
-  check('button width is still fixed', addButtonOf(row).style.width, '46px');
+  check('button width is still fixed', allowButtonOf(row).style.width, '46px');
 }
 
-section('adding a host removes only its own row');
+// The worker takes a decided host off the observed list and answers with the new scope.
+const viewOf = (more) => ({
+  version: 'v1', line: 'In scope: app.example.com', recorded: '', inScope: [], signIn: [], waiting: [], problem: '', ...more,
+});
+function decidingWorker(sent, answer) {
+  return async (msg) => {
+    if (msg.action === 'getSessionState') return { success: true, state: worker.context.__state };
+    if (msg.action !== 'decideHost') return { success: true };
+    sent.push([msg.scopeTargetId, msg.host, msg.decision]);
+    const next = { ...worker.context.__state.observedOutOfScope };
+    delete next[msg.host];
+    worker.context.__state = { ...worker.context.__state, observedOutOfScope: next };
+    return answer || { success: true, note: '', scope: viewOf() };
+  };
+}
+const worker = { context: null };
+
+section('allowing a host removes only its own row');
 {
-  const context = buildContext(async (msg) => {
-    if (msg.action === 'getSessionState') return { success: true, state: context.__state };
-    if (msg.action === 'addScopeHost') {
-      // The worker drops an added host from the observed list and puts it in scope.
-      const next = { ...context.__state.observedOutOfScope };
-      delete next[msg.host];
-      context.__state = {
-        ...context.__state,
-        observedOutOfScope: next,
-        scopeHosts: [...context.__state.scopeHosts, msg.host],
-        extraHosts: [...context.__state.extraHosts, msg.host],
-      };
-      return { success: true };
-    }
-    return { success: true };
-  });
+  const sent = [];
+  const context = buildContext(decidingWorker(sent));
+  worker.context = context;
 
   await withState(context, baseState({ 'api.example.com': 1, 'cdn.example.com': 1, 'analytics.io': 1 }));
   const [, , rowC] = rowsOf(context);
 
-  // Click the middle row's Add button.
-  addButtonOf(rowsOf(context)[1]).click();
+  allowButtonOf(rowsOf(context)[1]).click();
+  check('both buttons wait for the answer', [allowButtonOf(rowsOf(context)[1]).textContent, signInButtonOf(rowsOf(context)[1]).disabled], ['…', true]);
   await tick();
   await tick();
 
-  check('only the added host left the list', hostsOf(context), ['api.example.com', 'analytics.io']);
+  check('the decision goes to the framework', sent, [['target-a', 'cdn.example.com', 'allow']]);
+  check('only the allowed host left the list', hostsOf(context), ['api.example.com', 'analytics.io']);
   check('the untouched row kept its DOM node', rowsOf(context)[1] === rowC, true);
   check('tint recalculated for the new positions', rowsOf(context)[1].style.backgroundColor, 'rgba(220, 53, 69, 0.14)');
 }
 
-section('the Auth button classifies a host as an auth host and drops its row');
+section('the Sign-in only button records a host without opening it for tools');
 {
-  const context = buildContext(async (msg) => {
-    if (msg.action === 'getSessionState') return { success: true, state: context.__state };
-    if (msg.action === 'addAuthHost') {
-      // The worker records the host as an auth host (recorded for refresh, never scanned) and drops
-      // it from the observed-out-of-scope list, exactly as the real addAuthHost handler does.
-      const next = { ...context.__state.observedOutOfScope };
-      delete next[msg.host];
-      context.__state = {
-        ...context.__state,
-        observedOutOfScope: next,
-        authHosts: [...(context.__state.authHosts || []), msg.host],
-      };
-      return { success: true, authHosts: context.__state.authHosts };
-    }
-    return { success: true };
-  });
+  const sent = [];
+  const context = buildContext(decidingWorker(sent));
+  worker.context = context;
 
   await withState(context, baseState({
     'cognito-idp.us-east-1.amazonaws.com': 4,
@@ -336,12 +328,27 @@ section('the Auth button classifies a host as an auth host and drops its row');
   check('a known IdP host is hinted', rowsOf(context)[0].children[1].textContent, 'IdP?');
   check('a non-IdP host is not hinted', rowsOf(context)[1].children[1].textContent, '');
 
-  // Clicking Auth classifies it; the worker then drops it from the observed list.
-  authButtonOf(rowsOf(context)[0]).click();
+  signInButtonOf(rowsOf(context)[0]).click();
   await tick();
   await tick();
 
-  check('the classified auth host left the out-of-scope list', hostsOf(context), ['analytics.io']);
+  check('the decision goes to the framework', sent, [['target-a', 'cognito-idp.us-east-1.amazonaws.com', 'signIn']]);
+  check('the host left the list', hostsOf(context), ['analytics.io']);
+}
+
+section('a refused decision brings the buttons back and says why');
+{
+  const context = buildContext(async (msg) => {
+    if (msg.action === 'getSessionState') return { success: true, state: context.__state };
+    return { success: false, error: 'You may not change this target.' };
+  });
+  await withState(context, baseState({ 'api.example.com': 1 }));
+  allowButtonOf(rowsOf(context)[0]).click();
+  await tick();
+  await tick();
+  check('the row is still there', hostsOf(context), ['api.example.com']);
+  check('its buttons work again', [allowButtonOf(rowsOf(context)[0]).textContent, allowButtonOf(rowsOf(context)[0]).disabled], ['Allow', false]);
+  check('the reason shows', context.elements.get('scopeNote').textContent, 'You may not change this target.');
 }
 
 section('the list is hidden when there is nothing out of scope');
@@ -359,84 +366,114 @@ section('the list is hidden when there is nothing out of scope');
   check('rows cleared', rowsOf(context).length, 0);
 }
 
-/* ------------------------------------------------------ per-target extra scope hosts */
+/* ------------------------------------------------------ the scope the framework answers */
 
-// Extra scope hosts used to live in one flat `extraHosts` array shared by every target, so a host
-// added while testing one application was still in scope when the next recording started against a
-// different one. That was not cosmetic: currentSettings() feeds startCapture, so the stale hosts
-// became the new target's real capture boundary, traffic to them was uploaded under the new
-// target's session, and the server then treats an observed host as one the operator authorized
-// scanners to contact (server/utils/crawlScopeHosts.go: "Observed means admitted").
+const text = (context, id) => (context.elements.get(id) || { textContent: '' }).textContent;
+const hidden = (context, id) => context.elements.get(id).classList.contains('d-none');
+const chipsOf = (context, list) => context.elements.get(list).children;
 
-section('extra scope hosts belong to one target, not to the browser');
+section('the card shows what the framework says about the chosen target');
 {
-  const context = buildContext(
-    async (msg) => {
-      if (msg.action === 'getSessionState') return { success: true, state: { active: false } };
-      return { success: true };
-    },
-    { extraHostsByTarget: { 'target-a': ['api.a.example.com'] } },
-  );
-
+  const sent = [];
+  const scopes = {
+    'target-a': viewOf({
+      line: 'In scope: app.example.com and 2 more hosts',
+      recorded: 'All of example.com is recorded, but tools only use the hosts in scope.',
+      inScope: [{ host: 'opened.example.com', undo: false }, { host: 'api.example.net', undo: true }],
+      signIn: [{ host: 'login.example.org', undo: true }],
+      waiting: [{ host: 'b.example.com', count: 34 }, { host: 'c.example.com', count: 2 }],
+    }),
+    'target-b': viewOf({ line: 'In scope: localhost' }),
+  };
+  const context = buildContext(async (msg) => {
+    if (msg.action === 'getSessionState') return { success: true, state: { active: false } };
+    if (msg.action === 'getTargetScope') return { success: true, scope: scopes[msg.scopeTargetId] };
+    if (msg.action === 'decideHost') {
+      sent.push([msg.host, msg.decision]);
+      return { success: true, note: 'x stays in scope.', scope: scopes[msg.scopeTargetId] };
+    }
+    return { success: true };
+  });
   const select = context.document.getElementById('targetSelect');
-  await context.loadSettings();
+
+  await context.loadTargetScope();
+  context.renderScope();
+  check('no target', text(context, 'scopeLine'), 'Select a target to see its scope.');
 
   select.value = 'target-a';
-  check('the target that added the host still sees it', context.currentSettings().extraHosts, [
-    'api.a.example.com',
-  ]);
-  check('and it is in that target"s preview scope', context.buildPreviewScope(), ['api.a.example.com']);
+  const reading = context.loadTargetScope();
+  check('while it is read', [text(context, 'scopeLine'), context.elements.get('addHostBtn').disabled], ['Reading the scope...', true]);
+  await reading;
+  check('one line says what is in scope', text(context, 'scopeLine'), 'In scope: app.example.com and 2 more hosts');
+  check('and that more is recorded', hidden(context, 'scopeRecorded'), false);
+  check('the hosts beside the target, and which can be undone', chipsOf(context, 'scopeHostList').map((c) => [c.children[0].textContent, c.children.length]),
+    [['opened.example.com', 1], ['api.example.net', 2]]);
+  check('the hosts for signing in', chipsOf(context, 'authHostList').length, 1);
+  check('the hosts that wait', [hidden(context, 'waitingBlock'), hostsOf(context, 'waitingList')], [false, ['b.example.com', 'c.example.com']]);
+  check('no recording, so nothing was left out of one', hidden(context, 'outOfScopeBlock'), true);
 
-  // The reported bug, as an assertion.
+  // The framework sorts by traffic. The rows on screen stay where they are.
+  const first = rowsOf(context, 'waitingList')[0];
+  scopes['target-a'] = { ...scopes['target-a'], waiting: [{ host: 'new.example.com', count: 90 }, { host: 'c.example.com', count: 60 }, { host: 'b.example.com', count: 35 }] };
+  await context.loadTargetScope();
+  check('rows stay in place', hostsOf(context, 'waitingList'), ['b.example.com', 'c.example.com', 'new.example.com']);
+  check('and are the same nodes', rowsOf(context, 'waitingList')[0] === first, true);
+
+  chipsOf(context, 'scopeHostList')[1].children[1].click();
+  await tick();
+  await tick();
+  check('a decision can be undone', sent, [['api.example.net', 'undo']]);
+  check('what it did not change is said', text(context, 'scopeNote'), 'x stays in scope.');
+
+  const input = context.document.getElementById('addHostInput');
+  input.value = ' https://typed.example.net/a ';
+  await context.decideTypedHost('signIn');
+  check('a typed host goes to the framework as typed', [sent[1], input.value], [['https://typed.example.net/a', 'signIn'], '']);
+
   select.value = 'target-b';
-  check('a different target starts from a clean scope', context.currentSettings().extraHosts, []);
-  check('nothing leaks into its preview scope', context.buildPreviewScope(), []);
-
-  // Adding for B must not touch A.
-  await context.addHost('api.b.example.com');
-  check('B now has its own host', context.currentSettings().extraHosts, ['api.b.example.com']);
-  select.value = 'target-a';
-  check('A is untouched by B"s addition', context.currentSettings().extraHosts, ['api.a.example.com']);
-  check('storage is keyed by target', context.storage.extraHostsByTarget, {
-    'target-a': ['api.a.example.com'],
-    'target-b': ['api.b.example.com'],
-  });
+  await context.loadTargetScope();
+  check('another target has its own hosts', [text(context, 'scopeLine'), chipsOf(context, 'scopeHostList').length, hostsOf(context, 'waitingList')],
+    ['In scope: localhost', 0, []]);
+  check('and no note from the last one', text(context, 'scopeNote'), '');
 }
 
-section('a host cannot be staged with no target to own it');
+section('an answer for the target chosen before is dropped');
 {
-  const context = buildContext(async () => ({ success: true }), {});
-  context.document.getElementById('targetSelect').value = '';
-  await context.loadSettings();
-
-  await context.addHost('orphan.example.com');
-  // Nothing is written, because there is no target to own it. Silently keeping it somewhere
-  // global is exactly the behaviour being removed.
-  check('nothing is stored', context.storage.extraHostsByTarget, undefined);
-  check('and it is not in scope anywhere', context.currentSettings().extraHosts, []);
-}
-
-section('the retired global host list is not adopted by any target');
-{
-  const context = buildContext(async () => ({ success: true }), {
-    extraHosts: ['leftover.previous-engagement.com'],
-  });
+  const answers = {};
+  const context = buildContext((msg) => (msg.action === 'getTargetScope'
+    ? new Promise((resolve) => { answers[msg.scopeTargetId] = resolve; })
+    : Promise.resolve({ success: true })));
   const select = context.document.getElementById('targetSelect');
-  await context.loadSettings();
-
-  // There is no record of which target those hosts were typed for, because the session state that
-  // knew lives in chrome.storage.session and does not survive a browser restart. Adopting them
-  // would recreate the exact leak this shape removes.
-  select.value = 'fresh-target';
-  check('a fresh target does not inherit them', context.currentSettings().extraHosts, []);
-  check('the old global key stops being scope', context.storage.extraHosts, []);
-  // Moved aside rather than deleted: nothing the operator typed is destroyed.
-  check('but the hosts are preserved', context.storage.extraHostsLegacy, [
-    'leftover.previous-engagement.com',
-  ]);
+  select.value = 'target-a';
+  const a = context.loadTargetScope();
+  select.value = 'target-b';
+  const b = context.loadTargetScope();
+  answers['target-b']({ success: true, scope: viewOf({ line: 'B' }) });
+  answers['target-a']({ success: true, scope: viewOf({ line: 'A' }) });
+  await Promise.all([a, b]);
+  check('the later choice wins', text(context, 'scopeLine'), 'B');
 }
 
-section('a settings toggle mid-recording cannot narrow the live capture scope');
+section('a scope that cannot be read is said, not guessed');
+{
+  let recording = false;
+  const context = buildContext(async (msg) => {
+    if (msg.action === 'getSessionState') return { success: true, state: { ...baseState({}), active: recording, scopeError: recording ? 'Lost it. Until then the last known scope is used.' : null } };
+    if (msg.action === 'getTargetScope') return { success: false, error: 'Update the framework.' };
+    return { success: true };
+  });
+  context.document.getElementById('targetSelect').value = 'target-a';
+  await context.loadTargetScope();
+  check('the line', text(context, 'scopeLine'), 'The scope of this target is not known, so a recording cannot start.');
+  check('the reason', [text(context, 'scopeProblem'), hidden(context, 'scopeProblem')], ['Update the framework.', false]);
+  check('nothing can be decided', context.elements.get('addHostBtn').disabled, true);
+
+  recording = true;
+  await context.refreshSessionState();
+  check('a running recording says what it goes by', text(context, 'scopeProblem'), 'Lost it. Until then the last known scope is used.');
+}
+
+section('the settings hold nothing about the scope');
 {
   const sent = [];
   const context = buildContext(
@@ -445,25 +482,15 @@ section('a settings toggle mid-recording cannot narrow the live capture scope');
       if (msg.action === 'getSessionState') return { success: true, state: context.__state };
       return { success: true };
     },
-    { extraHostsByTarget: { 'target-a': ['api.a.example.com'] } },
+    { includeSubdomains: true },
   );
 
   await context.loadSettings();
-  context.document.getElementById('targetSelect').value = 'target-a';
   await withState(context, baseState({}));
-
   await context.saveSettings();
 
-  // Once recording starts the worker owns the session's scope. If the popup sent its own copy, a
-  // click on any settings checkbox would overwrite the live boundary with whatever the popup last
-  // read, silently dropping the target's cross-domain traffic for the rest of the recording.
   const update = sent.find((m) => m.action === 'updateSettings');
-  check('an updateSettings patch was sent', Boolean(update), true);
-  check(
-    'and it carries no scope for the worker to overwrite with',
-    Object.prototype.hasOwnProperty.call(update.settings, 'extraHosts'),
-    false,
-  );
+  check('only how to record', Object.keys(update.settings), ['captureStatic', 'captureResponseBodies', 'captureMediaBodies', 'deepCapture']);
 }
 
 /* ------------------------------------------------ pasting a block of scope rules */
@@ -541,7 +568,7 @@ section('adding a pasted block posts each rule and clears the box');
   check('each rule was posted once', posted,
     ['=console.tailspin.example', 'api.tailspin-cloud.example', '!dev.api.tailspin-cloud.example']);
   check('the box is cleared when all applied', input.value, '');
-  check('the worker was told the boundary moved', worker.includes('refreshScopeRules'), true);
+  check('the worker reads the scope again', worker.includes('getTargetScope'), true);
   check('the summary counts the additions', context.elements.get('scopeRulePreview').textContent, '3 added');
 }
 

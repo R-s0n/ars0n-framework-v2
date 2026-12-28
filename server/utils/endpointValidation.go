@@ -97,6 +97,9 @@ type validationRun struct {
 	baseline   ResponseFingerprint
 	isSPAShell bool
 	baselineMS int64
+	// What buildQueue left out because it is not in scope.
+	outside outsideScope
+
 	// Tri-state on purpose. nil means the question could not be answered, which is a different
 	// thing from answering no, and reporting it as no told operators their session was dead on
 	// every target whose root is a static shell.
@@ -141,6 +144,8 @@ const (
 type EndpointScanPreflight struct {
 	Probe ProbeContext
 	Total int
+	// LeftOut says which endpoints are not part of the run because they are not in scope, or is empty.
+	LeftOut string
 
 	// Set when the run must not start. HTTPStatus is what the caller should return, Reason is what
 	// the operator should read, and Acknowledgeable marks the refusals a deliberate second click can
@@ -188,15 +193,44 @@ func RunEndpointScanPreflight(scopeTargetID string, acknowledge bool) EndpointSc
 		return out
 	}
 
-	_ = dbPool.QueryRow(context.Background(), `
-		SELECT count(*) FROM consolidated_url_endpoints
-		WHERE scope_target_id = $1 AND deleted_at IS NULL`, scopeTargetID).Scan(&out.Total)
+	scope := LoadScanScope(scopeTargetID)
+	inScope, outside := endpointsByScope(scopeTargetID, scope, "deleted_at IS NULL")
+	out.Total, out.LeftOut = len(inScope), outside.note(scope, "endpoint")
 	if out.Total == 0 {
 		out.HTTPStatus = http.StatusBadRequest
 		out.Reason = "No consolidated endpoints to work with. Run Consolidate first."
+		if len(outside) > 0 {
+			out.Reason = outside.nothingLeft(scope, "endpoint").Error()
+		}
 		return out
 	}
 	return out
+}
+
+// endpointsByScope splits the endpoints of a target that match a condition: the ids of those that may be
+// requested, and the others.
+func endpointsByScope(scopeTargetID string, scope *ScanScope, condition string) (inside []string, outside outsideScope) {
+	outside = outsideScope{}
+	rows, err := dbPool.Query(context.Background(), `
+		SELECT id::text, COALESCE(NULLIF(observed_url,''), url) FROM consolidated_url_endpoints
+		WHERE scope_target_id = $1 AND `+condition, scopeTargetID)
+	if err != nil {
+		log.Printf("[SCOPE] target %s: could not read its endpoints: %v", scopeTargetID, err)
+		return inside, outside
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, address string
+		if rows.Scan(&id, &address) != nil {
+			continue
+		}
+		if scope.AllowsURL(address) {
+			inside = append(inside, id)
+		} else {
+			outside[id] = address
+		}
+	}
+	return inside, outside
 }
 
 // StartValidationScan inserts the scan row Validate's executor expects to find.
@@ -237,7 +271,9 @@ func RunEndpointValidation(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]interface{}{"scan_id": scanID, "total_endpoints": pre.Total})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"scan_id": scanID, "total_endpoints": pre.Total, "left_out": pre.LeftOut,
+	})
 }
 
 // validationTimeLimit bounds one validation run. Two hours is the ceiling. A run that needs longer
@@ -291,7 +327,14 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 	// The probe may have found the configured URL is not where the application actually lives.
 	// Validating the pre-redirect host measures a site the operator is not testing.
 	if probe.CanonicalBaseURL != "" && !probe.ConfiguredCanonical {
-		if u, err := url.Parse(probe.CanonicalBaseURL); err == nil && u.Hostname() != "" {
+		u, err := url.Parse(probe.CanonicalBaseURL)
+		switch {
+		case err != nil || u.Hostname() == "":
+		case !run.scope.AllowsURL(probe.CanonicalBaseURL):
+			run.assumptions = append(run.assumptions, fmt.Sprintf(
+				"%s sends visitors on to %s, which is not in scope, so this run stayed on %s. %s",
+				run.baseHost, u.Hostname(), run.baseHost, run.scope.HowToAllow(probe.CanonicalBaseURL)))
+		default:
 			run.assumptions = append(run.assumptions, fmt.Sprintf(
 				"The probe found %s is not canonical; requests were rewritten to %s.",
 				run.baseHost, u.Hostname()))
@@ -309,11 +352,13 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 		jar, _ = newSimpleCookieJar()
 	}
 	run.client = NewScanClient(run.budget, 20*time.Second, "", jar).WithScope(run.scope)
-	run.assumptions = append(run.assumptions, fmt.Sprintf(
-		"Requests were confined to %s. Endpoints on any other host are kept in the list and "+
-			"reported as out of scope rather than requested: an engagement for one target does not "+
-			"authorise sending traffic to a third party.", run.scope.Describe()))
+	run.assumptions = append(run.assumptions, "Requests only went to what is in scope: "+run.scope.Describe()+".")
 
+	// The answers of the base address are what every other answer is compared with.
+	if refusal := notSentTo(run.scope, run.baseHost, run.baseURL+"/"); refusal != "" {
+		finishValidation(scanID, "error", refusal+" Endpoints cannot be checked without it.", started, run)
+		return
+	}
 	if !run.calibrate() {
 		if cause, ok := ScanStopCauseOf(ctx); ok && cause.By == "limit" {
 			RecordScanStop(context.Background(), "endpoint_validation", scanID, cause)
@@ -334,6 +379,9 @@ func ExecuteEndpointValidation(scanID, scopeTargetID string, probe ProbeContext)
 	if err != nil {
 		finishValidation(scanID, "error", err.Error(), started, run)
 		return
+	}
+	if note := run.outside.note(run.scope, "endpoint"); note != "" {
+		run.assumptions = append(run.assumptions, note)
 	}
 	updateValidationStatus(scanID, "running", len(queue), 0)
 
@@ -622,7 +670,10 @@ func (c validationCandidate) observedInCrawl() (int, bool) {
 
 // buildQueue snapshots the work at run start and freezes it. A Consolidate midway through would
 // otherwise insert rows before a live cursor and leave a silent gap the operator never sees.
+//
+// Endpoints that are not in scope are not queued, so what an earlier run found out about them stays.
 func (r *validationRun) buildQueue() ([]validationCandidate, error) {
+	r.outside = outsideScope{}
 	rows, err := dbPool.Query(r.ctx, `
 		SELECT id, COALESCE(endpoint_key,''), COALESCE(NULLIF(observed_url,''), url), url,
 		       COALESCE(method,'GET'), COALESCE(domain,''),
@@ -647,6 +698,10 @@ func (r *validationRun) buildQueue() ([]validationCandidate, error) {
 		}
 		if len(statuses) > 0 {
 			_ = json.Unmarshal(statuses, &c.crawlStatuses)
+		}
+		if !r.scope.AllowsURL(c.url) {
+			r.outside[c.id] = c.url
+			continue
 		}
 		if c.key == "" {
 			c.key = c.id
@@ -797,17 +852,10 @@ func (r *validationRun) probeEndpoint(c validationCandidate) (v ValidationVerdic
 	}
 
 	// Scope first. Whether this framework is allowed to send a request at all outranks every
-	// question about what the response would mean.
-	//
-	// The row is kept. An endpoint the application loads from a third party is real attack surface
-	// and worth recording; what is not acceptable is probing somebody else's host under an
-	// engagement that named this one.
-	if !r.scope.AllowsURL(c.url) {
-		r.scope.Refuse(hostOf(c.url))
-		return skipVerdict(v, "skipped.out_of_scope", fmt.Sprintf(
-			"%s is outside this scope target (%s), so no request was sent. The endpoint is kept "+
-				"because third-party surface is worth knowing about; add the host to the scan's "+
-				"scope if it is in your program.", hostOf(c.url), r.scope.Describe()))
+	// question about what the response would mean. The queue holds nothing that is not in scope, so this is
+	// for whoever builds one some other way.
+	if refusal := notSentTo(r.scope, hostOf(c.url), c.url); refusal != "" {
+		return skipVerdict(v, "skipped.out_of_scope", refusal)
 	}
 
 	// Static assets are stored but not measured: validating ten thousand images buys nothing and
@@ -1418,6 +1466,10 @@ func (r *validationRun) commit(batch []ValidationVerdict) {
 			continue
 		}
 
+		// Not asking an endpoint says nothing new about it, so an earlier verdict stays.
+		if v.ReasonCode == "skipped.out_of_scope" {
+			continue
+		}
 		// Cached onto the endpoint row so the list query does not have to join.
 		if _, err := tx.Exec(commitCtx, `
 			UPDATE consolidated_url_endpoints
@@ -1483,7 +1535,7 @@ func finishValidation(scanID, status, errMsg string, started time.Time, run *val
 			"control_cap_hit":       run.controlCapHit,
 			"unstable_families":     len(run.controlBad),
 			"scope":                 run.scope.Describe(),
-			"out_of_scope_hosts":    len(run.scope.Refused()),
+			"out_of_scope_hosts":    len(run.outside.hosts()),
 		})
 		requests = run.requests
 		abortReason = run.budget.Aborted()

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, InlineConfirm, Spin } from './ui';
+import { Form } from 'react-bootstrap';
+import { Button, Callout, InlineConfirm, Spin } from './ui';
 import { formatCount } from '../utils/formatters';
 import { throwIfRefused } from '../utils/scanPolling';
 
@@ -35,8 +36,61 @@ export function useScopeRules(scopeTargetId) {
   return [scope, load];
 }
 
-/** Lists, adds and removes the scope rules of one target. `onChanged` has to read `scope` again. */
-export default function ScopeRules({ scopeTargetId, scope, onChanged }) {
+const NAMED_HOSTS = 10;
+
+/** What a URL target covers as long as it has no allow rule, and the switch for its whole domain. */
+function UrlCoverage({ covers, addedHosts, busy, onWholeDomain }) {
+  const { host, www_host: www, whole_domain: whole, domain, rules_decide: rulesDecide } = covers;
+  const added = addedHosts.filter((name) => name !== host && name !== www);
+  const more = added.length - NAMED_HOSTS;
+  const rows = [
+    { label: 'Your target', names: [host] },
+    www && { label: www === `www.${host}` ? 'With www' : 'Without www', names: [www] },
+    added.length > 0 && { label: 'Opened or allowed', names: added.slice(0, NAMED_HOSTS), more: more > 0 ? `and ${formatCount(more)} more` : '' },
+    whole && { label: 'Whole domain', names: [domain], more: 'and every host below it' },
+  ].filter(Boolean);
+  return (
+    <div className="d-flex flex-column gap-2">
+      {rulesDecide && (
+        <Callout tone="info" compact>
+          The allow rules below decide what is in scope. The hosts you opened or allowed and the switch for the
+          whole domain do not count until those rules are gone.
+        </Callout>
+      )}
+      {rows.map((row) => (
+        <div key={row.label} className="d-flex align-items-start gap-2">
+          <span className="af-a2-badge is-muted">{row.label}</span>
+          <span style={{ fontSize: 'var(--font-size-13)', wordBreak: 'break-word' }}>
+            <span className="af-mono">{row.names.join(', ')}</span>{row.more && ` ${row.more}`}
+          </span>
+        </div>
+      ))}
+      {domain && (
+        <div>
+          <Form.Check
+            type="switch"
+            id="scope-whole-domain"
+            label={`Include the whole domain ${domain}`}
+            checked={Boolean(whole)}
+            aria-describedby="scope-whole-domain-hint"
+            onChange={(e) => !busy && onWholeDomain(e.target.checked)}
+          />
+          <div id="scope-whole-domain-hint" className="af-field-hint">
+            {whole
+              ? `Tools may request every host of ${domain}, also the ones that are found later.`
+              : `Other hosts of ${domain} wait until you open them while recording or allow them.`}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Lists, adds and removes the scope rules of one target. `onChanged` has to read `scope` again.
+ * `urlTarget` adds what a URL target covers without a rule.
+ */
+export default function ScopeRules({ scopeTargetId, scope, onChanged, urlTarget = false }) {
   const [ruleInput, setRuleInput] = useState('');
   const [rulePreview, setRulePreview] = useState(null);
   const [ruleBusy, setRuleBusy] = useState(false);
@@ -111,12 +165,25 @@ export default function ScopeRules({ scopeTargetId, scope, onChanged }) {
     return true;
   });
 
+  const setWholeDomain = (on) => change(async () => {
+    await throwIfRefused(await fetch(`/api/scope-rules/${scopeTargetId}/whole-domain`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ whole_domain: on }),
+    }));
+    return true;
+  });
+
   const rules = scope ? [...scope.rules, ...scope.inherited_rules] : [];
+  const covers = urlTarget && scope?.target_boundary?.host ? scope.target_boundary : null;
   const small = { fontSize: 'var(--font-size-12)' };
 
   return (
     <div className="d-flex flex-column gap-2">
-      {scope?.boundary && (
+      {covers && (
+        <UrlCoverage covers={covers} addedHosts={scope.legacy_hosts || []} busy={ruleBusy} onWholeDomain={setWholeDomain} />
+      )}
+      {scope?.boundary && (!covers || covers.rules_decide) && (
         <div style={{ ...small, color: 'var(--text-secondary)' }}>
           In scope now: <code className="af-mono" style={{ color: 'var(--text)' }}>{scope.boundary}</code>
         </div>
@@ -161,7 +228,7 @@ export default function ScopeRules({ scopeTargetId, scope, onChanged }) {
           className="af-filter-search-input"
           style={{ paddingLeft: 'var(--space-3)' }}
           aria-label="New scope rule"
-          placeholder="e.g. !cdn.example.com, !/logout, !app.example.com/admin, =api.example.com"
+          placeholder={`e.g. !cdn.example.com, !/logout, !app.example.com/admin${urlTarget ? '' : ', =api.example.com'}`}
           value={ruleInput}
           readOnly={ruleBusy}
           onChange={(e) => {
@@ -180,6 +247,13 @@ export default function ScopeRules({ scopeTargetId, scope, onChanged }) {
           {ruleBusy ? <Spin size={14} /> : 'Add'}
         </Button>
       </div>
+
+      {covers && !covers.rules_decide && (
+        <div className="af-field-hint">
+          Start a rule with ! to keep tools away. An allow rule replaces everything above. To add a single host, allow
+          it in the results of Manual crawling, under Hosts, instead.
+        </div>
+      )}
 
       {pendingRule && (
         <InlineConfirm

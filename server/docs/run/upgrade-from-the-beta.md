@@ -13,12 +13,13 @@ summary: What changes between Beta 0.1 and 2.0.
 - Set aside 25 to 45 minutes, because the images are built on your computer.
 - If you edited `docker-compose.yml` directly in Beta 0.1, move your personal changes into a separate override file (`docker-compose.override.yml`) so you can adopt the v2.0 `docker-compose.yml` cleanly.
 
-### Four major changes between Beta 0.1.x and v2.0
+### Five major changes between Beta 0.1.x and v2.0
 
 1. **Built-in authentication and RBAC (`/setup`):** Every v2.0 install requires sign-in (Argon2id passwords, Passkeys, TOTP MFA, `admin`/`member` roles, and `workspace`/`restricted` targets). Because an upgraded Beta database has an empty `users` table, you will create your initial `admin` account once at `/setup`. All existing targets and scan results stay intact and visible to your admin account.
 2. **Docker Execution Broker (`docker-broker`):** `/var/run/docker.sock` moved out of `api` into the isolated `docker-broker` service on `control-net`.
 3. **PostgreSQL 18.6 upgrade:** v2.0 pins `postgres:18.6-trixie`. If your beta used another version, the v2 update script moves your data to PostgreSQL 18. The old database files stay in the volume.
 4. **Scoped Chrome Extension pairing:** The v2.0 Chrome extension uses 1-click pairing (`ars0n_ext_...`) instead of unauthenticated localhost posts.
+5. **A URL target covers its own host:** It no longer covers every host of its domain. Hosts where you opened a page in an earlier recording, and hosts that you allowed, stay in scope. The other hosts wait for you.
 
 ## Steps
 
@@ -47,6 +48,7 @@ docker logs ars0n-framework-v2-api-1 2>&1 | grep -i bootstrap
 3. Open `http://localhost/setup`, paste the bootstrap token, and create your initial `admin` account.
 4. Reload the updated `extension/` folder at `chrome://extensions` and pair it once from **Account security > Tokens**. See [Install and pair the browser extension](../guides/install-and-pair-the-browser-extension.md).
 5. Mint a scoped `ars0n_mcp_...` token under **Account security** if you connect Claude Code or another AI assistant.
+6. Go through your URL targets once: click **Results** on **Manual crawling**, open **Hosts**, and allow the hosts that your program covers. See [What a URL target covers](../guides/set-scope-rules.md#what-a-url-target-covers).
 
 ## Check that it worked
 

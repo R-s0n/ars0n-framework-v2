@@ -117,6 +117,9 @@ type TargetState struct {
 	// and told the operator to hand-write vectors for routes that do not exist, which is how an
 	// advisory stops being read. -1 means the check could not be run, and an unknown is never advice.
 	FragmentsObserved int `json:"observed_fragments"`
+	// WaitingHosts are the hosts of the target's own domain that endpoints were found on and that nobody
+	// decided about. The other counts leave out what is not in scope, because no tool can work on it.
+	WaitingHosts []string `json:"hosts_waiting_for_a_decision,omitempty"`
 	// Unreadable names the checks that could not be run at all. A count of -1 means unknown, and the
 	// advisor must never turn an unknown into advice: telling an operator to do work they have already
 	// done is how an advisory gets ignored, and being ignored is the only way this feature can fail.
@@ -146,9 +149,12 @@ func readTargetState(ctx context.Context, id string) TargetState {
 		}
 		return n
 	}
+	scope := LoadScanScope(id)
+	inScope := func(hostColumn string) string { return " AND " + scope.InScopeHostSQL(hostColumn) }
+	const endpointHost = `capture_host(COALESCE(NULLIF(observed_url,''), url))`
 	s.CrawlCaptures = one("manual_crawl_captures", `SELECT count(*) FROM manual_crawl_captures WHERE scope_target_id = $1`)
-	s.Endpoints = one("consolidated_url_endpoints", `SELECT count(*) FROM consolidated_url_endpoints WHERE scope_target_id = $1`)
-	s.Vectors = one("attack_vectors", `SELECT count(*) FROM attack_vectors WHERE scope_target_id = $1 AND deleted_at IS NULL`)
+	s.Endpoints = one("consolidated_url_endpoints", `SELECT count(*) FROM consolidated_url_endpoints WHERE scope_target_id = $1`+inScope(endpointHost))
+	s.Vectors = one("attack_vectors", `SELECT count(*) FROM attack_vectors WHERE scope_target_id = $1 AND deleted_at IS NULL`+inScope("domain"))
 	s.FuzzFlows = one("fuzz_flows", `SELECT count(*) FROM fuzz_flows WHERE scope_target_id = $1`)
 	s.ContentDiscovery = one("content_discovery_flows", `SELECT count(*) FROM fuzz_flows WHERE scope_target_id = $1
 	                          AND purpose = 'content-discovery'`)
@@ -162,8 +168,7 @@ func readTargetState(ctx context.Context, id string) TargetState {
 	// about the same target is how an advisory loses its credibility, and it was caught within a day.
 	//
 	// This union mirrors DeniedEndpoints. It is deliberately duplicated as a count rather than
-	// refactored to share code, because DeniedEndpoints returns rows with scope judgement and dedupe
-	// applied and this only needs to know whether the section has anything to work on.
+	// refactored to share code, because this only needs to know whether the section has anything to work on.
 	s.DeniedEndpoints = one("denied_endpoints", `
 		WITH found AS (
 			SELECT url, status_code FROM discovered_endpoints
@@ -178,7 +183,7 @@ func readTargetState(ctx context.Context, id string) TargetState {
 			SELECT url, status_code FROM access_bypass_targets
 			 WHERE scope_target_id = $1 AND deleted_at IS NULL AND status_code IN (401,403)
 		)
-		SELECT count(DISTINCT url) FROM found`)
+		SELECT count(DISTINCT url) FROM found WHERE TRUE`+inScope("capture_host(url)"))
 	s.VectorScans = one("vector_scans", `SELECT count(*) FROM vector_scans WHERE scope_target_id = $1`)
 	s.UnverifiedScans = one("unverified_scans", `SELECT count(*) FROM vector_scans s
 	                         WHERE scope_target_id = $1 AND `+vectorVerdictSQL("s")+
@@ -201,7 +206,7 @@ func readTargetState(ctx context.Context, id string) TargetState {
 	s.FragmentsObserved = one("observed_fragments", `
 		WITH seen AS (
 			SELECT 1 FROM manual_crawl_captures
-			 WHERE scope_target_id = $1 AND COALESCE(url,'') LIKE '%#%'
+			 WHERE scope_target_id = $1 AND COALESCE(url,'') LIKE '%#%'`+inScope("capture_host(url)")+`
 			UNION ALL
 			SELECT 1 FROM consolidated_url_endpoints
 			 WHERE scope_target_id = $1 AND deleted_at IS NULL
@@ -209,7 +214,7 @@ func readTargetState(ctx context.Context, id string) TargetState {
 			        -- had_fragment is a KEY INSIDE normalization_flags, not a column. Written as a
 			        -- column the query errors, one() records the check as unreadable, and the gap is
 			        -- then silent for the wrong reason.
-			        OR COALESCE((normalization_flags->>'had_fragment')::boolean, FALSE))
+			        OR COALESCE((normalization_flags->>'had_fragment')::boolean, FALSE))`+inScope(endpointHost)+`
 		)
 		SELECT count(*) FROM seen`)
 
@@ -218,7 +223,7 @@ func readTargetState(ctx context.Context, id string) TargetState {
 	}
 	rows, err := dbPool.Query(ctx, `
 		SELECT insertion_point, count(*) FROM attack_vectors
-		WHERE scope_target_id = $1 AND deleted_at IS NULL GROUP BY insertion_point`, id)
+		WHERE scope_target_id = $1 AND deleted_at IS NULL`+inScope("domain")+` GROUP BY insertion_point`, id)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -226,6 +231,18 @@ func readTargetState(ctx context.Context, id string) TargetState {
 			var n int
 			if rows.Scan(&p, &n) == nil {
 				s.VectorsByPoint[p] = n
+			}
+		}
+	}
+
+	domain := WholeDomainOf(scope.primary)
+	if hosts, err := dbPool.Query(ctx, `SELECT DISTINCT lower(`+endpointHost+`) FROM consolidated_url_endpoints
+		WHERE scope_target_id = $1 AND deleted_at IS NULL ORDER BY 1`, id); err == nil && domain != "" {
+		defer hosts.Close()
+		for hosts.Next() {
+			var host string
+			if hosts.Scan(&host) == nil && hostWithinDomain(host, domain) && scope.HostState(host) == hostStateWaiting {
+				s.WaitingHosts = append(s.WaitingHosts, host)
 			}
 		}
 	}
@@ -264,6 +281,20 @@ func adviseOnState(s TargetState) []AdvisorFinding {
 				"mostly query parameters.",
 			"Browse the application with the capture extension while you are signed in. Submit every "+
 				"form, because looking at the page with the form is not enough.",
+			"recon")
+	}
+
+	if n := len(s.WaitingHosts); n > 0 {
+		named := s.WaitingHosts[:min(n, 5)]
+		more := ""
+		if n > len(named) {
+			more = fmt.Sprintf(" and %s", plural(n-len(named), "more host"))
+		}
+		add("gap", "manual-crawl", "Some hosts are waiting for your decision",
+			fmt.Sprintf("Endpoints were found on %s%s. No tool sends anything there until you allow it.",
+				strings.Join(named, ", "), more),
+			"Open the results of Manual crawling and look under Hosts. Allow the hosts that your program "+
+				"covers, and exclude the others.",
 			"recon")
 	}
 

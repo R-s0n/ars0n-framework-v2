@@ -2,6 +2,8 @@ package utils
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -22,10 +24,55 @@ import (
 // of a single-page app the target host served static assets and every meaningful call went to
 // mercury-dev-api.contoso.example and dev-partner-auth.contoso.example, on a different registrable domain entirely.
 //
-// "Adjacent" is not the same question as "out of scope", and conflating them is what made this
-// confusing. is_direct on a capture means "not the target's own host", so api.dev.fabrikam.example is
-// adjacent while already being inside the target's registrable domain and therefore always in
-// scope. The two flags answer different questions and both are reported here.
+// "Adjacent" is not the same question as "out of scope", and neither is "recorded". The extension records
+// the whole domain so that nothing has to be recorded twice, and one page loads from a dozen hosts. A host
+// is in scope when the user opened a page there or allowed it. The others are listed and wait: no tool
+// sends them anything until the user decides.
+
+// The state of a host, for the lists the user decides in.
+const (
+	hostStateOwn          = "own"           // the target itself, with or without www
+	hostStateVisited      = "visited"       // the user opened a page there while recording
+	hostStateAllowed      = "allowed"       // allowed by hand
+	hostStateWholeDomain  = "whole_domain"  // covered because the target includes its whole domain
+	hostStateByRule       = "rule"          // a scope rule allows it
+	hostStateSignIn       = "sign_in"       // for signing in only, never scanned
+	hostStateOff          = "off"           // switched off by hand
+	hostStateDenied       = "denied"        // a scope rule denies it
+	hostStateOutsideRules = "outside_rules" // the allow rules decide, and none of them names it
+	hostStateWaiting      = "waiting"       // found, and nobody decided yet
+)
+
+// HostState says why a host is in scope or not.
+func (s *ScanScope) HostState(host string) string {
+	host = strings.ToLower(strings.Trim(host, "."))
+	verdict := s.Decide(host)
+	if verdict.Allowed {
+		byHand, named := s.extra[host]
+		switch {
+		case s.hasOwnAllowRules():
+			return hostStateByRule
+		case s.isOwnHost(host):
+			return hostStateOwn
+		case named && byHand:
+			return hostStateAllowed
+		case named:
+			return hostStateVisited
+		}
+		return hostStateWholeDomain
+	}
+	switch {
+	case s.IsAuthHost(host):
+		return hostStateSignIn
+	case verdict.Reason == "rule_deny" && verdict.Rule.From == fromHostList:
+		return hostStateOff
+	case verdict.Reason == "rule_deny":
+		return hostStateDenied
+	case s.HasAllowRules():
+		return hostStateOutsideRules
+	}
+	return hostStateWaiting
+}
 
 type CrawlHost struct {
 	Host      string `json:"host"`
@@ -33,31 +80,76 @@ type CrawlHost struct {
 	Endpoints int    `json:"endpoints"`
 	IsDirect  bool   `json:"is_direct"`
 	Scheme    string `json:"scheme"`
+	// PagesOpened counts the pages the user opened there, as opposed to what other pages loaded from it.
+	PagesOpened int `json:"pages_opened"`
 
-	// InScope is what the scanner will actually do. Decided distinguishes an operator's explicit
-	// choice from the default, so the UI can show which hosts were deliberately set rather than
-	// implying every one of them was reviewed.
-	InScope bool `json:"in_scope"`
-	Decided bool `json:"decided"`
+	// InScope is what the scanner will actually do, and State why. Decided marks a host with an explicit
+	// choice of the user.
+	InScope bool   `json:"in_scope"`
+	State   string `json:"state"`
+	Decided bool   `json:"decided"`
 
-	// AuthHost marks a host classified as an auth host: reachable to establish or refresh a session
-	// (an OAuth/SSO/token-mint host) but NEVER scanned. It is independent of InScope, so the UI can
-	// render all four states: a normal scanned host (in_scope, not auth), an auth-only host
-	// (auth, not in_scope: the scanner refuses it, refresh may reach it), a dual-role first-party SSO
-	// host (both), and an out-of-scope host (neither). AuthReason records why, for the handover.
+	// AuthHost marks a host that may be used for signing in: reachable to establish or refresh a session
+	// (an OAuth/SSO/token-mint host). It is independent of InScope: a first-party login host can be both.
 	AuthHost   bool   `json:"auth_host"`
 	AuthReason string `json:"auth_reason,omitempty"`
 
-	// WithinTargetDomain marks hosts that are in scope regardless of any decision here, because
-	// they sit inside the scope target's own registrable domain.
+	// WithinTargetDomain marks hosts that are in scope without a decision about them.
 	WithinTargetDomain bool `json:"within_target_domain"`
+	// SameDomain marks the hosts of the target's own domain, in scope or not.
+	SameDomain bool `json:"same_domain"`
+
+	// Where a host that was never recorded was seen, and one address there.
+	FoundBy []string `json:"found_by,omitempty"`
+	Example string   `json:"example,omitempty"`
 
 	// Set when a URL scope target already exists for this host, so the UI offers "open" rather
 	// than "add" and a second click cannot create a duplicate.
 	ExistingTargetID string `json:"existing_target_id,omitempty"`
 }
 
-// GetManualCrawlHosts lists every host this target's crawl observed, with its scope decision.
+// targetBoundary is what a URL target covers, in parts a screen can show.
+type targetBoundary struct {
+	Host        string `json:"host"`
+	WWWHost     string `json:"www_host,omitempty"`
+	WholeDomain bool   `json:"whole_domain"`
+	// Domain is what including the whole domain would open. Empty when there is nothing to include.
+	Domain string `json:"domain,omitempty"`
+	// RulesDecide is set when the target has allow rules. They replace the hosts and the domain.
+	RulesDecide bool `json:"rules_decide"`
+}
+
+func (s *ScanScope) boundary() targetBoundary {
+	domain := WholeDomainOf(s.primary)
+	return targetBoundary{Host: s.primary, WWWHost: s.twin, WholeDomain: domain != "" && s.domains[domain],
+		Domain: domain, RulesDecide: s.hasOwnAllowRules()}
+}
+
+// version changes whenever the boundary does, so the extension knows when to read it again.
+func (s *ScanScope) version() string {
+	allows, denies := s.rulesByLevel()
+	var parts []string
+	for i, level := range append(allows, denies) {
+		for _, r := range level {
+			parts = append(parts, fmt.Sprintf("%d%s", i, CanonicalScopeText(r)))
+		}
+	}
+	for _, r := range s.rules {
+		if r.Enabled && r.Effect == EffectAuth {
+			parts = append(parts, fmt.Sprintf("%d%s", r.Level, CanonicalScopeText(r)))
+		}
+	}
+	for h := range s.authHosts {
+		parts = append(parts, "@"+h)
+	}
+	sort.Strings(parts)
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// GetManualCrawlHosts lists the hosts of a URL target with their state. ?found=1 adds the hosts that were
+// only seen in a link, an archive, a script or by the extension. That reads every found address, so it is
+// not part of what a screen polls.
 func GetManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
@@ -66,26 +158,37 @@ func GetManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hosts, err := loadCrawlHosts(scopeTargetID)
+	scope := LoadScanScope(scopeTargetID)
+	if scope.refuseAll {
+		writeJSONError(w, http.StatusInternalServerError, "scope_unreadable",
+			"The scope of this target could not be read, so nothing is in scope until it can. The API log says why.")
+		return
+	}
+	hosts, err := loadCrawlHosts(scopeTargetID, scope)
+	if err == nil && r.URL.Query().Get("found") != "" {
+		hosts, err = addFoundHosts(scopeTargetID, scope, hosts)
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 
-	adjacent := 0
-	inScope := 0
-	authHosts := 0
+	adjacent, inScope, authHosts, waiting := 0, 0, 0, 0
 	targets := visibleURLTargets(r.Context())
 	for i, h := range hosts {
 		hosts[i].ExistingTargetID = targets[h.Host]
 		if !h.IsDirect {
 			adjacent++
 		}
-		if h.InScope || h.WithinTargetDomain {
+		if h.InScope {
 			inScope++
 		}
 		if h.AuthHost {
 			authHosts++
+		}
+		// Third parties such as a font service are listed too, but nobody has to decide about them.
+		if h.State == hostStateWaiting && h.SameDomain {
+			waiting++
 		}
 	}
 
@@ -95,11 +198,96 @@ func GetManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 		"adjacent_count":  adjacent,
 		"in_scope_count":  inScope,
 		"auth_host_count": authHosts,
-		"scope":           LoadScanScope(scopeTargetID).Describe(),
+		"waiting_count":   waiting,
+		"scope":           scope.Describe(),
+		"boundary":        scope.boundary(),
+		"scope_version":   scope.version(),
 	})
 }
 
-func loadCrawlHosts(scopeTargetID string) ([]CrawlHost, error) {
+// addFoundHosts adds the hosts that no recording holds, with where they were seen.
+func addFoundHosts(scopeTargetID string, scope *ScanScope, hosts []CrawlHost) ([]CrawlHost, error) {
+	at := map[string]int{}
+	for i, h := range hosts {
+		at[h.Host] = i
+	}
+	add := func(host, source, example string, count int) {
+		if !hostIsSyntacticallyValid(host) {
+			return
+		}
+		i, known := at[host]
+		if !known {
+			i = len(hosts)
+			at[host] = i
+			hosts = append(hosts, scope.describeHost(CrawlHost{Host: host, Scheme: "https"}))
+		}
+		h := &hosts[i]
+		h.FoundBy = append(h.FoundBy, source)
+		if h.Example == "" && example != "" {
+			h.Example = example
+			if !known {
+				h.Scheme, _, _ = strings.Cut(example, "://")
+			}
+		}
+		if h.Requests == 0 {
+			h.Endpoints += count
+		}
+	}
+
+	rows, err := dbPool.Query(context.Background(), `
+		SELECT capture_host(url), scan_type, count(DISTINCT url), min(url)
+		  FROM discovered_endpoints
+		 WHERE scope_target_id = $1 AND url ~* '^https?://' AND capture_host(url) <> ''
+		 GROUP BY 1, 2 ORDER BY 1, 2`, scopeTargetID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read found hosts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var host, source, example string
+		var count int
+		if err := rows.Scan(&host, &source, &count, &example); err != nil {
+			return nil, err
+		}
+		add(host, source, example, count)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	seen, err := dbPool.Query(context.Background(), `
+		SELECT lower(o.host), sum(o.requests::numeric)::bigint
+		  FROM manual_crawl_sessions s,
+		       jsonb_each_text(COALESCE(NULLIF(s.observed_out_of_scope, 'null'), '{}')) o(host, requests)
+		 WHERE s.scope_target_id = $1 AND o.requests ~ '^[0-9]+$'
+		 GROUP BY 1 ORDER BY 2 DESC`, scopeTargetID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the hosts the extension left out: %w", err)
+	}
+	defer seen.Close()
+	for seen.Next() {
+		var host string
+		var requests int64
+		if err := seen.Scan(&host, &requests); err != nil {
+			return nil, err
+		}
+		add(host, "extension", "", 0)
+	}
+	return hosts, seen.Err()
+}
+
+// describeHost fills in what the scope says about a host.
+func (s *ScanScope) describeHost(h CrawlHost) CrawlHost {
+	h.State = s.HostState(h.Host)
+	h.InScope = s.Allows(h.Host)
+	h.WithinTargetDomain = h.State == hostStateOwn || h.State == hostStateWholeDomain
+	h.AuthHost = s.IsAuthHost(h.Host)
+	domain := WholeDomainOf(s.primary)
+	h.SameDomain = s.isOwnHost(h.Host) || domain != "" && hostWithinDomain(h.Host, domain)
+	return h
+}
+
+func loadCrawlHosts(scopeTargetID string, scope *ScanScope) ([]CrawlHost, error) {
 	ctx := context.Background()
 
 	rows, err := dbPool.Query(ctx, `
@@ -107,6 +295,7 @@ func loadCrawlHosts(scopeTargetID string) ([]CrawlHost, error) {
 		       count(*) AS requests,
 		       count(DISTINCT (endpoint, method)) AS endpoints,
 		       bool_or(COALESCE(is_direct, false)) AS is_direct,
+		       count(*) FILTER (WHERE page_opened) AS pages_opened,
 		       bool_or(url LIKE 'https://%') AS has_https
 		FROM manual_crawl_captures
 		WHERE scope_target_id = $1 AND capture_host(url) <> ''
@@ -117,12 +306,12 @@ func loadCrawlHosts(scopeTargetID string) ([]CrawlHost, error) {
 	}
 	defer rows.Close()
 
-	var out []CrawlHost
+	out := []CrawlHost{} // a list also when it is empty: the screens and the extension walk it
 	for rows.Next() {
 		var h CrawlHost
 		var hasHTTPS bool
-		if rows.Scan(&h.Host, &h.Requests, &h.Endpoints, &h.IsDirect, &hasHTTPS) != nil {
-			continue
+		if err := rows.Scan(&h.Host, &h.Requests, &h.Endpoints, &h.IsDirect, &h.PagesOpened, &hasHTTPS); err != nil {
+			return nil, err
 		}
 		h.Scheme = "http"
 		if hasHTTPS {
@@ -134,64 +323,39 @@ func loadCrawlHosts(scopeTargetID string) ([]CrawlHost, error) {
 		return nil, err
 	}
 
-	// Explicit decisions override the default in either direction. auth_host and auth_reason are read
-	// alongside in_scope so the modal can render the auth classification next to the scan decision.
-	decided := map[string]bool{}
-	authHostOf := map[string]bool{}
-	authReasonOf := map[string]string{}
-	if dr, err := dbPool.Query(ctx,
-		`SELECT lower(host), in_scope, COALESCE(auth_host, false), COALESCE(auth_reason, '')
-		   FROM scope_target_scope_hosts WHERE scope_target_id = $1`,
-		scopeTargetID); err == nil {
-		for dr.Next() {
-			var host, reason string
-			var in, auth bool
-			if dr.Scan(&host, &in, &auth, &reason) == nil {
-				decided[host] = in
-				authHostOf[host] = auth
-				authReasonOf[host] = reason
-			}
-		}
-		dr.Close()
+	// Hosts with a decision that the crawl never saw still belong in the list, otherwise it would show a
+	// boundary narrower than the one the scanner enforces.
+	decided := map[string]string{}
+	dr, err := dbPool.Query(ctx, `
+		SELECT lower(host), COALESCE(auth_reason, '') FROM scope_target_scope_hosts
+		 WHERE scope_target_id = $1 ORDER BY 1`, scopeTargetID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the decisions about hosts: %w", err)
 	}
-
-	// Hosts the operator named that the crawl never saw still belong in the list, otherwise the
-	// modal would show a boundary narrower than the one the scanner enforces. An auth-only host (an
-	// OAuth/SSO host the extension observed but did not capture) lives here: it has a decision row but
-	// no capture, so it is added from the decided set rather than from the crawl.
+	defer dr.Close()
 	seen := map[string]bool{}
 	for _, h := range out {
 		seen[h.Host] = true
 	}
-	for host, in := range decided {
+	for dr.Next() {
+		var host, reason string
+		if err := dr.Scan(&host, &reason); err != nil {
+			return nil, err
+		}
+		decided[host] = reason
 		if !seen[host] {
-			out = append(out, CrawlHost{Host: host, Scheme: "https", InScope: in,
-				AuthHost: authHostOf[host], AuthReason: authReasonOf[host]})
+			out = append(out, CrawlHost{Host: host, Scheme: "https"})
 		}
 	}
-
-	primary := strings.ToLower(scopeTargetHost(scopeTargetID))
-	primaryDomain := RegistrableDomain(primary)
+	if err := dr.Err(); err != nil {
+		return nil, err
+	}
 
 	for i := range out {
-		h := &out[i]
-		if in, ok := decided[h.Host]; ok {
-			h.InScope, h.Decided = in, true
-		} else {
-			// Observed means admitted. The extension never uploads a host that was not already in
-			// its own capture scope, so a row being here is itself the operator's authorization.
-			h.InScope = true
-		}
-		// The auth classification is independent of the scan decision, so it is applied for every
-		// host that has a decision row, including a dual-role host that is both in scope and auth.
-		if authHostOf[h.Host] {
-			h.AuthHost = true
-		}
-		if r := authReasonOf[h.Host]; r != "" {
-			h.AuthReason = r
-		}
-		h.WithinTargetDomain = h.Host == primary ||
-			(primaryDomain != "" && hostWithinDomain(h.Host, primaryDomain))
+		h := scope.describeHost(out[i])
+		h.AuthReason, h.Decided = decided[h.Host]
+		h.IsDirect = h.IsDirect || h.Host == scope.twin
+		out[i] = h
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {
@@ -250,6 +414,18 @@ type crawlHostScopeRequest struct {
 	Note       string   `json:"note"`
 	AuthHost   *bool    `json:"auth_host"`
 	AuthReason string   `json:"auth_reason"`
+	// Clear forgets the decision, so the host waits again, or is in scope because the user opened it.
+	Clear bool `json:"clear"`
+	// ConfirmHosts is how an assistant says that the user agreed to these hosts.
+	ConfirmHosts []string `json:"confirm_hosts"`
+}
+
+type hostOutcome struct {
+	Host    string `json:"host"`
+	State   string `json:"state"`
+	InScope bool   `json:"in_scope"`
+	// Reason says why the host is still out of scope.
+	Reason string `json:"reason,omitempty"`
 }
 
 // SetManualCrawlHostScope records whether the framework may send requests to these hosts (in_scope)
@@ -258,14 +434,14 @@ type crawlHostScopeRequest struct {
 // changes in_scope and an in-scope/out-of-scope decision never changes the auth classification.
 //
 // Writes a row either way rather than deleting on exclude, so "the operator decided no" and "the
-// operator has not looked at it" stay distinguishable. Deleting would silently re-admit the host on
-// the next run, which is the failure mode that matters here.
+// operator has not looked at it" stay distinguishable. clear deletes it.
 //
-// PARTIAL UPDATE: an unspecified field is left as it was (COALESCE over the existing row), so a call
-// that sets only auth_host cannot wipe a prior in_scope decision and a call that sets only in_scope
-// cannot wipe an auth classification. A brand-new row takes the column defaults (in scope, not auth)
-// for anything not named, so the caller must send in_scope=false explicitly to make a never-seen host
-// auth-only rather than dual-role.
+// PARTIAL UPDATE: an unspecified field is left as it was, so a call that sets only auth_host cannot wipe
+// a prior in_scope decision and a call that sets only in_scope cannot wipe an auth classification. For a
+// host without a row, a call that sets only auth_host keeps what holds now: it never opens the host.
+//
+// The answer says what holds after the call for each host, because a scope rule or an exclusion further up
+// can still keep a host out.
 func SetManualCrawlHostScope(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
@@ -279,20 +455,44 @@ func SetManualCrawlHostScope(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing_hosts", "`hosts` is required")
 		return
 	}
-	if req.InScope == nil && req.AuthHost == nil {
+	if req.InScope == nil && req.AuthHost == nil && !req.Clear {
 		writeJSONError(w, http.StatusBadRequest, "nothing_to_set",
-			"Provide in_scope and/or auth_host. A call that sets neither would change nothing.")
+			"Provide in_scope, auth_host or clear. A call that sets none of them would change nothing.")
 		return
 	}
 
-	// Insert defaults for a brand-new row. An unspecified flag takes the column default.
-	inScopeInsert := true
-	if req.InScope != nil {
-		inScopeInsert = *req.InScope
+	scope := LoadScanScope(scopeTargetID)
+	var hosts, opens []string
+	notAccepted := []string{}
+	for _, raw := range req.Hosts {
+		host := normalizeScopeHost(raw)
+		if host == "" && scope.isOwnHost(strings.ToLower(strings.TrimSpace(raw))) {
+			host = strings.ToLower(strings.TrimSpace(raw)) // localhost has no dot
+		}
+		switch {
+		case strings.HasPrefix(strings.TrimSpace(raw), "*."):
+			writeJSONError(w, http.StatusBadRequest, "one_host_at_a_time",
+				"This list takes one host at a time. To cover every host of the domain, include the whole domain "+
+					"in the scope rules of the target.")
+			return
+		case host == "":
+			notAccepted = append(notAccepted, raw)
+			continue
+		case host == scope.primary && req.InScope != nil && !*req.InScope && (req.AuthHost == nil || !*req.AuthHost):
+			writeJSONError(w, http.StatusBadRequest, "own_host",
+				host+" is the target itself. Delete the target if you no longer test it.")
+			return
+		}
+		hosts = append(hosts, host)
+		allowed := scope.Allows(host)
+		if req.InScope != nil && *req.InScope && !allowed || req.Clear && scope.HostState(host) == hostStateOff ||
+			req.AuthHost != nil && *req.AuthHost && !allowed && !scope.IsAuthHost(host) {
+			opens = append(opens, host)
+		}
 	}
-	authHostInsert := false
-	if req.AuthHost != nil {
-		authHostInsert = *req.AuthHost
+	if fromAssistant(r.Context()) && !containsAll(req.ConfirmHosts, opens) {
+		askTheUserFirst(w, "This lets tools send requests to "+strings.Join(opens, ", ")+".", "confirm_hosts", opens)
+		return
 	}
 
 	// A reason travels with an auth classification so a later operator can see why refresh may reach a
@@ -307,33 +507,50 @@ func SetManualCrawlHostScope(w http.ResponseWriter, r *http.Request) {
 		}
 		authReasonArg = reason
 	}
+	source := "manual_crawl"
+	if fromAssistant(r.Context()) {
+		source = "assistant"
+	}
 
-	updated := 0
-	for _, raw := range req.Hosts {
-		host := normalizeScopeHost(raw)
-		if host == "" {
-			continue
+	for _, host := range hosts {
+		var err error
+		if req.Clear {
+			_, err = dbPool.Exec(context.Background(),
+				`DELETE FROM scope_target_scope_hosts WHERE scope_target_id = $1 AND lower(host) = $2`, scopeTargetID, host)
+		} else {
+			inScope := req.InScope
+			if scope.isOwnHost(host) && req.AuthHost != nil && *req.AuthHost {
+				inScope = nil // signing in on the target itself says nothing against testing it
+			}
+			_, err = dbPool.Exec(context.Background(), `
+				INSERT INTO scope_target_scope_hosts (scope_target_id, host, in_scope, auth_host, source, note, auth_reason)
+				VALUES ($1, $2, COALESCE($3::boolean, $4::boolean), COALESCE($5::boolean, FALSE), $6, $7, $8)
+				ON CONFLICT (scope_target_id, host)
+				DO UPDATE SET
+				  in_scope    = COALESCE($3, scope_target_scope_hosts.in_scope),
+				  auth_host   = COALESCE($5, scope_target_scope_hosts.auth_host),
+				  note        = COALESCE($7, scope_target_scope_hosts.note),
+				  auth_reason = COALESCE($8, scope_target_scope_hosts.auth_reason)`,
+				scopeTargetID, host, inScope, scope.Allows(host), req.AuthHost, source, nullIfEmpty(req.Note), authReasonArg)
 		}
-		if _, err := dbPool.Exec(context.Background(), `
-			INSERT INTO scope_target_scope_hosts (scope_target_id, host, in_scope, auth_host, source, note, auth_reason)
-			VALUES ($1, $2, $3, $4, 'manual_crawl', $5, $6)
-			ON CONFLICT (scope_target_id, host)
-			DO UPDATE SET
-			  in_scope    = COALESCE($7, scope_target_scope_hosts.in_scope),
-			  auth_host   = COALESCE($8, scope_target_scope_hosts.auth_host),
-			  note        = COALESCE($9, scope_target_scope_hosts.note),
-			  auth_reason = COALESCE($10, scope_target_scope_hosts.auth_reason)`,
-			scopeTargetID, host, inScopeInsert, authHostInsert, nullIfEmpty(req.Note), authReasonArg,
-			req.InScope, req.AuthHost, nullIfEmpty(req.Note), authReasonArg); err != nil {
+		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
-		updated++
 	}
 
+	scope = LoadScanScope(scopeTargetID)
+	outcomes := make([]hostOutcome, 0, len(hosts))
+	for _, host := range hosts {
+		outcomes = append(outcomes, hostOutcome{Host: host, State: scope.HostState(host), InScope: scope.Allows(host),
+			Reason: scope.WhyNot(host)})
+	}
 	resp := map[string]interface{}{
-		"updated": updated,
-		"scope":   LoadScanScope(scopeTargetID).Describe(),
+		"updated":       len(hosts),
+		"hosts":         outcomes,
+		"not_accepted":  notAccepted,
+		"scope":         scope.Describe(),
+		"scope_version": scope.version(),
 	}
 	if req.InScope != nil {
 		resp["in_scope"] = *req.InScope
@@ -344,8 +561,37 @@ func SetManualCrawlHostScope(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+// fromAssistant reports whether an AI assistant made this request.
+func fromAssistant(ctx context.Context) bool {
+	user := AuthUserFromContext(ctx)
+	return user != nil && user.AuthMethod == "token" && user.TokenClientType == "mcp"
+}
+
+// askTheUserFirst answers an assistant that would widen the scope. The server cannot see whether a person
+// agreed, so it has the assistant name exactly what it was given a yes for.
+func askTheUserFirst(w http.ResponseWriter, what, field string, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusPreconditionRequired)
+	json.NewEncoder(w).Encode(map[string]any{
+		"error": "ask_the_user",
+		"message": what + " Nothing has been changed. Tell the user what it opens and wait for a yes. Then send the " +
+			"same call again with " + field + ".",
+		"confirm": map[string]any{field: value},
+	})
+}
+
+func containsAll(have, want []string) bool {
+	for _, w := range want {
+		if !slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(strings.TrimSpace(h), w) }) {
+			return false
+		}
+	}
+	return true
+}
+
 // PromoteManualCrawlHosts creates a URL scope target for each host so it can be worked in its own
-// right, and marks it in scope for the target it was observed from.
+// right. That says nothing about the target it was seen from: whether its tools may reach the host is a
+// decision of its own. A host that is excluded there is not added either.
 //
 // Skips hosts that already have a target instead of erroring on the batch: the "add all" button is
 // the normal way to use this, and a run that refuses everything because one host was already added
@@ -367,18 +613,22 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scope := LoadScanScope(scopeTargetID)
 	observed := map[string]string{}
-	if hosts, err := loadCrawlHosts(scopeTargetID); err == nil {
+	if hosts, err := loadCrawlHosts(scopeTargetID, scope); err == nil {
 		for _, h := range hosts {
 			observed[h.Host] = h.Scheme
 		}
 	}
 
 	// The new targets are as visible as the one the hosts were seen from, or a restricted target's
-	// hosts would show up in everyone's list.
-	var visibility string
-	if err := dbPool.QueryRow(ctx, `SELECT COALESCE(visibility, 'workspace') FROM scope_targets WHERE id = $1`,
-		scopeTargetID).Scan(&visibility); err != nil {
+	// hosts would show up in everyone's list. They also belong below the same Wildcard, so its rules hold
+	// for them.
+	var visibility, parentID, parentDomain string
+	if err := dbPool.QueryRow(ctx, `
+		SELECT COALESCE(t.visibility, 'workspace'), COALESCE(p.id::text, ''), COALESCE(p.scope_target, '')
+		  FROM scope_targets t LEFT JOIN scope_targets p ON p.id = t.parent_id AND p.type = 'Wildcard'
+		 WHERE t.id = $1`, scopeTargetID).Scan(&visibility, &parentID, &parentDomain); err != nil {
 		log.Printf("[CRAWL-HOSTS] read target %s: %v", scopeTargetID, err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", "Could not read this target. Try again.")
 		return
@@ -397,10 +647,15 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 	for _, raw := range req.Hosts {
 		host := normalizeScopeHost(raw)
 		if host == "" {
+			failed[raw] = "This is not a host name."
 			continue
 		}
 		if _, ok := existing[host]; ok {
 			skipped = append(skipped, host)
+			continue
+		}
+		if state := scope.HostState(host); state == hostStateOff || state == hostStateDenied {
+			failed[host] = "It is excluded: " + scope.WhyNot(host) + "."
 			continue
 		}
 
@@ -414,9 +669,14 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		below := ""
+		if parentID != "" && hostWithinDomain(host, strings.TrimPrefix(strings.ToLower(parentDomain), "*.")) {
+			below = parentID
+		}
 		newID, exists, err := insertScopeTarget(ctx, user, newScopeTarget{
 			Type:       "URL",
 			Mode:       "Passive",
+			ParentID:   below,
 			Value:      target,
 			Visibility: visibility,
 			CreatedBy:  createdBy,
@@ -433,13 +693,6 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 		}
 		existing[host] = newID
 		created = append(created, target)
-
-		// A host worth its own target is a host worth probing from the one that found it.
-		_, _ = dbPool.Exec(context.Background(), `
-			INSERT INTO scope_target_scope_hosts (scope_target_id, host, in_scope, source, note)
-			VALUES ($1, $2, TRUE, 'manual_crawl', 'promoted to its own URL scope target')
-			ON CONFLICT (scope_target_id, host) DO UPDATE SET in_scope = TRUE`,
-			scopeTargetID, host)
 	}
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -447,12 +700,11 @@ func PromoteManualCrawlHosts(w http.ResponseWriter, r *http.Request) {
 		"created_count": len(created),
 		"skipped":       skipped,
 		"failed":        failed,
-		"scope":         LoadScanScope(scopeTargetID).Describe(),
+		"scope":         scope.Describe(),
 	})
 }
 
-// normalizeScopeHost accepts what the UI and an MCP caller each naturally send: a bare host, a full
-// URL, or a "*.domain" wildcard.
+// normalizeScopeHost accepts what the UI and an MCP caller each naturally send: a bare host or a full URL.
 func normalizeScopeHost(raw string) string {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	h = strings.TrimPrefix(h, "*.")
@@ -461,7 +713,7 @@ func normalizeScopeHost(raw string) string {
 	}
 	if strings.Contains(h, "://") {
 		u, err := url.Parse(h)
-		if err != nil || u.Hostname() == "" {
+		if err != nil || !hostIsSyntacticallyValid(u.Hostname()) {
 			return ""
 		}
 		return u.Hostname()
@@ -471,7 +723,7 @@ func normalizeScopeHost(raw string) string {
 	if i := strings.IndexAny(h, "/:"); i >= 0 {
 		h = h[:i]
 	}
-	if h == "" || !strings.Contains(h, ".") {
+	if !strings.Contains(h, ".") || !hostIsSyntacticallyValid(h) {
 		return ""
 	}
 	return h
@@ -485,10 +737,10 @@ func nullIfEmpty(s string) interface{} {
 }
 
 // PurgeOutOfScopeCaptures deletes the manual-crawl captures (and their consolidated endpoints) for
-// hosts the target's CURRENT scan boundary refuses. It is the non-destructive counterpart to deleting
-// the whole scope target: the target, its scope rules, its notes and every IN-scope capture survive,
-// and only what the boundary calls out of scope is removed. "Out of scope" is decided by the
-// framework's own LoadScanScope(), never by a guess or a hand-written host list that could drift from
+// hosts that were excluded: by a deny rule, in the host list, or because allow rules name other hosts. A
+// host that only waits for a decision, or that is there for signing in, keeps its recordings. It is the
+// non-destructive counterpart to deleting the whole scope target: the target, its scope rules, its notes
+// and every other capture survive. What is excluded is decided by the framework's own LoadScanScope(), never by a guess or a hand-written host list that could drift from
 // the real boundary. A URL goes only when its host and the URL itself are both refused: an allow rule
 // for app.example.com/shop does not open the host, but what was recorded below /shop is in scope.
 //
@@ -548,7 +800,7 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 		if rows.Scan(&h, &u, &c) != nil {
 			continue
 		}
-		if scope.Allows(h) || scope.AllowsURL(u) {
+		if !scope.excludes(h) || !scope.excludes(u) {
 			inScopeURLs++
 			continue
 		}
@@ -624,7 +876,13 @@ func PurgeOutOfScopeCaptures(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// purgeEndpointsOutOfScope deletes the consolidated endpoints on these hosts that the scope refuses.
+// excludes reports whether somebody decided against an address, as opposed to nobody having decided yet.
+func (s *ScanScope) excludes(address string) bool {
+	verdict := s.Decide(address)
+	return !verdict.Allowed && (verdict.Reason == "rule_deny" || s.HasAllowRules()) && !s.IsAuthHost(address)
+}
+
+// purgeEndpointsOutOfScope deletes the consolidated endpoints on these hosts that the scope excludes.
 func purgeEndpointsOutOfScope(scopeTargetID string, scope *ScanScope, hosts []string) (int64, error) {
 	rows, err := dbPool.Query(context.Background(), `
 		SELECT DISTINCT url FROM consolidated_url_endpoints
@@ -636,7 +894,7 @@ func purgeEndpointsOutOfScope(scopeTargetID string, scope *ScanScope, hosts []st
 	if err != nil {
 		return 0, err
 	}
-	refused := slices.DeleteFunc(urls, scope.AllowsURL)
+	refused := slices.DeleteFunc(urls, func(u string) bool { return !scope.excludes(u) })
 	tag, err := dbPool.Exec(context.Background(), `
 		DELETE FROM consolidated_url_endpoints WHERE scope_target_id = $1 AND url = ANY($2)`, scopeTargetID, refused)
 	return tag.RowsAffected(), err

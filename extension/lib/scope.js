@@ -2,36 +2,12 @@
 //
 // Deliberately free of chrome.* so it can be unit tested with plain node.
 
-// Multi-label public suffixes we care about often enough to get right without shipping the full
-// Public Suffix List. Anything not listed falls back to the last two labels.
-export const MULTI_LABEL_SUFFIXES = [
-  'co.uk', 'org.uk', 'me.uk', 'ac.uk', 'gov.uk', 'net.uk', 'sch.uk',
-  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
-  'co.nz', 'net.nz', 'org.nz',
-  'co.za', 'org.za', 'net.za',
-  'com.br', 'net.br', 'org.br', 'gov.br',
-  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
-  'co.kr', 'or.kr',
-  'com.mx', 'com.ar', 'com.co', 'com.sg', 'com.hk', 'com.tw', 'com.tr',
-  'co.in', 'net.in', 'org.in',
-  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
-];
+import { decide, normalizeAuthority, normalizePath, parseRule } from './scoperules.js';
 
 export const STATIC_MEDIA_EXTENSIONS = [
   '.jpg', '.jpeg', '.png', '.gif', '.svg', '.ico', '.bmp', '.webp', '.avif',
   '.woff', '.woff2', '.ttf', '.eot', '.otf', '.mp4', '.webm', '.mp3', '.wav',
 ];
-
-export function getBaseDomain(hostname) {
-  const labels = String(hostname).split('.').filter(Boolean);
-  if (labels.length <= 2) return String(hostname);
-
-  const lastTwo = labels.slice(-2).join('.');
-  if (MULTI_LABEL_SUFFIXES.includes(lastTwo) && labels.length >= 3) {
-    return labels.slice(-3).join('.');
-  }
-  return lastTwo;
-}
 
 export function normalizeTargetUrl(raw) {
   if (!raw) return null;
@@ -45,127 +21,193 @@ export function normalizeTargetUrl(raw) {
   }
 }
 
-// Builds the list of hosts a request must match to be captured. The original check used
-// `hostname.endsWith(targetHost)`, which both missed sibling subdomains (an API on
-// api.example.com is not a suffix of app.example.com, so every XHR to it was dropped) and matched
-// unrelated hosts (notexample.com ends with example.com).
-export function buildScopeHosts(targetUrlObj, settings) {
-  const hosts = new Set();
-  if (targetUrlObj) {
-    const targetHost = targetUrlObj.hostname.toLowerCase();
-    hosts.add(targetHost);
-    if (settings && settings.includeSubdomains) {
-      hosts.add(getBaseDomain(targetHost));
-    }
+/* ------------------------------------------------------------------ what a target covers */
+
+// The framework decides what a target covers, and this file only reads its answer. There is no fallback:
+// a recording with a guessed scope either misses the application or stores what nobody asked for.
+
+const UPDATE_FRAMEWORK = 'Update the framework. It is older than this extension and does not say what this target covers.';
+
+const plainHost = (host) => String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+const isWithin = (host, domain) => Boolean(domain) && (host === domain || host.endsWith('.' + domain));
+
+function whyUnreadable({ status, body }) {
+  if (status === 401) return 'The extension is not paired. Pair it again in the connection settings.';
+  if (body && body.message) return body.message;
+  if (status === 404) return UPDATE_FRAMEWORK;
+  return `The framework did not say what this target covers (HTTP ${status}).`;
+}
+
+// Turns the answers of GET /manual-crawl/hosts/{id} and GET /scope-rules/{id} into what the recording goes
+// by. Throws with a sentence for the popup when they do not hold the whole scope.
+export function readTargetScope(hosts, rules) {
+  const refused = [hosts, rules].find((answer) => !answer.ok);
+  if (refused) throw new Error(whyUnreadable(refused));
+  const { boundary, scope_version: version } = hosts.body;
+  if (!boundary) throw new Error(UPDATE_FRAMEWORK);
+
+  const known = (hosts.body.hosts || []).filter((h) => h && h.host);
+  const names = (list) => list.map((h) => plainHost(h.host));
+  // The rules of the targets above this one hold here too.
+  const rows = [...(rules.body.rules || []), ...(rules.body.inherited_rules || [])]
+    .filter((row) => row.enabled !== false);
+  return {
+    host: plainHost(boundary.host),
+    wwwHost: plainHost(boundary.www_host),
+    domain: plainHost(boundary.domain),
+    allowed: names(known.filter((h) => h.state === 'allowed')),
+    // Those a rule marks are in the rules.
+    signIn: names(known.filter((h) => h.auth_host && h.decided)),
+    off: names(known.filter((h) => h.state === 'off')),
+    rules: rows.map((row) => {
+      const rule = parseRule(row.canonical);
+      if (rule.error) {
+        throw new Error(`This extension cannot read the scope rule "${row.canonical}". ` +
+          'Update the extension or change the rule.');
+      }
+      return { ...rule, id: row.id, level: row.level || 0 };
+    }),
+    version: version || '',
+  };
+}
+
+// Wider than what is in scope, on purpose: the whole domain of the target is recorded, so allowing a host
+// later needs no second recording. No tool sends a host anything because it was recorded.
+function isRecordedHost(scope, host) {
+  return host === scope.host || host === scope.wwwHost || isWithin(host, scope.domain) ||
+    scope.allowed.includes(host);
+}
+
+// As on the server: a host that was switched off takes what is below it along, but never the target itself.
+function isSwitchedOff(scope, host) {
+  return scope.off.some((off) => host === off || (isWithin(host, off) && !isWithin(scope.host, off)));
+}
+
+// As on the server: on the target's own domain a sign-in mark is about that one host, elsewhere also about
+// what is below it.
+function isSignInHost(scope, host) {
+  return scope.signIn.some((known) => host === known ||
+    (isWithin(host, known) && !isWithin(known, scope.domain)));
+}
+
+function judge(scope, rules, subject, host) {
+  const verdict = decide(rules, subject, { boundary: () => isRecordedHost(scope, host) });
+  if (verdict.allowed && !isSwitchedOff(scope, host)) return { capture: true };
+  // A sign-in host is recorded so that the session it gives out can be refreshed. A deny rule still wins.
+  if (verdict.auth || (verdict.reason !== 'rule_deny' && isSignInHost(scope, host))) {
+    return { capture: true, authHost: true };
   }
-
-  const extra = (settings && settings.extraHosts) || [];
-  extra.forEach((host) => {
-    const cleaned = normalizeHostEntry(host);
-    if (cleaned) hosts.add(cleaned);
-  });
-
-  return Array.from(hosts);
+  return { capture: false };
 }
 
-// Accepts anything a user might paste into the extra-hosts box: a bare host, a wildcard, or a full
-// URL. Returns a bare lowercase host, or null if it cannot be made into one.
-export function normalizeHostEntry(value) {
-  if (!value) return null;
-  let cleaned = String(value).trim().toLowerCase();
-  if (!cleaned) return null;
+// Whether anything on a host is recorded. A rule about a path says nothing against the rest of the host.
+export function judgeHost(scope, hostname) {
+  const host = plainHost(hostname);
+  const aboutHosts = scope.rules
+    .filter((r) => !(r.effect === 'deny' && r.path))
+    .map((r) => (r.path ? { ...r, path: '' } : r));
+  const url = `https://${host.includes(':') ? `[${host}]` : host}/`;
+  return judge(scope, aboutHosts, subjectOf(scope, url, host), host);
+}
 
-  if (cleaned.includes('://')) {
-    try {
-      cleaned = new URL(cleaned).hostname;
-    } catch (error) {
-      return null;
-    }
+// Whether an address is recorded. outOfScopeHost names a host that nothing is recorded from.
+export function judgeCapture(scope, url) {
+  const host = plainHost(new URL(url).hostname);
+  const verdict = judge(scope, scope.rules, subjectOf(scope, url, host), host);
+  if (verdict.capture || judgeHost(scope, host).capture) return verdict;
+  return { capture: false, outOfScopeHost: host };
+}
+
+// The hosts to ask about, of those nothing is recorded from. The rest was switched off or denied, so asking
+// again would only be noise.
+export function undecidedHosts(scope, observed) {
+  return Object.fromEntries(Object.entries(observed).filter(([host]) => !isSwitchedOff(scope, host) &&
+    decide(scope.rules, normalizeAuthority(host), {}).reason !== 'rule_deny'));
+}
+
+// No rule can be written about a name such as localhost. It still counts when it is the target itself, so
+// that the rules about paths are asked.
+function subjectOf(scope, url, host) {
+  const subject = normalizeAuthority(url);
+  if (subject || !isRecordedHost(scope, host)) return subject;
+  const { port, protocol, pathname } = new URL(url);
+  const secure = protocol === 'https:' || protocol === 'wss:';
+  return { host, port: Number(port) || (secure ? 443 : 80), isIP: false, path: normalizePath(pathname) };
+}
+
+// The hosts the page hook reads bodies on. It only compares names and what is below them, so this list may
+// be wider than the scope. The worker judges each record again.
+export function hookHosts(scope) {
+  const named = scope.rules
+    .filter((r) => r.effect !== 'deny' && ['host', 'subtree', 'subdomains'].includes(r.kind))
+    .map((r) => r.value);
+  const all = [scope.host, scope.wwwHost, scope.domain, ...scope.allowed, ...scope.signIn, ...named].filter(Boolean);
+  return Array.from(new Set(all.map((h) => (h.includes(':') ? `[${h}]` : h))));
+}
+
+/* ------------------------------------------------------------------ the scope in the popup */
+
+// What the popup shows, from the answer of GET /manual-crawl/hosts/{id}.
+export function describeTargetScope(answer) {
+  const { boundary } = answer;
+  const hosts = (answer.hosts || []).filter((h) => h && h.host);
+  // Covered by the line itself: the target, its rules, and with the whole domain every host below it.
+  const listed = hosts.filter((h) => h.in_scope && h.state !== 'own' && !boundary.rules_decide &&
+    !(boundary.whole_domain && h.same_domain));
+
+  let covers = 'what the allow rules cover';
+  if (!boundary.rules_decide) {
+    const names = boundary.whole_domain
+      ? [`every host of ${boundary.domain}`]
+      : [boundary.host, boundary.www_host].filter(Boolean);
+    if (listed.length) names.push(`${listed.length} more host${listed.length === 1 ? '' : 's'}`);
+    const last = names.pop();
+    covers = names.length ? `${names.join(', ')} and ${last}` : last;
   }
-
-  cleaned = cleaned.replace(/^\*\./, '').replace(/^\.+/, '').replace(/\/.*$/, '');
-  cleaned = cleaned.split(':')[0];
-
-  if (!cleaned || !/^[a-z0-9.-]+$/.test(cleaned) || !cleaned.includes('.')) return null;
-  return cleaned;
-}
-
-export function hostInScope(hostname, scopeHosts) {
-  const host = String(hostname).toLowerCase();
-  return (scopeHosts || []).some((scope) => host === scope || host.endsWith('.' + scope));
-}
-
-/* ------------------------------------------------------------------ per-target extra scope */
-
-// Extra scope hosts belong to ONE scope target, never to the browser.
-//
-// They used to live in a single flat `extraHosts` array shared by every target, so an adjacent host
-// added while recording one application was still in scope when the next recording started against
-// a completely different one. The expected starting point for testing a single URL is that target's
-// own host and nothing else, and a leftover entry silently widens what the capturer will record:
-// traffic gets attributed to a target it has nothing to do with, and nothing on screen says why.
-export const EXTRA_HOSTS_BY_TARGET_KEY = 'extraHostsByTarget';
-
-// Where the old global list is parked once it stops being read. See migrateExtraHostStorage.
-export const LEGACY_EXTRA_HOSTS_KEY = 'extraHostsLegacy';
-
-export function hostsForTarget(byTarget, targetId) {
-  if (!byTarget || !targetId) return [];
-  const hosts = byTarget[targetId];
-  return Array.isArray(hosts) ? hosts : [];
-}
-
-// Returns a NEW map with the host added. Returns the map unchanged (same reference) when there is
-// nothing to do, which is how callers know a write is not needed.
-export function withHostForTarget(byTarget, targetId, host) {
-  const base = byTarget || {};
-  const cleaned = normalizeHostEntry(host);
-  if (!cleaned || !targetId) return base;
-
-  const current = hostsForTarget(base, targetId);
-  if (current.includes(cleaned)) return base;
-  return { ...base, [targetId]: [...current, cleaned] };
-}
-
-export function withoutHostForTarget(byTarget, targetId, host) {
-  const base = byTarget || {};
-  if (!targetId) return base;
-
-  // Stored entries are already normalized, but a host arriving from a rendered chip is matched
-  // literally as well so a value that cannot be re-normalized is still removable.
-  const cleaned = normalizeHostEntry(host);
-  const literal = String(host || '').trim().toLowerCase();
-  const current = hostsForTarget(base, targetId);
-  const next = current.filter((h) => h !== cleaned && h !== literal);
-  if (next.length === current.length) return base;
-  return { ...base, [targetId]: next };
-}
-
-// Reads the stored shape and, on first run after the upgrade, retires the old global list.
-//
-// The legacy hosts are deliberately NOT adopted by any target. There is no way to tell which target
-// they were typed for: the recording state that knew it lives in chrome.storage.session, which does
-// not survive a browser restart. Attaching them to whichever target happens to be selected would
-// recreate the exact leak this change exists to remove. They are moved to their own key rather than
-// deleted, so an operator who wants them back has not lost anything, and simply stop counting as
-// scope.
-export function migrateExtraHostStorage(stored) {
-  const source = stored || {};
-  const raw = source[EXTRA_HOSTS_BY_TARGET_KEY];
-  const byTarget = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const legacy = Array.isArray(source.extraHosts) ? source.extraHosts : [];
-
-  if (!legacy.length) return { byTarget, writes: null };
-
-  const alreadyParked = Array.isArray(source[LEGACY_EXTRA_HOSTS_KEY])
-    ? source[LEGACY_EXTRA_HOSTS_KEY]
-    : [];
-  const parked = Array.from(new Set([...alreadyParked, ...legacy]));
 
   return {
-    byTarget,
-    writes: { extraHosts: [], [LEGACY_EXTRA_HOSTS_KEY]: parked },
+    version: answer.scope_version || '',
+    line: `In scope: ${covers}`,
+    recorded: boundary.rules_decide || boundary.whole_domain || !boundary.domain
+      ? ''
+      : `All of ${boundary.domain} is recorded, but tools only use the hosts in scope.`,
+    // Only a decision can be taken back. A host the user opened, or a rule marks, has none.
+    inScope: listed.map((h) => ({ host: h.host, undo: h.state === 'allowed' })),
+    signIn: hosts.filter((h) => h.state === 'sign_in').map((h) => ({ host: h.host, undo: Boolean(h.decided) })),
+    waiting: hosts.filter((h) => h.state === 'waiting' && h.same_domain)
+      .map((h) => ({ host: h.host, count: h.requests || 0 })),
   };
+}
+
+// What each button of the popup sends to POST /manual-crawl/hosts/{id}.
+export const HOST_DECISIONS = {
+  allow: { in_scope: true },
+  signIn: { in_scope: false, auth_host: true, auth_reason: 'marked in the browser extension' },
+  undo: { clear: true },
+};
+
+// Says what a decision did not change, or '' when it did what the button says.
+export function decisionNote(decision, outcome) {
+  const { host, state, in_scope: inScope, reason } = outcome;
+  if (decision === 'undo') {
+    if (!inScope) return '';
+    return state === 'visited' ? `${host} stays in scope because you opened a page there.` : `${host} stays in scope.`;
+  }
+  if (decision === 'signIn' && inScope) return `${host} stays in scope because it is the target itself.`;
+  if (inScope || state === 'sign_in') return '';
+  return `${host} is still not in scope${reason ? `, because ${reason}` : ''}.`;
+}
+
+/* ------------------------------------------------------------------ hosts of older versions */
+
+// An older version kept the hosts a user added in the browser, by target. The framework gets them once.
+export const EXTRA_HOSTS_BY_TARGET_KEY = 'extraHostsByTarget';
+
+// The kept hosts the framework knows nothing about yet. A decision that was made there is newer.
+export function unsentExtraHosts(kept, knownHosts) {
+  const settled = new Set((knownHosts || [])
+    .filter((h) => h && (h.decided || h.state === 'own')).map((h) => plainHost(h.host)));
+  return (Array.isArray(kept) ? kept : []).filter((host) => !settled.has(plainHost(host)));
 }
 
 /* ------------------------------------------------------------------ auth-host hints */

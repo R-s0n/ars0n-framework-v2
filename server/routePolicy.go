@@ -195,6 +195,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scopetarget/{id}/nuclei-screenshot/run":                  {Kind: PolicyTargetParam, ParamName: "id", Write: true},
 	"/scopetarget/{id}/wildcard-nuclei-targets":                {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scope-rules/{scope_target_id}":                           {Kind: PolicyTargetParam, ParamName: "scope_target_id", ExtScope: "scope_rules:read"},
+	"/scope-rules/{scope_target_id}/whole-domain":              {Kind: PolicyTargetParam, ParamName: "scope_target_id", Write: true},
 	"/manual-crawl/sessions/{scope_target_id}":                 {Kind: PolicyTargetParam, ParamName: "scope_target_id", ExtScope: "crawl:write"},
 	"/manual-crawl/hosts/{scope_target_id}":                    {Kind: PolicyTargetParam, ParamName: "scope_target_id", ExtScope: "crawl:write"},
 	"/manual-crawl/hosts/{scope_target_id}/promote":            {Kind: PolicyTargetParam, ParamName: "scope_target_id", Write: true, ExtScope: "crawl:write"},

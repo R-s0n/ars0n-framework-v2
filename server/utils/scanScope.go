@@ -1,9 +1,9 @@
 package utils
 
 import (
-	"context"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -32,36 +32,27 @@ import (
 // third party is worth recording, and it is how the third-party attack surface gets found. What is
 // never acceptable is *sending requests* there under an engagement that did not authorize it.
 //
-// The default boundary is the scope target's own registrable domain, plus every host the operator's
-// own manual crawl observed the application contacting. Being too narrow costs coverage the operator
-// can see and widen, while being too wide sends unauthorized traffic to somebody who never agreed to
-// it, so the line is drawn at evidence of the application's own behaviour.
+// The boundary of a URL target is its own host, the hosts of its domain the user opened while recording and
+// the hosts they allowed. Being too narrow costs coverage the user can see and widen with one click, while being too
+// wide sends unauthorized traffic to somebody who never agreed to it.
 //
-// That second half is not a widening at all. It is the framework stopping throwing away a decision
-// the operator already made. The extension only ever uploads a capture whose host passed
-// shouldCapture, and buildScopeHosts admits exactly three things: the target host, its base domain
-// when includeSubdomains is on, and hosts the operator typed into the popup by hand. So a capture on
-// a host outside the target's registrable domain exists only because somebody explicitly authorized
-// that host before recording. mercury-dev-api.contoso.example and dev-partner-auth.contoso.example, where this
-// application's API and login actually live, got into the database that way and were then refused
-// here as though nobody had ever vouched for them.
-//
-// adatum.example and w3.org, by contrast, reached the corpus from an archive crawler reading links off
-// a page, which is evidence of nothing. Both groups were previously refused identically, and the
-// first is the more valuable half of the engagement: 40 endpoints including a POST
-// /cookieless/refresh observed 42 times answering 403.
-//
-// The default is still overridable in both directions, which is why scope_target_scope_hosts stores
-// a boolean rather than a list of admitted hosts. An operator who scoped a whole base domain during
-// recording can pull an analytics or CDN host back out without re-recording anything.
+// Being recorded is not enough. The extension records the whole domain, in every tab, down to images and
+// background requests, so that allowing a host later needs no second recording. adatum.example and
+// w3.org, by contrast, reached the corpus from an archive crawler reading links off a page. Neither is a
+// decision by anybody. The user makes one by opening a page on the host or by allowing it, and
+// scope_targets.whole_domain covers the rest of the domain for a program that allows all of it.
 
 type ScanScope struct {
-	// The scope target's own host, always allowed even if the registrable-domain computation is
-	// unusual for its suffix.
+	// The scope target's own host, and the same name with or without www. in front, because one of the
+	// two usually redirects to the other.
 	primary string
-	// Registrable domains whose subdomains are in scope.
+	twin    string
+	// urlTarget tells a URL target, which covers single hosts, from a Wildcard or Company target.
+	urlTarget bool
+	// Domains whose subdomains are in scope: that of a Wildcard target, or of a URL target that includes
+	// its whole domain.
 	domains map[string]bool
-	// Hosts the operator named explicitly.
+	// Single hosts, and nothing below them: true for one the user allowed, false for one they opened.
 	extra map[string]bool
 
 	// The header, User-Agent and rate for this target, which every request through this scope carries.
@@ -94,7 +85,7 @@ func (s *ScanScope) denyPatternWithSignIn() string {
 	rules := slices.DeleteFunc(slices.Clone(s.rules), func(r ScopeRule) bool {
 		return r.From == fromHostList && IsAuthFlowHost(s.authHosts, r.Value)
 	})
-	_, deny, _ := (&ScanScope{primary: s.primary, domains: s.domains, extra: s.extra, rules: rules}).URLPatterns()
+	_, deny, _ := (&ScanScope{primary: s.primary, twin: s.twin, domains: s.domains, extra: s.extra, rules: rules}).URLPatterns()
 	return deny
 }
 
@@ -135,17 +126,36 @@ func loadScanScopeWith(scopeTargetID string, more ...ScopeRule) *ScanScope {
 		return scopeOfTarget(targetType, host, rules)
 	}
 
-	// A host that was switched off by hand stays off, also when it is below the target's own domain.
-	switchedOff, err := ExcludedScopeHosts(scopeTargetID)
+	known, err := loadKnownHosts(scopeTargetID)
 	if err != nil {
 		return refuseAll(err)
 	}
-	for h := range switchedOff {
+	// A host that was switched off by hand stays off, whatever else would cover it.
+	for h, below := range known.off {
+		kind := KindHost
+		if below {
+			kind = KindSubtree
+		}
 		rules = append(rules, ScopeRule{
-			Effect: EffectDeny, Kind: KindSubtree, Value: h, Enabled: true, From: fromHostList,
+			Effect: EffectDeny, Kind: kind, Value: h, Enabled: true, From: fromHostList,
 		})
 	}
-	s := newScanScope(host, InScopeCrawlHosts(scopeTargetID), rules)
+	// Opening a page puts a host in scope on the target's own domain only, and not when the host is there
+	// for signing in. Elsewhere it is the page of a login or a payment service that somebody else runs.
+	domain := WholeDomainOf(host)
+	opened := slices.DeleteFunc(known.opened, func(h string) bool {
+		_, off := known.off[h]
+		return off || domain == "" || !hostWithinDomain(h, domain) || onlyForSigningIn(rules, h)
+	})
+	s := newScanScope(host, opened, rules)
+	for _, h := range known.allowed {
+		if !s.isOwnHost(h) {
+			s.extra[h] = true
+		}
+	}
+	if known.wholeDomain {
+		s.coverDomain(domain)
+	}
 
 	// Auth hosts are a permission list, so they load fail-closed to granting NOTHING: a read error
 	// leaves the set empty and AllowsForAuth collapses to Allows, which refuses an out-of-scope auth
@@ -170,10 +180,8 @@ func scopeOfTarget(targetType, host string, rules []ScopeRule) *ScanScope {
 	case "Wildcard":
 		// *.eu.example.com is eu.example.com and what is below it, not all of example.com.
 		s := newScanScope(strings.TrimPrefix(host, "*."), nil, rules)
-		s.domains = map[string]bool{}
-		if s.primary != "" {
-			s.domains[s.primary] = true
-		}
+		s.urlTarget, s.twin = false, ""
+		s.coverDomain(s.primary)
 		return s
 	}
 	return newScanScope(host, nil, rules)
@@ -183,7 +191,7 @@ func scopeOfTarget(targetType, host string, rules []ScopeRule) *ScanScope {
 // lives. Split out from LoadScanScope so the boundary can be constructed in a test without a
 // database: anything that judges scope against a real target must be testable against the same code
 // the scanner runs, not against a re-implementation of it.
-func newScanScope(primaryHost string, crawlHosts []string, rules []ScopeRule) *ScanScope {
+func newScanScope(primaryHost string, hosts []string, rules []ScopeRule) *ScanScope {
 	s := &ScanScope{
 		domains: map[string]bool{},
 		extra:   map[string]bool{},
@@ -201,112 +209,57 @@ func newScanScope(primaryHost string, crawlHosts []string, rules []ScopeRule) *S
 		}
 	}
 	s.primary = primaryHost
-	// An address target is the exact host and nothing else. RegistrableDomain now returns the
-	// address itself rather than the last two labels of it, so widening here would put "10.0.0.18"
-	// in domains and Describe() would render the boundary as "*.10.0.0.18, 10.0.0.18". Nothing is
-	// admitted that primary does not already admit, so the only thing the entry would add is a
-	// wildcard in the operator's answer to "why was this skipped" that does not correspond to
-	// anything a subdomain could ever match.
-	if rd := RegistrableDomain(s.primary); rd != "" && !isIPLiteralHost(s.primary) {
-		s.domains[rd] = true
-	}
-	// Only record hosts the domain rule does not already cover. Adding one that is already inside
-	// the boundary changes nothing about what is allowed but does show up twice in Describe, and
-	// that description is the operator's answer to "why was this skipped".
-	for _, h := range crawlHosts {
-		h = strings.ToLower(strings.Trim(strings.TrimSpace(h), "."))
-		if h == "" || s.ownBoundary(h) {
-			continue
+	s.urlTarget = true
+	s.twin = wwwTwin(primaryHost)
+	for _, h := range hosts {
+		if h = strings.ToLower(strings.Trim(strings.TrimSpace(h), ".")); h != "" && !s.isOwnHost(h) {
+			s.extra[h] = false
 		}
-		s.extra[h] = true
 	}
 	return s
 }
 
-// InScopeCrawlHosts returns the hosts this target's manual crawl observed that the framework may
-// contact, after the operator's overrides are applied.
-//
-// Read by LoadScanScope and by the API that renders the modal, from here rather than duplicated, so
-// what the operator is shown as in scope and what the scanner actually sends to cannot drift. That
-// is the same reason InScopeHostSQL is a fragment instead of a helper call.
-func InScopeCrawlHosts(scopeTargetID string) []string {
-	decided := map[string]bool{}
-	rows, err := dbPool.Query(context.Background(),
-		`SELECT lower(host), in_scope FROM scope_target_scope_hosts WHERE scope_target_id = $1`,
-		scopeTargetID)
-	if err == nil {
-		for rows.Next() {
-			var host string
-			var inScope bool
-			if rows.Scan(&host, &inScope) == nil && host != "" {
-				decided[host] = inScope
-			}
-		}
-		rows.Close()
+// coverDomain puts a domain and everything below it in scope. An address has nothing below it.
+func (s *ScanScope) coverDomain(domain string) {
+	if domain != "" && !isIPLiteralHost(domain) {
+		s.domains[domain] = true
 	}
-
-	seen := map[string]bool{}
-	var out []string
-	add := func(h string) {
-		if h == "" || seen[h] {
-			return
-		}
-		seen[h] = true
-		out = append(out, h)
-	}
-
-	// Observed hosts are admitted unless the operator said otherwise.
-	crawled, err := dbPool.Query(context.Background(),
-		`SELECT DISTINCT capture_host(url) FROM manual_crawl_captures
-		 WHERE scope_target_id = $1 AND capture_host(url) <> ''`, scopeTargetID)
-	if err == nil {
-		for crawled.Next() {
-			var host string
-			if crawled.Scan(&host) != nil || host == "" {
-				continue
-			}
-			if in, ok := decided[host]; ok && !in {
-				continue
-			}
-			add(host)
-		}
-		crawled.Close()
-	}
-
-	// Hosts the operator named that the crawl never saw, such as one typed in from a program's
-	// scope page, still belong in the boundary.
-	for host, inScope := range decided {
-		if inScope {
-			add(host)
-		}
-	}
-
-	sort.Strings(out)
-	return out
 }
 
-// Allow adds hosts or domains the operator has explicitly authorized, such as a second domain named
-// in the same bug bounty program. A leading "*." is accepted and treated as the domain itself.
-func (s *ScanScope) Allow(entries ...string) {
-	// Lazily created: a zero-value ScanScope has nil maps, and assigning into one panics. Every
-	// production path goes through LoadScanScope, which initialises them, but a panic in the helper
-	// that widens a security boundary is not something to leave waiting for the next caller.
-	if s.extra == nil {
-		s.extra = map[string]bool{}
+// isOwnHost reports whether host is the target itself, with or without www.
+func (s *ScanScope) isOwnHost(host string) bool {
+	return host != "" && (host == s.primary || host == s.twin)
+}
+
+// wwwTwin is the same name with or without www. in front, or "" when that is somebody else's or nobody's.
+func wwwTwin(host string) string {
+	domain := WholeDomainOf(host)
+	if bare, ok := strings.CutPrefix(host, "www."); ok && domain != "" && bare != "" && WholeDomainOf(bare) == domain {
+		return bare
 	}
-	for _, e := range entries {
-		e = strings.ToLower(strings.TrimSpace(e))
-		e = strings.TrimPrefix(e, "*.")
-		if e == "" {
-			continue
-		}
-		if strings.Contains(e, "://") {
-			if u, err := url.Parse(e); err == nil && u.Hostname() != "" {
-				e = strings.ToLower(u.Hostname())
-			}
-		}
-		s.extra[e] = true
+	if domain != "" && domain == host {
+		return "www." + host
 	}
+	return ""
+}
+
+// WholeDomainOf is the domain that including the whole domain of a host would open, or "" when there is
+// none to offer: for an address, for a name without a dot and for a hosting service, where the hosts next
+// to this one belong to its other customers.
+func WholeDomainOf(host string) string {
+	host = strings.ToLower(strings.Trim(host, "."))
+	if isIPLiteralHost(host) || onSharedHosting(host) {
+		return ""
+	}
+	return companyRegistrableDomain(host)
+}
+
+// onlyForSigningIn reports whether a rule marks this host as one to sign in on.
+func onlyForSigningIn(rules []ScopeRule, host string) bool {
+	subject, ok := NormalizeAuthority(host, "")
+	return ok && slices.ContainsFunc(rules, func(r ScopeRule) bool {
+		return r.Enabled && r.Effect == EffectAuth && r.Matches(subject)
+	})
 }
 
 // Decide is the whole answer for one address: a URL, or a host with or without a port. Everything that
@@ -316,10 +269,6 @@ func (s *ScanScope) Allow(entries ...string) {
 // the host in scope, and an allow of app.example.com/shop does not open it. Whoever knows the URL has to
 // ask about the URL.
 func (s *ScanScope) Decide(address string) ScopeVerdict {
-	return s.decide(address, s.ownBoundary)
-}
-
-func (s *ScanScope) decide(address string, boundary func(host string) bool) ScopeVerdict {
 	if s == nil {
 		return ScopeVerdict{Allowed: true, Reason: "unscoped"} // the behaviour of callers that opt out
 	}
@@ -327,7 +276,7 @@ func (s *ScanScope) decide(address string, boundary func(host string) bool) Scop
 		return ScopeVerdict{Reason: "boundary_unknown"}
 	}
 	subject, ok := s.subject(address)
-	return DecideScope(s.rules, subject, ok, ScopeDecisionInput{Boundary: boundary})
+	return DecideScope(s.rules, subject, ok, ScopeDecisionInput{Boundary: s.ownBoundary})
 }
 
 // subject reads an address. A host that a rule cannot be written about, such as juice-shop:3000 or a name
@@ -356,26 +305,14 @@ func (s *ScanScope) subject(address string) (ScopeAuthority, bool) {
 	return subject, true
 }
 
-// ownBoundary is what this target covers without any allow rule: its own host, its domain and the hosts
-// seen while browsing it.
+// ownBoundary is what this target covers without any allow rule: its own host, the single hosts that were
+// opened or allowed, and its domain when that is included.
 func (s *ScanScope) ownBoundary(host string) bool {
-	if s.ownBoundaryNarrow(host) {
-		return true
-	}
-	for d := range s.extra {
-		if hostWithinDomain(host, d) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *ScanScope) ownBoundaryNarrow(host string) bool {
 	host = strings.ToLower(strings.Trim(host, "."))
 	if host == "" {
 		return false
 	}
-	if s.open || host == s.primary || s.extra[host] {
+	if _, named := s.extra[host]; s.open || named || s.isOwnHost(host) {
 		return true
 	}
 	for d := range s.domains {
@@ -431,9 +368,9 @@ func LeftOutOfScope(leftOut int) string {
 	case 0:
 		return ""
 	case 1:
-		return "1 address was left out because it is out of scope."
+		return "1 address was left out because it is not in scope."
 	}
-	return fmt.Sprintf("%d addresses were left out because they are out of scope.", leftOut)
+	return fmt.Sprintf("%d addresses were left out because they are not in scope.", leftOut)
 }
 
 // NothingInScope is what a run says when scope leaves it nothing to do.
@@ -447,12 +384,33 @@ func (s *ScanScope) WhyNot(address string) string {
 	switch {
 	case verdict.Allowed:
 		return ""
+	case verdict.Reason == "rule_deny" && verdict.Rule.From == fromHostList:
+		return "it is switched off in the hosts of this target"
 	case verdict.Reason == "rule_deny":
-		return "the scope rule is: " + RenderScopeRule(*verdict.Rule) + verdict.Rule.setOn()
+		return "a scope rule keeps it out: " + RenderScopeRule(*verdict.Rule) + verdict.Rule.setOn()
 	case s.HasAllowRules():
 		return "no scope rule allows it"
+	case s != nil && s.urlTarget && !s.refuseAll && len(s.domains) == 0:
+		subject, ok := s.subject(address)
+		if domain := WholeDomainOf(s.primary); ok && domain != "" && !hostWithinDomain(subject.Host, domain) {
+			return "it is on another domain and nobody allowed it yet"
+		}
+		return "it was not opened while recording and nobody allowed it yet"
 	}
 	return "it is outside the scope boundary: " + s.Describe()
+}
+
+// HowToAllow says what the user can do when scope refuses an address, as a sentence to put after WhyNot.
+func (s *ScanScope) HowToAllow(address string) string {
+	verdict := s.Decide(address)
+	if verdict.Allowed {
+		return ""
+	}
+	if s != nil && s.urlTarget && !s.refuseAll && !s.HasAllowRules() &&
+		(verdict.Reason != "rule_deny" || verdict.Rule.From == fromHostList) {
+		return "If your program covers it, allow the host in the results of Manual crawling, under Hosts."
+	}
+	return "Change the scope rules if your program covers it."
 }
 
 // HasAllowRules reports whether an allow rule, here or on a target above, narrows the boundary.
@@ -475,27 +433,47 @@ func (s *ScanScope) AllowsForAuth(address string) bool {
 	return s == nil || s.IsAuthHost(address) || s.AllowsAddress(address)
 }
 
-// SuffixesByEffect returns the concrete host suffixes a durable session keeper may let its headless
-// browser reach, split into the IN-SCOPE (allow) side and the AUTH-only side. The keeper's egress
-// allowlist is the union of the two (fail-closed: anything matching neither is aborted); the
-// attribution header is attached only on the in-scope side, never to an auth host, because the keeper
-// is "using" the IdP, not testing it.
-//
-// allow = the hosts of the boundary: the target's own host and domains and the operator-named hosts, or the
-// host-shaped values of enabled ALLOW rules (host/subtree/subdomains kinds) in their place. What a deny
-// takes out again is in URLPatterns, because a deny can name a path. auth = the host-shaped values of
-// enabled AUTH rules plus the per-host auth_host set already loaded into the scope. Wide
-// contains/regex rules are omitted on purpose: they exist to admit unseen hosts for SCANNING, while a
-// keeper loads one concrete SPA whose own hosts are named. A host that is both allow and auth (a
-// first-party SSO host) appears on the allow side, so it correctly gets the header.
-func (s *ScanScope) SuffixesByEffect() (allow []string, auth []string) {
-	if s == nil {
-		return nil, nil
+// keeperHosts is where the headless browser of a session keeper may go. "app.example.com" is that one host,
+// "*.example.com" is what is below example.com and not example.com itself. What matches none of the three
+// is aborted. What a deny takes out again is in URLPatterns, because a deny can name a path.
+type keeperHosts struct {
+	// inScope is the boundary: the target's own hosts and domains, or the host-shaped values of enabled
+	// ALLOW rules (host/subtree/subdomains kinds) in their place. Only these get the attribution header.
+	inScope []string
+	// auth is the host-shaped values of enabled AUTH rules and the hosts marked or saved for signing in.
+	// The keeper is "using" the IdP, not testing it. A host that is in scope too (a first-party SSO host)
+	// is left out here, so it gets the header.
+	auth []string
+	// page is the own domain of a URL target. The keeper opens one page of the application the way the user's
+	// browser does, and that page has to reach its own API to stay signed in.
+	page []string
+}
+
+func (h keeperHosts) all() []string {
+	out := slices.Concat(h.inScope, h.auth, h.page)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// KeeperHosts leaves wide contains/regex rules out on purpose: they exist to admit unseen hosts for
+// SCANNING, while a keeper loads one concrete SPA whose own hosts are named.
+func (s *ScanScope) KeeperHosts() (hosts keeperHosts) {
+	if s == nil || s.refuseAll {
+		return hosts
 	}
 	allowSet := map[string]bool{}
 	authSet := map[string]bool{}
 	hostShaped := func(r ScopeRule) bool {
 		return r.Kind == KindHost || r.Kind == KindSubtree || r.Kind == KindSubdomains
+	}
+	add := func(set map[string]bool, r ScopeRule) {
+		value := strings.ToLower(r.Value)
+		if r.Kind != KindSubdomains {
+			set[value] = true
+		}
+		if r.Kind != KindHost {
+			set["*."+value] = true
+		}
 	}
 	allows, _ := s.rulesByLevel()
 	for _, level := range allows {
@@ -504,33 +482,36 @@ func (s *ScanScope) SuffixesByEffect() (allow []string, auth []string) {
 			covered := hostShaped(r)
 			for _, other := range allows {
 				covered = covered && slices.ContainsFunc(other, func(o ScopeRule) bool {
-					return !hostShaped(o) || WithinDomain(r.Value, o.Value)
+					return !hostShaped(o) || r == o ||
+						(o.Kind != KindHost || r.Kind == KindHost && r.Value == o.Value) && WithinDomain(r.Value, o.Value)
 				})
 			}
 			if covered {
-				allowSet[strings.ToLower(r.Value)] = true
+				add(allowSet, r)
 			}
 		}
 	}
 	for _, r := range s.rules {
 		if r.Enabled && r.Effect == EffectAuth && r.Value != "" && hostShaped(r) {
-			authSet[strings.ToLower(r.Value)] = true
+			add(authSet, r)
 		}
 	}
-	for h := range s.authHosts {
-		if !allowSet[h] {
-			authSet[h] = true
+	for h, below := range s.authHosts {
+		kind := KindHost
+		if below {
+			kind = KindSubtree
 		}
+		add(authSet, ScopeRule{Kind: kind, Value: h})
+	}
+	if domain := WholeDomainOf(s.primary); s.urlTarget && domain != "" && !s.HasAllowRules() {
+		hosts.page = []string{"*." + domain, domain}
 	}
 	for h := range allowSet {
-		allow = append(allow, h)
+		delete(authSet, h)
 	}
-	for h := range authSet {
-		auth = append(auth, h)
-	}
-	sort.Strings(allow)
-	sort.Strings(auth)
-	return allow, auth
+	hosts.inScope = slices.Sorted(maps.Keys(allowSet))
+	hosts.auth = slices.Sorted(maps.Keys(authSet))
+	return hosts
 }
 
 // IsAuthHost reports whether this host (or a parent domain of it) was classified as an auth host.
@@ -624,6 +605,11 @@ func (s *ScanScope) Describe() string {
 		own = "authored scope rules: " + texts(allows[0])
 	} else if own = s.describeOwnBoundary(); own == "" {
 		return "nothing (no host could be determined for this scope target)"
+	} else {
+		// A single host that was switched off is not named above, so there is nothing to take back.
+		denies = slices.DeleteFunc(denies, func(r ScopeRule) bool {
+			return r.From == fromHostList && !s.coversByDomain(r.Value)
+		})
 	}
 	for _, level := range allows[1:] {
 		own += ", and only what these rules allow as well: " + texts(level)
@@ -634,76 +620,48 @@ func (s *ScanScope) Describe() string {
 	return own
 }
 
+// describedHosts is how many single hosts Describe names. The sentence stands in refusals and dry runs.
+const describedHosts = 12
+
 func (s *ScanScope) describeOwnBoundary() string {
 	if s.open {
 		return "everything in the lists of this company"
 	}
-	var parts []string
-	if s.primary != "" {
-		parts = append(parts, s.primary)
+	var parts, single []string
+	for _, h := range []string{s.primary, s.twin} {
+		if h != "" {
+			parts = append(parts, h)
+		}
 	}
-	for d := range s.domains {
+	for _, d := range slices.Sorted(maps.Keys(s.domains)) {
 		parts = append(parts, "*."+d)
 	}
-	for d := range s.extra {
-		parts = append(parts, d)
+	for _, h := range s.singleHosts() {
+		if !s.coversByDomain(h) {
+			single = append(single, h)
+		}
 	}
-	sort.Strings(parts)
-	return strings.Join(parts, ", ")
+	if more := len(single) - describedHosts; more > 1 {
+		single = append(single[:describedHosts], fmt.Sprintf("and %d more hosts", more))
+	}
+	return strings.Join(append(parts, single...), ", ")
 }
 
-// LoadConfiguredScopeDomains returns the registrable domains of every other scope target the
-// operator has configured. Offered as an opt-in widening, never applied automatically: owning two
-// programs does not mean traffic for one belongs in the results of the other.
-func LoadConfiguredScopeDomains() []string {
-	rows, err := dbPool.Query(context.Background(),
-		`SELECT type, scope_target FROM scope_targets WHERE type IN ('Wildcard','URL')`)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-
-	seen := map[string]bool{}
-	var out []string
-	for rows.Next() {
-		var kind, raw string
-		if rows.Scan(&kind, &raw) != nil {
-			continue
-		}
-		raw = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "*.")
-		if raw == "" {
-			continue
-		}
-		if strings.Contains(raw, "://") {
-			u, err := url.Parse(raw)
-			if err != nil || u.Hostname() == "" {
-				continue
-			}
-			raw = u.Hostname()
-		}
-		if d := RegistrableDomain(raw); d != "" && !seen[d] {
-			seen[d] = true
-			out = append(out, d)
-		}
-	}
-	sort.Strings(out)
-	return out
+// singleHosts are the hosts that were opened or allowed, without those a rule keeps out.
+func (s *ScanScope) singleHosts() []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(s.extra)), func(h string) bool {
+		return s.Decide(h).Reason == "rule_deny"
+	})
 }
 
-// AllowsNarrow is Allows with exactly one difference: a host the operator named explicitly matches
-// EXACTLY and is not promoted to a wildcard over its registrable domain.
-//
-// Allows walks `extra` a second time with hostWithinDomain. That is load-bearing for its own callers,
-// because Allow("example.com") is used across the codebase to mean the domain and its subdomains, and
-// narrowing it there breaks the crawler and the detected-flow runner. But it means naming ONE host
-// admits every sibling under its registrable domain, including hosts nobody has observed, and for a
-// caller that is deciding whether to OFFER a host to a mutation tool that is the wrong default: the
-// bypass tools send on the order of a thousand deliberately malformed requests per URL.
-//
-// So this is the same boundary, minus that one promotion. The rules still decide, the wildcard half (`domains`) is untouched so a Wildcard scope target is unaffected,
-// and a nil receiver is refused rather than admitted, which is the opposite of Allows and is
-// deliberate: a caller that reaches here without a boundary has not opted out of scoping, it has
-// failed to establish one.
+// coversByDomain reports whether a whole domain puts host in scope, before any rule is asked.
+func (s *ScanScope) coversByDomain(host string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Keys(s.domains)), func(d string) bool { return hostWithinDomain(host, d) })
+}
+
+// AllowsNarrow is Allows with exactly one difference: a nil receiver is refused rather than admitted. The
+// bypass tools send on the order of a thousand deliberately malformed requests per URL, and a caller that
+// reaches here without a boundary has not opted out of scoping, it has failed to establish one.
 func (s *ScanScope) AllowsNarrow(address string) bool {
-	return s != nil && s.decide(address, s.ownBoundaryNarrow).Allowed
+	return s != nil && s.Allows(address)
 }

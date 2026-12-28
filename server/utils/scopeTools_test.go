@@ -16,7 +16,7 @@ import (
 // denies is a target app.example.test that must be left alone in two places: a whole host and one path.
 func denies(t *testing.T) *ScanScope {
 	t.Helper()
-	return newScanScope("app.example.test", nil, scopeRulesFor(t, "!cdn.example.test", "!app.example.test/admin"))
+	return wholeDomainScope("app.example.test", scopeRulesFor(t, "!cdn.example.test", "!app.example.test/admin"))
 }
 
 func TestAClientFollowsRedirectsInScopeOnly(t *testing.T) {
@@ -62,7 +62,7 @@ func TestARecordedRequestIsSentInScopeOnly(t *testing.T) {
 			t.Errorf("%q: refusal is %q, want sent=%v", request, why, sent)
 		}
 	}
-	if _, _, _, _, err := sendInScope(scope, "", "GET /logout HTTP/1.1\r\nHost: app.example.test\r\n\r\n", "", nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
+	if _, _, _, _, err := sendInScope(scope, "", "GET /logout HTTP/1.1\r\nHost: app.example.test\r\n\r\n", "", nil); err == nil || !strings.Contains(err.Error(), "is not in scope") {
 		t.Errorf("a request for a denied path ended with %v", err)
 	}
 }
@@ -104,7 +104,8 @@ func TestASignedInCrawlLeavesSignOutPagesOut(t *testing.T) {
 	signedIn := crawlAuth{Cookie: "sid=1", HostOnly: true}
 	_, args := confineKatana(DefaultKatanaURLConfig(), seed, signedIn, scope)
 	katana := regexp.MustCompile(args[slices.Index(args, "-cos")+1])
-	goSpider := regexp.MustCompile(confineGoSpider(GoSpiderURLConfig{}, seed, &signedIn, scope).Blacklist)
+	spider, _ := confineGoSpider(GoSpiderURLConfig{}, seed, &signedIn, scope)
+	goSpider := regexp.MustCompile(spider.Blacklist)
 	for address, left := range map[string]bool{
 		seed + "logout": true, seed + "users/sign_out": true, seed + "auth/Log-Off?next=/": true, seed + "logout.php": true,
 		seed + "login": false, seed + "blog-offers": false, seed + "search?q=/logout": false, seed + "catalogout": false,
@@ -190,7 +191,7 @@ func TestFfufTriesNoWordThatLeadsOutOfScope(t *testing.T) {
 }
 
 func TestHttpxAsksHostsInScopeOnly(t *testing.T) {
-	scope := newScanScope("example.test", nil, scopeRulesFor(t, "!cdn.example.test", "!api.example.test/admin", "!/logout"))
+	scope := wholeDomainScope("example.test", scopeRulesFor(t, "!cdn.example.test", "!api.example.test/admin", "!/logout"))
 	hosts := []string{"www.example.test", "cdn.example.test", "api.example.test"}
 	for path, want := range map[string]string{"": "www.example.test api.example.test", "/admin": "www.example.test", "/x, /logout": ""} {
 		kept, _ := KeepInScope(scope, hosts, httpxAddresses(scope, &HttpxScanConfig{Path: path}))
@@ -261,7 +262,7 @@ func TestRunnersReadTheRules(t *testing.T) {
 		}
 		return got
 	}
-	if got := send(false); !got.OutOfScope || hits != 0 || !strings.Contains(got.Error, "out of scope") {
+	if got := send(false); !got.OutOfScope || hits != 0 || !strings.Contains(got.Error, "not in scope") {
 		t.Errorf("without a yes: %+v, %d requests", got, hits)
 	}
 	if got := send(true); got.OutOfScope || hits != 1 {

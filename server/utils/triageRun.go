@@ -218,6 +218,7 @@ func startTriageRun(ctx context.Context, scopeTargetID string, choice triageWrit
 			"unknown_settings_keys": unknownKeys,
 			"selected_vectors":      plan.SelectedVectors,
 			"deselected_vectors":    plan.DeselectedVectors,
+			"vectors_not_in_scope":  plan.Outside.hosts(),
 			"registered_classes":    triageClassNamesOf(RegisteredTriageClassIDs()),
 			"enabled_classes":       triageClassNamesOf(plan.EnabledClasses),
 			// WHAT THIS RUN COULD NOT DO, IN THE RUN RECORD. A class that cannot run, and a
@@ -893,6 +894,10 @@ type triagePlan struct {
 	SelectedVectors   int
 	DeselectedVectors int
 	CustomByClass     map[triage.ClassID][]TriageCustomPayload
+
+	// Outside is what is not in scope. It is not in the plan at all, so what an earlier run found out about it
+	// stays the newest answer.
+	Outside outsideScope
 }
 
 // NoteReasons summarises the derivation notes for the run's settings snapshot. The reasons matter
@@ -922,6 +927,10 @@ func buildTriagePlan(ctx context.Context, scopeTargetID string, settings TriageI
 	}
 	if len(vectors) == 0 {
 		return plan, fmt.Errorf("no attack vectors to investigate. Run Consolidate first")
+	}
+	scope := LoadScanScope(scopeTargetID)
+	if vectors, plan.Outside = vectorsInScope(scope, vectors); len(vectors) == 0 {
+		return plan, plan.Outside.nothingLeft(scope, "attack vector")
 	}
 
 	deselected := LoadVectorDeselections(ctx, scopeTargetID, TriageRunTool)
@@ -1063,6 +1072,7 @@ func triageWriteInputs(ctx context.Context, scopeTargetID string) (writes, delet
 	if err != nil {
 		return 0, 0, err
 	}
+	vectors, _ = vectorsInScope(LoadScanScope(scopeTargetID), vectors)
 	deselected := LoadVectorDeselections(ctx, scopeTargetID, TriageRunTool)
 	for _, v := range vectors {
 		if deselected[v.ID] {
@@ -2496,7 +2506,8 @@ func runTriage(runUUID, scopeTargetID, runID string, settings TriageInvestigateS
 			hosts = append(hosts, h)
 		}
 		sort.Strings(hosts)
-		runErr = strings.TrimSpace(runErr + " Out of scope, not tested: " + strings.Join(hosts, ", ") + ".")
+		runErr = strings.TrimSpace(runErr + " Some requests were not sent, because they go to an address that is not in scope: " +
+			strings.Join(hosts, ", ") + ".")
 	}
 	// A TERMINAL error OR incomplete WITH NOTHING IN THE error COLUMN IS AN OPAQUE STATE, and
 	// this file's whole argument is that an unexplained absence gets read as a positive. Every path that reaches
@@ -6103,6 +6114,9 @@ func (rr *triageRunner) diagnosticSentences(shortfall string) []string {
 		out = append(out, cut.Sentence())
 	}
 	if line := rr.writesLeftOut(); line != "" {
+		out = append(out, line)
+	}
+	if line := rr.plan.Outside.note(rr.scope, "attack vector"); line != "" {
 		out = append(out, line)
 	}
 	if line := rr.classSilence(cut).Sentence(); line != "" {

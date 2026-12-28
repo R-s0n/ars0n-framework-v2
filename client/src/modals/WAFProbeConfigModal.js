@@ -105,6 +105,7 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
           total: data.total || 0,
           hostCount: data.host_count || 0,
           dynamicHostCount: data.dynamic_host_count || 0,
+          note: data.note || '',
         });
       }
 
@@ -346,6 +347,7 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
             Pick one endpoint for each application. They are probed one at a time, so the measured speed and limits stay accurate.
             {candidateMeta ? ` ${candidateMeta.total} endpoints to choose from.` : ''}
           </div>
+          {candidateMeta?.note && <Callout tone="info" compact>{candidateMeta.note}</Callout>}
 
           {noTargets && (
             <Callout tone="info" compact>

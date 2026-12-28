@@ -29,7 +29,7 @@ This table is generated directly from the application registries so names, defau
 <!-- generated:settings -->
 | Setting | Default or example | Range | What it does |
 | --- | --- | --- | --- |
-| Include subdomains of each host | `Off` | On or off | Queries Wayback Machine across all subdomains. |
+| Include subdomains of each host | `Off` | On or off | Queries Wayback Machine across all subdomains. Hosts that are not in scope yet are listed for you to allow, and no tool requests them. |
 | Timeout per host (minutes) | `10` | 1 to 60 | Maximum runtime per host. |
 <!-- /generated -->
 

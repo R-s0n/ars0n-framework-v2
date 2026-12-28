@@ -299,6 +299,8 @@ func GetParamEnumPreview(w http.ResponseWriter, r *http.Request) {
 		"total":      sel.Total,
 		"by_method":  sel.ByMethod,
 		"scope":      sel.Scope,
+		"left_out":   sel.LeftOut,
+		"note":       sel.Note,
 		"disclaimer": "Candidate parameter names come from the tool's wordlist inside its own container. The names shown are a sample, and FUZZ stands in for the value the tool generates, which for x8 is a fresh random string per candidate. The counts and every other part of the request are exact.",
 	})
 }

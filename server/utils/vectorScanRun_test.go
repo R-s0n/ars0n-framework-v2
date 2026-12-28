@@ -318,8 +318,9 @@ func TestScopeDecidesEligibility(t *testing.T) {
 		{"denied host", ruled, row("https", "admin.example.com", 0), "DENY admin.example.com"},
 		{"denied port", ruled, row("https", "www.example.com", 8443), "on port 8443 only"},
 		{"no rule matches", ruled, row("https", "example.net", 0), "no scope rule allows it"},
-		{"no rules, same site", newScanScope("example.com", nil, nil), row("https", "a.example.com", 0), ""},
-		{"no rules, other site", newScanScope("example.com", nil, nil), row("https", "example.net", 0), "outside the scope boundary"},
+		{"whole domain, same site", wholeDomainScope("example.com", nil), row("https", "a.example.com", 0), ""},
+		{"whole domain, other site", wholeDomainScope("example.com", nil), row("https", "example.net", 0), "outside the scope boundary"},
+		{"own host, same site", newScanScope("example.com", nil, nil), row("https", "a.example.com", 0), "nobody allowed it yet"},
 		{"positive control", ruled, canaryVectorRow("t", "sqlmap", CanarySpec{InsertionPoint: "query", Param: "q", Path: "/x"}), ""},
 	} {
 		rows := []vectorRow{tc.row}

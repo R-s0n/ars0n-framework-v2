@@ -7,6 +7,8 @@
 
 const DEFAULT_FRAMEWORK_URL = 'http://localhost';
 const POLL_INTERVAL_MS = 2000;
+// While recording, new hosts turn up in the framework as they are recorded.
+const SCOPE_READ_INTERVAL_MS = 15000;
 
 // The categories the framework stores on an auth flow. The values are the ones the API expects; the
 // labels are what the user reads.
@@ -19,10 +21,9 @@ const AUTH_CATEGORY_LABELS = {
 };
 
 // Mirror of lib/scope.js looksLikeAuthHost. popup.html loads popup.js as a classic script and cannot
-// import the ES module, so the seed identity-provider patterns are duplicated here exactly, the same
-// way extraHostsByTarget mirrors the worker's shape. Used ONLY to show a quiet "(IdP?)" hint on a
-// dropped host so the operator notices it might be an auth host; it never classifies or sends
-// anything. An auth service not on this list still works - it just gets no hint.
+// import the ES module, so the seed identity-provider patterns are duplicated here exactly. Used
+// ONLY to show a quiet "IdP?" hint on a host so the operator notices it might be for signing in; it
+// never classifies or sends anything. An auth service not on this list still works - it just gets no hint.
 const AUTH_HOST_HINT_PATTERNS = [
   'cognito-idp.*.amazonaws.com', 'cognito-identity.*.amazonaws.com', '*.amazoncognito.com',
   'accounts.google.com', 'oauth2.googleapis.com', 'identitytoolkit.googleapis.com',
@@ -54,36 +55,8 @@ function looksLikeAuthHost(hostname) {
   });
 }
 
-// Mirror of lib/scope.js MULTI_LABEL_SUFFIXES + getBaseDomain so preview scope handles
-// multi-label public suffixes (e.g. app.example.co.uk -> example.co.uk, not co.uk).
-const MULTI_LABEL_SUFFIXES = [
-  'co.uk', 'org.uk', 'me.uk', 'ac.uk', 'gov.uk', 'net.uk', 'sch.uk',
-  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
-  'co.nz', 'net.nz', 'org.nz',
-  'co.za', 'org.za', 'net.za',
-  'com.br', 'net.br', 'org.br', 'gov.br',
-  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
-  'co.kr', 'or.kr',
-  'com.mx', 'com.ar', 'com.co', 'com.sg', 'com.hk', 'com.tw', 'com.tr',
-  'co.in', 'net.in', 'org.in',
-  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
-];
-
-function getBaseDomain(hostname) {
-  const labels = String(hostname || '').split('.').filter(Boolean);
-  if (labels.length <= 2) return String(hostname || '');
-  const lastTwo = labels.slice(-2).join('.');
-  if (MULTI_LABEL_SUFFIXES.includes(lastTwo) && labels.length >= 3) {
-    return labels.slice(-3).join('.');
-  }
-  return lastTwo;
-}
-
 let sessionState = {
   active: false,
-  scopeHosts: [],
-  extraHosts: [],
-  authHosts: [],
   observedOutOfScope: {},
   deepCapture: { enabled: false, attachedTabs: [], errors: [] },
   stats: { requestCount: 0, endpointCount: 0, queuedCount: 0, failedCount: 0, withResponseBody: 0 },
@@ -109,14 +82,8 @@ let targetsLoaded = false;
 // The 2s poll is async and setInterval does not wait for the previous tick, so a slow tick could
 // stack on the next one. This guard makes it skip rather than overlap.
 let pollInFlight = false;
-// Extra scope hosts, keyed by scope target id. Never a flat list: a host added while testing one
-// target must not still be in scope when the next recording starts against a different one, which
-// is what a single shared array used to do. popup.js keeps its own copy of this shape rather than
-// importing lib/scope.js because popup.html loads it as a classic script and it cannot use ES
-// imports; lib/scope.js holds the canonical helpers for the service worker and both are tested.
-let extraHostsByTarget = {};
-// The retired global list. Parked, not adopted, and not read as scope. See loadSettings.
-let legacyExtraHosts = [];
+// What the framework says the target covers. The worker reads it, see describeTargetScope in lib/scope.js.
+let targetScope = { targetId: '', view: null, error: '', readAt: 0 };
 // Errors raised by a user action stay visible until the next action, so the 2s state poll cannot
 // wipe a message the user has not read yet.
 let localError = null;
@@ -143,8 +110,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await refreshSessionState();
   await refreshAuthState();
   await checkFrameworkConnection();
-  await loadScopeRules();
-  await loadAuthHosts();
+  await loadScope();
 });
 
 // One poll tick. Non-reentrant, and it retries the TARGET load whenever we are connected but have
@@ -159,6 +125,7 @@ async function pollTick() {
     await refreshAuthState();
     if (!isConnected) await checkFrameworkConnection();
     else if (!targetsLoaded) await loadURLTargets();
+    if (scopeIsDue()) await (currentScopeTargetId() === targetScope.targetId ? loadTargetScope() : loadScope());
   } finally {
     pollInFlight = false;
   }
@@ -175,7 +142,6 @@ function initializeEventListeners() {
   if (pairBtn) pairBtn.addEventListener('click', pairWithFramework);
   const unpairBtn = document.getElementById('unpairExtensionBtn');
   if (unpairBtn) unpairBtn.addEventListener('click', unpairFromFramework);
-  document.getElementById('includeSubdomains').addEventListener('change', saveSettings);
   document.getElementById('captureStatic').addEventListener('change', saveSettings);
   document.getElementById('captureResponseBodies').addEventListener('change', saveSettings);
   document.getElementById('captureMediaBodies').addEventListener('change', saveSettings);
@@ -184,38 +150,18 @@ function initializeEventListeners() {
   // this the list keeps showing the previous target's hosts, which is the thing that made the old
   // global list look correct while it was quietly widening scope.
   document.getElementById('targetSelect').addEventListener('change', () => {
-    lastScopeSignature = null;
-    const nextId = selectedTargetId();
+    const nextId = currentScopeTargetId();
     if (nextId) {
       void chrome.storage.local.set({ selectedScopeTargetId: nextId });
     }
     updateUI();
-    // Rules belong to a target too, so they are reloaded for the same reason the host list is.
-    void loadScopeRules();
-    void loadAuthHosts();
+    void loadScope();
   });
   wireScopeRules();
-  document.getElementById('addHostBtn').addEventListener('click', () => {
-    const input = document.getElementById('addHostInput');
-    void addHost(input.value).then(() => {
-      input.value = '';
-    });
-  });
+  document.getElementById('addHostBtn').addEventListener('click', () => void decideTypedHost('allow'));
+  document.getElementById('addAuthHostBtn').addEventListener('click', () => void decideTypedHost('signIn'));
   document.getElementById('addHostInput').addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
-    const input = event.target;
-    void addHost(input.value).then(() => {
-      input.value = '';
-    });
-  });
-  // The blue "Auth" button beside Add classifies a typed host as an auth host (recorded for refresh,
-  // never scanned) rather than bringing it into scope. It is for a custom auth host the capturer has
-  // not surfaced on its own, so the operator does not have to wait for it to appear in a list.
-  document.getElementById('addAuthHostBtn').addEventListener('click', () => {
-    const input = document.getElementById('addHostInput');
-    void addAuthHost(input.value).then(() => {
-      input.value = '';
-    });
+    if (event.key === 'Enter') void decideTypedHost('allow');
   });
 
   document.getElementById('authFlowToggle').addEventListener('click', () => {
@@ -229,30 +175,12 @@ function initializeEventListeners() {
   document.getElementById('authFlowCategory').addEventListener('change', saveAuthFlowFields);
 }
 
-// The scope target the popup is acting on. Extra hosts hang off this, so with nothing selected
-// there is no bucket to read and the scope is the target's own host alone.
-function selectedTargetId() {
-  const el = document.getElementById('targetSelect');
-  return (el && el.value) || null;
-}
-
-function currentExtraHosts() {
-  const targetId = selectedTargetId();
-  if (!targetId) return [];
-  const hosts = extraHostsByTarget[targetId];
-  return Array.isArray(hosts) ? hosts : [];
-}
-
 async function loadSettings() {
   const result = await chrome.storage.local.get([
-    'includeSubdomains',
     'captureStatic',
     'captureResponseBodies',
     'captureMediaBodies',
     'deepCapture',
-    'extraHostsByTarget',
-    'extraHosts',
-    'extraHostsLegacy',
     'frameworkUrl',
     'allowInsecureHttp',
     'extensionAuthToken',
@@ -261,7 +189,6 @@ async function loadSettings() {
     'authFlowCategory',
   ]);
 
-  document.getElementById('includeSubdomains').checked = result.includeSubdomains !== false;
   // Static assets are captured by default: JavaScript files are among the highest-value artifacts
   // in the URL workflow (LinkFinder reads them), and excluding them by default meant the most
   // useful responses were being thrown away.
@@ -269,22 +196,6 @@ async function loadSettings() {
   document.getElementById('captureResponseBodies').checked = result.captureResponseBodies !== false;
   document.getElementById('captureMediaBodies').checked = result.captureMediaBodies !== false;
   document.getElementById('deepCapture').checked = Boolean(result.deepCapture);
-
-  const storedMap = result.extraHostsByTarget;
-  extraHostsByTarget =
-    storedMap && typeof storedMap === 'object' && !Array.isArray(storedMap) ? storedMap : {};
-
-  // One-time retirement of the old global list. The legacy hosts are NOT adopted by any target:
-  // there is no record of which target they were typed for, because the recording state that knew
-  // lives in chrome.storage.session and does not survive a browser restart. Attaching them to
-  // whichever target happens to be selected would recreate exactly the leak this shape removes.
-  // They are moved aside rather than deleted, so nothing an operator typed is destroyed.
-  legacyExtraHosts = Array.isArray(result.extraHostsLegacy) ? result.extraHostsLegacy : [];
-  const orphaned = Array.isArray(result.extraHosts) ? result.extraHosts : [];
-  if (orphaned.length) {
-    legacyExtraHosts = Array.from(new Set([...legacyExtraHosts, ...orphaned]));
-    await chrome.storage.local.set({ extraHosts: [], extraHostsLegacy: legacyExtraHosts });
-  }
 
   frameworkUrl = result.frameworkUrl || DEFAULT_FRAMEWORK_URL;
   allowInsecureHttp = Boolean(result.allowInsecureHttp);
@@ -371,34 +282,23 @@ async function saveAuthFlowFields() {
 
 function currentSettings() {
   return {
-    includeSubdomains: document.getElementById('includeSubdomains').checked,
     captureStatic: document.getElementById('captureStatic').checked,
     captureResponseBodies: document.getElementById('captureResponseBodies').checked,
     captureMediaBodies: document.getElementById('captureMediaBodies').checked,
     deepCapture: document.getElementById('deepCapture').checked,
-    extraHosts: currentExtraHosts(),
   };
 }
 
 async function saveSettings() {
   const settings = currentSettings();
   await chrome.storage.local.set({
-    includeSubdomains: settings.includeSubdomains,
     captureStatic: settings.captureStatic,
     captureResponseBodies: settings.captureResponseBodies,
     captureMediaBodies: settings.captureMediaBodies,
   });
 
   if (sessionState.active) {
-    // Deliberately WITHOUT extraHosts. Once recording has started the worker owns the session's
-    // scope: addScopeHost and removeScopeHost maintain it in state.settings, and the worker's
-    // handler spreads whatever patch it is given over that. Sending the popup's copy would let a
-    // click on any of these three checkboxes overwrite the live capture boundary with whatever the
-    // popup happened to have read, which narrows scope mid-recording and silently drops the
-    // target's cross-domain traffic. The popup's list is for building the NEXT session, not
-    // steering the running one.
-    const { extraHosts, ...withoutScope } = settings;
-    await sendToWorker({ action: 'updateSettings', settings: withoutScope });
+    await sendToWorker({ action: 'updateSettings', settings });
     await refreshSessionState();
   }
 }
@@ -431,174 +331,79 @@ async function toggleDeepCapture() {
   await refreshSessionState();
 }
 
-// Auth hosts the popup knows about for the selected target, used for the list it renders when no
-// recording is live. The server is the source of truth (an auth_host row), so this is refreshed from
-// it after any change; during a recording the list renders from the worker's live state instead.
-let authHostsForTarget = [];
+/* ------------------------------------------------------------------ the scope of the target */
 
-// Classifies a host as an AUTH HOST: recorded from now on so the session it mints can be refreshed,
-// and marked out of scope server-side (in_scope=false) so no scan ever touches it. Works whether or
-// not a recording is live: during a recording it goes through the worker so the live capture picks it
-// up immediately; otherwise it is persisted to the selected target for the next recording. This is
-// what the "Auth" button beside the host input calls for a CUSTOM auth host, and what the per-row
-// Auth button calls for one the capturer already observed.
-async function addAuthHost(host) {
-  const value = String(host || '').trim();
-  if (!value) return;
+// Two answers can pass each other, and the older one must not win.
+let scopeReads = 0;
 
-  if (sessionState.active) {
-    const response = await sendToWorker({ action: 'addAuthHost', host: value });
-    if (response && response.success) localError = null;
-    else localError = (response && response.error) || 'Could not classify as an auth host';
-    await refreshSessionState();
-    await loadAuthHosts();
-    return;
-  }
-
-  const targetId = selectedTargetId();
-  if (!targetId) {
-    localError = 'Select a target first: an auth host belongs to one target.';
-    updateUI();
-    return;
-  }
-  try {
-    const res = await fetchJSONWithTimeout(
-      `${frameworkUrl}/api/manual-crawl/hosts/${targetId}`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hosts: [value], auth_host: true, in_scope: false,
-          auth_reason: 'classified as an auth host from the popup' }) },
-      8000);
-    if (!res.ok) throw new Error((res.body && res.body.message) || `framework returned ${res.status}`);
-    localError = null;
-  } catch (error) {
-    localError = 'Could not classify as an auth host: ' + error.message;
-  }
-  await loadAuthHosts();
-  updateUI();
-}
-
-// Removes an auth-host classification, both the live boundary (during a recording) and the server row.
-async function removeAuthHost(host) {
-  const value = String(host || '').trim();
-  if (!value) return;
-
-  if (sessionState.active) {
-    await sendToWorker({ action: 'removeAuthHost', host: value });
-    await refreshSessionState();
-    await loadAuthHosts();
-    return;
-  }
-
-  const targetId = selectedTargetId();
-  if (targetId) {
-    try {
-      await fetchJSONWithTimeout(
-        `${frameworkUrl}/api/manual-crawl/hosts/${targetId}`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ hosts: [value], auth_host: false }) },
-        8000);
-    } catch (error) {
-      /* best effort; the list refresh below reflects the true state either way */
-    }
-  }
-  await loadAuthHosts();
-  updateUI();
-}
-
-// Loads the classified auth hosts for the selected target from the server (the source of truth) so
-// the list can be shown even before a recording starts. Called on target change and after a change.
-async function loadAuthHosts() {
+async function loadTargetScope() {
   const targetId = currentScopeTargetId();
-  if (!targetId) {
-    authHostsForTarget = [];
-    renderAuthHosts();
-    return;
+  const read = ++scopeReads;
+  const before = targetScope.targetId === targetId ? targetScope.view : null;
+  if (targetScope.targetId !== targetId) {
+    targetScope = { targetId, view: null, error: '', readAt: 0 };
+    scopeNote = '';
+    renderScope();
   }
-  try {
-    const res = await fetchJSONWithTimeout(`${frameworkUrl}/api/manual-crawl/hosts/${targetId}`, {}, 8000);
-    const hosts = (res.ok && res.body && Array.isArray(res.body.hosts)) ? res.body.hosts : [];
-    authHostsForTarget = hosts.filter((h) => h && h.auth_host && h.host).map((h) => h.host);
-  } catch (error) {
-    authHostsForTarget = [];
-  }
-  renderAuthHosts();
-}
-
-// Renders the auth-host chips. During a recording the worker's live list is authoritative (the 2s
-// poll keeps sessionState current); otherwise the server-loaded list is used. Each chip removes.
-function renderAuthHosts() {
-  const block = document.getElementById('authHostsBlock');
-  const list = document.getElementById('authHostList');
-  if (!block || !list) return;
-  const hosts = sessionState.active ? (sessionState.authHosts || []) : authHostsForTarget;
-  list.textContent = '';
-  if (!hosts.length) {
-    block.classList.add('d-none');
-    return;
-  }
-  block.classList.remove('d-none');
-  hosts.forEach((host) => {
-    list.appendChild(chip(host, 'info', () => void removeAuthHost(host)));
-  });
-}
-
-async function addHost(host) {
-  const value = String(host || '').trim();
-  if (!value) return;
-
-  if (sessionState.active) {
-    const response = await sendToWorker({ action: 'addScopeHost', host: value });
-    if (response && response.success) {
-      localError = null;
-      const stored = await chrome.storage.local.get(['extraHostsByTarget']);
-      extraHostsByTarget = stored.extraHostsByTarget || {};
-    } else {
-      localError = (response && response.error) || 'Could not add host';
-    }
-    await refreshSessionState();
-    return;
-  }
-
-  // Not recording: remember it against THIS target for the next session.
-  const targetId = selectedTargetId();
-  if (!targetId) {
-    localError = 'Select a target first: extra scope hosts belong to one target.';
-    updateUI();
-    return;
-  }
-
-  const normalized = value.replace(/^https?:\/\//i, '').replace(/^\*\./, '').split('/')[0].split(':')[0].toLowerCase();
-  if (!normalized.includes('.')) {
-    localError = 'Not a usable hostname';
-    updateUI();
-    return;
-  }
-  const current = currentExtraHosts();
-  if (!current.includes(normalized)) {
-    extraHostsByTarget = { ...extraHostsByTarget, [targetId]: [...current, normalized] };
-    await chrome.storage.local.set({ extraHostsByTarget });
-  }
-  localError = null;
-  updateUI();
-}
-
-async function removeHost(host) {
-  if (sessionState.active) {
-    await sendToWorker({ action: 'removeScopeHost', host });
-    const stored = await chrome.storage.local.get(['extraHostsByTarget']);
-    extraHostsByTarget = stored.extraHostsByTarget || {};
-    await refreshSessionState();
-    return;
-  }
-  const targetId = selectedTargetId();
   if (!targetId) return;
 
-  extraHostsByTarget = {
-    ...extraHostsByTarget,
-    [targetId]: currentExtraHosts().filter((h) => h !== host),
-  };
-  await chrome.storage.local.set({ extraHostsByTarget });
-  updateUI();
+  const response = await sendToWorker({ action: 'getTargetScope', scopeTargetId: targetId });
+  if (read !== scopeReads) return;
+  const view = (response && response.success && response.scope) || null;
+  const error = view ? '' : (response && response.error) || 'The scope could not be read.';
+  targetScope = { targetId, view, error, readAt: Date.now() };
+  renderScope();
+  if (before && view && before.version !== view.version) await loadScopeRules();
+}
+
+function loadScope() {
+  return Promise.all([loadScopeRules(), loadTargetScope()]);
+}
+
+function scopeIsDue() {
+  const targetId = currentScopeTargetId();
+  if (targetId !== targetScope.targetId) return true;
+  if (!isConnected || !targetId) return false;
+  const waited = Date.now() - targetScope.readAt > SCOPE_READ_INTERVAL_MS;
+  if (!sessionState.active) return waited && Boolean(targetScope.error);
+  return waited || Boolean(targetScope.view && targetScope.view.version !== sessionState.scopeVersion);
+}
+
+// What a decision did not change, or why it was refused.
+let scopeNote = '';
+// host -> the decision on its way, so the poll cannot enable a button the user just pressed.
+const pendingDecisions = new Map();
+// One at a time, so a slow answer cannot bring back a row that a later one removed.
+let decisions = Promise.resolve();
+
+// decision is 'allow', 'signIn' or 'undo', see HOST_DECISIONS in lib/scope.js. The framework stores it.
+async function decideHost(host, decision) {
+  const targetId = currentScopeTargetId();
+  if (!targetId || pendingDecisions.has(host)) return false;
+  pendingDecisions.set(host, decision);
+  scopeNote = '';
+  renderScope();
+
+  decisions = decisions.then(() => sendToWorker({ action: 'decideHost', scopeTargetId: targetId, host, decision }));
+  const response = await decisions;
+  pendingDecisions.delete(host);
+  if (targetId === currentScopeTargetId()) {
+    if (response && response.success) {
+      scopeReads += 1;
+      targetScope = { targetId, view: response.scope, error: '', readAt: Date.now() };
+      scopeNote = response.note || '';
+    } else {
+      scopeNote = (response && response.error) || 'This was not saved. Try again.';
+    }
+  }
+  await refreshSessionState();
+  return Boolean(response && response.success);
+}
+
+async function decideTypedHost(decision) {
+  const input = document.getElementById('addHostInput');
+  const host = input.value.trim();
+  if (host && await decideHost(host, decision)) input.value = '';
 }
 
 function sendToWorker(message) {
@@ -659,54 +464,149 @@ function chip(text, variant, onRemove) {
   return span;
 }
 
-// Showing the resolved scope, and everything just outside it, makes the most common "why did
-// nothing get captured" case self-diagnosing: if the app's API host is sitting in the second list,
-// one click fixes it without restarting the recording.
-//
-// The out-of-scope list is a click target that updates every two seconds while traffic is flowing,
-// so it is reconciled rather than rebuilt. Three separate things used to make it unusable: rows
-// were sorted by hit count so they reordered whenever a count ticked, the list was truncated so
-// entries vanished and reappeared, and the whole thing was destroyed and recreated on every poll,
-// which could swap a button out from under the pointer mid-click.
+function renderChips(listId, hosts, variantOf) {
+  const list = document.getElementById(listId);
+  list.textContent = '';
+  hosts.forEach(({ host, undo }) => {
+    list.appendChild(chip(host, variantOf(undo), undo ? () => void decideHost(host, 'undo') : null));
+  });
+}
 
-// host -> the live DOM nodes for that row, so counts update in place and rows never move.
-const outOfScopeRows = new Map();
-// Adds in flight, so the two-second poll cannot re-enable a button the user just pressed.
-const pendingHostAdds = new Set();
-const pendingAuthAdds = new Set();
 let lastScopeSignature = null;
 
 function renderScope() {
-  const hosts = sessionState.active
-    ? sessionState.scopeHosts || []
-    : buildPreviewScope();
-  const sessionExtras = sessionState.active ? sessionState.extraHosts || [] : currentExtraHosts();
+  const { targetId, view, error } = targetScope;
+  const recording = sessionState.active;
+  const problem = (recording && sessionState.scopeError) || error || (view && view.problem) || '';
 
-  // Only rebuild the chips when they actually changed; otherwise the poll re-creates identical
-  // nodes twice a second for no reason.
-  const signature = JSON.stringify([hosts, sessionExtras]);
+  let line = 'Select a target to see its scope.';
+  if (view) line = view.line;
+  else if (error && recording) line = 'The scope of this target could not be read.';
+  else if (error) line = 'The scope of this target is not known, so a recording cannot start.';
+  else if (targetId || currentScopeTargetId()) line = 'Reading the scope...';
+
+  // Only rebuilt when something changed, or the poll would replace a button under the pointer.
+  const signature = JSON.stringify([line, view, problem, scopeNote]);
   if (signature !== lastScopeSignature) {
     lastScopeSignature = signature;
-    const list = document.getElementById('scopeHostList');
-    list.textContent = '';
+    const show = (id, text) => {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.classList.toggle('d-none', !text);
+    };
+    show('scopeLine', line);
+    show('scopeRecorded', view ? view.recorded : '');
+    show('scopeProblem', problem);
+    show('scopeNote', scopeNote);
 
-    if (!hosts.length) {
-      const empty = document.createElement('span');
-      empty.className = 'text-muted small';
-      empty.textContent = 'Select a target to see its scope.';
-      list.appendChild(empty);
-    } else {
-      hosts.forEach((host) => {
-        const isExtra = sessionExtras.includes(host);
-        list.appendChild(
-          chip(host, isExtra ? 'danger' : 'secondary', isExtra ? () => void removeHost(host) : null)
-        );
-      });
-    }
+    const signIn = view ? view.signIn : [];
+    renderChips('scopeHostList', view ? view.inScope : [], (undo) => (undo ? 'danger' : 'secondary'));
+    renderChips('authHostList', signIn, () => 'info');
+    document.getElementById('authHostsBlock').classList.toggle('d-none', !signIn.length);
+    ['addHostInput', 'addHostBtn', 'addAuthHostBtn'].forEach((id) => {
+      document.getElementById(id).disabled = !view;
+    });
   }
 
-  renderOutOfScope();
-  renderAuthHosts();
+  renderHostList(hostLists.waiting, view ? view.waiting : []);
+  // Object key order is first-seen order, preserved by the service worker.
+  const observed = recording ? sessionState.observedOutOfScope || {} : {};
+  renderHostList(hostLists.observed, Object.keys(observed).map((host) => ({ host, count: observed[host] })));
+}
+
+// The hosts the popup asks about. `waiting` are recorded hosts of the target's own domain, `observed` are
+// hosts of other domains that are not recorded.
+//
+// Both lists are click targets that change while traffic is flowing, so they are reconciled rather than
+// rebuilt: a row never moves, is never replaced, and none is left out for length.
+const hostLists = {
+  waiting: { blockId: 'waitingBlock', listId: 'waitingList', rows: new Map() },
+  observed: { blockId: 'outOfScopeBlock', listId: 'outOfScopeList', rows: new Map() },
+};
+
+function decisionButton(host, decision, label, variant, width, title) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `btn btn-outline-${variant} btn-sm py-0 px-1 flex-shrink-0`;
+  button.style.fontSize = '10px';
+  button.style.width = width;
+  button.textContent = label;
+  button.title = title;
+  button.addEventListener('click', () => void decideHost(host, decision));
+  return { button, decision, label };
+}
+
+function createHostRow(host) {
+  const row = document.createElement('div');
+  row.className = 'd-flex align-items-center gap-2 px-2 py-1 rounded';
+
+  const label = document.createElement('span');
+  label.className = 'text-truncate flex-grow-1';
+  label.style.fontSize = '11px';
+  label.title = host;
+  label.textContent = host;
+
+  // A quiet "IdP?" hint on a host that matches a known identity-provider pattern. Suggestion only:
+  // it never decides or sends anything.
+  const hint = document.createElement('span');
+  hint.className = 'text-info flex-shrink-0';
+  hint.style.fontSize = '9px';
+  if (looksLikeAuthHost(host)) {
+    hint.textContent = 'IdP?';
+    hint.title = 'Looks like an identity provider. "Sign-in only" records it so the session can be '
+      + 'refreshed, and it is never scanned.';
+  }
+
+  // The count lives in its own fixed-width cell. Inline in the label, it pushed the buttons
+  // sideways every time it grew a digit.
+  const count = document.createElement('span');
+  count.className = 'text-muted text-end flex-shrink-0';
+  count.style.fontSize = '10px';
+  count.style.width = '38px';
+  count.title = 'Requests seen';
+
+  const buttons = [
+    decisionButton(host, 'signIn', 'Sign-in only', 'info', '68px',
+      'Recorded so the session can be refreshed, never scanned'),
+    decisionButton(host, 'allow', 'Allow', 'danger', '46px', 'Tools may send requests to this host'),
+  ];
+  [label, hint, count, ...buttons.map((b) => b.button)].forEach((cell) => row.appendChild(cell));
+  return { row, count, buttons };
+}
+
+function renderHostList({ blockId, listId, rows }, hosts) {
+  const counts = new Map(hosts.map(({ host, count }) => [host, String(count)]));
+  document.getElementById(blockId).classList.toggle('d-none', !counts.size);
+
+  rows.forEach((entry, host) => {
+    if (counts.has(host)) return;
+    entry.row.remove();
+    rows.delete(host);
+  });
+  counts.forEach((count, host) => {
+    if (rows.has(host)) return;
+    const entry = createHostRow(host);
+    rows.set(host, entry);
+    document.getElementById(listId).appendChild(entry.row);
+  });
+
+  let index = 0;
+  rows.forEach((entry, host) => {
+    if (entry.count.textContent !== counts.get(host)) entry.count.textContent = counts.get(host);
+
+    // A row that survives its own decision means it was refused; the buttons have to come back.
+    const pending = pendingDecisions.get(host);
+    entry.buttons.forEach(({ button, decision, label }) => {
+      const text = pending === decision ? '…' : label;
+      if (button.disabled !== Boolean(pending)) button.disabled = Boolean(pending);
+      if (button.textContent !== text) button.textContent = text;
+    });
+
+    // Alternating tint so a host reads across to its own buttons on a long list.
+    const shade = index % 2 === 1 ? 'rgba(220, 53, 69, 0.14)' : 'transparent';
+    if (entry.row.style.backgroundColor !== shade) entry.row.style.backgroundColor = shade;
+    index += 1;
+  });
 }
 
 /* ------------------------------------------------------------------ scope rules */
@@ -721,6 +621,7 @@ function renderScope() {
 
 let scopeRules = [];
 let scopeRulesActive = false;
+let scopeRulesRead = true;
 let previewTimer = null;
 let lastPreviewText = '';
 
@@ -739,6 +640,7 @@ async function loadScopeRules() {
   if (!targetId) {
     scopeRules = [];
     scopeRulesActive = false;
+    scopeRulesRead = true;
     renderScopeRules();
     return;
   }
@@ -748,9 +650,11 @@ async function loadScopeRules() {
     const body = res.body || {};
     scopeRules = [...(body.rules || []), ...(body.inherited_rules || [])];
     scopeRulesActive = !!body.allow_rules_present;
+    scopeRulesRead = true;
   } catch (error) {
     scopeRules = [];
     scopeRulesActive = false;
+    scopeRulesRead = false;
   }
   renderScopeRules();
 }
@@ -763,21 +667,13 @@ function renderScopeRules() {
   const banner = document.getElementById('scopeRulesActive');
   if (banner) banner.classList.toggle('d-none', !scopeRulesActive);
 
-  // A rule the framework accepted but the worker could not parse means the two evaluators disagree,
-  // and the worker has fallen back to the host list. That must be visible here: recording by a
-  // different boundary than the scanners enforce is not a console-only fact.
-  const divergence = document.getElementById('scopeRulesDivergence');
-  if (divergence) {
-    const message = sessionState.scopeRulesError || '';
-    divergence.textContent = message;
-    divergence.classList.toggle('d-none', !message);
-  }
-
   if (!scopeRules.length) {
     const empty = document.createElement('div');
     empty.className = 'text-muted';
     empty.style.fontSize = '11px';
-    empty.textContent = 'No rules. The host list above decides what is recorded.';
+    empty.textContent = scopeRulesRead
+      ? 'No rules. The line above says what is in scope.'
+      : 'The scope rules could not be read.';
     list.appendChild(empty);
     return;
   }
@@ -992,8 +888,7 @@ async function addScopeRule() {
   lastPreviewText = input ? input.value : '';
 
   await loadScopeRules();
-  // The worker holds its own parsed copy, so it has to be told the boundary moved.
-  await sendToWorker({ action: 'refreshScopeRules' });
+  await loadTargetScope(); // a running recording goes by the new rules from here on
 
   renderScopeAddSummary(out, applied, failed);
 }
@@ -1029,7 +924,7 @@ async function removeScopeRule(ruleId) {
       showProblem(body.message || `The framework did not remove this rule (HTTP ${res.status}).`);
     }
     await loadScopeRules();
-    await sendToWorker({ action: 'refreshScopeRules' });
+    await loadTargetScope();
   } catch (error) {
     showProblem('Could not reach the framework, so the rule is still there. Try again.');
   }
@@ -1064,163 +959,6 @@ function wireScopeRules() {
       document.getElementById('scopeRulesHelp').classList.toggle('d-none');
     });
   }
-}
-
-function createOutOfScopeRow(host) {
-  const row = document.createElement('div');
-  row.className = 'd-flex align-items-center gap-2 px-2 py-1 rounded';
-
-  const label = document.createElement('span');
-  label.className = 'text-truncate flex-grow-1';
-  label.style.fontSize = '11px';
-  label.title = host;
-  label.textContent = host;
-
-  // A quiet "(IdP?)" hint on a host that matches a known identity-provider pattern. Suggestion only:
-  // it never classifies or sends anything; the operator confirms with the Auth button.
-  const hint = document.createElement('span');
-  hint.className = 'text-info flex-shrink-0';
-  hint.style.fontSize = '9px';
-  if (looksLikeAuthHost(host)) {
-    hint.textContent = 'IdP?';
-    hint.title = 'Looks like an identity provider. Use "Auth" to record it for session refresh '
-      + 'without ever scanning it.';
-  }
-
-  // The count lives in its own fixed-width cell. Inline in the label, it pushed the Add button
-  // sideways every time it grew a digit.
-  const count = document.createElement('span');
-  count.className = 'text-muted text-end flex-shrink-0';
-  count.style.fontSize = '10px';
-  count.style.width = '38px';
-
-  // "Auth" classifies the host as an auth host: recorded so the session it mints can be refreshed,
-  // never scanned. "Add" brings it into scope for scanning. The two are distinct, and either removes
-  // the row.
-  const authButton = document.createElement('button');
-  authButton.type = 'button';
-  authButton.className = 'btn btn-outline-info btn-sm py-0 px-2 flex-shrink-0';
-  authButton.style.fontSize = '10px';
-  authButton.style.width = '46px';
-  authButton.textContent = 'Auth';
-  authButton.title = 'Classify as an auth host: recorded so the session can be refreshed, never scanned.';
-  authButton.addEventListener('click', async () => {
-    if (pendingAuthAdds.has(host)) return;
-    pendingAuthAdds.add(host);
-    renderOutOfScope();
-    try {
-      await addAuthHost(host);
-    } finally {
-      pendingAuthAdds.delete(host);
-      renderOutOfScope();
-    }
-  });
-
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'btn btn-outline-danger btn-sm py-0 px-2 flex-shrink-0';
-  button.style.fontSize = '10px';
-  button.style.width = '46px';
-  button.textContent = 'Add';
-  button.addEventListener('click', async () => {
-    if (pendingHostAdds.has(host)) return;
-    pendingHostAdds.add(host);
-    renderOutOfScope();
-    try {
-      await addHost(host);
-    } finally {
-      pendingHostAdds.delete(host);
-      renderOutOfScope();
-    }
-  });
-
-  row.appendChild(label);
-  row.appendChild(hint);
-  row.appendChild(count);
-  row.appendChild(authButton);
-  row.appendChild(button);
-
-  return { row, count, button, authButton };
-}
-
-function renderOutOfScope() {
-  const block = document.getElementById('outOfScopeBlock');
-  const outList = document.getElementById('outOfScopeList');
-  const observed = sessionState.observedOutOfScope || {};
-  // Object key order is first-seen order, preserved by the service worker. New hosts append at the
-  // bottom; nothing that is already on screen ever moves.
-  const hosts = Object.keys(observed);
-
-  if (!sessionState.active || hosts.length === 0) {
-    block.classList.add('d-none');
-    if (outOfScopeRows.size) {
-      outOfScopeRows.forEach((entry) => entry.row.remove());
-      outOfScopeRows.clear();
-    }
-    return;
-  }
-
-  block.classList.remove('d-none');
-
-  // Drop rows for hosts that are gone (added to scope, or trimmed).
-  const present = new Set(hosts);
-  outOfScopeRows.forEach((entry, host) => {
-    if (!present.has(host)) {
-      entry.row.remove();
-      outOfScopeRows.delete(host);
-    }
-  });
-
-  hosts.forEach((host, index) => {
-    let entry = outOfScopeRows.get(host);
-    if (!entry) {
-      entry = createOutOfScopeRow(host);
-      outOfScopeRows.set(host, entry);
-      outList.appendChild(entry.row);
-    }
-
-    const nextCount = String(observed[host]);
-    if (entry.count.textContent !== nextCount) entry.count.textContent = nextCount;
-
-    // A row that survives its own add means the add failed; the button has to come back.
-    const pending = pendingHostAdds.has(host);
-    if (entry.button.disabled !== pending) {
-      entry.button.disabled = pending;
-      entry.button.textContent = pending ? '…' : 'Add';
-    }
-    const authPending = pendingAuthAdds.has(host);
-    if (entry.authButton && entry.authButton.disabled !== authPending) {
-      entry.authButton.disabled = authPending;
-      entry.authButton.textContent = authPending ? '…' : 'Auth';
-    }
-
-    // Alternating tint so a domain reads across to its own Add button on a long list.
-    const shade = index % 2 === 1 ? 'rgba(220, 53, 69, 0.14)' : 'transparent';
-    if (entry.row.style.backgroundColor !== shade) entry.row.style.backgroundColor = shade;
-  });
-}
-
-// Before a session starts there is no worker-resolved scope, so mirror what the worker would
-// compute for the currently selected target.
-function buildPreviewScope() {
-  const targetSelect = document.getElementById('targetSelect');
-  const selected = targetSelect.options[targetSelect.selectedIndex];
-  const targetUrl = selected && selected.getAttribute('data-url');
-  const urlObj = normalizeTargetUrl(targetUrl);
-
-  const hosts = [];
-  if (urlObj) {
-    const host = urlObj.hostname.toLowerCase();
-    hosts.push(host);
-    if (document.getElementById('includeSubdomains').checked) {
-      const base = getBaseDomain(host);
-      if (base && base !== host) hosts.push(base);
-    }
-  }
-  currentExtraHosts().forEach((h) => {
-    if (!hosts.includes(h)) hosts.push(h);
-  });
-  return hosts;
 }
 
 function renderDeepCaptureStatus() {
@@ -1695,6 +1433,7 @@ async function saveFrameworkUrl() {
 
   document.getElementById('settingsPanel').classList.add('d-none');
   await checkFrameworkConnection();
+  await loadScope();
 }
 
 async function pairWithFramework() {
@@ -1737,6 +1476,7 @@ async function pairWithFramework() {
   extensionAuthUser = stored.extensionAuthUser || resp.user || null;
   renderPairingStatus();
   await checkFrameworkConnection();
+  await loadScope();
 }
 
 async function unpairFromFramework() {

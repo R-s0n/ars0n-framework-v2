@@ -135,6 +135,10 @@ def preflight_baseline(ctx):
         "content_type": first.headers.get("content-type", ""),
     }
 
+    location = first.headers.get("location")
+    if 300 <= first.status < 400 and location and not ctx.rec.in_scope(urljoin(url, location)):
+        result["refused_redirect"] = urlparse(urljoin(url, location)).hostname
+
     if host_changed:
         result["note"] = (
             f"The configured host redirects to {final_host}. Scanning the configured host "

@@ -526,7 +526,7 @@ func TestRequestFlowBuilderRefusesAnOutOfScopeStep(t *testing.T) {
 		refused: map[string]int{},
 		primary: "app.example.com",
 	}
-	scope.Allow("example.com")
+	scope.coverDomains("example.com")
 
 	inScope := "GET /dashboard HTTP/1.1\r\nHost: app.example.com\r\n\r\n"
 	if host, refusal := requestFlowScopeRefusal(inScope, "", flowSendRails{Scope: scope}); refusal != "" {
@@ -556,7 +556,7 @@ func TestRequestFlowBuilderStillRefusesWriteStepsOutsideTheBoundary(t *testing.T
 		refused: map[string]int{},
 		primary: "app.example.com",
 	}
-	scope.Allow("example.com")
+	scope.coverDomains("example.com")
 	rails := flowSendRails{Scope: scope, Denied: map[string]bool{"analytics.example.com": true}}
 
 	steps := []RequestFlowStep{
@@ -606,7 +606,7 @@ func TestRequestFlowBuilderPreviewMatchesWhatWouldBeSent(t *testing.T) {
 		domains: map[string]bool{}, extra: map[string]bool{}, refused: map[string]int{},
 		primary: "app.example.com",
 	}
-	scope.Allow("example.com")
+	scope.coverDomains("example.com")
 
 	steps := []RequestFlowStep{
 		{ID: "s1", StepOrder: 1, Name: "login",
@@ -698,9 +698,8 @@ func TestRequestFlowBuilderStepUsesTheSharedSubstitution(t *testing.T) {
 // The two rails the builder was measured walking straight through
 // ---------------------------------------------------------------------------
 
-// A host marked in_scope=false is NOT covered by ScanScope.Allows when it also sits inside the
-// target's registrable domain: the *.example.com rule admits it independently of the crawl list. So
-// the deny list has to be a separate check, and this is the one that proves it.
+// A scope that covers the whole domain and was read without the host list admits a host that the user
+// excluded. The deny list is a separate check, and this is the one that proves it.
 //
 // Measured before the fix, against a listener on the compose network: a built step for
 // denied.flowlab.test, marked in_scope=false on a target scoped to app.flowlab.test, was dialled.
@@ -722,7 +721,7 @@ func TestRequestFlowBuilderRefusesADeniedHostInsideTheBoundary(t *testing.T) {
 	if refusal == "" {
 		t.Fatal("a host marked in_scope=false was allowed through by the builder")
 	}
-	if host != "analytics.example.com" || !strings.Contains(refusal, "marked out of scope") {
+	if host != "analytics.example.com" || !strings.Contains(refusal, "excluded for this target") {
 		t.Errorf("the refusal does not say the host was denied: host=%q %s", host, refusal)
 	}
 

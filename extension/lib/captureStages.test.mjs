@@ -7,6 +7,8 @@ import {
   applyRequestHeadersStage,
   closeRedirectHop,
   isBrowserRedirect,
+  isPageLoad,
+  isPreload,
   methodAfterRedirect,
   splitRedirectedHook,
 } from './captureStages.js';
@@ -106,6 +108,25 @@ section('a fetch without a redirect stays one record');
   const plain = { url: 'https://x.test/a#top', method: 'GET', statusCode: 200, responseBody: 'x' };
   check('no final address', splitRedirectedHook(plain, new Map()).length, 1);
   check('the same address', splitRedirectedHook({ ...plain, finalUrl: 'https://x.test/a' }, new Map()), [plain]);
+}
+
+section('only the page of a tab counts as a page load');
+{
+  const page = { resourceType: 'main_frame', frameType: 'outermost_frame', tabId: 3, statusCode: 200, error: '', headers: {} };
+  check('a page', isPageLoad(page), true);
+  check('an older Chrome names no frame type', isPageLoad({ ...page, frameType: '' }), true);
+  check('a page that says no', isPageLoad({ ...page, statusCode: 403 }), true);
+  check('an iframe', isPageLoad({ ...page, resourceType: 'sub_frame', frameType: 'sub_frame' }), false);
+  check('a script', isPageLoad({ ...page, resourceType: 'script' }), false);
+  check('a fenced frame', isPageLoad({ ...page, frameType: 'fenced_frame' }), false);
+  check('no tab', [isPageLoad({ ...page, tabId: -1 }), isPageLoad({ ...page, tabId: null })], [false, false]);
+  check('redirects', [301, 302, 303, 307, 308].map((statusCode) => isPageLoad({ ...page, statusCode })), [false, false, false, false, false]);
+  check('a download', isPageLoad({ ...page, responseHeaders: { 'content-disposition': 'attachment; filename=a.zip' } }), false);
+  check('no answer', isPageLoad({ ...page, statusCode: 0, error: 'net::ERR_ABORTED' }), false);
+
+  check('a page the user asked for is no preload', isPreload(page), false);
+  check('a prerendered page', isPreload({ ...page, documentLifecycle: 'prerender' }), true);
+  check('a prefetched page', isPreload({ ...page, headers: { 'sec-purpose': 'prefetch;prerender' } }), true);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

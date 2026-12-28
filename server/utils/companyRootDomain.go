@@ -202,6 +202,18 @@ var companyHostingDomains = []string{
 	"cloudflaressl.com", "incapdns.net", "linodeusercontent.com", "vultrusercontent.com",
 }
 
+// onSharedHosting reports whether a hosting service gave out this name, so that the names next to it belong
+// to its other customers.
+func onSharedHosting(host string) bool {
+	for name := host; name != ""; {
+		if companyPlatformSuffixes[name] {
+			return true
+		}
+		_, name, _ = strings.Cut(name, ".")
+	}
+	return companyHasSuffix(host, companyHostingDomains)
+}
+
 // companyRootDomainOf returns the root domain that an entry of a domain source stands for, or "" if it
 // stands for none: an address, a registry such as co.uk, or a name that a hosting service gave out. A
 // domain that a person added is kept even on such a service, because the company may run it.
@@ -210,16 +222,8 @@ func companyRootDomainOf(raw string, byHand bool) string {
 	if err != nil {
 		return ""
 	}
-	if !byHand {
-		for name := host; name != ""; {
-			if companyPlatformSuffixes[name] {
-				return ""
-			}
-			_, name, _ = strings.Cut(name, ".")
-		}
-		if companyHasSuffix(host, companyHostingDomains) {
-			return ""
-		}
+	if !byHand && onSharedHosting(host) {
+		return ""
 	}
 	// Only a name such as github.io has no registrable part here.
 	return cmp.Or(companyRegistrableDomain(host), host)

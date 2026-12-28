@@ -7,7 +7,7 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **65** (from 813 registered API bindings).
+Total endpoints in this group: **66** (from 814 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ Total endpoints in this group: **65** (from 813 registered API bindings).
 | `DELETE` | `/api/scope-rules/{rule_id}` | Target editor, owner, or admin (api:write) |
 | `PATCH` | `/api/scope-rules/{rule_id}` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scope-rules/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
+| `PUT` | `/api/scope-rules/{scope_target_id}/whole-domain` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scope-target-metrics` | Signed-in user (api:read) |
 | `GET` | `/api/scope-target/{scope_target_id}/live-web-servers-count` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scope-targets/{scope_target_id}/hunt-coverage` | Target viewer, editor, owner, or admin (api:read) |
@@ -86,6 +87,7 @@ Total endpoints in this group: **65** (from 813 registered API bindings).
 | `scope_target` | String | Required. A company name, `*.northwind.example`, or a URL. |
 | `mode` | `Passive` or `Active` | Optional. Defaults to `Passive`. |
 | `visibility` | `workspace` or `restricted` | Optional. Defaults to `workspace`. |
+| `whole_domain` | `true` or `false` | Optional, for a `URL` only. `true` lets tools request every host of its domain. Defaults to `false`. |
 
 ## Examples
 

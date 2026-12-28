@@ -42,7 +42,7 @@ This is also why experienced hunters resist the urge to immediately run every to
 - Exercise every role you can obtain (anonymous, user, admin) and compare what each can reach
 - Use the app like a real, curious user: sign up, change settings, upload, search, buy in test mode
 - Keep a running notes file of interesting endpoints, IDs, and 'that felt weird' moments
-- Stay in scope - only crawl the exact targets the program authorizes
+- Stay in scope - only crawl the exact targets the program authorizes. A page you open while recording puts its host in scope for the tools
 - Capture your authenticated session so later automated scans run as a logged-in user
 
 ## Further reading

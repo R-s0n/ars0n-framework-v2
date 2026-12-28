@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Callout, PickerTable } from '../components/ui';
+import { countOf } from '../utils/formatters';
 
 export function appendEndpoints(current, found) {
   const existing = new Set(
@@ -32,6 +33,7 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
   const [error, setError] = useState('');
   const [gitFound, setGitFound] = useState([]);
   const [denied, setDenied] = useState([]);
+  const [deniedElsewhere, setDeniedElsewhere] = useState(0);
 
   const selected = useMemo(
     () => new Set(String(current || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)),
@@ -76,7 +78,9 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
       const res = await fetch(`/api/access-bypass/${activeTarget.id}/denied-endpoints`);
       if (!res.ok) return;
       const data = await res.json();
-      setDenied((data.denied || []).filter((d) => d.in_scope && d.primary));
+      const own = (data.denied || []).filter((d) => d.primary);
+      setDenied(own.filter((d) => d.in_scope));
+      setDeniedElsewhere(own.filter((d) => !d.in_scope).length);
     } catch {
       // Optional convenience
     }
@@ -252,6 +256,12 @@ function GraphQLEndpointHelper({ activeTarget, current, onAppend, onSet, categor
           ) : (
             <div className="af-option-note">
               Nothing on this target has answered 401 or 403 yet. Run the URL workflow first, or pick any endpoint below.
+            </div>
+          )}
+          {deniedElsewhere > 0 && (
+            <div className="af-option-note mt-1">
+              {countOf(deniedElsewhere, 'more denied endpoints')} on hosts that are not in scope. You can allow a host in
+              the results of Manual crawling, under Hosts.
             </div>
           )}
         </div>

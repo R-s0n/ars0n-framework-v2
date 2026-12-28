@@ -117,3 +117,55 @@ describe('Practice sites and URLs with a port', () => {
     }
   });
 });
+
+describe('Include the whole domain', () => {
+  const open = (selections, more = {}) => {
+    const handleSelect = vi.fn();
+    render(<AddScopeTargetModal show handleClose={() => {}} handleSelect={handleSelect} handleFormSubmit={() => {}} selections={selections} {...more} />);
+    return handleSelect;
+  };
+  const box = () => screen.queryByRole('checkbox', { name: /^Include the whole domain/ });
+
+  it('is off, names the domain and says what holds without it', () => {
+    const handleSelect = open({ type: 'URL', inputText: 'https://app.northwind.example/login' });
+    expect(box()).not.toBeChecked();
+    expect(box()).toHaveAccessibleName('Include the whole domain northwind.example');
+    expect(box()).toHaveAccessibleDescription('Without it, tools request only app.northwind.example and the hosts you open while recording.');
+    fireEvent.click(box());
+    expect(handleSelect).toHaveBeenCalledWith('wholeDomain', true);
+  });
+
+  it('does not name a domain that only the server can tell', () => {
+    open({ type: 'URL', inputText: 'https://app.example.co.uk' });
+    expect(box()).toHaveAccessibleName('Include the whole domain');
+  });
+
+  it.each([
+    ['URL', 'http://192.0.2.10:8080'],
+    ['URL', 'http://localhost:3000'],
+    ['URL', PRACTICE_TARGETS.find((site) => site.type === 'URL').target],
+    ['URL', ''],
+    ['Wildcard', '*.northwind.example'],
+  ])('is not offered for %s %s', (type, inputText) => {
+    open({ type, inputText });
+    expect(box()).toBeNull();
+  });
+
+  it('shows the refusal of the server at the checkbox, and any other one below the form', () => {
+    const errorMessage = 'app.hosting.example has no domain of its own to include. Allow single hosts instead.';
+    open({ type: 'URL', inputText: 'https://app.hosting.example', wholeDomain: true }, { errorMessage });
+    expect(box()).toHaveAccessibleDescription(errorMessage);
+    expect(box()).toBeInvalid();
+    expect(screen.getAllByText(errorMessage)).toHaveLength(1);
+    cleanup();
+    open({ type: 'URL', inputText: 'https://app.hosting.example', wholeDomain: true }, { errorMessage: 'Selected workflow was not found' });
+    expect(box()).toBeValid();
+    expect(screen.getByRole('alert')).toHaveTextContent('Selected workflow was not found');
+  });
+
+  it('is forgotten when another target type is chosen', () => {
+    const handleSelect = open({ type: 'URL', inputText: 'https://app.northwind.example', wholeDomain: true });
+    fireEvent.click(within(screen.getByRole('radiogroup')).getAllByRole('radio')[1]);
+    expect(handleSelect).toHaveBeenCalledWith('wholeDomain', false);
+  });
+});

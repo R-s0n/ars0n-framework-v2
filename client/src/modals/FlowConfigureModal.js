@@ -81,8 +81,8 @@ const SKIP_REASONS = {
   method: 'Verb not selected for this run',
   over_budget: 'Past the request budget',
   unusable_url: 'Row does not parse to an http(s) URL',
-  host_excluded: 'Host out of scope for this target',
-  out_of_scope: 'Host out of scope for this target',
+  host_excluded: 'Host switched off for this target',
+  out_of_scope: 'Host not in scope for this target',
   deselected: 'Deselected in the Endpoints section',
 };
 
@@ -180,8 +180,8 @@ function rowKey(raw, url, method) {
 
 const LOCK_BY_REASON = {
   exclusion: { kind: LOCK_EXCLUSION, label: 'EXCLUDED' },
-  host_excluded: { kind: LOCK_SCOPE, label: 'OUT OF SCOPE' },
-  out_of_scope: { kind: LOCK_SCOPE, label: 'OUT OF SCOPE' },
+  host_excluded: { kind: LOCK_SCOPE, label: 'SWITCHED OFF' },
+  out_of_scope: { kind: LOCK_SCOPE, label: 'NOT IN SCOPE' },
 };
 
 function normalizeRow(raw) {
@@ -1089,7 +1089,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           </span>
           <span>
             <i className="bi bi-shield-lock-fill me-1" style={{ color: 'var(--warning-icon)' }} aria-hidden="true" />
-            {formatCount(lockedRows.length - excludedCount)} out of scope
+            {formatCount(lockedRows.length - excludedCount)} not in scope
           </span>
           {endpointsSource === 'preview' && <span>(from the detection preview)</span>}
         </div>
@@ -1107,7 +1107,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
             r.lock
               ? r.lock.kind === LOCK_EXCLUSION
                 ? 'Excluded by a safety rule. Not a checkbox: remove it in Detection run.'
-                : 'This host is out of scope for this target.'
+                : 'No tool requests this host. You can allow it in the results of Manual crawling, under Hosts.'
               : true
           }
           renderLockedCheck={(r, reason) => (
@@ -1212,7 +1212,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
                           {r.lock.reason ||
                             (isExcl
                               ? 'No reason was recorded with this rule.'
-                              : 'This host is marked out of scope on this target.')}
+                              : 'No tool requests this host. You can allow it in the results of Manual crawling, under Hosts.')}
                         </span>
                       </div>
                     </div>
@@ -2074,7 +2074,7 @@ export const FlowConfigureModal = ({ show, handleClose, activeTarget }) => {
           background: 'var(--surface-panel)',
         }}
       >
-        <RailRule icon="bi-slash-circle" headline="A host marked out of scope is never contacted.">
+        <RailRule icon="bi-slash-circle" headline="A host that is not in scope is never contacted.">
           Checked on the original endpoint and again on every redirect destination, so a redirect
           cannot walk a run onto a host you did not allow. Those hosts appear in the endpoint list
           padlocked.

@@ -47,6 +47,28 @@ export function methodAfterRedirect(statusCode, method) {
   return method;
 }
 
+// isPageLoad tells the page of a whole tab, answered, from everything a page loads. A redirect is not one:
+// nothing was shown there.
+export function isPageLoad(record) {
+  return record.resourceType === 'main_frame'
+    && (!record.frameType || record.frameType === 'outermost_frame')
+    && typeof record.tabId === 'number' && record.tabId >= 0
+    && isPageAnswer(record);
+}
+
+// A download answers a click too, but no page of that host was opened.
+export function isPageAnswer(record) {
+  const { statusCode, responseHeaders } = record;
+  return !record.error && statusCode >= 200 && ![301, 302, 303, 307, 308].includes(statusCode)
+    && !/^\s*attachment/i.test((responseHeaders || {})['content-disposition'] || '');
+}
+
+// isPreload tells a page Chrome loads before anybody opened it.
+export function isPreload(record) {
+  const purpose = [record.headers['sec-purpose'], record.headers.purpose].join(' ');
+  return record.documentLifecycle === 'prerender' || /prefetch|prerender/i.test(purpose);
+}
+
 export function withoutFragment(url) {
   return String(url || '').split('#')[0];
 }

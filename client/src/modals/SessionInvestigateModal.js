@@ -42,7 +42,7 @@ export function refreshTone(status) {
 const REFRESH_WORD = {
   proven: 'Proven',
   available: 'Found, but never tried',
-  mint_out_of_scope: 'Issued by a host that is out of scope',
+  mint_out_of_scope: 'Issued by a host that is not in scope',
   not_observed: 'None observed',
   not_characterised: 'Not examined yet',
 };

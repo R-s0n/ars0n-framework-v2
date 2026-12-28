@@ -22,7 +22,7 @@ func authTestScope() *ScanScope {
 			"idp.example.net":                     true,
 		},
 	}
-	s.Allow("example.com")
+	s.coverDomains("example.com")
 	return s
 }
 

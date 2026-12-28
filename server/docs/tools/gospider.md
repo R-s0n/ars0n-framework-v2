@@ -41,7 +41,7 @@ This table is generated directly from the application registries so names, defau
 | Crawl robots.txt | `On` | On or off | Reads robots.txt for disallowed or listed paths. |
 | Parse JavaScript | `On` | On or off | Extracts links and subdomains from JS files. |
 | Third-party sources (-a) | `On` | On or off | Includes URLs from third-party archives. |
-| Include subdomains from third parties | `Off` | On or off | Keeps subdomains returned by third-party sources. |
+| Include subdomains from third parties | `Off` | On or off | Keeps subdomains returned by third-party sources. Hosts that are not in scope yet are listed for you to allow, not crawled. |
 | Crawl third-party URLs too (-r) | `Off` | On or off | Actively crawls URLs returned from archives. |
 | Blacklist regex | `Empty` | text | Regex of URLs to skip. |
 | Whitelist regex | `Empty` | text | Regex of URLs to keep. |
