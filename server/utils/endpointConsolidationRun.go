@@ -202,10 +202,51 @@ type exclusionLog struct {
 	ByHost    map[string]int           `json:"by_host"`
 	Samples   []consolidationExclusion `json:"samples"`
 	Truncated bool                     `json:"samples_truncated"`
+
+	// WaitingHosts are the refused hosts that nobody decided about yet, those of the target's own domain
+	// first. Note is one line about the target's own domain. ByHost also counts the hosts that somebody
+	// shut out, and the rows that were refused for another reason.
+	WaitingHosts []waitingHost `json:"waiting_hosts"`
+	Note         string        `json:"note,omitempty"`
+
+	outOfHost map[string]int
+	advice    string
 }
 
+type waitingHost struct {
+	Host       string `json:"host"`
+	Count      int    `json:"count"`
+	SameDomain bool   `json:"same_domain"`
+}
+
+// Every site links to a long tail of others.
+const maxWaitingHosts = 200
+
 func newExclusionLog() *exclusionLog {
-	return &exclusionLog{ByReason: map[string]int{}, ByHost: map[string]int{}}
+	return &exclusionLog{ByReason: map[string]int{}, ByHost: map[string]int{}, WaitingHosts: []waitingHost{}, outOfHost: map[string]int{}}
+}
+
+// describeHosts fills in what the run says about the hosts it refused.
+func (e *exclusionLog) describeHosts(scope *ScanScope) {
+	waiting, own := hostsLeftOut{}, hostsLeftOut{}
+	for host, count := range e.outOfHost {
+		if scope.undecided(host) {
+			waiting[host] = count
+		}
+	}
+	for _, host := range waiting.ranked(scope) {
+		sister := scope.sameDomain(host)
+		if sister {
+			own[host] = waiting[host]
+		}
+		if len(e.WaitingHosts) < maxWaitingHosts {
+			e.WaitingHosts = append(e.WaitingHosts, waitingHost{Host: host, Count: waiting[host], SameDomain: sister})
+		}
+	}
+	e.Note = own.sentence(scope, "URL", "left out")
+	if len(waiting) > 0 {
+		e.advice = "Not in scope yet: " + waiting.names(scope) + ". " + scope.HowToAllow(e.WaitingHosts[0].Host) + " Then run this again."
+	}
 }
 
 func (e *exclusionLog) record(rawURL string, id EndpointIdentity, source, reason string) {
@@ -214,6 +255,9 @@ func (e *exclusionLog) record(rawURL string, id EndpointIdentity, source, reason
 	}
 	e.Total++
 	e.ByReason[reason]++
+	if reason == exclusionOutOfHost {
+		e.outOfHost[id.Host]++
+	}
 
 	// Grouped by host and port together, because "nine rows on 10.0.0.18:80" is the sentence that
 	// makes the problem obvious and "nine rows on 10.0.0.18" is the one that hides it.
@@ -328,6 +372,7 @@ func executeConsolidation(scanID, scopeTargetID string) {
 		read += n
 	}
 
+	excluded.describeHosts(scope.scope)
 	if excluded.Total > 0 {
 		log.Printf("[CONSOLIDATE] %s: %d row(s) refused as out of scope: by reason %v, by host %v",
 			scanID, excluded.Total, excluded.ByReason, excluded.ByHost)
@@ -352,12 +397,14 @@ func executeConsolidation(scanID, scopeTargetID string) {
 	}
 
 	// Rows nobody saw this run are marked, never deleted. A source going quiet is information, and
-	// an operator may have deleted the tool rather than the endpoint disappearing.
+	// an operator may have deleted the tool rather than the endpoint disappearing. A row on a host that is
+	// not in scope was not looked for, so this run says nothing about it.
 	_, _ = dbPool.Exec(ctx, `
 		UPDATE consolidated_url_endpoints
 		SET unseen_since = COALESCE(unseen_since, NOW())
 		WHERE scope_target_id = $1 AND deleted_at IS NULL AND manual_added = FALSE
-		  AND (last_run_id IS DISTINCT FROM $2)`, scopeTargetID, scanID)
+		  AND (last_run_id IS DISTINCT FROM $2) AND `+scope.scope.InScopeHostSQL(InvestigationHostExpr),
+		scopeTargetID, scanID)
 	_, _ = dbPool.Exec(ctx, `
 		UPDATE consolidated_url_endpoints SET unseen_since = NULL
 		WHERE scope_target_id = $1 AND last_run_id = $2`, scopeTargetID, scanID)
@@ -465,10 +512,9 @@ func consolidateFromManualCrawl(ctx context.Context, scopeTargetID, defaultSchem
 			continue
 		}
 
-		// A capture is the operator's own browsing, and InScopeCrawlHosts already admits every host
-		// they recorded unless they excluded it by hand, so this pass loses nothing an operator
-		// vouched for. What it does catch is a capture on a port the target does not name, which is
-		// a different service on the same machine and not the thing under test.
+		// The hosts the operator opened are in scope, so this pass loses nothing they vouched for. What it
+		// does catch is what those pages loaded from other hosts, and a capture on a port the target does
+		// not name, which is a different service on the same machine and not the thing under test.
 		if admitted, reason := scope.admit(id); !admitted {
 			excluded.record(rawURL, id, "manual_crawl", reason)
 			skipped[reason]++
@@ -1023,7 +1069,7 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 		"excluded":       excluded,
 		"sources":        consolidationScanTypes,
 	}
-	if warning := nothingConsolidatedWarning(count, read, skipped); status == "success" && warning != "" {
+	if warning := nothingConsolidatedWarning(count, read, skipped, excluded.advice); status == "success" && warning != "" {
 		result["warning"] = warning
 		log.Printf("[CONSOLIDATE] %s: %s", scanID, warning)
 	}
@@ -1051,14 +1097,14 @@ func finishConsolidation(scanID, status string, count, read int, skipped map[str
 }
 
 // nothingConsolidatedWarning says why a run that read rows kept none of them. Zero endpoints otherwise
-// looks the same as tools that found nothing.
-func nothingConsolidatedWarning(count, read int, skipped map[string]int) string {
+// looks the same as tools that found nothing. advice says what to do about the hosts that were left out.
+func nothingConsolidatedWarning(count, read int, skipped map[string]int, advice string) string {
 	if count > 0 || read == 0 {
 		return ""
 	}
 	var why []string
 	for _, r := range []struct{ key, text string }{
-		{exclusionOutOfHost, "on a host outside this target's scope"},
+		{exclusionOutOfHost, "on a host that is not in scope"},
 		{exclusionOutOfPort, "on another port of the target's host"},
 		{exclusionInvalidHost, "on a host name that cannot exist"},
 		{"unusable_url", "not a usable web address"},
@@ -1070,8 +1116,8 @@ func nothingConsolidatedWarning(count, read int, skipped map[string]int) string 
 	if len(why) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("None of the %d URLs found so far were kept: %s. Check the target's address and its scope rules, then run this again.",
-		read, strings.Join(why, ", "))
+	return fmt.Sprintf("None of the %d URLs found so far were kept: %s. %s", read, strings.Join(why, ", "),
+		firstNonEmpty(advice, "Check the target's address and its scope rules, then run this again."))
 }
 
 // GetConsolidationStatus handles GET /consolidated-endpoints/{scope_target_id}/status/{scan_id}.
@@ -1159,6 +1205,9 @@ func consolidationExclusionsFromResult(result *string) *exclusionLog {
 	}
 	if parsed.Excluded.ByHost == nil {
 		parsed.Excluded.ByHost = map[string]int{}
+	}
+	if parsed.Excluded.WaitingHosts == nil {
+		parsed.Excluded.WaitingHosts = []waitingHost{}
 	}
 	return parsed.Excluded
 }

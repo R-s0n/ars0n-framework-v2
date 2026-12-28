@@ -188,6 +188,7 @@ def redirect_topology(ctx):
         candidates.append(("query_preservation", f"{scheme}://{netloc}{path}?{token(6)}=1"))
 
     chains = {}
+    refused = {}
     hops_used = 0
     for name, url in candidates:
         chain = []
@@ -199,6 +200,8 @@ def redirect_topology(ctx):
             hops_used += 1
             chain.append({"url": current, "status": r.status,
                           "location": r.headers.get("location", "")})
+            if len(chain) > 1 and r.error == "budget:out_of_scope":
+                refused[name] = urlparse(current).hostname
             if not (300 <= (r.status or 0) < 400):
                 break
             loc = r.headers.get("location")
@@ -211,6 +214,7 @@ def redirect_topology(ctx):
 
     canonical = _canonical_from_chains(chains, ctx.base_url, scheme)
     configured_wasteful = bool(canonical and canonical.rstrip("/") != ctx.base_url.rstrip("/"))
+    refused_host = refused.get("http_host" if scheme == "http" else "https_host")
 
     return {
         "verdict": "ok",
@@ -219,7 +223,11 @@ def redirect_topology(ctx):
         "configured_is_canonical": not configured_wasteful,
         "chains": chains,
         "https_enforced": _https_enforced(chains),
+        "refused_redirect": refused_host,
         "note": (
+            f"The configured URL redirects to {refused_host}, which is not in scope, so the redirect was not "
+            f"followed. If your program covers it, allow the host and run the probe again."
+            if refused_host else
             f"Every request to the configured URL redirects to {canonical}. Point downstream "
             f"tools at the canonical URL or they will spend their budget on 301s."
             if configured_wasteful else

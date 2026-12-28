@@ -268,7 +268,9 @@ def _assemble(ctx, status, started):
     recommendations = build_recommendations(ctx, rate)
 
     if ctx.rec.out_of_scope:
-        ctx.notes.append(f"{ctx.rec.out_of_scope} requests were left out because they are out of scope")
+        hosts = ", ".join(sorted(h for h in ctx.rec.hosts_out_of_scope if h))
+        ctx.notes.append(f"{ctx.rec.out_of_scope} requests were not sent because their address is not in scope"
+                         + (f" ({hosts})" if hosts else ""))
 
     budget = ctx.governor.summary()
     estimate = estimate_cost(ctx.cfg)

@@ -410,7 +410,7 @@ func executeAndParseGoSpiderScan(scanID, domain string) {
 			settingsRecorded = true
 		}
 		urlCtx, urlCancel := context.WithTimeout(ctx, 10*time.Minute)
-		if start, _ := crawlStart(urlCtx, httpxResult.URL, scope, func(string) crawlAuth { return crawlAuth{} }); start != "" {
+		if start, _, _ := crawlStart(urlCtx, httpxResult.URL, scope, func(string) crawlAuth { return crawlAuth{} }); start != "" {
 			argv[slices.Index(argv, "-s")+1] = start
 			argv = goSpiderScopeArgs(argv, start, scope)
 		}

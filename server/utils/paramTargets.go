@@ -222,6 +222,18 @@ type ParamTargetSelection struct {
 	Capped    bool           `json:"capped,omitempty"`
 	Scope     string         `json:"scope"`
 	Predicate string         `json:"predicate"`
+	// LeftOut counts the endpoints whose host is not in scope, by host, and Note says it as a sentence.
+	LeftOut hostsLeftOut `json:"left_out,omitempty"`
+	Note    string       `json:"note,omitempty"`
+}
+
+// emptyReason says why there is nothing to test.
+func (sel ParamTargetSelection) emptyReason() string {
+	if sel.Note != "" {
+		return "No endpoints to scan. " + sel.Note
+	}
+	return "No valid endpoints to scan. Parameter enumeration runs against endpoints Validate confirmed as valid, " +
+		"so run Consolidate and Investigate first. Scope: " + sel.Scope
 }
 
 // Verbs with no parameter surface of their own. OPTIONS answers a CORS preflight and HEAD returns no
@@ -242,10 +254,10 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 	if !opts.IncludeScripts {
 		where += paramEnumScriptExclusion
 	}
-	where += "\n  AND " + scope.InScopeHostSQL(InvestigationHostExpr)
 
 	sel := ParamTargetSelection{
 		ByMethod: map[string]int{},
+		LeftOut:  hostsLeftOut{},
 		Scope:    scope.Describe(),
 		Predicate: "valid endpoints from Consolidate and Investigate" +
 			map[bool]string{true: "", false: ", excluding scripts"}[opts.IncludeScripts],
@@ -323,9 +335,9 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 		if !strings.HasPrefix(t.RequestURL(), "http://") && !strings.HasPrefix(t.RequestURL(), "https://") {
 			continue
 		}
-		// The query can only narrow by host name. A deny rule that names a port, and a regex rule, are
-		// decided here, on the exact address the tool would be given.
+		// Decided on the exact address the tool would be given, because a rule can name a port or a path.
 		if !scope.AllowsURL(t.RequestURL()) {
+			sel.LeftOut.add(scope, t.RequestURL())
 			continue
 		}
 		sel.Targets = append(sel.Targets, t)
@@ -344,6 +356,7 @@ func SelectParamEnumTargets(ctx context.Context, scopeTargetID string,
 		}
 	}
 	sel.Total = len(sel.Targets)
+	sel.Note = sel.LeftOut.sentence(scope, "endpoint", "left out")
 	return sel, nil
 }
 

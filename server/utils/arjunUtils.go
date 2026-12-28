@@ -261,9 +261,7 @@ func ExecuteArjunScan(scanID, scopeTargetID string) {
 		return
 	}
 	if sel.Total == 0 {
-		UpdateArjunScanStatus(scanID, "error", "", "No valid endpoints to scan. Parameter "+
-			"enumeration runs against endpoints Validate confirmed as valid, so run Consolidate "+
-			"and Investigate first. Scope: "+sel.Scope)
+		UpdateArjunScanStatus(scanID, "error", "", sel.emptyReason())
 		return
 	}
 

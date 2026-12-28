@@ -97,7 +97,7 @@ func TestKatanaStaysInScopeAndWithItsCredentials(t *testing.T) {
 func TestGoSpiderReadsScriptsOnItsOwnHostOnly(t *testing.T) {
 	rules := scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"},
 		ScopeRule{Effect: EffectDeny, Kind: KindHost, Value: "admin.example.test"})
-	cfg := confineGoSpider(GoSpiderURLConfig{Blacklist: `\.png$`}, "https://app.example.test/", &crawlAuth{}, rules)
+	cfg, _ := confineGoSpider(GoSpiderURLConfig{Blacklist: `\.png$`}, "https://app.example.test/", &crawlAuth{}, rules)
 	white, black := regexp.MustCompile(cfg.Whitelist), regexp.MustCompile(cfg.Blacklist)
 	if !white.MatchString("https://app.example.test/a.js") || white.MatchString("https://cdn.test/a.js") {
 		t.Errorf("whitelist is %s", cfg.Whitelist)
@@ -106,22 +106,26 @@ func TestGoSpiderReadsScriptsOnItsOwnHostOnly(t *testing.T) {
 		black.MatchString("https://app.example.test/a") {
 		t.Errorf("blacklist is %s", cfg.Blacklist)
 	}
-	if bare := confineGoSpider(GoSpiderURLConfig{}, "https://app.example.test/", &crawlAuth{}, newScanScope("app.example.test", nil, nil)); !cfg.NoRedirect || !bare.NoRedirect {
+	if bare, _ := confineGoSpider(GoSpiderURLConfig{}, "https://app.example.test/", &crawlAuth{}, newScanScope("app.example.test", nil, nil)); !cfg.NoRedirect || !bare.NoRedirect {
 		t.Error("GoSpider follows redirects, which it does not check against the scope")
 	}
-	if own := confineGoSpider(GoSpiderURLConfig{Whitelist: "mine"}, "https://app.example.test/", &crawlAuth{}, rules); own.Whitelist != "mine" {
+	own, _ := confineGoSpider(GoSpiderURLConfig{Whitelist: "mine"}, "https://app.example.test/", &crawlAuth{}, rules)
+	white = regexp.MustCompile(own.Whitelist)
+	if !white.MatchString("https://api.example.test/mine") || white.MatchString("https://api.example.test/") || white.MatchString("https://cdn.test/mine") {
 		t.Errorf("the operator's own whitelist became %s", own.Whitelist)
 	}
 	// With credentials a whitelist may not lead off the hosts they are for.
 	sent := crawlAuth{Cookie: "sid=1", HostOnly: true}
-	own := confineGoSpider(GoSpiderURLConfig{Whitelist: `/shop/`}, "https://app.example.test/", &sent, rules)
+	own, _ = confineGoSpider(GoSpiderURLConfig{Whitelist: `/shop/`}, "https://app.example.test/", &sent, rules)
 	white = regexp.MustCompile(own.Whitelist)
 	if !white.MatchString("https://app.example.test/shop/1") || white.MatchString("https://evil.test/shop/1") ||
 		white.MatchString("https://evil.test/?u=https://app.example.test/shop/1") || !sent.sends() {
 		t.Errorf("a whitelist with a session became %s", own.Whitelist)
 	}
-	if confineGoSpider(GoSpiderURLConfig{Whitelist: `^https://.*`}, "https://app.example.test/", &sent, rules); sent.sends() || sent.Withheld == "" {
-		t.Errorf("a whitelist that admits every host went along with %+v", sent)
+	every, note := confineGoSpider(GoSpiderURLConfig{Whitelist: `^https://.*`}, "https://app.example.test/", &sent, rules)
+	white = regexp.MustCompile(every.Whitelist)
+	if note == "" || !sent.sends() || !white.MatchString("https://app.example.test/a") || white.MatchString("https://api.example.test/a") {
+		t.Errorf("a whitelist that admits every host became %s, with the note %q", every.Whitelist, note)
 	}
 }
 
@@ -197,8 +201,12 @@ func TestACrawlStartsWhereItsFirstAddressLeads(t *testing.T) {
 		"allowed host": newScanScope("app.example.test", []string{"api.example.test"}, nil), "rules": scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"})} {
 		for from, want := range map[string]string{"/": app + "/login?next=%2Fapp", "/out": app + "/out", "/loop": app + "/loop",
 			"/plain": app + "/plain", "/api": "http://api.example.test/x"} {
-			if got, auth := crawlStart(context.Background(), app+from, scope, authFor); got != want || auth.Cookie != "for="+extractDomain(want) {
+			got, auth, refused := crawlStart(context.Background(), app+from, scope, authFor)
+			if got != want || auth.Cookie != "for="+extractDomain(want) {
 				t.Errorf("%s: %s starts at %s with %s, want %s", name, from, got, auth.Cookie, want)
+			}
+			if (refused != "") != (from == "/out") || (from == "/out" && refused != "http://evil.test/x") {
+				t.Errorf("%s: %s was refused at %q", name, from, refused)
 			}
 		}
 	}

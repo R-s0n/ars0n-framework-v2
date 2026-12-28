@@ -114,6 +114,14 @@ def build_findings(ctx):
             "A successful response to the control path would disprove this.")
         return findings
 
+    refused = _refused_redirect(r)
+    if refused:
+        # The headline shows the detail up to its first full stop, so the host stands in the title.
+        add("redirects_out_of_scope", P0, f"The target redirects to {refused}, which is not in scope",
+            "The probe did not follow it, so the results only describe the redirect. If your program covers "
+            "the host, allow it and run the probe again.", CONF_MEASURED, ["all"], "preflight_baseline",
+            "A response from the configured URL that is not a redirect would disprove this.")
+
     if pre.get("host_changed"):
         redirect = r.get("redirect_topology") or {}
         add("not_canonical", P0, "Configured URL is not the canonical one",
@@ -282,6 +290,12 @@ def build_findings(ctx):
     return findings
 
 
+def _refused_redirect(results):
+    """The host that the configured URL redirects to when the scope of the target does not hold it."""
+    return next((host for test in ("preflight_baseline", "redirect_topology")
+                 for host in [(results.get(test) or {}).get("refused_redirect")] if host), None)
+
+
 def _unreachable(results):
     return (results.get("preflight_baseline") or {}).get("verdict") == "unreachable"
 
@@ -368,6 +382,9 @@ def build_verdict(ctx, findings, rate):
         posture = "DEFENDED"
     elif matrix.get("verdict") == "enforcing" or ramp.get("verdict") == "rate_limited":
         posture = "PARTIALLY_DEFENDED"
+    elif _refused_redirect(r):
+        # Payloads that pass on a page that only redirects say nothing about the application behind it.
+        posture = "INCONCLUSIVE"
     elif matrix.get("verdict") == "no_enforcement_observed":
         posture = "OPEN"
     else:

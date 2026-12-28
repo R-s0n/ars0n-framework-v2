@@ -104,7 +104,8 @@ func TestASignedInCrawlLeavesSignOutPagesOut(t *testing.T) {
 	signedIn := crawlAuth{Cookie: "sid=1", HostOnly: true}
 	_, args := confineKatana(DefaultKatanaURLConfig(), seed, signedIn, scope)
 	katana := regexp.MustCompile(args[slices.Index(args, "-cos")+1])
-	goSpider := regexp.MustCompile(confineGoSpider(GoSpiderURLConfig{}, seed, &signedIn, scope).Blacklist)
+	spider, _ := confineGoSpider(GoSpiderURLConfig{}, seed, &signedIn, scope)
+	goSpider := regexp.MustCompile(spider.Blacklist)
 	for address, left := range map[string]bool{
 		seed + "logout": true, seed + "users/sign_out": true, seed + "auth/Log-Off?next=/": true, seed + "logout.php": true,
 		seed + "login": false, seed + "blog-offers": false, seed + "search?q=/logout": false, seed + "catalogout": false,
@@ -261,7 +262,7 @@ func TestRunnersReadTheRules(t *testing.T) {
 		}
 		return got
 	}
-	if got := send(false); !got.OutOfScope || hits != 0 || !strings.Contains(got.Error, "out of scope") {
+	if got := send(false); !got.OutOfScope || hits != 0 || !strings.Contains(got.Error, "not in scope") {
 		t.Errorf("without a yes: %+v, %d requests", got, hits)
 	}
 	if got := send(true); got.OutOfScope || hits != 1 {

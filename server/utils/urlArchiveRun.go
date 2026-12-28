@@ -60,9 +60,9 @@ func runArchiveHosts(
 		// what decides whether the subdomain wildcard is legal for this particular authority, and
 		// both answers differ host by host. A refusal skips that host and leaves the rest alone.
 		plan := planArchiveQuery(target.URL)
-		if plan.SkipReason != "" {
+		if target.Skip != "" || plan.SkipReason != "" {
 			t := target
-			t.Skip = plan.SkipReason
+			t.Skip = firstNonEmpty(target.Skip, plan.SkipReason)
 			onHost(t, archiveHostRun{Target: t})
 			ReportScanProgress(ctx, kindKey, scanID, i+1, len(targets), fmt.Sprintf("Archive %d of %d", i+1, len(targets)), target.Host)
 			continue

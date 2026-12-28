@@ -305,12 +305,12 @@ func tripBudgetProblem(perScanTrips, totalTrips, endpointCount, tripsRequired, t
 //
 // Two checks, both of which exist because the failure they prevent is expensive and silent.
 //
-// FIRST, every endpoint must be one the manual crawl actually recorded returning 200 on a host that
-// is still in scope. This replaces the old guard, which required the url to equal the scope target's
-// own url exactly and therefore made adjacent hosts unprobeable - the single thing this feature is
-// for. Sourcing from the crawl is a stronger check than the one it replaces, not a weaker one: an
-// arbitrary url can no longer be posted to this endpoint at all, and a host the operator excluded
-// stays excluded.
+// FIRST, every endpoint must be one the manual crawl actually recorded returning 200. This replaces the
+// old guard, which required the url to equal the scope target's own url exactly and therefore made
+// adjacent hosts unprobeable - the single thing this feature is for. Sourcing from the crawl is a
+// stronger check than the one it replaces, not a weaker one: an arbitrary url can no longer be posted to
+// this endpoint at all. Endpoints that are not in scope are left out, as in the picker, which does not
+// show them: a saved selection can hold one whose host was in scope when it was chosen.
 //
 // SECOND, the run-level budget has to divide into shares that can still do something. Refusing here
 // with a number the operator can act on is better than running ten scans that each give up early.
@@ -332,13 +332,13 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 	defer rows.Close()
 
 	scope := LoadScanScope(scopeTargetID)
-	allowed := map[string]string{}
+	recorded := map[string]string{}
+	notInScope := ""
 	for rows.Next() {
 		var u, host string
-		if err := rows.Scan(&u, &host); err != nil || !scope.AllowsURL(u) {
-			continue
+		if err := rows.Scan(&u, &host); err == nil {
+			recorded[u] = host
 		}
-		allowed[u] = host
 	}
 
 	planned := make([]probeRunEndpoint, 0, len(requested))
@@ -347,9 +347,13 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		if ep.URL == "" || seen[ep.URL] {
 			continue
 		}
-		host, ok := allowed[ep.URL]
+		if !scope.AllowsURL(ep.URL) {
+			notInScope = ep.URL
+			continue
+		}
+		host, ok := recorded[ep.URL]
 		if !ok {
-			return nil, est, fmt.Errorf("this endpoint did not answer 200 during a crawl, or it is out of scope: %s", ep.URL)
+			return nil, est, fmt.Errorf("this endpoint did not answer 200 while you recorded: %s. Record it again, or choose another one", ep.URL)
 		}
 		seen[ep.URL] = true
 		ep.Host = host
@@ -359,6 +363,9 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		planned = append(planned, ep)
 	}
 	if len(planned) == 0 {
+		if notInScope != "" {
+			return nil, est, fmt.Errorf("nothing was sent. %s is %s", notInScope, scope.notInScope(notInScope))
+		}
 		return nil, est, fmt.Errorf("none of the selected endpoints can be used")
 	}
 
@@ -443,6 +450,15 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 	return planned, est, nil
 }
 
+// probeTargetsLeftOut is what a run says about the selected endpoints that planProbeRun left out.
+func probeTargetsLeftOut(scope *ScanScope, requested []probeRunEndpoint) string {
+	left := hostsLeftOut{}
+	for _, ep := range requested {
+		left.add(scope, ep.URL)
+	}
+	return left.sentence(scope, "endpoint", "left out")
+}
+
 // RunWAFProbeMultiScan handles POST /waf-probe/run-multi. It creates one scan per selected endpoint,
 // all sharing a run_id, and works through them ONE AT A TIME.
 //
@@ -514,6 +530,7 @@ func RunWAFProbeMultiScan(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"run_id":         runID,
 		"endpoint_count": len(batch),
+		"note":           probeTargetsLeftOut(LoadScanScope(payload.ScopeTargetID), payload.Endpoints),
 		// The endpoints run one after another, so the run takes the sum of their durations rather
 		// than the longest. On a nine-host estate that is over an hour, which the operator should be
 		// told before they walk away from it rather than after.
@@ -645,7 +662,7 @@ func ExecuteAndParseWAFProbeScan(scanID, targetURL, scopeTargetID string, cfgJSO
 	log.Printf("[PROBE] Starting probe for %s (scan %s)", targetURL, scanID)
 	start := time.Now()
 	if scope := LoadScanScope(scopeTargetID); !scope.AllowsURL(targetURL) {
-		UpdateWAFProbeScanStatus(scanID, "error", "", scope.NothingInScope(), "", "", "", "")
+		UpdateWAFProbeScanStatus(scanID, "error", "", "No request was sent. "+targetURL+" is "+scope.notInScope(targetURL), "", "", "", "")
 		return
 	}
 
