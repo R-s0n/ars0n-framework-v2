@@ -295,6 +295,8 @@ type RenderedFuzzStep struct {
 	Warnings    []string `json:"warnings"`
 	Errors      []string `json:"errors"`
 	Acknowledge bool     `json:"needs_acknowledgement"`
+	// OutOfScope is set when scope is what keeps the step from running.
+	OutOfScope bool `json:"out_of_scope"`
 
 	// Lists are the wordlists of a step that tries names for the host, as Args names them: only the values
 	// that are in scope. Whoever runs Args writes them first, with writeFuzzLists.
@@ -420,9 +422,8 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 	} else if hostMarked || len(deciding) > 0 {
 		// Which address this is depends on the wordlist, so each of its values is checked below.
 	} else if scope != nil && !scope.AllowsURL(fuzzRequestURL(raw, step.Scheme)) {
-		out.Errors = append(out.Errors, fmt.Sprintf(
-			"%s is outside the scope of this target (%s). Change the Host header or the scope rules.",
-			out.Host, scope.Describe()))
+		out.OutOfScope = true
+		out.Errors = append(out.Errors, notSentTo(scope, out.Host, fuzzRequestURL(raw, step.Scheme)))
 	}
 
 	if v, ok := step.Options["followRedirects"].(bool); ok && v {
@@ -491,6 +492,7 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 		}
 		checked, err := checkFuzzLists(ctx, step, mode, active, deciding, paths, scope, reqFile)
 		if err != nil {
+			out.OutOfScope = checked.outOfScope
 			out.Errors = append(out.Errors, err.Error())
 		}
 		for i := range checked.paths {
@@ -499,9 +501,12 @@ func RenderFuzzStepFor(ctx context.Context, step FuzzStep, scope *ScanScope, sco
 			}
 		}
 		if checked.refused > 0 {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("%d of %d values in the wordlist lead to an "+
-				"address that is out of scope. They were left out, so no request goes there.",
-				checked.refused, checked.total))
+			warning := fmt.Sprintf("%d of %d values in the wordlist lead to an address that is not in scope, so "+
+				"they are left out.", checked.refused, checked.total)
+			if hostMarked {
+				warning += " " + scope.howToAllowNames()
+			}
+			out.Warnings = append(out.Warnings, warning)
 		}
 		out.Lists = checked.lists
 	}

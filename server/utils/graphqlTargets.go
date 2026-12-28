@@ -267,7 +267,7 @@ func DetectGraphQLEndpoints(w http.ResponseWriter, r *http.Request) {
 		scope := LoadScanScope(body.ScopeTargetID)
 		target = strings.TrimRight(siteInScope(WithTargetHTTP(r.Context(), body.ScopeTargetID), target, scope), "/")
 		if !scope.AllowsURL(target + "/graphql") {
-			http.Error(w, "Not sent: "+scope.WhyNot(target+"/graphql"), http.StatusConflict)
+			http.Error(w, notSentTo(scope, hostOf(target), target+"/graphql"), http.StatusConflict)
 			return
 		}
 		var list string

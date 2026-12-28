@@ -454,11 +454,11 @@ func BuildFlowEndpointList(
 			summary.Deselected++
 		case IsDeniedFlowHost(denied, host):
 			row.NotSentReason = "host_excluded"
-			row.Detail = host + " is marked out of scope for this target"
+			row.Detail = flowHostExcluded(host)
 			summary.OutOfScope++
 		case scope != nil && !scope.AllowsURL(row.URL):
 			row.NotSentReason = "out_of_scope"
-			row.Detail = host + " is outside this target's boundary"
+			row.Detail = notSentTo(scope, host, row.URL)
 			summary.OutOfScope++
 		default:
 			if d := FirstFlowExclusionMatch(rules, row.URL); d.Excluded {

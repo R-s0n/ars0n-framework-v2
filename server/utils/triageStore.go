@@ -2776,7 +2776,7 @@ type TriageRunCoverage struct {
 	// drawn from work that was being torn down while it ran.
 	RunCancelRequested bool `json:"RunCancelRequested"`
 	// RunError is triage_runs.error on a run that is otherwise terminal-and-fine. It is NOT only
-	// set on a failure: triageRun.go appends "Out of scope, not probed: <hosts>" here and then
+	// set on a failure: triageRun.go says here which hosts it left out because of scope and then
 	// finishes the run as completed, so this is where a run records the hosts it declined to touch
 	// at all. Hosts nobody probed are the purest form of the absence this file exists to refuse,
 	// and they were sitting in a column no reader opened.
@@ -2992,9 +2992,9 @@ func (c TriageRunCoverage) RendersAsClean() bool {
 	// Completed is the only status that certifies. cancel_requested blocks even a completed run,
 	// because a cancel the runner lost a race with is work that was being torn down while it ran.
 	// A non-empty error blocks even a completed run, and that is the one that catches real traffic
-	// rather than a crash: triageRun.go finishes a run as COMPLETED while appending "Out of scope,
-	// not probed: <hosts>" to this column, so hosts nobody sent a single byte to were sitting
-	// inside a clean certificate.
+	// rather than a crash: triageRun.go finishes a run as COMPLETED while naming in this column the
+	// hosts it left out because of scope, so hosts nobody sent a single byte to were sitting inside a
+	// clean certificate.
 	if !c.RunCertifies() {
 		return false
 	}

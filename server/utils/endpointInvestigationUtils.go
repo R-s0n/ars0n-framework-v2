@@ -181,12 +181,6 @@ const InvestigationEligibility = `
 // port. That is a scope filter that excludes the target itself.
 const InvestigationHostExpr = `split_part(split_part(split_part(url,'://',2),'/',1),':',1)`
 
-// InvestigationEligibilityIn narrows eligibility to hosts this scan is allowed to contact. Used by
-// both the runner and the count that describes it, so the two cannot disagree.
-func InvestigationEligibilityIn(scope *ScanScope) string {
-	return InvestigationEligibility + "\n  AND " + scope.InScopeHostSQL(InvestigationHostExpr)
-}
-
 func RunEndpointInvestigation(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scopeTargetID := vars["scope_target_id"]
@@ -228,7 +222,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	query := `
 		SELECT id, url, COALESCE(NULLIF(observed_url, ''), url), method
 		FROM consolidated_url_endpoints
-		WHERE ` + InvestigationEligibilityIn(scope) + `
+		WHERE ` + InvestigationEligibility + `
 		ORDER BY interest_score DESC, is_direct DESC, id`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
@@ -247,6 +241,7 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 	// trailing slash and parameters, and a server can answer 404 to that form. It is kept aside, so each
 	// result still names the endpoint the consolidated list knows.
 	canonicalURL := map[string]string{}
+	outside := outsideScope{}
 	for rows.Next() {
 		var ep struct {
 			ID     string
@@ -258,9 +253,19 @@ func ExecuteEndpointInvestigation(scanID, scopeTargetID string) {
 			log.Printf("[ERROR] Failed to scan endpoint: %v", err)
 			continue
 		}
+		if !scope.AllowsURL(ep.URL) {
+			outside[ep.ID] = ep.URL
+			continue
+		}
 		canonicalURL[ep.ID] = canonical
 		endpoints = append(endpoints, ep)
 	}
+
+	if len(endpoints) == 0 && len(outside) > 0 {
+		UpdateEndpointInvestigationStatus(scanID, "error", 0, 0, "[]", outside.nothingLeft(scope, "endpoint").Error(), time.Since(startTime).String())
+		return
+	}
+	defer noteOnRun("endpoint_investigation", scanID, outside.note(scope, "endpoint"))
 
 	if len(endpoints) == 0 {
 		log.Printf("[INFO] No direct endpoints found for scope target %s", scopeTargetID)

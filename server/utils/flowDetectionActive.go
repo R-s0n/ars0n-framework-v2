@@ -1292,15 +1292,14 @@ func buildFlowDetectionPlan(
 
 		if IsDeniedFlowHost(denied, host) {
 			plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
-				URL: sendable, Method: method, Reason: "host_excluded",
-				Detail: fmt.Sprintf("%s is marked out of scope for this target", host),
+				URL: sendable, Method: method, Reason: "host_excluded", Detail: flowHostExcluded(host),
 			})
 			continue
 		}
 		if !scope.AllowsURL(sendable) {
 			plan.Skipped = append(plan.Skipped, FlowDetectionSkip{
 				URL: sendable, Method: method, Reason: "out_of_scope",
-				Detail: fmt.Sprintf("%s is outside this target's boundary (%s)", host, plan.ScopeBoundary),
+				Detail: notSentTo(scope, host, sendable),
 			})
 			continue
 		}
@@ -1958,6 +1957,11 @@ func runFlowDetectionChain(
 	return sent, failed, blocked, lastError
 }
 
+// flowHostExcluded is the reason for a host that the user switched off for this target.
+func flowHostExcluded(host string) string {
+	return host + " is excluded for this target in the results of Manual crawling, under Hosts."
+}
+
 // flowRedirectRefusal returns why a redirect destination must not be followed, or "".
 func flowRedirectRefusal(rules []FlowExclusion, denied map[string]bool, scope *ScanScope, dest string) string {
 	parsed, err := url.Parse(dest)
@@ -1966,10 +1970,10 @@ func flowRedirectRefusal(rules []FlowExclusion, denied map[string]bool, scope *S
 	}
 	host := parsed.Hostname()
 	if IsDeniedFlowHost(denied, host) {
-		return host + " is marked out of scope for this target"
+		return flowHostExcluded(host)
 	}
 	if !scope.AllowsURL(dest) {
-		return host + " is outside this target's scope boundary"
+		return notSentTo(scope, host, dest)
 	}
 	if d := FirstFlowExclusionMatch(rules, dest); d.Excluded {
 		return "matched the exclusion " + d.Pattern + " (" + d.Reason + ")"

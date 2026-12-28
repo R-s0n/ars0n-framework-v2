@@ -50,8 +50,8 @@ func RunEndpointScan(w http.ResponseWriter, r *http.Request) {
 
 	runID := uuid.New().String()
 	if _, err := dbPool.Exec(context.Background(), `
-		INSERT INTO endpoint_scan_runs (run_id, scope_target_id, status, phase, total_endpoints)
-		VALUES ($1, $2, 'pending', 'pending', $3)`, runID, scopeTargetID, pre.Total); err != nil {
+		INSERT INTO endpoint_scan_runs (run_id, scope_target_id, status, phase, total_endpoints, note)
+		VALUES ($1, $2, 'pending', 'pending', $3, NULLIF($4, ''))`, runID, scopeTargetID, pre.Total, pre.LeftOut); err != nil {
 		log.Printf("[ENDPOINT-SCAN] Failed to create run row: %v", err)
 		http.Error(w, "Failed to create endpoint scan run", http.StatusInternalServerError)
 		return
@@ -62,7 +62,7 @@ func RunEndpointScan(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"run_id": runID, "total_endpoints": pre.Total,
+		"run_id": runID, "total_endpoints": pre.Total, "left_out": pre.LeftOut,
 	})
 }
 
@@ -225,13 +225,14 @@ func timeLimitStop(kindKey, runID string) *StopCause {
 // carry, using the same predicate the runner uses.
 func countInvestigationEligible(scopeTargetID string) (int, map[string]int) {
 	breakdown := map[string]int{}
-	// The same predicate the runner uses, scope included. Counting a wider set than will be
+	// The same choice the runner makes, scope included. Counting a wider set than will be
 	// investigated is how a summary comes to promise work that never happens.
+	inScope, _ := endpointsByScope(scopeTargetID, LoadScanScope(scopeTargetID), InvestigationEligibility)
 	rows, err := dbPool.Query(context.Background(), `
 		SELECT COALESCE(override_status, validation_status, 'not_validated') AS verdict, count(*)
 		FROM consolidated_url_endpoints
-		WHERE `+InvestigationEligibilityIn(LoadScanScope(scopeTargetID))+`
-		GROUP BY 1`, scopeTargetID)
+		WHERE scope_target_id = $1 AND id::text = ANY($2)
+		GROUP BY 1`, scopeTargetID, inScope)
 	if err != nil {
 		log.Printf("[ENDPOINT-SCAN] eligibility count failed: %v", err)
 		return 0, breakdown
@@ -286,7 +287,9 @@ func finishEndpointScanWithEligibility(runID, status, errMsg, note string, eligi
 	}
 	_, err := SaveScanRow(`
 		UPDATE endpoint_scan_runs
-		SET status = $1, phase = $2, error = NULLIF($3, ''), note = NULLIF($4, ''),
+		SET status = $1, phase = $2, error = NULLIF($3, ''),
+		    -- The run starts with a note when endpoints were left out because of scope. It stays.
+		    note = NULLIF(CONCAT_WS(' ', NULLIF($4, ''), note), ''),
 		    eligible_endpoints = GREATEST(eligible_endpoints, $5),
 		    eligible_breakdown = CASE WHEN $6::jsonb = '{}'::jsonb THEN eligible_breakdown ELSE $6::jsonb END,
 		    execution_time = $7, updated_at = NOW()

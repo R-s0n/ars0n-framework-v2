@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -199,12 +200,29 @@ const (
 type vectorBatch struct {
 	ctx           context.Context
 	scopeTargetID string
+	scope         *ScanScope
 	out           *vectorSourceResult
 	pending       []attackVector
 	bytes         int
 }
 
+func (v attackVector) address() string {
+	return vectorRow{Scheme: v.Scheme, Domain: v.Domain, Port: v.Port, Path: v.Path, EvidenceURL: v.EvidenceURL}.address()
+}
+
+func newVectorBatch(ctx context.Context, scopeTargetID string, out *vectorSourceResult) vectorBatch {
+	out.outside = outsideScope{}
+	return vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, scope: LoadScanScope(scopeTargetID), out: out}
+}
+
+// add stores a vector whose address is in scope. A recording holds the requests of every host a page asked,
+// and nothing may be sent to most of them.
 func (b *vectorBatch) add(v attackVector) {
+	address := v.address()
+	if !b.scope.AllowsURL(address) {
+		b.out.outside[v.key()] = address
+		return
+	}
 	b.pending = append(b.pending, v)
 	b.bytes += len(v.RawRequest) + len(v.EvidenceURL)
 	if len(b.pending) >= vectorBatchRows || b.bytes >= vectorBatchBytes {
@@ -281,50 +299,28 @@ func ConsolidateAttackVectors(w http.ResponseWriter, r *http.Request) {
 	scopeTargetID := mux.Vars(r)["scope_target_id"]
 	ctx := context.Background()
 
-	type sourceResult struct {
-		Source   string   `json:"source"`
-		Added    int      `json:"added"`
-		Seen     int      `json:"seen"`
-		Excluded int      `json:"excluded"`
-		Notes    []string `json:"notes,omitempty"`
-	}
-	results := []sourceResult{}
+	results := []vectorSourceResult{}
+	outside := outsideScope{}
 
-	for _, fn := range []func(context.Context, string) (sourceResult, error){
-		func(c context.Context, id string) (sourceResult, error) {
-			res, err := vectorsFromManualCrawl(c, id)
-			return sourceResult(res), err
-		},
-		func(c context.Context, id string) (sourceResult, error) {
-			res, err := vectorsFromEndpoints(c, id)
-			return sourceResult(res), err
-		},
+	for _, fn := range []func(context.Context, string) (vectorSourceResult, error){
+		vectorsFromManualCrawl,
+		vectorsFromEndpoints,
 		// ITS OWN SOURCE, NOT FOLDED INTO THE ONE ABOVE. It was, and its seen count was added to
 		// that one's: both read consolidated_url_endpoints, so an endpoint with parameters AND a
 		// client route was counted twice and the summary's "seen" stopped being a count of
 		// anything. A separate row is also the honest shape, since this is a different question
 		// asked of the same table.
-		func(c context.Context, id string) (sourceResult, error) {
-			res, err := vectorsFromClientRoutes(c, id)
-			return sourceResult(res), err
-		},
-		func(c context.Context, id string) (sourceResult, error) {
-			res, err := vectorsFromEndpointPaths(c, id)
-			return sourceResult(res), err
-		},
-		func(c context.Context, id string) (sourceResult, error) {
-			res, err := vectorsFromParamEnum(c, id)
-			return sourceResult(res), err
-		},
-		func(c context.Context, id string) (sourceResult, error) {
-			res, err := vectorsFromFuzz(c, id)
-			return sourceResult(res), err
-		},
+		vectorsFromClientRoutes,
+		vectorsFromEndpointPaths,
+		vectorsFromParamEnum,
+		vectorsFromFuzz,
 	} {
 		res, err := fn(ctx, scopeTargetID)
 		if err != nil {
 			res.Notes = append(res.Notes, "stopped early: "+err.Error())
 		}
+		res.NotInScope = len(res.outside)
+		maps.Copy(outside, res.outside)
 		results = append(results, res)
 	}
 
@@ -344,22 +340,30 @@ func ConsolidateAttackVectors(w http.ResponseWriter, r *http.Request) {
 			summary += " " + d.Note
 		}
 	}
+	if note := outside.note(LoadScanScope(scopeTargetID), "possible vector"); note != "" {
+		summary += " " + note
+	}
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"total": total, "hosts": hosts, "manual": manual, "with_notes": withNotes,
 		"added":              added,
 		"by_source":          results,
 		"by_insertion_point": diversity,
-		"summary":            summary,
+		// How many vectors were left out on each host that is not in scope.
+		"not_in_scope": outside.hosts(),
+		"summary":      summary,
 	})
 }
 
 type vectorSourceResult struct {
-	Source   string   `json:"source"`
-	Added    int      `json:"added"`
-	Seen     int      `json:"seen"`
-	Excluded int      `json:"excluded"`
-	Notes    []string `json:"notes,omitempty"`
+	Source     string   `json:"source"`
+	Added      int      `json:"added"`
+	Seen       int      `json:"seen"`
+	Excluded   int      `json:"excluded"`
+	NotInScope int      `json:"not_in_scope"`
+	Notes      []string `json:"notes,omitempty"`
+
+	outside outsideScope
 }
 
 // vectorsFromManualCrawl is the highest-fidelity source and the only one that preserves a real
@@ -386,7 +390,7 @@ func vectorsFromManualCrawl(ctx context.Context, scopeTargetID string) (vectorSo
 	}
 	defer rows.Close()
 
-	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
+	batch := newVectorBatch(ctx, scopeTargetID, &out)
 
 	// Cookie and header vectors are not stored as they are met. They go here instead, and only the
 	// maximal observation of each endpoint's jar survives to the end of the scan. See ambientHold.
@@ -706,7 +710,7 @@ func vectorsFromEndpoints(ctx context.Context, scopeTargetID string) (vectorSour
 		return out, err
 	}
 	defer rows.Close()
-	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
+	batch := newVectorBatch(ctx, scopeTargetID, &out)
 
 	for rows.Next() {
 		var rawURL, method, confidence, domain, path, scheme, paramType string
@@ -811,7 +815,7 @@ func vectorsFromEndpointPaths(ctx context.Context, scopeTargetID string) (vector
 		return out, err
 	}
 	defer rows.Close()
-	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
+	batch := newVectorBatch(ctx, scopeTargetID, &out)
 
 	for rows.Next() {
 		v := attackVector{InsertionPoint: "path", InsertionConfidence: "observed",
@@ -867,7 +871,7 @@ func vectorsFromClientRoutes(ctx context.Context, scopeTargetID string) (vectorS
 		return out, err
 	}
 	defer rows.Close()
-	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
+	batch := newVectorBatch(ctx, scopeTargetID, &out)
 
 	for rows.Next() {
 		var rawURL, method, confidence, domain, path, scheme, clientRoute string
@@ -943,7 +947,7 @@ func vectorsFromParamEnum(ctx context.Context, scopeTargetID string) (vectorSour
 		return out, err
 	}
 	defer rows.Close()
-	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
+	batch := newVectorBatch(ctx, scopeTargetID, &out)
 
 	for rows.Next() {
 		var rawURL, method, paramType, tool string
@@ -1022,7 +1026,7 @@ func vectorsFromFuzz(ctx context.Context, scopeTargetID string) (vectorSourceRes
 		return out, err
 	}
 	defer rows.Close()
-	batch := vectorBatch{ctx: ctx, scopeTargetID: scopeTargetID, out: &out}
+	batch := newVectorBatch(ctx, scopeTargetID, &out)
 
 	uniform := 0
 	sameAsBaseline := 0

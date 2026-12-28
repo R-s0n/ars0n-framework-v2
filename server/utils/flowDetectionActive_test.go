@@ -266,8 +266,8 @@ func TestFlowDetectionRefusesDangerousRedirectDestinations(t *testing.T) {
 		want string
 	}{
 		{"https://app.example.com/account/verify", "matched the exclusion"},
-		{"https://analytics.example.com/x", "marked out of scope"},
-		{"https://cdn.thirdparty.net/x", "outside this target's scope boundary"},
+		{"https://analytics.example.com/x", "excluded for this target"},
+		{"https://cdn.thirdparty.net/x", "allow the host"},
 		{"https://app.example.com/dashboard", ""},
 	}
 	for _, c := range cases {

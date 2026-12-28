@@ -90,9 +90,8 @@ import (
 //
 // THE BOUNDARY IS ENFORCED ON EVERY SEND, and it is three checks, not one. flowSendRails carries
 // them: the operator's in_scope=false deny list, the scope boundary, and the flow exclusion rules,
-// applied in that order by requestFlowScopeRefusal. LoadScanScope alone is NOT sufficient and the
-// earlier version of this comment claiming it was is what let two of the three be missed; see the
-// comment on flowSendRails for the two sends that were measured getting through.
+// applied in that order by requestFlowScopeRefusal. The scope alone does not know the exclusion rules;
+// see flowSendRails.
 //
 // A refused step is recorded ON the step so the reason is visible rather than logged, and the
 // boundary is returned by the read and preview endpoints so the operator sees which steps will be
@@ -543,14 +542,10 @@ func requestFlowStepURL(rawRequest, baseURL string) string {
 
 // flowSendRails is everything a built-flow step is judged against before it is sent.
 //
-// THREE CHECKS, NOT ONE, and the reason is a defect this file's own header comment used to deny.
-// It claimed "LoadScanScope is the one reader of" the in_scope=false rows, which is only true for a
-// host that got into the boundary BECAUSE the crawl saw it. A host marked in_scope=false that also
-// sits inside the target's registrable domain is still admitted by ScanScope.Allows, so the operator
-// ticks "never send here" and the builder sends there anyway. Measured against a listener on the
-// compose network: a step for denied.flowlab.test, marked in_scope=false, was dialled.
+// THREE CHECKS, NOT ONE. The hosts that were switched off come first, so the reason says that the user
+// excluded the host, then the scope, then the exclusion rules.
 //
-// The exclusion list was missing outright. Active detection and the detected-flow runner both refuse
+// The exclusion list was once missing here. Active detection and the detected-flow runner both refuse
 // a step matching one; the builder replayed straight through /admin/*, wire-confirmed. Three senders
 // reading the operator's own "do not touch this" list two different ways is the thing that makes a
 // rail worthless, so all three now read it the same way and in the same order.
@@ -618,13 +613,10 @@ func requestFlowScopeRefusal(rawRequest, baseURL string, rails flowSendRails) (h
 	address := requestFlowStepURL(rawRequest, baseURL)
 	authHost := rails.Scope.IsAuthHost(address)
 	if !authHost && IsDeniedFlowHost(rails.Denied, host) {
-		return host, fmt.Sprintf(
-			"Not sent: %s is marked out of scope for this target.", host)
+		return host, "Not sent: " + flowHostExcluded(host)
 	}
 	if !authHost && !rails.Scope.AllowsURL(address) {
-		return host, fmt.Sprintf("Not sent: %s is not in the scope of this target. In scope: %s. "+
-			"You can add the host in the scope settings.", host,
-			rails.Scope.Describe())
+		return host, notSentTo(rails.Scope, host, address)
 	}
 	if d := FirstFlowExclusionMatch(rails.Exclusions, address); d.Excluded {
 		why := d.Reason
