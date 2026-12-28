@@ -301,6 +301,29 @@ func TestAssistantEventsAreRecordedAndLimitedByAccess(t *testing.T) {
 		t.Errorf("a stranger's event carries a restricted target: %+v", got)
 	}
 
+	// A call about a scope rule names only its id. The owner sees the rule and the target, a stranger does not.
+	ruleID := uuid.New().String()
+	if _, err := dbPool.Exec(ctx, `INSERT INTO scope_rules (id, scope_target_id, effect, kind, value, blast, enabled, canonical)
+		VALUES ($1, $2, 'deny', 'host', 'pay.ev.example', 'narrow', TRUE, '!=pay.ev.example')`, ruleID, targetID); err != nil {
+		t.Fatal(err)
+	}
+	removeCall := uuid.New().String()
+	remove := func(id, status string) string {
+		return fmt.Sprintf(`{"call_id":%q,"tool":"manage_scope_rules","action":"remove","rule_id":%q,"status":%q}`, id, ruleID, status)
+	}
+	_ = do(stranger, http.MethodPost, "/assistant/events", remove(uuid.New().String(), "ok"))
+	if got := list(stranger); got[0].Detail != "" || got[0].ScopeTarget != nil {
+		t.Errorf("a stranger learns a rule of a restricted target: %+v", got[0])
+	}
+	_ = do(assistant, http.MethodPost, "/assistant/events", remove(removeCall, "running"))
+	if _, err := dbPool.Exec(ctx, `DELETE FROM scope_rules WHERE id = $1`, ruleID); err != nil {
+		t.Fatal(err)
+	}
+	_ = do(assistant, http.MethodPost, "/assistant/events", remove(removeCall, "ok"))
+	if got := list(browser); got[0].Detail != "!=pay.ev.example" || got[0].Status != "ok" || got[0].ScopeTarget == nil {
+		t.Errorf("a removed rule is shown as %+v", got[0])
+	}
+
 	if rec := do(browser, http.MethodPost, "/assistant/events", event(uuid.New().String(), "ok", "")); rec.Code != http.StatusForbidden {
 		t.Errorf("a browser session may write events: %d", rec.Code)
 	}

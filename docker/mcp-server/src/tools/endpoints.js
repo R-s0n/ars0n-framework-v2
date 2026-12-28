@@ -37,7 +37,16 @@ async function consolidateEndpoints(params) {
     await sleep(1500);
     const status = await apiGet(`/consolidated-endpoints/${params.target_id}/status/${scanId}`);
     if (status.status === 'success' || status.status === 'error') {
-      return { scan_id: scanId, ...status };
+      const leftOut = status.excluded?.by_reason?.out_of_scope_host;
+      return {
+        scan_id: scanId,
+        ...status,
+        note: leftOut
+          ? `${leftOut} addresses were left out because their host is not in scope. manage_scope_rules ` +
+            'action:"list" names the hosts that wait. Propose the ones that matter to the user, and run ' +
+            'this again after they were allowed.'
+          : undefined,
+      };
     }
   }
   return { scan_id: scanId, status: 'timeout', note: 'Still running. Poll the status route.' };

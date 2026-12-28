@@ -13,6 +13,29 @@ const POST_TIMEOUT_MS = 4000;
 const LABEL_KEYS = ['tool', 'tools', 'kind', 'category', 'workflow', 'step', 'phase', 'phases', 'severity', 'min_severity', 'section', 'type', 'status', 'provider'];
 // Where a call points. Only the address is kept.
 const PLACE_KEYS = ['url', 'base_url', 'scope_target', 'domain', 'host', 'endpoint'];
+// What a call that changes the scope decides, and about which hosts, rule or domain. The user has to be
+// able to see that afterwards. A rule given only by its id is looked up by the server.
+function describeScopeChange(toolName, p) {
+  const call = `${toolName} ${p.action || ''}`.trim();
+  const domain = typeof p.confirm_whole_domain === 'string' ? placeOnly(p.confirm_whole_domain) : '';
+  const wholeDomain = [domain, `whole domain ${p.whole_domain ? 'on' : 'off'}`];
+  if (call === 'add_target') return p.whole_domain === undefined ? [] : wholeDomain;
+  if (call === 'manage_scope_rules set_whole_domain') return wholeDomain;
+  if (/^manage_scope_rules (add|remove|enable|disable)$/.test(call)) {
+    return [p.typed || p.confirm_wide].filter((v) => typeof v === 'string').map((v) => v.slice(0, 120));
+  }
+  if (!/^manage_manual_crawl (set_host_scope|promote_hosts)$/.test(call)) return [];
+  const hosts = (Array.isArray(p.hosts) ? p.hosts : []).filter((h) => typeof h === 'string')
+    .map((h) => placeOnly(h).split('/')[0]).filter(Boolean);
+  const named = hosts.slice(0, 4).join(', ') + (hosts.length > 4 ? ` and ${hosts.length - 4} more` : '');
+  const decision = [];
+  if (p.action === 'promote_hosts') decision.push('added as targets');
+  if (p.clear) decision.push('decision forgotten');
+  if (p.in_scope !== undefined) decision.push(p.in_scope ? 'allowed' : 'tools keep away');
+  if (p.auth_host !== undefined) decision.push(p.auth_host ? 'for signing in' : 'not for signing in');
+  return [named, ...decision];
+}
+
 // What someone looked up in the documentation, the knowledge base or the methodology.
 const LOOKUP_TOOLS = /^(search_docs|read_docs|search_knowledge_base|read_knowledge_file|browse_knowledge_base|get_attack_playbook|get_workflow)$/;
 const LOOKUP_KEYS = ['query', 'path', 'id', 'name'];
@@ -43,6 +66,7 @@ function describeCall(toolName, params) {
     const place = typeof p[key] === 'string' ? placeOnly(p[key]) : '';
     if (place) { parts.push(place); break; }
   }
+  parts.push(...describeScopeChange(toolName, p).filter(Boolean));
   if (LOOKUP_TOOLS.test(toolName)) {
     for (const key of LOOKUP_KEYS) {
       if (typeof p[key] === 'string' && p[key].trim()) { parts.push(p[key].trim().slice(0, 100)); break; }
@@ -62,6 +86,8 @@ function errorOf(envelope) {
   let body;
   try { body = JSON.parse(text); } catch { return flagged ? text.slice(0, 300) || unknown : ''; }
   if (!body || typeof body !== 'object') return unknown;
+  if (body.needs_confirmation === true) return 'Nothing was changed. The assistant has to ask you first.';
+  if (body.failed === true) return String(body.message || unknown).slice(0, 300);
   if (!flagged && (typeof body.error !== 'string' || typeof body.status === 'string')) return '';
   if (body.error === 'NO_ACTIVE_GOAL') return 'This target has no active goal yet, so nothing was sent.';
   return String(body.message || body.error || unknown).slice(0, 300);
@@ -91,9 +117,12 @@ function recordCalls(toolName, handler, post = send) {
       action: params && typeof params.action === 'string' && LABEL_RE.test(params.action) ? params.action : '',
       detail: describeCall(toolName, params),
       scope_target_id: typeof target === 'string' ? target : '',
+      rule_id: params && typeof params.rule_id === 'string' ? params.rule_id : undefined,
     };
     const startedAt = Date.now();
     const started = post(headers, { ...event, status: 'running' });
+    // The server reads what the rule says from the rule, so the call that deletes it has to wait.
+    if (event.rule_id) await Promise.resolve(started).catch(() => {});
     const finish = (status, error = '') => {
       const done = { ...event, status, error, duration_ms: Date.now() - startedAt };
       Promise.resolve(started).then(() => post(headers, done)).catch(() => {});

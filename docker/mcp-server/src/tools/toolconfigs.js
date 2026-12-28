@@ -188,7 +188,7 @@ const NUCLEI_FIELDS = {
 // an archive-query concept). Unlike the archive tools these SEND requests, so each host is
 // re-checked against the scope at launch and is given only the credentials scoped to it.
 const CRAWLER_HOST_FIELDS = {
-  hostMode: '"default" crawls the direct host plus every in-scope adjacent host, resolved fresh at ' +
+  hostMode: '"default" crawls the direct host plus every other host in scope (opened or allowed by the user), resolved fresh at ' +
     'run time. "custom" crawls exactly selectedHosts. A string rather than an empty array because ' +
     '"nothing chosen yet" and "the operator chose none" must not look identical.',
   selectedHosts: 'Hosts to crawl, used only when hostMode is "custom". Array of authorities. Read ' +
@@ -391,7 +391,7 @@ const CLOUD_ENUM_FIELDS = {
 // target's own host, so an adjacent host on another registrable domain -- usually where the API
 // lives -- was never queried by either.
 const ARCHIVE_HOST_FIELDS = {
-  hostMode: '"default" scans the direct host plus every in-scope adjacent host, resolved fresh at ' +
+  hostMode: '"default" scans the direct host plus every other host in scope (opened or allowed by the user), resolved fresh at ' +
     'run time so a newly crawled host is picked up without editing this. "custom" scans exactly ' +
     'selectedHosts. A string rather than an empty array because "nothing chosen yet" and "the ' +
     'operator chose none" must not look identical.',
@@ -401,8 +401,9 @@ const ARCHIVE_HOST_FIELDS = {
     'get_archive_hosts; a host that is not a candidate is ignored, and selecting none makes the ' +
     'scan refuse rather than report zero endpoints.',
   includeSubdomains: 'Ask the archive about subdomains too (archivefetch drops -no-subs, gau adds ' +
-    '--subs). Ignored for any host carrying a non-default port: the CDX index cannot match a ' +
-    'wildcard in front of a host:port authority, so the port always wins.',
+    '--subs). A host found that way waits until the user allows it, and consolidation leaves its ' +
+    'addresses out until then. Ignored for any host carrying a non-default port: the CDX index cannot ' +
+    'match a wildcard in front of a host:port authority, so the port always wins.',
   timeoutMinutes: 'Bound on EACH host\'s query, not the run. Hosts are queried one at a time, so a ' +
     'run over twelve hosts can take twelve times this.',
 };
@@ -832,7 +833,7 @@ function str(v) {
 
 // The candidate list the two archive tools draw from, so a caller can see what "default" resolves
 // to before deciding whether to narrow it. Candidates are the scope target's own host plus the
-// adjacent hosts the manual crawl observed and the operator left in scope; an out-of-scope host is
+// other hosts in scope, which the user opened or allowed; a host out of scope is
 // absent entirely rather than present and unticked, because an archive query being passive is not a
 // reason to widen the engagement boundary.
 const getArchiveHostsSchema = z.object({
@@ -860,7 +861,8 @@ async function getArchiveHosts(params) {
     })),
     note: res.host_mode === 'default'
       ? 'hostMode is "default", so every candidate is queried and a newly crawled host joins ' +
-        'automatically. Switch to "custom" with manage_tool_config to narrow it.'
+        'automatically once the user opened or allowed it. Switch to "custom" with ' +
+        'manage_tool_config to narrow it.'
       : 'hostMode is "custom": only the hosts flagged selected are queried.',
   };
 }

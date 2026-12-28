@@ -604,7 +604,7 @@ function createServer(toolSet = 'all') {
   // ============================================================
   // SCOPE MANAGEMENT (new)
   // ============================================================
-  server.tool('add_target', 'Add a new scope target (Company, Wildcard, or URL)', addTargetSchema.shape, async (params) => {
+  server.tool('add_target', 'Add a new scope target (Company, Wildcard, or URL). A URL target covers its own host, not its whole domain. Adding a target lets tools contact it, so add only what the user named or agreed to.', addTargetSchema.shape, async (params) => {
     const result = await addTarget(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -730,17 +730,17 @@ function createServer(toolSet = 'all') {
   });
 
   // --- The rest of the URL workflow, so nothing a human can do in it is out of reach ----------
-  server.tool('manage_manual_crawl', 'Drive and read the manual crawl: start or stop a recording session, list sessions, and read the captures, the endpoints they produced, and the subset that looks like an authentication exchange. auth_candidates is the input to building an auth flow.', manageManualCrawlSchema.shape, async (params) => {
+  server.tool('manage_manual_crawl', 'Drive and read the manual crawl: start or stop a recording session, list sessions, and read the captures, the endpoints they produced, and the subset that looks like an authentication exchange. auth_candidates is the input to building an auth flow. hosts lists the hosts of a target and which of them wait for the user, and set_host_scope writes down what the user decided. Never allow a host on your own: propose it, and wait for a yes from the user.', manageManualCrawlSchema.shape, async (params) => {
     const result = await manageManualCrawl(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_scope_rules', 'Author and read the scope rules for a target: the pattern-capable boundary that decides what the crawl records and what the scanners may contact. Supports exact hosts, whole subtrees, subdomains-only (*.example.com), substring and regex matches, paths, and denies that beat every allow. Start with action:"syntax", and always action:"preview" a rule before adding it.', manageScopeRulesSchema.shape, async (params) => {
+  server.tool('manage_scope_rules', 'Read what a target covers, and author the scope rules that decide what the crawl records and what tools may contact. list also names the hosts that wait for the user. Never widen the scope on your own (allow a host, include the whole domain, add an allow rule, lift an exclusion): propose it, and wait for a yes from the user. Supports exact hosts, whole subtrees, subdomains-only (*.example.com), substring and regex matches, paths, and denies that beat every allow. Start with action:"syntax", and always action:"preview" a rule before adding it.', manageScopeRulesSchema.shape, async (params) => {
     const result = await manageScopeRules(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('capture_manual_crawl', 'Write observed requests into a manual crawl session, one at a time or in a batch. Separate from manage_manual_crawl because this adds traffic to the corpus that every later scan will act on.', captureManualCrawlSchema.shape, async (params) => {
+  server.tool('capture_manual_crawl', 'Write observed requests into a manual crawl session, one at a time or in a batch. Separate from manage_manual_crawl because this adds traffic to the corpus that later scans act on. Pages you record do not put a host in scope: only a page the user opened, or a host the user allowed, does.', captureManualCrawlSchema.shape, async (params) => {
     const result = await captureManualCrawl(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -821,7 +821,7 @@ function createServer(toolSet = 'all') {
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('get_scan_hosts', 'List the hosts a multi-host URL-workflow scan can cover: the direct host plus every in-scope adjacent host the manual crawl observed. Applies to waybackurls, gau, katana and gospider, and shows which are currently selected. Pair with manage_tool_config to change the selection. The two crawlers additionally re-check scope per host at launch and send each host only the credentials scoped to it.', getArchiveHostsSchema.shape, async (params) => {
+  server.tool('get_scan_hosts', 'List the hosts a multi-host URL-workflow scan can cover: the direct host plus every other host in scope, which are the ones the user opened or allowed. Hosts that wait are named by manage_scope_rules action:"list". Applies to waybackurls, gau, katana and gospider, and shows which are currently selected. Pair with manage_tool_config to change the selection. The two crawlers additionally re-check scope per host at launch and send each host only the credentials scoped to it.', getArchiveHostsSchema.shape, async (params) => {
     const result = await getArchiveHosts(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
@@ -1098,7 +1098,7 @@ A flag that the framework sets itself is refused when you save it, and so are an
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('manage_session_keeper', 'Durable headless session keeper: a framework-run headless browser that holds the IdP session, reloads the UNMODIFIED SPA so the app re-mints its own short-lived bearer, and harvests it into the session-token store on a loop - so a 5-15 minute bearer stops forcing a token paste every few minutes and refresh is hands-free without your browser open. It only ever runs the app\'s own traffic and is egress-locked to {in-scope} UNION {classified auth hosts} (it never scans). Precondition: capture the session cookies first (the keeper seeds from them, via manage_session_tokens/recapture); when the long-lived IdP cookie finally dies the keeper parks as needs_recapture and you re-capture. For two accounts on one target (A and B for a cross-account IDOR), capture A, create keeper A, call adopt_cookies, then do the same for B - each keeper then seeds only its own account and the two sessions never collide. Actions: list/create/start/stop/update/delete/adopt_cookies. Optional hands-free auto-login: configure_login sets a login URL, an ordered form fill sequence and a success probe (generic and form-driven, any app, no built-in identity-provider knowledge); set_credentials stores a reusable account password (write-only, encrypted at rest, never returned by any read) so the keeper re-logs in on its own when the session can no longer be kept warm, instead of parking needs_recapture. Auto-login is attempt-capped and parks the keeper in error on failure, so it can never loop and lock the real account out.', manageSessionKeeperSchema.shape, async (params) => {
+  server.tool('manage_session_keeper', 'Durable headless session keeper: a framework-run headless browser that holds the IdP session, reloads the UNMODIFIED SPA so the app re-mints its own short-lived bearer, and harvests it into the session-token store on a loop - so a 5-15 minute bearer stops forcing a token paste every few minutes and refresh is hands-free without your browser open. It only ever runs the app\'s own traffic and only reaches hosts in scope, the target\'s own domain and hosts for signing in (it never scans). Precondition: capture the session cookies first (the keeper seeds from them, via manage_session_tokens/recapture); when the long-lived IdP cookie finally dies the keeper parks as needs_recapture and you re-capture. For two accounts on one target (A and B for a cross-account IDOR), capture A, create keeper A, call adopt_cookies, then do the same for B - each keeper then seeds only its own account and the two sessions never collide. Actions: list/create/start/stop/update/delete/adopt_cookies. Optional hands-free auto-login: configure_login sets a login URL, an ordered form fill sequence and a success probe (generic and form-driven, any app, no built-in identity-provider knowledge); set_credentials stores a reusable account password (write-only, encrypted at rest, never returned by any read) so the keeper re-logs in on its own when the session can no longer be kept warm, instead of parking needs_recapture. Auto-login is attempt-capped and parks the keeper in error on failure, so it can never loop and lock the real account out.', manageSessionKeeperSchema.shape, async (params) => {
     const result = await manageSessionKeeper(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });

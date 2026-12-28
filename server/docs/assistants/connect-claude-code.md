@@ -47,16 +47,16 @@ You can also pass a scoped `ars0n_mcp_...` Bearer token against `https://your-do
 
 ### Optional: load fewer tools
 
-The full list has 163 tools and is about 405,000 characters long, roughly 100,000 tokens. That only matters when your assistant loads every tool at the start. To load the tools for one kind of target, add `?tools=` to the address:
+The full list has 163 tools and is about 407,000 characters long, roughly 100,000 tokens. That only matters when your assistant loads every tool at the start. To load the tools for one kind of target, add `?tools=` to the address:
 
 ```bash
 claude mcp add --transport http ars0n-framework "http://127.0.0.1:3001/mcp?tools=wildcard" --header "Authorization: Bearer ars0n_mcp_YOUR_TOKEN"
 ```
 
-- **`core`:** 64,000 characters. Targets, scans, results, goals, notes, the knowledge base and these docs.
-- **`wildcard`:** 77,000 characters.
-- **`company`:** 92,000 characters.
-- **`url`:** 355,000 characters.
+- **`core`:** 66,000 characters. Targets, scans, results, goals, notes, the knowledge base and these docs.
+- **`wildcard`:** 79,000 characters.
+- **`company`:** 94,000 characters.
+- **`url`:** 364,000 characters.
 - **`all`:** Everything. This is the default.
 
 Every set contains the `core` tools. See [MCP server](../reference/mcp-server.md) for the details.

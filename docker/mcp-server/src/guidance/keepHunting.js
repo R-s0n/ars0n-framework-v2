@@ -149,7 +149,7 @@ const AXES = [
   'Values: encodings, double-encoding, polyglots, type juggling, boundary and overflow, unicode normalization, and an OOB canary in every field.',
   'Verbs and method-override: HEAD, OPTIONS, PUT, PATCH, DELETE, and X-HTTP-Method-Override on an endpoint that only answered GET.',
   'Content-types and body shapes: JSON vs form vs multipart vs XML, array-wrap and nested-object spellings of the same parameter.',
-  'Hosts and vhosts: siblings, staging, internal names from certs/JS/env files, and the Host header swapped to each.',
+  'Hosts and vhosts: siblings, staging, internal names from certs/JS/env files, and the Host header swapped to each. A sister host that is not in scope is a question for the user first.',
   'Archived and historical URLs (wayback, gau, commoncrawl): endpoints and params the live crawl never saw because the UI no longer links them.',
   'Re-read the JS and any mobile/APK build: lazy chunks, dead feature-flagged routes, legacy and internal API versions, hardcoded endpoints.',
   'Auth states and roles: unauthenticated, a second account, a lower-privilege role, an expired or cross-tenant token, no token at all.',

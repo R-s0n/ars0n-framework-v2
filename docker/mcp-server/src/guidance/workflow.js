@@ -401,8 +401,8 @@ module.exports = {
     tool: 'The hosts a multi-host URL scan will actually cover: the direct host plus every in-scope ' +
       'adjacent host the manual crawl observed, with the saved selection flagged.',
     lies: 'hostMode "default" resolves fresh at run time, so this list grows as crawling finds ' +
-      'hosts. An out-of-scope host is absent entirely rather than present and unticked, so a short ' +
-      'list can mean a narrow scope rather than a small estate.',
+      'hosts. A host that waits for the user is absent rather than present and unticked, so a short ' +
+      'list can mean that nobody allowed the others yet. manage_scope_rules action:"list" names them.',
     next: 'manage_tool_config, then run_scan',
     derived: true,
   },
