@@ -4,11 +4,15 @@
 // the scope filter, and a whole JavaScript API surface collapsing into a single endpoint row.
 
 import {
-  getBaseDomain,
   normalizeTargetUrl,
-  normalizeHostEntry,
-  buildScopeHosts,
-  hostInScope,
+  readTargetScope,
+  judgeCapture,
+  judgeHost,
+  undecidedHosts,
+  hookHosts,
+  describeTargetScope,
+  decisionNote,
+  unsentExtraHosts,
   isStaticMedia,
   extractEndpoint,
   deriveGraphQLOperation,
@@ -28,10 +32,6 @@ import {
   normalizeFormData,
   encodeFormBody,
   extractWebRequestBody,
-  hostsForTarget,
-  withHostForTarget,
-  withoutHostForTarget,
-  migrateExtraHostStorage,
 } from './scope.js';
 
 import {
@@ -64,47 +64,160 @@ function section(name) {
   console.log(`\n--- ${name} ---`);
 }
 
-const scopeFor = (target, settings = { includeSubdomains: true }) =>
-  buildScopeHosts(normalizeTargetUrl(target), settings);
+const hostRow = (host, state, more) => ({
+  host, state, in_scope: ['own', 'visited', 'allowed', 'whole_domain', 'rule'].includes(state),
+  requests: 1, decided: ['allowed', 'sign_in', 'off'].includes(state), auth_host: state === 'sign_in',
+  same_domain: host === 'example.com' || host.endsWith('.example.com'), ...more,
+});
+const ruleRow = (canonical, more) => ({ id: canonical, canonical, enabled: true, ...more });
+const hostsAnswer = (hosts = [], boundary) => ({
+  boundary: { host: 'app.example.com', www_host: 'www.app.example.com', domain: 'example.com', whole_domain: false, rules_decide: false, ...boundary },
+  hosts: hosts.map((h) => h),
+  scope_version: 'v1',
+});
+const ok = (body) => ({ ok: true, status: 200, body });
+const scopeOf = (hosts, rules = [], boundary) =>
+  readTargetScope(ok(hostsAnswer(hosts, boundary)), ok({ rules }));
+const recorded = (scope, url) => judgeCapture(scope, url).capture;
+const errorOf = (fn) => {
+  try { fn(); return ''; } catch (error) { return error.message; }
+};
 
 /* ------------------------------------------------------------------ scope */
 
-section('scope: the reported "only GET" case');
-let s = scopeFor('https://app.example.com');
-check('sibling API subdomain is in scope', hostInScope('api.example.com', s), true);
-check('the target itself is in scope', hostInScope('app.example.com', s), true);
+section('scope: the whole domain of the target is recorded, and nothing beside it');
+{
+  const scope = scopeOf([]);
+  check('the target', recorded(scope, 'https://app.example.com/'), true);
+  check('its www twin', recorded(scope, 'https://www.app.example.com/'), true);
+  check('a host of its domain nobody decided about', recorded(scope, 'https://api.example.com/v1'), true);
+  check('the domain itself', recorded(scope, 'https://example.com/'), true);
+  check('a name that only ends the same', recorded(scope, 'https://notexample.com/'), false);
+  check('a name that only starts the same', recorded(scope, 'https://example.com.evil.net/'), false);
+  check('a websocket', recorded(scope, 'wss://api.example.com/live'), true);
+  check('a host with an underscore', recorded(scope, 'https://my_app.example.com/'), true);
+  check('a rejected host is named', judgeCapture(scope, 'https://CDN.example.net/x').outOfScopeHost, 'cdn.example.net');
+}
 
-section('scope: no over-capture');
-s = scopeFor('https://example.com');
-check('notexample.com rejected', hostInScope('notexample.com', s), false);
-check('evil-example.com.attacker.net rejected', hostInScope('evil-example.com.attacker.net', s), false);
-check('example.com.evil.net rejected', hostInScope('example.com.evil.net', s), false);
-check('cdn.example.com accepted', hostInScope('cdn.example.com', s), true);
+section('scope: without a domain only the target is recorded');
+{
+  const local = scopeOf([], [ruleRow('!/logout')], { host: 'localhost', www_host: '', domain: '' });
+  check('localhost', recorded(local, 'http://localhost:3000/'), true);
+  check('a path rule holds there too', recorded(local, 'http://localhost:3000/logout'), false);
+  check('no other name', recorded(local, 'http://intranet:3000/'), false);
+  const address = scopeOf([], [], { host: '10.0.0.18', www_host: '', domain: '' });
+  check('an address', recorded(address, 'https://10.0.0.18:8443/'), true);
+  check('not its neighbour', recorded(address, 'https://10.0.0.19/'), false);
+  const v6 = scopeOf([], [], { host: '::1', www_host: '', domain: '' });
+  check('an IPv6 address', recorded(v6, 'http://[::1]:8080/'), true);
+  check('the page hook gets it as the page spells it', hookHosts(v6), ['[::1]']);
+  const shared = scopeOf([], [], { host: 'app.pages.example', www_host: '', domain: '' });
+  check('a neighbour on shared hosting', recorded(shared, 'https://other.pages.example/'), false);
+}
 
-section('scope: strict mode');
-s = scopeFor('https://app.example.com', { includeSubdomains: false });
-check('sibling rejected when subdomains off', hostInScope('api.example.com', s), false);
-check('target accepted', hostInScope('app.example.com', s), true);
+section('scope: what was decided about a host');
+{
+  const scope = scopeOf([
+    hostRow('api.example.net', 'allowed'),
+    hostRow('login.example.org', 'sign_in'),
+    hostRow('sso.example.com', 'sign_in'),
+    hostRow('static.example.com', 'off'),
+    hostRow('tracker.example.net', 'off'),
+  ]);
+  check('an allowed host elsewhere', recorded(scope, 'https://api.example.net/'), true);
+  check('exactly that one', recorded(scope, 'https://eu.api.example.net/'), false);
+  check('a host for signing in', judgeCapture(scope, 'https://login.example.org/token'), { capture: true, authHost: true });
+  check('and what is below it', recorded(scope, 'https://eu.login.example.org/'), true);
+  check('one on the own domain', recorded(scope, 'https://sso.example.com/'), true);
+  check('a host that is off', recorded(scope, 'https://static.example.com/a.js'), false);
+  check('and what is below it', recorded(scope, 'https://eu.static.example.com/a.js'), false);
+  check('only undecided hosts are asked about',
+    undecidedHosts(scope, { 'static.example.com': 3, 'cdn.example.net': 2, 'a.tracker.example.net': 1 }), { 'cdn.example.net': 2 });
 
-section('scope: multi-label public suffixes');
-check('base of app.example.co.uk', getBaseDomain('app.example.co.uk'), 'example.co.uk');
-s = scopeFor('https://app.example.co.uk');
-check('api.example.co.uk accepted', hostInScope('api.example.co.uk', s), true);
-check('unrelated.co.uk rejected', hostInScope('unrelated.co.uk', s), false);
+  const above = scopeOf([hostRow('example.com', 'off')]);
+  check('a host above the target is off alone', [recorded(above, 'https://example.com/'), recorded(above, 'https://app.example.com/')], [false, true]);
+  const both = scopeOf([hostRow('sso.example.com', 'off', { auth_host: true })]);
+  check('a host that is off for tools is still recorded for signing in', recorded(both, 'https://sso.example.com/'), true);
+}
 
-section('scope: cross-domain API added by hand');
-s = scopeFor('https://app.example.com', { includeSubdomains: true, extraHosts: ['https://api.other-cdn.io/v2/'] });
-check('extra host normalized and honoured', hostInScope('api.other-cdn.io', s), true);
-check('subdomain of extra host honoured', hostInScope('eu.api.other-cdn.io', s), true);
-check('unrelated host still rejected', hostInScope('tracking.evil.net', s), false);
+section('scope: rules');
+{
+  const denied = scopeOf([hostRow('login.example.org', 'sign_in')],
+    [ruleRow('!/logout'), ruleRow('!cdn.example.com'), ruleRow('!login.example.org'), ruleRow('!off.example.com', { enabled: false })]);
+  check('a denied path', judgeCapture(denied, 'https://app.example.com/logout'), { capture: false });
+  check('says nothing against the host', judgeHost(denied, 'app.example.com').capture, true);
+  check('a denied host', recorded(denied, 'https://cdn.example.com/'), false);
+  check('a deny also stops a host for signing in', recorded(denied, 'https://login.example.org/'), false);
+  check('a rule that is off', recorded(denied, 'https://off.example.com/'), true);
+  check('a denied host is not asked about', undecidedHosts(denied, { 'cdn.example.com': 1 }), {});
 
-section('scope: host entry normalization');
-check('bare host', normalizeHostEntry('Api.Example.com'), 'api.example.com');
-check('wildcard stripped', normalizeHostEntry('*.example.com'), 'example.com');
-check('full url reduced to host', normalizeHostEntry('https://api.example.com/v1/users?a=1'), 'api.example.com');
-check('port stripped', normalizeHostEntry('api.example.com:8443'), 'api.example.com');
-check('garbage rejected', normalizeHostEntry('not a host'), null);
-check('single label rejected', normalizeHostEntry('localhost'), null);
+  const own = scopeOf([], [ruleRow('=shop.example.com'), ruleRow('@idp.example.org')], { rules_decide: true });
+  check('allow rules replace the domain', [recorded(own, 'https://shop.example.com/'), recorded(own, 'https://app.example.com/')], [true, false]);
+  check('a rule can mark a host for signing in', judgeCapture(own, 'https://idp.example.org/token'), { capture: true, authHost: true });
+  check('the page hook hears of both', hookHosts(own).slice(-2), ['shop.example.com', 'idp.example.org']);
+
+  const parent = readTargetScope(ok(hostsAnswer()), ok({ rules: [], inherited_rules: [ruleRow('app.example.com', { level: 1 })] }));
+  check('a rule of a target above narrows', [recorded(parent, 'https://app.example.com/'), recorded(parent, 'https://api.example.com/')], [true, false]);
+}
+
+section('scope: no answer means no scope');
+{
+  const { boundary, ...older } = hostsAnswer();
+  check('an older framework', errorOf(() => readTargetScope(ok(older), ok({ rules: [] }))).startsWith('Update the framework.'), true);
+  check('one without the route', errorOf(() => readTargetScope({ ok: false, status: 404, body: {} }, ok({}))).startsWith('Update the framework.'), true);
+  check('the framework says why', errorOf(() => readTargetScope({ ok: false, status: 500, body: { error: 'scope_unreadable', message: 'The scope could not be read.' } }, ok({}))),
+    'The scope could not be read.');
+  check('rules that cannot be read', errorOf(() => readTargetScope(ok(hostsAnswer()), { ok: false, status: 502, body: {} })),
+    'The framework did not say what this target covers (HTTP 502).');
+  check('no pairing', errorOf(() => readTargetScope({ ok: false, status: 401, body: { message: 'token expired' } }, ok({}))),
+    'The extension is not paired. Pair it again in the connection settings.');
+  check('a rule this version does not know', errorOf(() => scopeOf([], [ruleRow('??new')])).startsWith('This extension cannot read the scope rule "??new".'), true);
+}
+
+section('scope: what the popup shows');
+{
+  const lineOf = (hosts, boundary) => describeTargetScope(hostsAnswer(hosts, boundary)).line;
+  check('the target and its twin', lineOf([hostRow('app.example.com', 'own')]), 'In scope: app.example.com and www.app.example.com');
+  check('one host', lineOf([], { host: 'localhost', www_host: '', domain: '' }), 'In scope: localhost');
+  check('more hosts', lineOf([hostRow('a.example.com', 'visited'), hostRow('api.example.net', 'allowed')]),
+    'In scope: app.example.com, www.app.example.com and 2 more hosts');
+  check('the whole domain', lineOf([hostRow('a.example.com', 'whole_domain')], { whole_domain: true }), 'In scope: every host of example.com');
+  check('the whole domain and a host elsewhere', lineOf([hostRow('api.example.net', 'allowed')], { whole_domain: true }),
+    'In scope: every host of example.com and 1 more host');
+  check('rules', lineOf([hostRow('a.example.com', 'rule')], { rules_decide: true }), 'In scope: what the allow rules cover');
+
+  const view = describeTargetScope(hostsAnswer([
+    hostRow('app.example.com', 'own'), hostRow('a.example.com', 'visited'), hostRow('api.example.net', 'allowed'),
+    hostRow('login.example.org', 'sign_in'), hostRow('idp.example.org', 'sign_in', { decided: false }),
+    hostRow('b.example.com', 'waiting', { requests: 34 }), hostRow('fonts.example.net', 'waiting'), hostRow('c.example.com', 'off'),
+  ]));
+  check('only a decision can be undone', view.inScope, [{ host: 'a.example.com', undo: false }, { host: 'api.example.net', undo: true }]);
+  check('also for signing in', view.signIn, [{ host: 'login.example.org', undo: true }, { host: 'idp.example.org', undo: false }]);
+  check('hosts of the own domain wait, third parties do not', view.waiting, [{ host: 'b.example.com', count: 34 }]);
+  check('it says that more is recorded', view.recorded, 'All of example.com is recorded, but tools only use the hosts in scope.');
+  check('unless that is not so', describeTargetScope(hostsAnswer([], { domain: '' })).recorded, '');
+}
+
+section('scope: what a decision did not change');
+{
+  const note = (decision, state, inScope, reason) => decisionNote(decision, { host: 'a.example.com', state, in_scope: inScope, reason });
+  check('allowed', note('allow', 'allowed', true), '');
+  check('allowed, but a rule keeps it out', note('allow', 'denied', false, 'the scope rule is: DENY a.example.com'),
+    'a.example.com is still not in scope: the scope rule is: DENY a.example.com.');
+  check('for signing in', note('signIn', 'sign_in', false), '');
+  check('for signing in, but a rule denies it', note('signIn', 'denied', false, 'no scope rule allows it'),
+    'a.example.com is still not in scope: no scope rule allows it.');
+  check('undone', note('undo', 'waiting', false, 'nobody allowed it yet'), '');
+  check('undone, but a page was opened there', note('undo', 'visited', true), 'a.example.com stays in scope because you opened a page there.');
+}
+
+section('scope: hosts an older version kept in the browser');
+{
+  const known = [hostRow('app.example.com', 'own'), hostRow('off.example.net', 'off'), hostRow('seen.example.com', 'waiting')];
+  check('a decision in the framework is newer',
+    unsentExtraHosts(['off.example.net', 'seen.example.com', 'new.example.net', 'app.example.com'], known), ['seen.example.com', 'new.example.net']);
+  check('nothing kept', unsentExtraHosts(undefined, known), []);
+}
 
 section('scope: target saved without a scheme');
 check('parses without scheme', normalizeTargetUrl('app.example.com') !== null, true);
@@ -335,6 +448,11 @@ check('response body from hook applied', m.responseBody, '{"token":"xyz"}');
 check('real tab id kept over null', m.tabId, 7);
 check('redirect chain kept', m.redirectChain.length, 1);
 check('merge bookkeeping preserved', m._mergeUntil, 1000);
+check('no source saw a page', m.pageOpened, false);
+check('a page one source saw stays a page', [
+  mergeCaptures({ ...fromWebRequest, pageOpened: true }, { ...fromHook, pageOpened: false }, PRECEDENCE).pageOpened,
+  mergeCaptures({ ...fromWebRequest, pageOpened: false }, { ...fromHook, pageOpened: true }, PRECEDENCE).pageOpened,
+], [true, true]);
 
 section('merge: precedence when both sides have a value');
 const hookBody = { ...fromHook, responseBody: 'hook-body' };
@@ -436,6 +554,9 @@ section('out-of-scope list: trimming keeps the busiest but preserves order');
   const ascending = indexes.every((v, i) => i === 0 || indexes[i - 1] < v);
   check('survivors stay in first-seen order, not count order', ascending, true);
   check('trim only fires above the limit', OBSERVED_HOST_LIMIT > OBSERVED_HOST_KEEP, true);
+
+  const own = Object.keys(trimObservedHosts({ 'quiet.example.net': 0, 'example.net': 0, 'notexample.net': 0, ...observed }, 'example.net'));
+  check('hosts of the target\'s own domain are kept first', [own.slice(0, 2), own.length], [['quiet.example.net', 'example.net'], OBSERVED_HOST_KEEP]);
 }
 
 section('webRequest bodies: a parsed form is re-encoded, never JSON-stringified');
@@ -517,51 +638,6 @@ section('webRequest bodies: extraction keeps the structure and loses nothing');
     b: ['2', '3'],
   });
   check('an empty form is null rather than an empty object', normalizeFormData({}), null);
-}
-
-section('extra scope hosts belong to a target, not to the browser');
-{
-  // A host added while testing one application must not be in scope when the next recording starts
-  // against a different one. This is not cosmetic: the popup ships this list as the capture
-  // boundary, and the server then treats an observed host as one the operator authorized its
-  // scanners to contact.
-  let byTarget = {};
-  byTarget = withHostForTarget(byTarget, 'target-a', 'api.a.example.com');
-  byTarget = withHostForTarget(byTarget, 'target-b', 'api.b.example.com');
-
-  check('each target keeps its own', hostsForTarget(byTarget, 'target-a'), ['api.a.example.com']);
-  check('and cannot see the other one', hostsForTarget(byTarget, 'target-b'), ['api.b.example.com']);
-  check('an unknown target starts clean', hostsForTarget(byTarget, 'target-c'), []);
-
-  check('a full URL is normalized to a host', hostsForTarget(withHostForTarget({}, 't', 'https://api.x.com/p'), 't'), [
-    'api.x.com',
-  ]);
-  check('a wildcard is normalized too', hostsForTarget(withHostForTarget({}, 't', '*.x.com'), 't'), ['x.com']);
-  check('an unusable value is refused', withHostForTarget({}, 't', 'not a host'), {});
-  check('and so is one with no target to own it', withHostForTarget({}, '', 'api.x.com'), {});
-
-  // Returning the same reference is how a caller knows no write is needed.
-  check('adding a duplicate is a no-op', withHostForTarget(byTarget, 'target-a', 'api.a.example.com') === byTarget, true);
-
-  const removed = withoutHostForTarget(byTarget, 'target-a', 'api.a.example.com');
-  check('removal only touches its own target', hostsForTarget(removed, 'target-a'), []);
-  check('leaving the other alone', hostsForTarget(removed, 'target-b'), ['api.b.example.com']);
-}
-
-section('the retired global host list is parked, not adopted');
-{
-  // There is no record of which target the old flat list was typed for: the session state that knew
-  // lives in chrome.storage.session and does not survive a browser restart. Adopting it would
-  // recreate the very leak this shape removes, so it is moved aside and stops counting as scope.
-  const migrated = migrateExtraHostStorage({ extraHosts: ['leftover.example.com'] });
-  check('no target inherits it', migrated.byTarget, {});
-  check('the old key stops being scope', migrated.writes.extraHosts, []);
-  check('but nothing an operator typed is destroyed', migrated.writes.extraHostsLegacy, ['leftover.example.com']);
-
-  const clean = migrateExtraHostStorage({ extraHostsByTarget: { t: ['api.x.com'] } });
-  check('an already-migrated store needs no write', clean.writes, null);
-  check('and keeps its buckets', clean.byTarget, { t: ['api.x.com'] });
-  check('a legacy array is never mistaken for the map', migrateExtraHostStorage({ extraHostsByTarget: ['bad'] }).byTarget, {});
 }
 
 /* ------------------------------------------------------------------ */

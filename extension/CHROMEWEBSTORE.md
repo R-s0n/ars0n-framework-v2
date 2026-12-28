@@ -1,18 +1,18 @@
 # Chrome Web Store Submission Guide: Ars0n Framework Manual Crawling Extension
 
 ## Single-Purpose Statement
-Captures authorized HTTP/HTTPS traffic and login sequences from in-scope bug bounty target domains during an operator-initiated manual crawl or authentication recording session, and forwards them to the operator's own self-hosted Ars0n Framework v2 instance.
+Captures authorized HTTP/HTTPS traffic and login sequences from the domain of the chosen bug bounty target, and hosts the operator allowed, during an operator-initiated manual crawl or authentication recording session, and forwards them to the operator's own self-hosted Ars0n Framework v2 instance.
 
 ## Permission Justifications
 
 | Permission | Scope | Justification |
 |---|---|---|
-| `tabs` | Required | Identify active tab URLs against the operator's target scope rules and attach/detach capture overlays only on in-scope target tabs. |
+| `tabs` | Required | Compare tab URLs with the hosts recorded for the target, so that Deep Capture attaches only there, show the recording overlay, and notice when a page Chrome loaded ahead is opened. |
 | `storage` | Required | Persist connection settings (framework URL, scoped extension token via `chrome.storage.session` / `local`, scope rules, and capture toggles) across service worker restarts. |
 | `alarms` | Required | Drive periodic flush batches and session heartbeat reconciliation while a capture session is active without keeping an idle persistent background page alive. |
-| `webRequest` | Required | Observe HTTP request/response metadata (methods, URLs, status codes, headers) for in-scope target domains during an active manual crawl or authentication flow recording. |
+| `webRequest` | Required | Observe HTTP request/response metadata (methods, URLs, status codes, headers) for the hosts recorded for the target during an active manual crawl, and for every host during an authentication flow recording, because a sign-in usually leaves the target's domain. |
 | `debugger` | **Optional (`optional_permissions`)** | Requested strictly on user click when the operator opts into **Deep Capture** to record full document navigation and subresource response bodies via Chrome DevTools Protocol (`Network.getResponseBody`). Not requested or attached unless explicitly enabled. |
-| `<all_urls>` (`host_permissions`) | Required | Authorized bug bounty and penetration testing targets span arbitrary customer-owned domains chosen dynamically by the operator inside Ars0n Framework v2. Traffic is filtered client-side by the active target's scope rules and never leaves the operator's configured Ars0n Framework endpoint. |
+| `<all_urls>` (`host_permissions`) | Required | Authorized bug bounty and penetration testing targets span arbitrary customer-owned domains chosen dynamically by the operator inside Ars0n Framework v2. During a manual crawl, only the target's own domain and hosts the operator allowed or marked for signing in are recorded; other hosts are only counted by name. What is recorded never goes anywhere but the operator's configured Ars0n Framework endpoint. |
 
 ## Privacy & Data Handling Disclosure
 - **Privacy Policy URL:** `https://ars0nsecurity.com/privacy/extension`

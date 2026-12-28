@@ -9,7 +9,7 @@
 
 import {
   setState, getState, enqueueOrMerge, loadQueue, clearState,
-  getQueueOwner, setQueueOwner, stripInternal, newCaptureUid,
+  getQueueOwner, setQueueOwner, stripInternal, newCaptureUid, updateSession,
   QUEUE_KEY, QUEUE_OWNER_KEY, STATE_KEY,
 } from './state.js';
 
@@ -128,6 +128,15 @@ section('stripInternal uploads captureUid but drops the merge bookkeeping');
   ok('captureUid kept (server dedup key)', clean.captureUid === 'uid-1');
   ok('_mergeKey stripped', clean._mergeKey === undefined);
   ok('_mergeUntil stripped', clean._mergeUntil === undefined);
+}
+
+section('updateSession leaves a session that ended or changed alone');
+{
+  await activeState(installChrome());
+  check('the running session takes it', [await updateSession('s1', { scopeError: 'x' }), (await getState()).scopeError], [true, 'x']);
+  check('another session does not', [await updateSession('s0', { scopeError: 'y' }), (await getState()).scopeError], [false, 'x']);
+  await clearState();
+  check('nor does a stopped one', [await updateSession('s1', { active: true }), (await getState()).active], [false, false]);
 }
 
 /* ------------------------------------------------------------------ */

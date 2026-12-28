@@ -37,14 +37,20 @@ import {
   persistQueue,
   getQueueOwner,
   setQueueOwner,
-  commitReopenState,
+  updateSession,
 } from './lib/state.js';
 
 import {
   normalizeTargetUrl,
-  normalizeHostEntry,
-  buildScopeHosts,
-  hostInScope,
+  readTargetScope,
+  judgeCapture,
+  judgeHost,
+  undecidedHosts,
+  hookHosts,
+  describeTargetScope,
+  HOST_DECISIONS,
+  decisionNote,
+  unsentExtraHosts,
   isStaticMedia,
   buildEndpointName,
   deriveGraphQLOperation,
@@ -67,12 +73,6 @@ import {
 } from './lib/scope.js';
 
 import {
-  normalizeAuthority,
-  decide as decideScope,
-  parseRule as parseScopeRule,
-} from './lib/scoperules.js';
-
-import {
   configureDeepCapture,
   syncAttachments,
   detachAll,
@@ -84,6 +84,8 @@ import {
   applyRequestHeadersStage,
   closeRedirectHop,
   isBrowserRedirect,
+  isPageLoad,
+  isPreload,
   methodAfterRedirect,
   splitRedirectedHook,
   withoutFragment,
@@ -238,31 +240,12 @@ function maxMediaBytes(state) {
   return typeof configured === 'number' && configured > 0 ? configured : MEDIA_BODY_MAX_BYTES;
 }
 
-// Whether anything on a host can be in scope. A rule about a path says nothing against the rest of the host.
-function hostStaysInScope(state, host) {
-  const scopeHosts = state.scopeHosts || [];
-  const rules = state.scopeRules || [];
-  if (!rules.length) return hostInScope(host, scopeHosts);
-  const aboutHosts = rules
-    .filter((r) => !(r.effect === 'deny' && r.path))
-    .map((r) => (r.path ? { ...r, path: '' } : r));
-  return decideScope(aboutHosts, normalizeAuthority(host, 'https'),
-    { boundary: (h) => hostInScope(h, scopeHosts) }).allowed;
-}
-
-// Shared predicate so all three sources agree on what is in scope.
+// Shared predicate so all three sources agree on what is recorded.
 //
-// Two boundaries live here. Allow rules of this target take the place of the host list. Without one, the
-// host list is the boundary, less what the deny rules shut out.
-//
-// This verdict is a local optimisation, never authorization. The server re-decides every capture at
-// ingest with the same algorithm, so the worst a divergence here can do is record something the
-// server then discards.
+// The framework says what the target covers, see readTargetScope. It stores what it gets and does not judge
+// it again, so what passes here is kept. Whether a tool may send a host anything is decided there, each time.
 function shouldCapture(url, state) {
-  const rules = state.scopeRules || [];
-  const authHosts = state.authHosts || [];
-  if (!state.active) return { capture: false };
-  if (!rules.length && !state.scopeHosts.length && !authHosts.length) return { capture: false };
+  if (!state.active || !state.scope) return { capture: false };
 
   let parsed;
   try {
@@ -283,37 +266,12 @@ function shouldCapture(url, state) {
     /* apiBase malformed; fall through */
   }
 
-  if (rules.length) {
-    const subject = normalizeAuthority(url);
-    const boundary = (host) => hostInScope(host, state.scopeHosts || []);
-    const verdict = decideScope(rules, subject, { boundary });
-    if (!verdict.allowed) {
-      // An auth host is RECORDED even when out of scope, so the session it mints can be refreshed.
-      // This is passive capture, never attack traffic, and the server keeps it out of every scan.
-      // Two ways a host is an auth host: an auth-effect scope RULE (verdict.auth) or the per-host
-      // auth_host flag (the authHosts list). A deny is never rescued: verdict.auth is false under a
-      // deny, and the authHosts branch guards on reason !== 'rule_deny'.
-      if (verdict.auth || (verdict.reason !== 'rule_deny' && hostInScope(parsed.hostname, authHosts))) {
-        return { capture: true, authHost: true };
-      }
-      // The popup offers this host to be added, which is no help when a rule shuts out only this path.
-      if (hostStaysInScope(state, parsed.hostname)) return { capture: false };
-      return { capture: false, outOfScopeHost: (subject ? subject.host : parsed.hostname).toLowerCase() };
-    }
-  } else if (!hostInScope(parsed.hostname, state.scopeHosts)) {
-    // Same auth-host rescue on the host-list path: there is no explicit-deny concept here (a host is
-    // simply not in the list), so a classified auth host is recorded.
-    if (hostInScope(parsed.hostname, authHosts)) {
-      return { capture: true, authHost: true };
-    }
-    return { capture: false, outOfScopeHost: parsed.hostname.toLowerCase() };
-  }
-
-  if (state.settings && !state.settings.captureStatic && isStaticMedia(parsed.pathname)) {
+  const verdict = judgeCapture(state.scope, url);
+  if (verdict.capture && !verdict.authHost &&
+      state.settings && !state.settings.captureStatic && isStaticMedia(parsed.pathname)) {
     return { capture: false };
   }
-
-  return { capture: true };
+  return verdict;
 }
 
 /* ------------------------------------------------------------------ queue plumbing */
@@ -323,11 +281,8 @@ async function submitCapture(raw, source) {
   const state = await getState();
   if (!state.active || !state.sessionId) return;
 
-  const check = shouldCapture(raw.url, state);
-  if (!check.capture) {
-    if (check.outOfScopeHost) noteOutOfScope(check.outOfScopeHost);
-    return;
-  }
+  // The webRequest source counts what is not recorded, because it sees every request once.
+  if (!shouldCapture(raw.url, state).capture) return;
 
   const limit = maxBodyBytes(state);
 
@@ -381,6 +336,7 @@ async function submitCapture(raw, source) {
     mimeType: responseContentType || 'unknown',
     graphqlOperation: graphqlOperation || '',
     resourceType: raw.resourceType || '',
+    pageOpened: Boolean(raw.pageOpened),
     initiator: raw.initiator || '',
     redirectChain: raw.redirectChain || [],
     error: raw.error || '',
@@ -523,6 +479,7 @@ function flushQueue(options) {
 
 async function runFlush(options) {
   try {
+    await flushOutOfScope();
     const state = await getState();
     if (!state.active || !state.sessionId) return;
     if (!options.force && Date.now() < crawlUploadHoldUntil) {
@@ -550,6 +507,7 @@ async function runFlush(options) {
         result = await postJSON(`${state.apiBase}/manual-crawl/capture/batch`, {
           sessionId: state.sessionId,
           captures: dedupeBlobsForUpload(batch.map(stripInternal)),
+          observedOutOfScope: state.observedOutOfScope,
         });
       } catch (error) {
         // A stalled upload that postJSON aborted, or a transient network drop. The batch is kept in
@@ -682,7 +640,7 @@ async function dropFromQueue(uploadedUids) {
 
 // Bounds a raw GET the way postJSON bounds its POST. Without it, a socket the framework accepts but
 // never answers (backend busy on the same localhost origin, a half-open socket after sleep) leaves
-// the await pending forever. fetchScopeRules is awaited on the synchronous Start path, so an
+// the await pending forever. Start waits for the scope of the target, so an
 // unbounded stall there wedged Start entirely and pinned the worker alive to Chrome's ~5-min cap.
 async function fetchWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController();
@@ -791,6 +749,10 @@ async function sendHeartbeat(force) {
     }));
     await updateState({ lastHeartbeatAt: Date.now(), lastError: null, pairAgain: false, reopenAttempts: 0 });
     if (state.pairAgain) await applyBadge();
+    // Somebody changed the scope, or a page was opened on a new host.
+    if (state.scopeError || (result.body.scopeVersion && result.body.scopeVersion !== state.scope.version)) {
+      await refreshScope(state.scopeTargetId).catch(() => {}); // the popup shows scopeError
+    }
     void broadcastState();
     return;
   }
@@ -860,28 +822,10 @@ async function startCaptureSession(settings, frameworkUrl) {
     }
     if (!settings.scopeTargetId) throw new Error('No scope target selected');
 
-    const scopeHosts = buildScopeHosts(targetUrlObj, settings);
-    // Rules are fetched before the session opens, so the very first request of a recording is
-    // judged by the same boundary as the last one. Fetching after would leave a window in which the
-    // host list alone decides, and on a target whose rules exist to NARROW that list, the window is
-    // one where out-of-scope traffic gets recorded.
-    const ruleLoad = await fetchScopeRules(apiBase, settings.scopeTargetId);
-    const scopeRules = ruleLoad.rules;
-    if (ruleLoad.error) console.error('[MANUAL-CRAWL]', ruleLoad.error);
-
-    // Auth hosts the operator classified for this target, so the first request to one is rescued and
-    // recorded rather than dropped. Fetched before the session opens, like the scope rules, so the
-    // capturer starts enforcing the right boundary on request one.
-    const authHosts = await fetchAuthHosts(apiBase, settings.scopeTargetId);
-    if (authHosts.length) {
-      console.log('[MANUAL-CRAWL] Auth hosts (recorded for refresh, never scanned):', authHosts);
-    }
-    if (scopeRules.length) {
-      console.log('[MANUAL-CRAWL] Starting session. Scope rules in force:',
-        scopeRules.map((r) => r.kind + ':' + r.value));
-    } else {
-      console.log('[MANUAL-CRAWL] Starting session. In-scope hosts:', scopeHosts);
-    }
+    // Read before the session opens, so the very first request of a recording is judged by the same scope
+    // as the last one. Without a scope there is no recording.
+    const { scope } = await loadTargetScope(apiBase, settings.scopeTargetId);
+    console.log('[MANUAL-CRAWL] Starting session. Recorded:', hookHosts(scope));
 
     const result = await postJSON(`${apiBase}/manual-crawl/start`, {
       targetUrl: targetUrlObj.origin,
@@ -914,10 +858,7 @@ async function startCaptureSession(settings, frameworkUrl) {
       sessionId: result.body.sessionId,
       scopeTargetId: result.body.scopeTargetId || settings.scopeTargetId,
       targetUrl: targetUrlObj.origin,
-      scopeHosts,
-      scopeRules,
-      scopeRulesError: ruleLoad.error,
-      authHosts,
+      scope,
       settings,
       apiBase,
       startedAt: Date.now(),
@@ -937,7 +878,7 @@ async function startCaptureSession(settings, frameworkUrl) {
     if (resumed) scheduleFlush(0);
 
     console.log('[MANUAL-CRAWL] Session started:', result.body.sessionId);
-    return { success: true, sessionId: result.body.sessionId, scopeHosts };
+    return { success: true, sessionId: result.body.sessionId };
   } catch (error) {
     console.error('[MANUAL-CRAWL] Failed to start session:', error);
     await detachAll();
@@ -964,7 +905,12 @@ async function stopCaptureSession(options) {
       }
       if (opts.notifyFramework !== false) {
         try {
-          await postJSON(`${state.apiBase}/manual-crawl/stop`, { sessionId: state.sessionId, stats });
+          await flushOutOfScope();
+          await postJSON(`${state.apiBase}/manual-crawl/stop`, {
+            sessionId: state.sessionId,
+            stats,
+            observedOutOfScope: (await getState()).observedOutOfScope,
+          });
         } catch (error) {
           console.warn('[MANUAL-CRAWL] Could not notify framework of stop:', error.message);
         }
@@ -974,6 +920,7 @@ async function stopCaptureSession(options) {
     await chrome.alarms.clear(KEEPALIVE_ALARM);
     await detachAll();
     pending.clear();
+    preloadedPages.clear();
     await clearState();
     if (opts.reason) await updateState({ lastError: opts.reason });
     await applyBadge();
@@ -1071,7 +1018,7 @@ async function reopenCaptureSession(prevState, attemptNumber) {
     // this compare-and-set - serialised on the same write chain as clearState - then bails instead of
     // silently reactivating a session the operator ended. The visible notice means even a CORRECT
     // auto-resume is not signalled only by the REC badge.
-    const committed = await commitReopenState(prevState.sessionId, {
+    const committed = await updateSession(prevState.sessionId, {
       active: true,
       sessionId: newSessionId,
       scopeTargetId: newTarget,
@@ -1108,113 +1055,99 @@ async function reopenCaptureSession(prevState, attemptNumber) {
   }
 }
 
-// Recomputes scope from current settings and pushes it everywhere it is enforced.
-// Extra scope hosts are stored against the target they were added for, so the next recording on a
-// different target starts from that target's own host alone. Writing a flat list here was what let
-// a host added during one engagement stay in scope for the next one.
-async function persistExtraHostsForTarget(scopeTargetId, extraHosts) {
-  if (!scopeTargetId) return;
+/* ------------------------------------------------------------------ the scope of a target */
+
+const FRAMEWORK_UNREACHABLE = 'The framework cannot be reached. Check that it is running, then try again.';
+
+// Reads what a target covers: `scope` for the recording, `view` for the popup. Throws with a sentence for
+// the user when the framework does not say.
+async function loadTargetScope(apiBase, scopeTargetId) {
+  const read = () => Promise.all([
+    getJSON(`${apiBase}/manual-crawl/hosts/${scopeTargetId}`, 20000), // counts every recorded request
+    getJSON(`${apiBase}/scope-rules/${scopeTargetId}`, 20000),
+  ]).catch(() => { throw new Error(FRAMEWORK_UNREACHABLE); });
+
+  let [hosts, rules] = await read();
+  let scope = readTargetScope(hosts, rules);
+  const extra = await sendExtraHosts(apiBase, scopeTargetId, hosts.body.hosts);
+  if (extra.sent) {
+    [hosts, rules] = await read();
+    scope = readTargetScope(hosts, rules);
+  }
+  return { scope, view: { ...describeTargetScope(hosts.body), problem: extra.problem || '' } };
+}
+
+// Hands the framework the hosts an older version of this extension kept in the browser, once.
+async function sendExtraHosts(apiBase, scopeTargetId, knownHosts) {
   const stored = await chrome.storage.local.get([EXTRA_HOSTS_BY_TARGET_KEY]);
-  const raw = stored[EXTRA_HOSTS_BY_TARGET_KEY];
-  const byTarget = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  await chrome.storage.local.set({
-    [EXTRA_HOSTS_BY_TARGET_KEY]: { ...byTarget, [scopeTargetId]: extraHosts },
-  });
-}
+  const { [scopeTargetId]: kept, ...others } = stored[EXTRA_HOSTS_BY_TARGET_KEY] || {};
+  if (!kept) return {};
 
-// Pulls the operator's authored scope rules for a target and parses them for local evaluation.
-//
-// The server stores the canonical text, which is the same text the operator typed, so the extension
-// re-parses rather than trusting a pre-decomposed shape. That keeps ONE parser in JS: if the
-// canonical form and this parser ever disagree, every test in scoperules.test.mjs fails.
-//
-// A target with no rules returns an empty list, which is what keeps the pre-rules behaviour intact.
-async function fetchScopeRules(apiBase, scopeTargetId) {
-  if (!scopeTargetId) return { rules: [], error: null };
-  try {
-    const res = await getJSON(`${apiBase}/scope-rules/${scopeTargetId}`, 8000);
-    if (!res.ok) return { rules: [], error: null };
-    const body = res.body;
-    // The rules of the targets above this one hold here too.
-    const rows = [...(body.rules || []), ...(body.inherited_rules || [])].filter((row) => row.enabled !== false);
-    const serverCount = rows.length;
-    const rules = [];
-    for (const row of rows) {
-      const parsed = parseScopeRule(row.canonical);
-      // A rule the server accepted but this parser rejects is a REAL divergence between the two
-      // evaluators, which is the failure the shared vectors exist to prevent. Keeping the rest
-      // would silently widen the local boundary if the unparsed one were a deny, so the whole set
-      // is abandoned and the host list stays in charge as the narrower of the two.
-      //
-      // This is reported rather than merely logged: silently recording by a different boundary
-      // than the scanners enforce is exactly the condition an operator must not have to discover
-      // from a console they never open.
-      if (parsed.error) {
-        return {
-          rules: [],
-          error: `Scope rule "${row.canonical}" was accepted by the framework but could not be `
-               + `parsed by the extension (${parsed.error}). All ${serverCount} rules have been `
-               + `ignored and the host list is being used instead. Recording may be narrower than `
-               + `the framework's own boundary until this is fixed.`,
-        };
-      }
-      parsed.id = row.id;
-      parsed.level = row.level || 0;
-      rules.push(parsed);
+  const hosts = unsentExtraHosts(kept, knownHosts);
+  if (hosts.length) {
+    const result = await postJSON(`${apiBase}/manual-crawl/hosts/${scopeTargetId}`, {
+      hosts,
+      in_scope: true,
+      note: 'added in an older version of the browser extension',
+    }).catch(() => ({ ok: false, body: {} }));
+    if (!result.ok) {
+      return { problem: `Hosts you added earlier are not saved in the framework yet: ${hosts.join(', ')}. ` +
+        (result.body.message || 'This is tried again.') };
     }
-    return { rules, error: null };
-  } catch (error) {
-    // A network failure is not a divergence: the framework may simply be down, and the host list
-    // is the correct fallback. Reported at a lower key than a parse divergence.
-    console.warn('[MANUAL-CRAWL] could not load scope rules:', error.message);
-    return { rules: [], error: null };
   }
+  await chrome.storage.local.set({ [EXTRA_HOSTS_BY_TARGET_KEY]: others });
+  return { sent: hosts.length > 0 };
 }
 
-// Loads the hosts classified as AUTH HOSTS for a target: reachable to refresh a session but never
-// scanned. Read from the server, which is authoritative (the operator's classification is persisted
-// as an auth_host row). A failure returns an empty list rather than throwing: an auth host that did
-// not load is simply not rescued by shouldCapture, which fails to the safe side (the host stays
-// refused) rather than widening anything.
-async function fetchAuthHosts(apiBase, scopeTargetId) {
-  if (!scopeTargetId) return [];
-  try {
-    const res = await getJSON(`${apiBase}/manual-crawl/hosts/${scopeTargetId}`, 8000);
-    if (!res.ok || !res.body || !Array.isArray(res.body.hosts)) return [];
-    return res.body.hosts
-      .filter((h) => h && h.auth_host && h.host)
-      .map((h) => normalizeHostEntry(h.host))
-      .filter(Boolean);
-  } catch (error) {
-    console.warn('[MANUAL-CRAWL] could not load auth hosts:', error.message);
-    return [];
-  }
-}
-
-async function applyScopeChange(settingsPatch) {
+async function apiBaseFor(scopeTargetId) {
   const state = await getState();
-  const settings = { ...(state.settings || {}), ...settingsPatch };
-  const targetUrlObj = normalizeTargetUrl(state.targetUrl);
-  const scopeHosts = buildScopeHosts(targetUrlObj, settings);
-  const ruleLoad = await fetchScopeRules(state.apiBase, settings.scopeTargetId);
-  const scopeRules = ruleLoad.rules;
+  if (state.active && state.scopeTargetId === scopeTargetId) return state.apiBase;
+  return `${(await loadStoredSettings()).frameworkUrl.replace(/\/+$/, '')}/api`;
+}
 
-  // A host that just came into scope is no longer "observed out of scope". Which boundary decides
-  // that has to match the one shouldCapture uses, or a host disappears from the list the operator
-  // clicks to add it while still being dropped.
-  const observed = { ...state.observedOutOfScope };
-  Object.keys(observed).forEach((host) => {
-    if (hostStaysInScope({ scopeRules, scopeHosts }, host)) delete observed[host];
-  });
+// Reads the scope of a target again and returns it for the popup. A running recording of that target goes by
+// the new scope from here on. When it cannot be read, the recording keeps the last one and says so.
+async function refreshScope(scopeTargetId) {
+  const { active, sessionId, scopeTargetId: recorded } = await getState();
+  const recording = active && recorded === scopeTargetId;
+  try {
+    const { scope, view } = await loadTargetScope(await apiBaseFor(scopeTargetId), scopeTargetId);
+    if (recording) await useScope(sessionId, scope);
+    return view;
+  } catch (error) {
+    if (recording) {
+      await updateSession(sessionId, { scopeError: `${error.message} Until then the last known scope is used.` });
+    }
+    throw error;
+  }
+}
 
-  await updateState({
-    settings, scopeHosts, scopeRules, observedOutOfScope: observed,
-    scopeRulesError: ruleLoad.error,
-  });
+async function useScope(sessionId, scope) {
+  const state = await getState();
+  if (state.sessionId !== sessionId) return; // stopped while the framework answered
+  if (!state.scopeError && state.scope.version === scope.version) return;
+
+  // A host that is recorded from now on is no longer one that was left out.
+  const observed = Object.fromEntries(Object.entries(state.observedOutOfScope)
+    .filter(([host]) => !judgeHost(scope, host).capture));
+  if (!(await updateSession(sessionId, { scope, scopeError: null, observedOutOfScope: observed }))) return;
   await pushConfigToPages();
-  if (state.deepCapture && state.deepCapture.enabled) await refreshDeepCapture();
+  if (state.deepCapture.enabled) await refreshDeepCapture();
   void broadcastState();
-  return scopeHosts;
+}
+
+// Stores what the user decided about a host. The framework may still keep the host out, and says why.
+async function decideHost(scopeTargetId, host, decision) {
+  const apiBase = await apiBaseFor(scopeTargetId);
+  const result = await postJSON(`${apiBase}/manual-crawl/hosts/${scopeTargetId}`, {
+    hosts: [host],
+    ...HOST_DECISIONS[decision],
+  }).catch(() => { throw new Error(FRAMEWORK_UNREACHABLE); });
+  if (!result.ok) throw new Error(result.body.message || `The framework did not save this (HTTP ${result.status}).`);
+
+  const [outcome] = result.body.hosts || [];
+  const note = outcome ? decisionNote(decision, outcome) : `"${host}" is not a usable host name.`;
+  return { note, scope: await refreshScope(scopeTargetId) };
 }
 
 /* ------------------------------------------------------------------ deep capture wiring */
@@ -1272,11 +1205,10 @@ async function runDeepCaptureSync() {
     return;
   }
 
-  // Attach by the SAME boundary the capture path uses, or the debugger banner appears on sites the
-  // operator has explicitly denied.
-  const result = await syncAttachments((state.scopeRules || []).length
-    ? (host) => hostStaysInScope(state, host)
-    : state.scopeHosts);
+  const result = await syncAttachments((host) => {
+    const verdict = judgeHost(state.scope, host);
+    return verdict.capture && !verdict.authHost;
+  });
   await updateState({
     deepCapture: { ...state.deepCapture, attachedTabs: result.attached, errors: result.errors },
   });
@@ -1310,6 +1242,8 @@ function touchPending(details) {
       responseHeaders: {},
       statusCode: 0,
       resourceType: details.type || '',
+      frameType: details.frameType || '',
+      documentLifecycle: details.documentLifecycle || '',
       redirectChain: [],
     };
     pending.set(details.requestId, record);
@@ -1410,11 +1344,30 @@ chrome.webRequest.onCompleted.addListener(
       });
       if (!record) return;
       pending.delete(details.requestId);
+      if (isPageLoad(record) && isPreload(record)) keepPreloadedPage(toRawRecord(record));
       await submitCapture(toRawRecord(record), 'webrequest');
     })();
   },
   { urls: ['<all_urls>'] }
 );
+
+// Chrome loads some pages before the user opens them, for example while the address is still being typed,
+// and sends nothing when they are shown. They wait here until a tab shows their address.
+const preloadedPages = new Map(); // address -> raw record
+const PRELOADED_PAGES_MAX = 50;
+
+function keepPreloadedPage(raw) {
+  if (preloadedPages.size >= PRELOADED_PAGES_MAX) preloadedPages.delete(preloadedPages.keys().next().value);
+  preloadedPages.set(withoutFragment(raw.url), raw);
+}
+
+// The first record is usually uploaded by now, so the opened page becomes a record of its own.
+async function submitPreloadedPage(url) {
+  const raw = preloadedPages.get(withoutFragment(url));
+  if (!raw) return;
+  preloadedPages.delete(withoutFragment(url));
+  await submitCapture({ ...raw, pageOpened: true, timestamp: Date.now() }, 'webrequest');
+}
 
 // Aborted and failed requests used to be discarded. Single-page apps cancel in-flight fetches
 // constantly (route changes, React strict-mode double effects, request de-duplication), and those
@@ -1448,6 +1401,7 @@ function toRawRecord(record) {
     responseBody: '',
     mimeType: headerValue(record.responseHeaders, 'content-type'),
     resourceType: record.resourceType,
+    pageOpened: isPageLoad(record) && !isPreload(record),
     redirectChain: record.redirectChain || [],
     error: record.error || '',
     durationMs: Date.now() - record.timestamp,
@@ -1464,42 +1418,12 @@ function toRawRecord(record) {
 // webRequest cannot read a response body, and the login response carrying the session token is the
 // entire point of recording an auth flow. Hook records that arrive with no crawl running are
 // dropped by submitCapture and used only as a body source by the recorder.
-// The page hook (injected.js) matches hosts with a simple suffix test against scopeHosts; it cannot
-// run the rule evaluator. So when scope RULES are active, feeding it only the host list makes it
-// BLIND to every host a rule allows but the host list omits — e.g. a target on console.tailspin.example
-// with a rule allowing api.tailspin-cloud.example gets webRequest metadata for the API but NONE of its request
-// or response bodies, which is the whole point of the hook. This unions the host list with the
-// literal hosts named by allow-rules (host / subtree / subdomains kinds) so the hook is never
-// narrower than shouldCapture. It can be broader (an exact = rule becomes suffix-matched, a deny is
-// not subtracted), but that is safe: submitCapture re-checks shouldCapture (which honours exact
-// hosts and denies) before anything is queued, so the worker drops any over-capture. contains/regex
-// rules cannot be reduced to a host and fall back to the host list only.
-function hookScopeHosts(state) {
-  const base = state.scopeHosts || [];
-  const rules = state.scopeRules || [];
-  // Auth hosts are unioned in regardless of rules: the page hook must read the OAuth/token request
-  // and response bodies on an auth host (that is where the refreshable credential is), even though
-  // that host is out of the scan boundary. shouldCapture rescues the same host on the webRequest
-  // path; this keeps the hook path in step so a body-bearing token exchange is not half-captured.
-  const authHosts = state.authHosts || [];
-  if (!rules.length) {
-    return authHosts.length ? Array.from(new Set([...base, ...authHosts])) : base;
-  }
-  // Allow AND auth rules both need the page hook reading bodies on their hosts: allow so the in-scope
-  // app is captured in full, auth so the token exchange body on an IdP host is captured for refresh.
-  const ruleHosts = rules
-    .filter((r) => r && r.enabled !== false && (r.effect === 'allow' || r.effect === 'auth') && r.value
-      && (r.kind === 'host' || r.kind === 'subtree' || r.kind === 'subdomains'))
-    .map((r) => r.value);
-  return Array.from(new Set([...base, ...ruleHosts, ...authHosts]));
-}
-
 async function buildHookConfig() {
   const state = await getState();
   if (state.active) {
     return {
       active: true,
-      scopeHosts: hookScopeHosts(state),
+      scopeHosts: hookHosts(state.scope),
       maxBodyBytes: maxBodyBytes(state),
       captureResponseBodies: captureResponseBodies(state),
       captureMediaBodies: captureMediaBodies(state),
@@ -2855,17 +2779,15 @@ function publicState(state) {
     sessionId: state.sessionId,
     scopeTargetId: state.scopeTargetId,
     targetUrl: state.targetUrl,
-    scopeHosts: state.scopeHosts,
-    scopeRulesError: state.scopeRulesError || null,
+    scopeVersion: state.scope ? state.scope.version : null,
+    scopeError: state.scopeError,
     stats: state.stats,
     startedAt: state.startedAt,
     lastHeartbeatAt: state.lastHeartbeatAt,
     lastError: state.lastError,
     pairAgain: state.pairAgain,
     deepCapture: state.deepCapture,
-    observedOutOfScope: state.observedOutOfScope,
-    extraHosts: (state.settings && state.settings.extraHosts) || [],
-    authHosts: state.authHosts || [],
+    observedOutOfScope: state.scope ? undecidedHosts(state.scope, state.observedOutOfScope) : {},
   };
 }
 
@@ -3036,128 +2958,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ success: true });
           return;
         }
-        await applyScopeChange(message.settings || {});
+        await updateState({ settings: { ...(state.settings || {}), ...(message.settings || {}) } });
+        await pushConfigToPages();
         sendResponse({ success: true });
       })
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;
   }
 
-  // Adds a host that was seen but rejected, without interrupting the recording.
-  if (message.action === 'addScopeHost') {
-    getState()
-      .then(async (state) => {
-        const host = normalizeHostEntry(message.host);
-        if (!host) {
-          sendResponse({ success: false, error: 'Not a usable hostname' });
-          return;
-        }
-        const existing = (state.settings && state.settings.extraHosts) || [];
-        if (existing.includes(host)) {
-          sendResponse({ success: true, scopeHosts: state.scopeHosts });
-          return;
-        }
-        const extraHosts = [...existing, host];
-        await persistExtraHostsForTarget(state.scopeTargetId, extraHosts);
-        const scopeHosts = await applyScopeChange({ extraHosts });
-        sendResponse({ success: true, scopeHosts });
-      })
+  if (message.action === 'getTargetScope') {
+    refreshScope(message.scopeTargetId)
+      .then((scope) => sendResponse({ success: true, scope }))
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;
   }
 
-  // The worker holds its own parsed copy of the rules, so an edit made in the popup has to be
-  // pulled through here or a recording in progress keeps enforcing the boundary it started with.
-  if (message.action === 'refreshScopeRules') {
-    getState()
-      .then(async (state) => {
-        const ruleLoad = await fetchScopeRules(
-          state.apiBase, state.scopeTargetId || (state.settings && state.settings.scopeTargetId));
-        const scopeRules = ruleLoad.rules;
-        await updateState({ scopeRules, scopeRulesError: ruleLoad.error });
-        if (state.deepCapture && state.deepCapture.enabled) await refreshDeepCapture();
-        void broadcastState();
-        sendResponse({ success: true, ruleCount: scopeRules.length, error: ruleLoad.error });
-      })
-      .catch((error) => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-
-  if (message.action === 'removeScopeHost') {
-    getState()
-      .then(async (state) => {
-        const host = normalizeHostEntry(message.host);
-        const existing = (state.settings && state.settings.extraHosts) || [];
-        const extraHosts = existing.filter((h) => h !== host);
-        await persistExtraHostsForTarget(state.scopeTargetId, extraHosts);
-        const scopeHosts = await applyScopeChange({ extraHosts });
-        sendResponse({ success: true, scopeHosts });
-      })
-      .catch((error) => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-
-  // Classifies a host as an AUTH HOST without interrupting the recording: it is recorded from now on
-  // so the session it mints can be refreshed, while the server marks it in_scope=false so no scan
-  // ever touches it. Both the server row and the live capture boundary are updated, and the page hook
-  // is re-pushed so response bodies on the host are read from the next request onward.
-  if (message.action === 'addAuthHost') {
-    getState()
-      .then(async (state) => {
-        const host = normalizeHostEntry(message.host);
-        if (!host) {
-          sendResponse({ success: false, error: 'Not a usable hostname' });
-          return;
-        }
-        const targetId = state.scopeTargetId || (state.settings && state.settings.scopeTargetId);
-        if (!targetId) {
-          sendResponse({ success: false, error: 'No scope target for this recording' });
-          return;
-        }
-        // auth_host=true, in_scope=false: recorded for refresh, never scanned. The popup only offers
-        // this on hosts already observed out of scope, so in_scope=false is the right classification.
-        const res = await postJSON(`${state.apiBase}/manual-crawl/hosts/${targetId}`, {
-          hosts: [host],
-          auth_host: true,
-          in_scope: false,
-          auth_reason: message.reason || 'classified as an auth host from the manual-crawl popup',
-        });
-        if (!res.ok) {
-          sendResponse({ success: false, error: (res.body && res.body.message) || `Framework returned ${res.status}` });
-          return;
-        }
-        const existing = state.authHosts || [];
-        const authHosts = existing.includes(host) ? existing : [...existing, host];
-        // The host is being recorded now, so it is no longer "observed but dropped".
-        const observed = { ...state.observedOutOfScope };
-        delete observed[host];
-        await updateState({ authHosts, observedOutOfScope: observed });
-        await pushConfigToPages();
-        void broadcastState();
-        sendResponse({ success: true, authHosts });
-      })
-      .catch((error) => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-
-  // Removes an auth-host classification, both server-side and in the live boundary.
-  if (message.action === 'removeAuthHost') {
-    getState()
-      .then(async (state) => {
-        const host = normalizeHostEntry(message.host) || String(message.host || '').trim().toLowerCase();
-        const targetId = state.scopeTargetId || (state.settings && state.settings.scopeTargetId);
-        if (targetId && host) {
-          await postJSON(`${state.apiBase}/manual-crawl/hosts/${targetId}`, {
-            hosts: [host],
-            auth_host: false,
-          }).catch(() => {});
-        }
-        const authHosts = (state.authHosts || []).filter((h) => h !== host);
-        await updateState({ authHosts });
-        await pushConfigToPages();
-        void broadcastState();
-        sendResponse({ success: true, authHosts });
-      })
+  if (message.action === 'decideHost') {
+    decideHost(message.scopeTargetId, String(message.host || '').trim(), message.decision)
+      .then((result) => sendResponse({ success: true, ...result }))
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;
   }
@@ -3257,11 +3075,15 @@ async function restoreRuntimeSurface() {
 }
 
 chrome.runtime.onStartup.addListener(() => void restoreRuntimeSurface());
-chrome.runtime.onInstalled.addListener(() => void restoreRuntimeSurface());
+chrome.runtime.onInstalled.addListener(() => {
+  void chrome.storage.local.remove(['includeSubdomains']); // a setting of older versions, the framework decides now
+  void restoreRuntimeSurface();
+});
 
 // Keep deep capture and the page hooks aligned with where the user actually browsed.
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status !== 'complete' && !changeInfo.url) return;
+  if (changeInfo.url) void submitPreloadedPage(changeInfo.url);
   void (async () => {
     // The hook may need configuring for either session, including a recording running on its own.
     const config = await buildHookConfig();

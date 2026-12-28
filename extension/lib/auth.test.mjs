@@ -44,6 +44,8 @@ test('privileged control actions reject content script senders carrying sender.t
   assert.equal(requiresTrustedSender('startCapture'), true);
   assert.equal(requiresTrustedSender('updateFrameworkUrl'), true);
   assert.equal(requiresTrustedSender('pairExtension'), true);
+  assert.equal(requiresTrustedSender('getTargetScope'), true);
+  assert.equal(requiresTrustedSender('decideHost'), true);
   assert.equal(requiresTrustedSender('hookCapture'), false);
   assert.equal(requiresTrustedSender('getHookConfig'), false);
 

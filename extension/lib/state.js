@@ -91,19 +91,10 @@ export const EMPTY_STATE = {
   sessionId: null,
   scopeTargetId: null,
   targetUrl: null,
-  scopeHosts: [],
-  // Hosts classified as auth hosts for this target: recorded so the session they mint can be
-  // refreshed, but never scanned. shouldCapture rescues a request to one of these even when it is
-  // out of scope. Loaded from the server at session start and updated live when the operator
-  // classifies one from the popup.
-  authHosts: [],
-  // Authored scope rules for this target, parsed. When non-empty these are the WHOLE boundary and
-  // scopeHosts is not consulted, so a deny cannot be overridden by the host list.
-  scopeRules: [],
-  // Set only when a rule the framework accepted could not be parsed here, which means the two
-  // evaluators disagree. Surfaced in the popup because recording by a different boundary than the
-  // scanners enforce must never be a console-only fact.
-  scopeRulesError: null,
+  // What the framework says this target covers, see readTargetScope. A recording never runs without it.
+  scope: null,
+  // Why the scope could not be read again. The recording then goes on with the last one it has.
+  scopeError: null,
   settings: null,
   apiBase: 'http://localhost/api',
   startedAt: null,
@@ -232,12 +223,13 @@ export function setState(next) {
   });
 }
 
-// Atomic compare-and-set for the abandoned-session reopen. Commits `patch` ONLY if the session being
-// reopened is STILL the current, active one. Runs inside the same write chain as clearState/updateState,
-// so a deliberate Stop (which sets active:false / sessionId:null) that lands during the reopen's awaits
-// is observed here and the reopen bails instead of clobbering it back to active - the silent-resurrection
-// guard. A superseding reopen (different sessionId) is caught the same way. Returns true if committed.
-export function commitReopenState(expectedSessionId, patch) {
+// Atomic compare-and-set for work that waited on the framework: the abandoned-session reopen and a new
+// scope. Commits `patch` ONLY if the session it is for is STILL the current, active one. Runs inside the
+// same write chain as clearState/updateState, so a deliberate Stop (which sets active:false /
+// sessionId:null) that lands during those awaits is observed here and the reopen bails instead of
+// clobbering it back to active - the silent-resurrection guard. A superseding reopen (different sessionId)
+// is caught the same way. Returns true if committed.
+export function updateSession(expectedSessionId, patch) {
   return runExclusive(async () => {
     const current = await getState();
     if (!current.active || current.sessionId !== expectedSessionId) return false;
@@ -254,14 +246,16 @@ export const OBSERVED_HOST_KEEP = 40;
 
 // Key order is first-seen order and must stay that way. The popup renders this map as a list with
 // an Add button per row; ordering it by hit count meant rows reshuffled every time a count ticked
-// and the button moved out from under the pointer. Trimming picks *which* hosts to keep by count,
-// then rebuilds the map in the original order so surviving rows never move.
-export function trimObservedHosts(observed) {
+// and the button moved out from under the pointer. Trimming picks *which* hosts to keep, those of the
+// target's own domain first and then by count, and rebuilds the map in the original order so surviving
+// rows never move.
+export function trimObservedHosts(observed, domain) {
   const keys = Object.keys(observed);
   if (keys.length <= OBSERVED_HOST_LIMIT) return observed;
 
+  const isOwn = (host) => Boolean(domain) && (host === domain || host.endsWith('.' + domain));
   const keep = new Set(
-    [...keys].sort((a, b) => observed[b] - observed[a]).slice(0, OBSERVED_HOST_KEEP)
+    [...keys].sort((a, b) => isOwn(b) - isOwn(a) || observed[b] - observed[a]).slice(0, OBSERVED_HOST_KEEP)
   );
 
   const trimmed = {};
@@ -284,7 +278,7 @@ export function noteOutOfScopeHost(entries) {
       observed[host] = (observed[host] || 0) + count;
     });
 
-    stateCache = { ...current, observedOutOfScope: trimObservedHosts(observed) };
+    stateCache = { ...current, observedOutOfScope: trimObservedHosts(observed, current.scope && current.scope.domain) };
 
     await chrome.storage.session.set({ [STATE_KEY]: stateCache });
     return stateCache;
@@ -487,6 +481,7 @@ export function mergeCaptures(existing, incoming, sourcePrecedence) {
       ? existing.redirectChain
       : incoming.redirectChain || [],
     error: pick(existing.error, incoming.error),
+    pageOpened: Boolean(existing.pageOpened || incoming.pageOpened),
     durationMs: existing.durationMs || incoming.durationMs || 0,
     requestBodyTruncated: Boolean(existing.requestBodyTruncated || incoming.requestBodyTruncated),
     responseBodyTruncated: Boolean(existing.responseBodyTruncated || incoming.responseBodyTruncated),
