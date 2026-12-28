@@ -5,8 +5,8 @@
 // regenerate the vectors and the Go test will fail until Go agrees.
 //
 // Go is authoritative. This implementation exists so the extension can decide whether to record a
-// request without a round trip, and so the popup can show a live preview. Its verdict is never
-// authorization: the server re-decides everything at ingest.
+// request without a round trip. Its verdict is never authorization: the server stores what the extension
+// sends without judging it again, and decides for itself before a tool sends a host anything.
 //
 // THE PROPERTY THAT MAKES TWO HAND-WRITTEN EVALUATORS SAFE:
 // deny wins unconditionally, with no precedence, no ordering and no specificity override. The only

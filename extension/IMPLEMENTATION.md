@@ -22,7 +22,7 @@ The Manual Crawling feature has been fully implemented with both the Chrome exte
 - Real-time traffic capture using Chrome Debugger API
 - Live statistics (request count, unique endpoints)
 - Smart endpoint pattern recognition (e.g., `/api/users/123` → `/api/users/{id}`)
-- Filtering options (subdomains, static assets)
+- Scope read from the framework, option to leave out static assets
 - Automatic deduplication of endpoints
 - Framework connection health check
 - Configurable framework URL (supports remote servers, custom ports)

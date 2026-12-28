@@ -13,6 +13,7 @@
 // open DevTools window does not stop the recording.
 
 import { BASE64_BODY_PREFIX } from './scope.js';
+import { isPageAnswer, isPreload } from './captureStages.js';
 
 const DEBUGGER_VERSION = '1.3';
 
@@ -128,17 +129,9 @@ export async function detachAll() {
   );
 }
 
-// Attaches to every open tab whose URL is in scope, and reports which ones refused.
-//
-// Takes either a host list or a predicate. The predicate form exists because scope can now be
-// authored as rules, and attaching the debugger by a boundary the capture path does not share would
-// put the "being debugged" banner on sites the operator has excluded.
-export async function syncAttachments(scopeHostsOrPredicate) {
-  const inScopeFor = typeof scopeHostsOrPredicate === 'function'
-    ? scopeHostsOrPredicate
-    : (host) => (scopeHostsOrPredicate || []).some(
-        (scope) => host === scope || host.endsWith('.' + scope));
-
+// Attaches to every open tab on a host that inScopeFor accepts, and reports which ones refused. It has to be
+// the boundary the capture path uses, or the "being debugged" banner appears on sites the user excluded.
+export async function syncAttachments(inScopeFor) {
   const errors = [];
   let tabs = [];
   try {
@@ -202,6 +195,7 @@ async function routeEvent(tabId, method, params) {
       postData: request.postData || '',
       hasPostData: Boolean(request.hasPostData),
       resourceType: (params.type || '').toLowerCase() || 'other',
+      frameId: params.frameId || '',
       initiator: params.initiator && params.initiator.type ? params.initiator.type : '',
       startedAt: Date.now(),
     });
@@ -256,6 +250,17 @@ async function routeEvent(tabId, method, params) {
       durationMs: 0,
       error: '',
     });
+  }
+}
+
+// A page inside a frame has the type Document too, so the frame is compared with the one of the tab.
+async function isOpenedPage(tabId, record) {
+  if (record.resourceType !== 'document' || !record.frameId || !isPageAnswer(record) || isPreload(record)) return false;
+  try {
+    const { frameTree } = await chrome.debugger.sendCommand({ tabId }, 'Page.getFrameTree');
+    return frameTree.frame.id === record.frameId;
+  } catch (error) {
+    return false; // the tab is gone, and the webRequest source has the page too
   }
 }
 
@@ -327,6 +332,7 @@ async function emitRecord(tabId, requestId, record, config, errorText) {
     responseBodyBlob,
     mimeType: record.mimeType || '',
     resourceType: record.resourceType || '',
+    pageOpened: !errorText && await isOpenedPage(tabId, record),
     initiator: record.initiator || '',
     redirectChain: [],
     durationMs: record.startedAt ? Date.now() - record.startedAt : 0,

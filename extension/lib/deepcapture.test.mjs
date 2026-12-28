@@ -37,6 +37,7 @@ globalThis.chrome = {
         if (!responseBodyReply) throw new Error('no body retained');
         return responseBodyReply;
       }
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top' } } };
       return {};
     },
   },
@@ -74,7 +75,7 @@ function baseConfig(overrides) {
 }
 
 // Drives one request from requestWillBeSent to loadingFinished, the way the debugger does.
-async function runRequest({ url, mimeType, body, base64Encoded }) {
+async function runRequest({ url, mimeType, body, base64Encoded, type = 'Image', frameId = 'top', status = 200, headers = {} }) {
   captured.length = 0;
   responseBodyReply = body === null ? null : { body, base64Encoded: Boolean(base64Encoded) };
   const fire = async (method, params) => {
@@ -84,13 +85,14 @@ async function runRequest({ url, mimeType, body, base64Encoded }) {
   };
   await fire('Network.requestWillBeSent', {
     requestId: 'r1',
-    request: { url, method: 'GET', headers: {} },
-    type: 'Image',
+    request: { url, method: 'GET', headers },
+    type,
+    frameId,
   });
   await fire('Network.responseReceived', {
     requestId: 'r1',
-    response: { status: 200, headers: { 'content-type': mimeType }, mimeType },
-    type: 'Image',
+    response: { status, headers: { 'content-type': mimeType }, mimeType },
+    type,
   });
   await fire('Network.loadingFinished', { requestId: 'r1' });
   return captured[0] || {};
@@ -179,6 +181,17 @@ section('deep capture: a binary non-media body is still kept as prefixed base64'
   });
   check('kept as base64 text', record.responseBody, 'base64,UEsDBA==');
   check('no blob', record.responseBodyBlob, null);
+}
+
+section('deep capture: a page in the tab is told from a page in a frame');
+{
+  config = baseConfig();
+  const page = { url: 'https://app.example.com/', mimeType: 'text/html', body: '<p>hi</p>', type: 'Document' };
+  check('the tab', (await runRequest(page)).pageOpened, true);
+  check('a frame', (await runRequest({ ...page, frameId: 'inner' })).pageOpened, false);
+  check('a redirect', (await runRequest({ ...page, status: 302 })).pageOpened, false);
+  check('a preload', (await runRequest({ ...page, headers: { 'Sec-Purpose': 'prefetch' } })).pageOpened, false);
+  check('an image', (await runRequest({ ...page, type: 'Image' })).pageOpened, false);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
