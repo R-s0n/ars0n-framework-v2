@@ -547,7 +547,7 @@ func TestANewTargetHasAnEmptyHostList(t *testing.T) {
 	// A host that was opened and then switched off is not named as part of the scope.
 	record(t, target, crawlSession(t, ctx, target), page("https://docs.example.com/"))
 	_, got = callAs(t, nil, SetManualCrawlHostScope, target, "", map[string]any{"hosts": []string{"docs.example.com"}, "in_scope": false})
-	if s := got["scope"].(string); strings.Count(s, "docs.example.com") != 1 {
+	if s := got["scope"].(string); s != "fresh.example.com" {
 		t.Errorf("the scope reads %q", s)
 	}
 	if list, ok := got["not_accepted"].([]any); !ok || len(list) != 0 {
@@ -635,5 +635,22 @@ func TestSavedLoginsKeepTheirHost(t *testing.T) {
 	}
 	if _, ok := hosts["login.example.com"]; !ok {
 		t.Errorf("the host of a saved login is not one to sign in on: %v", hosts)
+	}
+}
+
+// What the scope is, in words, names what tools may reach and nothing that is kept out anyway.
+func TestTheScopeInWordsLeavesOutWhatIsKeptOut(t *testing.T) {
+	ctx := triageTestDB(t)
+	target := urlFlowTarget(t, ctx, "https://app.example.com")
+	for host, inScope := range map[string]bool{"api.example.com": true, "admin.example.com": true, "docs.example.com": false} {
+		testExec(t, ctx, `INSERT INTO scope_target_scope_hosts (scope_target_id, host, in_scope) VALUES ($1, $2, $3)`, target, host, inScope)
+	}
+	saveRules(t, ctx, target, "!admin.example.com")
+	if got := LoadScanScope(target).Describe(); got != "app.example.com, api.example.com, without !admin.example.com" {
+		t.Errorf("the scope reads %q", got)
+	}
+	testExec(t, ctx, `UPDATE scope_targets SET whole_domain = TRUE WHERE id = $1`, target)
+	if got := LoadScanScope(target).Describe(); !strings.Contains(got, "*.example.com") || !strings.Contains(got, "!docs.example.com") {
+		t.Errorf("with the whole domain the scope reads %q", got)
 	}
 }

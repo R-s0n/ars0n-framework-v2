@@ -601,6 +601,11 @@ func (s *ScanScope) Describe() string {
 		own = "authored scope rules: " + texts(allows[0])
 	} else if own = s.describeOwnBoundary(); own == "" {
 		return "nothing (no host could be determined for this scope target)"
+	} else {
+		// A single host that was switched off is not named above, so there is nothing to take back.
+		denies = slices.DeleteFunc(denies, func(r ScopeRule) bool {
+			return r.From == fromHostList && !s.coversByDomain(r.Value)
+		})
 	}
 	for _, level := range allows[1:] {
 		own += ", and only what these rules allow as well: " + texts(level)
@@ -627,8 +632,8 @@ func (s *ScanScope) describeOwnBoundary() string {
 	for _, d := range slices.Sorted(maps.Keys(s.domains)) {
 		parts = append(parts, "*."+d)
 	}
-	for _, h := range slices.Sorted(maps.Keys(s.extra)) {
-		if !slices.ContainsFunc(slices.Collect(maps.Keys(s.domains)), func(d string) bool { return hostWithinDomain(h, d) }) {
+	for _, h := range s.singleHosts() {
+		if !s.coversByDomain(h) {
 			single = append(single, h)
 		}
 	}
@@ -636,6 +641,18 @@ func (s *ScanScope) describeOwnBoundary() string {
 		single = append(single[:describedHosts], fmt.Sprintf("and %d more hosts", more))
 	}
 	return strings.Join(append(parts, single...), ", ")
+}
+
+// singleHosts are the hosts that were opened or allowed, without those a rule keeps out.
+func (s *ScanScope) singleHosts() []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(s.extra)), func(h string) bool {
+		return s.Decide(h).Reason == "rule_deny"
+	})
+}
+
+// coversByDomain reports whether a whole domain puts host in scope, before any rule is asked.
+func (s *ScanScope) coversByDomain(host string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Keys(s.domains)), func(d string) bool { return hostWithinDomain(host, d) })
 }
 
 // AllowsNarrow is Allows with exactly one difference: a nil receiver is refused rather than admitted. The

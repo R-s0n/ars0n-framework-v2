@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -143,7 +142,7 @@ func GetScopeRules(w http.ResponseWriter, r *http.Request) {
 		// Rules of the targets above this one. They hold here too and are changed there.
 		"inherited_rules": inherited,
 		// The hosts that were opened or allowed. They are the boundary until the target has an allow rule.
-		"legacy_hosts":        slices.Sorted(maps.Keys(scope.extra)),
+		"legacy_hosts":        scope.singleHosts(),
 		"target_boundary":     scope.boundary(),
 		"rules_active":        active,
 		"allow_rules_present": scope.hasOwnAllowRules(),
