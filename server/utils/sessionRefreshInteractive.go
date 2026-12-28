@@ -789,8 +789,25 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 	seedStoredTokenVars(vars, token)
 
 	scope := LoadScanScope(token.ScopeTargetID)
+	// Without its login step the flow brings no session, so the steps around it are not sent either. This
+	// is not a refused login, which would count towards switching auto-refresh off.
+	if startedFrom == 0 {
+		for _, step := range steps {
+			address := stepURL(step, baseURL)
+			if !stepSendsCredentials(step.RawRequest) || address == "" || strings.Contains(address, "{{") {
+				continue
+			}
+			why := replayRefusal(scope, step.RawRequest, resolveStepBaseURL(step.RawRequest, step.RecordedOrigin, baseURL))
+			if why != "" {
+				finishRefreshRunOutcome(run, token, "replay_failed", false, joinSentences(
+					"Nothing was sent, and the stored value was kept.", stepNotSent(step, why)), nil, nil)
+				return
+			}
+		}
+	}
 	failed := 0
 	succeeded := 0
+	refused := "" // the first step that scope did not let out
 	for i := run.CompletedSteps; i < len(steps); i++ {
 		step := steps[i]
 		inter := step.Interaction
@@ -852,6 +869,9 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		if sendErr != nil {
 			errStr = sendErr.Error()
 			failed++
+			if refused == "" && strings.HasPrefix(errStr, replayRefused) {
+				refused = stepNotSent(step, errStr)
+			}
 		}
 		if uErr := updateStepResponse(step.ID, status, headers, body, ms, errStr); uErr != nil {
 			log.Printf("[SESSION-REFRESH] Failed to persist replay of step %s: %v", step.ID, uErr)
@@ -879,12 +899,15 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 	// (startedFrom > 0) the pre-pause successes are not in this counter, so the guard is skipped and a
 	// post-pause failure falls through to extraction / no_token_found instead of a false total-failure.
 	if startedFrom == 0 && succeeded == 0 && failed > 0 {
-		finishRefreshRunOutcome(run, token, "replay_failed", false,
-			"Every step of the flow failed to send, so no new value could be taken.", nil, nil)
+		finishRefreshRunOutcome(run, token, "replay_failed", false, joinSentences(
+			"Every step of the flow failed to send, so no new value could be taken.", refused), nil, nil)
 		return
 	}
 
 	loginFailure := replayLoginFailure(run.AuthFlowID)
+	if strings.Contains(loginFailure, refused) {
+		refused = ""
+	}
 	grant, isGrant := lastTokenResponse(bodies)
 	rotation, rotated := "", false
 	if isGrant {
@@ -895,14 +918,14 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 	if value == "" {
 		if loginFailure != "" {
 			finishRefreshRunOutcome(run, token, "login_failed", false,
-				joinSentences("The login did not work, so the stored value was kept.", loginFailure, rotation), nil, nil)
+				joinSentences("The login did not work, so the stored value was kept.", loginFailure, refused, rotation), nil, nil)
 			return
 		}
-		finishRefreshRunOutcome(run, token, "no_token_found", false, fmt.Sprintf(
+		finishRefreshRunOutcome(run, token, "no_token_found", false, joinSentences(fmt.Sprintf(
 			"The flow replayed, but no new value for %s turned up in the responses. Check the flow's "+
 				"steps still succeed, and that the credential really is issued as a Set-Cookie or in a "+
 				"response body rather than by a redirect this replay does not follow.",
-			sessionTokenIdentity(token)), nil, nil)
+			sessionTokenIdentity(token)), refused), nil, nil)
 		return
 	}
 
@@ -917,11 +940,12 @@ func executeSessionRefreshRun(run *SessionRefreshRun, token SessionToken) {
 		reason, confirmed := refusesRefreshedValue(token, value, expires, loginFailure)
 		if reason != "" {
 			finishRefreshRunOutcome(run, token, "login_failed", false,
-				joinSentences("The login did not work, so the stored value was kept.", reason, rotation), evidence, nil)
+				joinSentences("The login did not work, so the stored value was kept.", reason, refused, rotation), evidence, nil)
 			return
 		}
 		if !confirmed && value != token.TokenValue {
-			unconfirmed = "It could not be confirmed that the new value is signed in, so check it before a long scan."
+			unconfirmed = joinSentences(
+				"It could not be confirmed that the new value is signed in, so check it before a long scan.", refused)
 		}
 	}
 

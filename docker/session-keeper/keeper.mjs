@@ -14,9 +14,9 @@
 // harvests that bearer from its OWN network (request Authorization header and/or the token-endpoint
 // response body) - the network layer, which no page-JS redaction can touch.
 //
-// SCOPE SAFETY: request interception is a fail-closed egress gate. Only hosts on the desired
-// allowlist ({in-scope} UNION {classified auth hosts}) are allowed; everything else is aborted. The
-// attribution header is attached only to in-scope app hosts, never to an auth host. The keeper never
+// SCOPE SAFETY: request interception is a fail-closed egress gate. Only hosts on the desired allowlist
+// ({in-scope} UNION {auth hosts} UNION {the target's own domain}) are allowed; everything else is aborted.
+// The attribution header is attached only to in-scope app hosts, never to an auth host. The keeper never
 // crafts or fuzzes a request; it only lets the unmodified SPA's own calls through.
 
 import { promises as fs } from 'fs';
@@ -27,7 +27,7 @@ import puppeteer from 'puppeteer';
 import {
   hostMatches, hostOf, toPuppeteerCookie, accessTokenFromBody, stripBearer, validateLoginConfig,
   buildLoginPlan, loginUrlAllowed, reloadIntervalMs, setCookieLine, needsReseed, isLoginURL, isAppHost,
-  judgeReload, loginAllowedAt, deniedByScope,
+  judgeReload, loginAllowedAt, deniedByScope, cookieAllowed, onOwnDomain, getsProgramHeader, blockedNote,
 } from './keeperLib.mjs';
 import { startEgressProxy } from './egressProxy.mjs';
 
@@ -106,6 +106,7 @@ async function startKeeper(desired) {
     consecutiveNoHarvest: 0,
     consecutiveFailures: 0,
     abortedSample: new Set(),
+    blockedPages: new Set(),   // hosts of the pages this cycle was not allowed to open
     status: 'seeding',
     detail: 'launching',
     timer: null,
@@ -226,22 +227,21 @@ async function wirePage(state, page) {
     const host = hostOf(req.url());
     if (!hostMatches(host, d.allowlist) || deniedByScope(req.url(), d.deny_pattern)) {
       state.abortedSample.add(host);
+      if (req.isNavigationRequest()) state.blockedPages.add(host);
       req.abort('blockedbyclient').catch(() => {});
       return;
     }
     const headers = req.headers();
     const bearer = stripBearer(headers['authorization'] || headers['Authorization'] || '');
-    const inScope = hostMatches(host, d.in_scope_hosts);
-    if (bearer && inScope) {
+    if (bearer && onOwnDomain(host, d)) {
       state.sawBearerThisCycle = true; // a live bearer was observed, independent of the write dedup
       state.usesBearer = true;
       maybeHarvest(state, 'bearer_header', bearer, '', host);
     }
     // Attribution header ONLY on in-scope app hosts and NEVER on an auth host. An auth host can be a
-    // subdomain of an in-scope domain (login.example.com under example.com), so exclude the auth side
-    // explicitly rather than relying on the suffix match alone.
+    // subdomain of an in-scope domain (login.example.com under example.com).
     const extra = {};
-    if (inScope && !hostMatches(host, d.auth_hosts || []) && d.program_headers) {
+    if (d.program_headers && getsProgramHeader(host, d)) {
       for (const [k, v] of Object.entries(d.program_headers)) extra[k] = v;
     }
     req.continue(Object.keys(extra).length ? { headers: { ...headers, ...extra } } : {}).catch(() => {});
@@ -291,6 +291,7 @@ async function reload(state) {
   if (state.closing || state.reloading || shuttingDown) return;
   state.reloading = true;
   state.sawBearerThisCycle = false;
+  state.blockedPages.clear();
   state.loginPhase = ''; // cleared each cycle; handleDeadSession sets it only when it drives a login
   try {
     const resp = await openApp(state);
@@ -302,7 +303,7 @@ async function reload(state) {
     if (verdict.state === 'dead') {
       // The session has ended. If the operator armed auto-login, log in again with the stored
       // credentials instead of parking; otherwise park needs_recapture.
-      await handleDeadSession(state, verdict.detail);
+      await handleDeadSession(state, verdict.detail + blockedNote(state.blockedPages));
     } else if (verdict.state === 'live') {
       state.loginAttempts = 0;       // a healthy cycle clears the auto-login attempt cap...
       state.autoLoginParked = false; // ...and re-arms auto-login for a future expiry
@@ -310,12 +311,12 @@ async function reload(state) {
       state.detail = verdict.detail;
     } else {
       state.status = verdict.state === 'error' ? 'error' : 'seeding';
-      state.detail = verdict.detail;
+      state.detail = verdict.detail + blockedNote(state.blockedPages);
     }
   } catch (e) {
     state.consecutiveFailures += 1;
     state.status = state.consecutiveFailures >= 5 ? 'error' : 'seeding';
-    state.detail = 'reload failed: ' + e.message;
+    state.detail = `The reload failed: ${e.message}.${blockedNote(state.blockedPages)}`;
   } finally {
     state.reloading = false;
   }
@@ -379,6 +380,7 @@ async function reportStatus(state) {
     last_harvest_at: state.lastHarvestAt,
     consecutive_failures: state.consecutiveFailures,
     aborted_sample: Array.from(state.abortedSample).slice(0, 20),
+    blocked_note: blockedNote(state.blockedPages),
     login_phase: state.loginPhase || '',
     last_login_attempt_at: state.lastLoginAttemptAt || '',
   });
@@ -415,7 +417,8 @@ async function handleDeadSession(state, reason) {
 
   if (!eligible) {
     state.status = 'needs_recapture';
-    state.detail = `${reason} The session has likely expired. Log in in your browser and capture it again.`;
+    state.detail = `${reason} The session has likely expired. Log in in your browser and capture it again.` +
+      (d.auto_login_blocked ? ' ' + d.auto_login_blocked : '');
     return;
   }
 
@@ -458,6 +461,7 @@ async function handleDeadSession(state, reason) {
   }
 
   state.loginPhase = 'login_failed';
+  const blocked = blockedNote(state.blockedPages);
 
   if (res.challenge) {
     // A human is required (CAPTCHA / MFA / OTP). Park and STOP auto-login for this container lifetime:
@@ -472,10 +476,10 @@ async function handleDeadSession(state, reason) {
     // Give up for good so a wrong password or a changed form can never lock the real account out.
     state.autoLoginParked = true;
     state.status = 'error';
-    state.detail = 'Auto-login failed (bad credentials or a changed login form); stopped to avoid locking the account. Fix the credentials or the login steps, then re-enable the keeper.';
+    state.detail = 'Auto-login failed (bad credentials or a changed login form); stopped to avoid locking the account. Fix the credentials or the login steps, then re-enable the keeper.' + blocked;
   } else {
     state.status = 'seeding';
-    state.detail = `Auto-login attempt ${state.loginAttempts} did not succeed; will try once more on the next reload cycle.`;
+    state.detail = `Auto-login attempt ${state.loginAttempts} did not succeed; will try once more on the next reload cycle.` + blocked;
   }
 }
 
@@ -597,7 +601,7 @@ async function loginSucceeded(state, page, probe) {
 // reseedFromBrowser writes the post-login cookie set back as a cookie harvest so the Go-side seed
 // (session_tokens) reflects the account the keeper just logged into. The persistent profile already
 // holds these cookies for the container's own restarts; this keeps the DURABLE seed current for the
-// case where the profile is ever re-created. Only cookies on allowlisted hosts are emitted (fail
+// case where the profile is ever re-created. Only cookies that reach an allowlisted host are emitted (fail
 // closed), and a password is never a cookie, so nothing beyond already-stored session material leaves.
 async function reseedFromBrowser(state) {
   try {
@@ -606,8 +610,8 @@ async function reseedFromBrowser(state) {
     const cookies = await state.page.cookies(...urls).catch(() => []);
     const byHost = new Map();
     for (const c of cookies) {
+      if (!cookieAllowed(c.domain, d.allowlist)) continue; // never harvest an off-scope cookie
       const host = String(c.domain || '').replace(/^\./, '').toLowerCase();
-      if (!hostMatches(host, d.allowlist)) continue; // never harvest an off-scope cookie
       const arr = byHost.get(host) || [];
       arr.push(setCookieLine(c));
       byHost.set(host, arr);
@@ -669,6 +673,8 @@ async function reconcile() {
   for (const [id, d] of wanted) {
     const state = live.get(id);
     if (!state) {
+      // Written by an older server, whose host lists mean something else. The server replaces it at its start.
+      if (!Array.isArray(d.page_hosts)) continue;
       if (live.size >= MAX_KEEPERS) {
         await writeStatus(id, { keeper_id: id, status: 'error', detail: `keeper concurrency ceiling (${MAX_KEEPERS}) reached`, consecutive_failures: 0, aborted_sample: [] });
         continue;

@@ -3264,7 +3264,11 @@ func DetectRefreshCapability(ctx context.Context, tok SessionToken, p SessionTok
 		return out
 	}
 
+	// Renewing is signing in, so the hosts that are only there for that count too.
 	scope := LoadScanScope(tok.ScopeTargetID)
+	mayRenewAt := func(host string) bool {
+		return host != "" && (scope.AllowsForAuth(host) || scope.signsInOnceSaved("https://"+host))
+	}
 
 	// (1) What has already been PROVEN. A refresh event recorded against this token with a status
 	// of success is the only thing that earns proven, and it is looked for first so nothing weaker
@@ -3276,19 +3280,27 @@ func DetectRefreshCapability(ctx context.Context, tok SessionToken, p SessionTok
 		WHERE session_token_id = $1 AND kind = 'refresh' AND status = 'success'
 		ORDER BY created_at DESC LIMIT 1`, tok.ID).Scan(&provenAt, &provenDetail)
 
-	// (2) The auth flow the operator tied to this token.
-	if tok.AuthFlowID != "" {
+	// (2) The auth flow the operator tied to this token, the one a refresh would replay.
+	if flowID := refreshFlowIDFor(tok); flowID != "" {
 		var flowName, baseURL string
 		var steps int
 		if dbPool.QueryRow(ctx, `
 			SELECT f.name, COALESCE(f.base_url,''),
 			       (SELECT count(*) FROM auth_flow_steps s WHERE s.auth_flow_id = f.id)
-			FROM auth_flows f WHERE f.id = $1`, tok.AuthFlowID).Scan(&flowName, &baseURL, &steps) == nil {
+			FROM auth_flows f WHERE f.id = $1`, flowID).Scan(&flowName, &baseURL, &steps) == nil {
 
+			// A replay goes to the hosts of the steps, so the address of the flow alone does not settle it.
+			hosts, _, _ := sessionRefreshTargets(flowID)
+			outside := hostsOutsideScope(scope, hosts)
 			host := hostOfRawURL(baseURL)
+			if len(outside) > 0 {
+				host = outside[0]
+			} else if len(hosts) > 0 {
+				host = hosts[0]
+			}
 			out.Mechanism = RefreshMechanismAuthFlow
 			out.MintHost = host
-			out.MintInScope = host != "" && scope != nil && scope.Allows(host)
+			out.MintInScope = len(hosts) > 0 && len(outside) == 0
 
 			switch {
 			case reDoNotReplay.MatchString(flowName):
@@ -3303,12 +3315,13 @@ func DetectRefreshCapability(ctx context.Context, tok SessionToken, p SessionTok
 			case !out.MintInScope:
 				out.Status = RefreshMintOutOfScope
 				out.Evidence = append(out.Evidence, fmt.Sprintf(
-					"the linked auth flow %q mints at %s, which is outside this engagement's scope", flowName, host))
+					"the linked auth flow %q goes to %s, which this target does not allow. %s",
+					flowName, triageOrDefault(strings.Join(outside, ", "), "an unknown host"), scope.howToSignIn(host)))
 			default:
 				out.Status = RefreshAvailable
 				out.Evidence = append(out.Evidence, fmt.Sprintf(
-					"the linked auth flow %q has %d executable steps against %s, which is in scope, but it has not been replayed to prove it yields a new credential",
-					flowName, steps, host))
+					"the linked auth flow %q has %d executable steps against %s, which may be used for signing in, but it has not been replayed to prove it yields a new credential",
+					flowName, steps, strings.Join(hosts, ", ")))
 			}
 		}
 	}
@@ -3317,36 +3330,37 @@ func DetectRefreshCapability(ctx context.Context, tok SessionToken, p SessionTok
 	// from, and it is often a host nobody put in an auth flow.
 	if issuer := p.Attributes["iss"]; issuer != "" {
 		if host := hostOfRawURL(issuer); host != "" {
-			inScope := scope != nil && scope.Allows(host)
+			allowed := mayRenewAt(host)
 			if out.MintHost == "" {
 				out.MintHost = host
-				out.MintInScope = inScope
+				out.MintInScope = allowed
 			}
-			verdict := "outside this engagement's scope"
-			if inScope {
-				verdict = "inside this engagement's scope"
+			verdict := "may be used for signing in"
+			if !allowed {
+				verdict = "this target does not allow"
+				if out.Status == RefreshNotObserved {
+					out.Status = RefreshMintOutOfScope
+					verdict += ". " + scope.howToSignIn(host)
+				}
 			}
 			out.Evidence = append(out.Evidence, fmt.Sprintf(
-				"the credential names %s as its issuer, which is %s", host, verdict))
-			if !inScope && out.Status == RefreshNotObserved {
-				out.Status = RefreshMintOutOfScope
-			}
+				"the credential names %s as its issuer, which %s", host, verdict))
 		}
 	}
 
 	// (4) Endpoints in the captured corpus that mint or renew.
 	if found, mech, what, host := findRefreshEndpoint(ctx, tok.ScopeTargetID); found {
-		inScope := host != "" && scope != nil && scope.Allows(host)
+		allowed := mayRenewAt(host)
 		out.Evidence = append(out.Evidence, fmt.Sprintf(
 			"the captured corpus contains %s at %s", what, host))
 		if out.Mechanism == RefreshMechanismNone {
 			out.Mechanism = mech
 			out.MintHost = host
-			out.MintInScope = inScope
+			out.MintInScope = allowed
 		}
 		switch {
 		case out.Status == RefreshProven:
-		case !inScope:
+		case !allowed:
 			if out.Status != RefreshAvailable {
 				out.Status = RefreshMintOutOfScope
 			}
@@ -3630,10 +3644,11 @@ func AttachSessionTokenProfiles(ctx context.Context, tokens []SessionToken) {
 	for i := range tokens {
 		stored, err := LoadSessionTokenProfile(ctx, tokens[i].ID)
 		if err == nil && !stored.ProfiledAt.IsZero() && stored.Fingerprint == NewCredential(tokens[i].TokenValue).Fingerprint() &&
-			dateFitsJSON(stored.ExpiresAt) && dateFitsJSON(stored.IssuedAt) {
+			dateFitsJSON(stored.ExpiresAt) && dateFitsJSON(stored.IssuedAt) && stored.Refresh.Status != RefreshMintOutOfScope {
 			// The stored measurement describes THIS value. A fingerprint mismatch means the value
 			// was replaced since, and a profile of the previous credential is worse than none. A date
-			// far in the future was stored when milliseconds were still read as seconds.
+			// far in the future was stored when milliseconds were still read as seconds. A host that was
+			// not allowed for signing in may be allowed by now.
 			p := stored
 			tokens[i].Profile = &p
 			continue
