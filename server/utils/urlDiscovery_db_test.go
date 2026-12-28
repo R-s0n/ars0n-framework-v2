@@ -453,6 +453,7 @@ func TestConsolidationSaysWhenItKeptNothing(t *testing.T) {
 		t.Errorf("warning = %q", warning)
 	}
 	seedDiscovered(t, ctx, target, "https://app.example.test:8443/a", "https://api.example.test/b")
+	testExec(t, ctx, `INSERT INTO scope_target_scope_hosts (scope_target_id, host, in_scope) VALUES ($1, 'api.example.test', true)`, target)
 	out := consolidateOnce(t, ctx, target)
 	if out["endpoint_count"] != float64(2) || out["warning"] != nil {
 		t.Errorf("got %v endpoints and warning %v, want the target's port and the other host's own port", out["endpoint_count"], out["warning"])

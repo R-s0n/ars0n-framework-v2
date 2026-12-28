@@ -143,6 +143,65 @@ type CaptureRequest struct {
 	// time it sees a given digest in a session and sends the reference alone afterwards, because a
 	// page load pulls the same logo, sprite and font on every navigation.
 	ResponseBodyBlob *CaptureBodyBlob `json:"responseBodyBlob,omitempty"`
+
+	// PageOpened says that the user opened this as a page. An older extension does not send it.
+	PageOpened *bool `json:"pageOpened,omitempty"`
+}
+
+// isOpenedPage reports whether a recording is a page the user opened themselves, which puts its host in
+// scope. Not one: an image, a script, a background request, a frame, a step of a redirect, a page that the
+// browser loaded ahead of time, and an address that never answered. openedPageSQL is the same test for
+// recordings that are stored already.
+func isOpenedPage(c CaptureRequest) bool {
+	switch {
+	case c.StatusCode < 200, c.StatusCode == 301, c.StatusCode == 302, c.StatusCode == 303,
+		c.StatusCode == 307, c.StatusCode == 308:
+		return false
+	case c.PageOpened != nil:
+		return *c.PageOpened
+	}
+	header := func(name string) string {
+		for key, value := range c.Headers {
+			if text, ok := value.(string); ok && strings.EqualFold(key, name) {
+				return text
+			}
+		}
+		return ""
+	}
+	return header("sec-purpose") == "" && (c.ResourceType == "main_frame" ||
+		c.ResourceType == "document" && strings.EqualFold(header("sec-fetch-dest"), "document"))
+}
+
+const openedPageSQL = `c.capture_source <> 'active'
+	AND c.status_code >= 200 AND c.status_code NOT IN (301, 302, 303, 307, 308)
+	AND COALESCE(c.headers ->> 'sec-purpose', '') = ''
+	AND (c.resource_type = 'main_frame'
+	     OR (c.resource_type = 'document' AND lower(c.headers ->> 'sec-fetch-dest') = 'document'))`
+
+// notOpenedByAPerson keeps an assistant from putting a host in scope by recording a page there itself.
+func notOpenedByAPerson(ctx context.Context, captures []CaptureRequest) {
+	if !fromAssistant(ctx) {
+		return
+	}
+	no := false
+	for i := range captures {
+		captures[i].PageOpened = &no
+	}
+}
+
+// storeObservedHosts keeps which hosts the browser talked to that the extension did not record.
+func storeObservedHosts(sessionID string, hosts map[string]int) {
+	if len(hosts) == 0 {
+		return
+	}
+	payload, err := json.Marshal(hosts)
+	if err == nil {
+		_, err = dbPool.Exec(context.Background(),
+			`UPDATE manual_crawl_sessions SET observed_out_of_scope = $1 WHERE id = $2`, payload, sessionID)
+	}
+	if err != nil {
+		log.Printf("[MANUAL-CRAWL] Failed to record out-of-scope hosts: %v", err)
+	}
 }
 
 // CaptureBodyBlob is a response body carried out of band from the row. Base64 may be empty, which
@@ -171,6 +230,8 @@ type storedBlob struct {
 type BatchCaptureRequest struct {
 	SessionID string           `json:"sessionId"`
 	Captures  []CaptureRequest `json:"captures"`
+
+	ObservedOutOfScope map[string]int `json:"observedOutOfScope,omitempty"`
 }
 
 type StartCaptureRequest struct {
@@ -336,7 +397,9 @@ func CaptureManualCrawlRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stored, _, missingBlobs, err := insertManualCrawlCaptures(req.SessionID, scopeTargetID, []CaptureRequest{req})
+	captures := []CaptureRequest{req}
+	notOpenedByAPerson(r.Context(), captures)
+	stored, _, missingBlobs, err := insertManualCrawlCaptures(req.SessionID, scopeTargetID, captures)
 	if err != nil {
 		log.Printf("[MANUAL-CRAWL] Error storing capture: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", "Failed to store capture")
@@ -377,11 +440,13 @@ func CaptureManualCrawlBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	storeObservedHosts(req.SessionID, req.ObservedOutOfScope)
 	if len(req.Captures) == 0 {
 		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "stored": 0})
 		return
 	}
 
+	notOpenedByAPerson(r.Context(), req.Captures)
 	stored, dropped, missingBlobs, err := insertManualCrawlCaptures(req.SessionID, scopeTargetID, req.Captures)
 	if err != nil {
 		log.Printf("[MANUAL-CRAWL] Error storing capture batch: %v", err)
@@ -903,7 +968,7 @@ type captureRow struct {
 }
 
 func insertCaptureBatch(sessionID, scopeTargetID, targetDomain string, captures []CaptureRequest) (int, []string, error) {
-	const columnCount = 35
+	const columnCount = 36
 
 	rows := make([]captureRow, 0, len(captures))
 	blobs := map[string]storedBlob{}
@@ -1055,6 +1120,7 @@ func insertCaptureBatch(sessionID, scopeTargetID, targetDomain string, captures 
 				alteredFields,
 				int64(alt.bytes),
 				originalsJSON,
+				isOpenedPage(capture),
 			},
 		})
 	}
@@ -1108,7 +1174,7 @@ func insertCaptureBatch(sessionID, scopeTargetID, targetDomain string, captures 
 		 sources, graphql_operation, resource_type, initiator, redirect_chain, error, duration_ms,
 		 request_body_truncated, response_body_truncated, is_direct,
 		 response_body_sha256, response_body_bytes, response_body_capped, response_body_blob_missing,
-		 storage_altered, storage_altered_fields, storage_altered_bytes, storage_originals)
+		 storage_altered, storage_altered_fields, storage_altered_bytes, storage_originals, page_opened)
 		VALUES ` + strings.Join(valueGroups, ", ") + `
 		ON CONFLICT (id) DO NOTHING`
 
@@ -1174,20 +1240,13 @@ func HeartbeatManualCrawl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := resolveActiveCrawlSession(req.SessionID); err != nil {
+	scopeTargetID, err := resolveActiveCrawlSession(req.SessionID)
+	if err != nil {
 		respondSessionError(w, err)
 		return
 	}
 
-	if len(req.ObservedOutOfScope) > 0 {
-		if payload, mErr := json.Marshal(req.ObservedOutOfScope); mErr == nil {
-			if _, uErr := dbPool.Exec(context.Background(),
-				`UPDATE manual_crawl_sessions SET observed_out_of_scope = $1 WHERE id = $2`,
-				payload, req.SessionID); uErr != nil {
-				log.Printf("[MANUAL-CRAWL] Failed to record out-of-scope hosts: %v", uErr)
-			}
-		}
-	}
+	storeObservedHosts(req.SessionID, req.ObservedOutOfScope)
 
 	requestCount, endpointCount, err := refreshManualCrawlSessionCounts(req.SessionID)
 	if err != nil {
@@ -1201,6 +1260,8 @@ func HeartbeatManualCrawl(w http.ResponseWriter, r *http.Request) {
 		"sessionId":     req.SessionID,
 		"requestCount":  requestCount,
 		"endpointCount": endpointCount,
+		// Changes with the scope, so the extension knows when to read the hosts again.
+		"scopeVersion": LoadScanScope(scopeTargetID).version(),
 	})
 }
 
@@ -1218,6 +1279,8 @@ func StopManualCrawl(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "session_id_required", "sessionId is required")
 		return
 	}
+
+	storeObservedHosts(req.SessionID, req.ObservedOutOfScope)
 
 	// Stop is idempotent on purpose: the extension may retry it, and stopping an already-stopped
 	// session should not surface an error to the user.
@@ -1729,6 +1792,7 @@ func GetProbeCandidateEndpoints(w http.ResponseWriter, r *http.Request) {
 	// from the application, so what comes back describes the cache rather than the app. They are
 	// CLASSIFIED and sorted last rather than filtered out, because "this whole host only ever served
 	// static files" is itself worth seeing in the picker, and a hidden row cannot say that.
+	scope := LoadScanScope(scopeTargetID)
 	query := `
 		WITH picked AS (
 			SELECT (array_agg(c.url ORDER BY c.timestamp DESC))[1] AS url,
@@ -1745,12 +1809,9 @@ func GetProbeCandidateEndpoints(w http.ResponseWriter, r *http.Request) {
 			            OR COALESCE(c.mime_type, '') IN ('text/css', 'application/javascript',
 			                                             'text/javascript')) AS mime_static
 			FROM manual_crawl_captures c
-			LEFT JOIN scope_target_scope_hosts h
-			       ON h.scope_target_id = c.scope_target_id
-			      AND h.host = capture_host(c.url)
 			WHERE c.scope_target_id = $1
 			  AND c.status_code = 200
-			  AND COALESCE(h.in_scope, TRUE)
+			  AND (` + scope.InScopeHostSQL("capture_host(c.url)") + `)
 			  -- OPTIONS is dropped outright rather than classified like static assets. A preflight is
 			  -- generated by the browser, not exposed by the application, and it answers 200 by
 			  -- design, so it is never a meaningful probe target. Unlike a static-only host there is
@@ -1792,6 +1853,9 @@ func GetProbeCandidateEndpoints(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&c.URL, &c.Host, &c.Endpoint, &c.Method, &c.RequestCount,
 			&c.LastSeen, &c.IsDirect, &c.IsStatic); err != nil {
 			log.Printf("[MANUAL-CRAWL] Error scanning probe candidate: %v", err)
+			continue
+		}
+		if !scope.AllowsURL(c.URL) {
 			continue
 		}
 		candidates = append(candidates, c)

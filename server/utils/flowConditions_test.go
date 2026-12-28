@@ -46,7 +46,7 @@ func condScope() *ScanScope {
 		domains: map[string]bool{}, extra: map[string]bool{}, refused: map[string]int{},
 		primary: "app.example.com",
 	}
-	s.Allow("example.com")
+	s.coverDomains("example.com")
 	return s
 }
 

@@ -229,8 +229,7 @@ type ScanHostTarget struct {
 // ResolveScanHosts returns every host this target's archive tools could be asked about, with
 // the ones the config selects flagged.
 //
-// Candidates are the scope target's own host plus the adjacent hosts the manual crawl observed and
-// the operator left in scope. Out-of-scope hosts are excluded entirely rather than offered and
+// Candidates are the scope target's own host plus the hosts in scope: the ones the user opened or allowed. Out-of-scope hosts are excluded entirely rather than offered and
 // unticked: an archive query does not touch the host, but the scope boundary is the operator's
 // decision about what this engagement covers, and quietly widening it for one tool because that
 // tool happens to be passive is how a boundary stops meaning anything.
@@ -240,7 +239,7 @@ type ScanHostTarget struct {
 func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]ScanHostTarget, error) {
 	primary := strings.ToLower(scopeTargetHost(scopeTargetID))
 
-	hosts, err := loadCrawlHosts(scopeTargetID)
+	hosts, err := loadCrawlHosts(scopeTargetID, LoadScanScope(scopeTargetID))
 	if err != nil {
 		// A crawl that cannot be read must not take the direct host down with it: the tools worked
 		// on one host before this feature existed and they still have to.
@@ -281,7 +280,7 @@ func ResolveScanHosts(scopeTargetID, hostMode string, selected []string) ([]Scan
 		add(primary, scheme, true, 0)
 	}
 	for _, h := range hosts {
-		if !h.InScope && !h.WithinTargetDomain {
+		if !h.InScope {
 			continue
 		}
 		add(h.Host, h.Scheme, strings.EqualFold(h.Host, primary), h.Requests)

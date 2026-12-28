@@ -22,7 +22,7 @@ func flowDetectScope(primary string, extra ...string) *ScanScope {
 		extra:   map[string]bool{},
 		refused: map[string]int{},
 	}
-	s.Allow(extra...)
+	s.coverDomains(extra...)
 	return s
 }
 

@@ -16,7 +16,7 @@ import (
 // denies is a target app.example.test that must be left alone in two places: a whole host and one path.
 func denies(t *testing.T) *ScanScope {
 	t.Helper()
-	return newScanScope("app.example.test", nil, scopeRulesFor(t, "!cdn.example.test", "!app.example.test/admin"))
+	return wholeDomainScope("app.example.test", scopeRulesFor(t, "!cdn.example.test", "!app.example.test/admin"))
 }
 
 func TestAClientFollowsRedirectsInScopeOnly(t *testing.T) {
@@ -190,7 +190,7 @@ func TestFfufTriesNoWordThatLeadsOutOfScope(t *testing.T) {
 }
 
 func TestHttpxAsksHostsInScopeOnly(t *testing.T) {
-	scope := newScanScope("example.test", nil, scopeRulesFor(t, "!cdn.example.test", "!api.example.test/admin", "!/logout"))
+	scope := wholeDomainScope("example.test", scopeRulesFor(t, "!cdn.example.test", "!api.example.test/admin", "!/logout"))
 	hosts := []string{"www.example.test", "cdn.example.test", "api.example.test"}
 	for path, want := range map[string]string{"": "www.example.test api.example.test", "/admin": "www.example.test", "/x, /logout": ""} {
 		kept, _ := KeepInScope(scope, hosts, httpxAddresses(scope, &HttpxScanConfig{Path: path}))

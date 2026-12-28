@@ -194,9 +194,7 @@ func SetSessionKeeperLoginConfigHandler(w http.ResponseWriter, r *http.Request) 
 		}
 		lh := hostOfURL(effURL)
 		scope := LoadScanScope(k.ScopeTargetID)
-		inScope, authSuffixes := scope.SuffixesByEffect()
-		allow := append(append([]string{}, inScope...), authSuffixes...)
-		if lh == "" || !hostAllowed(lh, allow) || !scope.AllowsForAuth(effURL) {
+		if lh == "" || !hostAllowed(lh, scope.KeeperHosts().all()) || !scope.AllowsForAuth(effURL) {
 			writeSessionTokenJSON(w, http.StatusBadRequest, map[string]interface{}{
 				"error": "the login host is not in scope; add it to the scope (in-scope or as an auth host) so the keeper is allowed to navigate to it"})
 			return

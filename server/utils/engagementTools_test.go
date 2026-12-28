@@ -311,6 +311,8 @@ func TestAScreenshotTakesTheUserAgentAsAVariable(t *testing.T) {
 func targetWithHTTP(t *testing.T, ctx context.Context, values TargetHTTP) string {
 	t.Helper()
 	id := wildcardTestTarget(t, ctx, "URL", "https://"+strings.ToLower(t.Name()[:4])+strconv.FormatInt(time.Now().UnixNano(), 36)+".example.com", "workspace", nil)
+	// The scans in these tests ask example.com and hosts below it.
+	testExec(t, ctx, `UPDATE scope_targets SET whole_domain = TRUE WHERE id = $1`, id)
 	setTargetHTTP(t, ctx, id, values)
 	return id
 }

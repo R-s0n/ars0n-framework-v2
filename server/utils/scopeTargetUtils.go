@@ -23,6 +23,10 @@ type RequestPayload struct {
 	Active      bool   `json:"active"`
 	Visibility  string `json:"visibility,omitempty"`
 	WorkflowID  string `json:"workflow_id,omitempty"`
+	// WholeDomain opens every host of a URL target's domain, not only its own.
+	WholeDomain bool `json:"whole_domain,omitempty"`
+	// ConfirmWholeDomain is the domain, sent by an assistant once the user agreed to it.
+	ConfirmWholeDomain string `json:"confirm_whole_domain,omitempty"`
 }
 
 // ResponsePayload represents the response for reading scope targets
@@ -36,6 +40,7 @@ type ResponsePayload struct {
 	CreatedAt       time.Time `json:"created_at"`
 	ParentID        *string   `json:"parent_id,omitempty"`
 	WorkflowID      *string   `json:"workflow_id,omitempty"`
+	WholeDomain     bool      `json:"whole_domain"`
 	AccessRole      string    `json:"access_role,omitempty"`
 	CanManageAccess bool      `json:"can_manage_access"`
 }
@@ -120,6 +125,16 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if payload.WholeDomain {
+		if payload.Type != "URL" {
+			http.Error(w, "whole_domain is for URL targets. A Wildcard target covers its domain already.", http.StatusBadRequest)
+			return
+		}
+		if !mayIncludeWholeDomain(w, r, payload.ScopeTarget, payload.ConfirmWholeDomain) {
+			return
+		}
+	}
+
 	user := AuthUserFromContext(r.Context())
 	createdBy := ""
 	if user != nil {
@@ -147,6 +162,8 @@ func CreateScopeTarget(w http.ResponseWriter, r *http.Request) {
 		Visibility: visibility,
 		CreatedBy:  createdBy,
 		WorkflowID: wfID,
+
+		WholeDomain: payload.WholeDomain,
 	})
 	if exists {
 		http.Error(w, payload.ScopeTarget+" is already in your target list. Open it from Scope targets.", http.StatusConflict)
@@ -186,14 +203,33 @@ type newScopeTarget struct {
 	ParentID   string
 	WorkflowID string
 	AccessFrom string // a target whose members get the same access to this one
+
+	WholeDomain bool // a URL target that covers every host of its domain
+}
+
+// mayIncludeWholeDomain answers the request and returns false when a URL target has no domain to include,
+// or when an assistant asks for it without the user's yes.
+func mayIncludeWholeDomain(w http.ResponseWriter, r *http.Request, target, confirmed string) bool {
+	host := hostFromScopeTarget(target)
+	domain := WholeDomainOf(host)
+	if domain == "" {
+		http.Error(w, host+" has no domain of its own to include. Allow single hosts instead.", http.StatusBadRequest)
+		return false
+	}
+	if fromAssistant(r.Context()) && !strings.EqualFold(strings.TrimSpace(confirmed), domain) {
+		askTheUserFirst(w, "This lets tools send requests to every host of "+domain+
+			", also to hosts nobody has seen yet.", "confirm_whole_domain", domain)
+		return false
+	}
+	return true
 }
 
 func (t newScopeTarget) insert(ctx context.Context, tx pgx.Tx) (id string, err error) {
 	if err = tx.QueryRow(ctx, `
-		INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, parent_id, workflow_id)
-		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, NULLIF($7, '')::uuid, NULLIF($8, '')::uuid)
+		INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, parent_id, workflow_id, whole_domain)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, NULLIF($7, '')::uuid, NULLIF($8, '')::uuid, $9)
 		RETURNING id::text`,
-		t.Type, t.Mode, t.Value, t.Active, t.CreatedBy, t.Visibility, t.ParentID, t.WorkflowID).Scan(&id); err != nil {
+		t.Type, t.Mode, t.Value, t.Active, t.CreatedBy, t.Visibility, t.ParentID, t.WorkflowID, t.WholeDomain).Scan(&id); err != nil {
 		return "", err
 	}
 	if t.AccessFrom != "" {
@@ -292,6 +328,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 			       st.created_at,
 			       st.parent_id::text,
 			       st.workflow_id::text,
+			       st.whole_domain,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -311,6 +348,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 			       st.created_at,
 			       st.parent_id::text,
 			       st.workflow_id::text,
+			       st.whole_domain,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -330,7 +368,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 		var parentID sql.NullString
 		var workflowID sql.NullString
 		var memberRole string
-		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &parentID, &workflowID, &memberRole); err != nil {
+		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &parentID, &workflowID, &res.WholeDomain, &memberRole); err != nil {
 			log.Printf("Error scanning row: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return

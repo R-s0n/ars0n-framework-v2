@@ -39,7 +39,7 @@ func dfrScope(hosts ...string) *ScanScope {
 		extra:   map[string]bool{},
 		refused: map[string]int{},
 	}
-	s.Allow(hosts...)
+	s.coverDomains(hosts...)
 	return s
 }
 

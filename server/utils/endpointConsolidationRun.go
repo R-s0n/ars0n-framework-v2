@@ -51,17 +51,6 @@ var consolidationScanTypes = []string{"katana", "gospider", "linkfinder", "gau",
 // holds w3.org, fonts.googleapis.com, youtube.com and opensea.io, which the crawlers read off the
 // page and which scanScope.go already calls "evidence of nothing".
 //
-// Two separate defects produced that, which is why the check is one object rather than a condition
-// bolted onto each pass.
-//
-//  1. Consolidation applied no host boundary whatsoever. Every row a source emitted became surface.
-//  2. The boundary that does exist mis-parses an IP literal. RegistrableDomain("10.0.0.18") returns
-//     "0.18", because it takes the last two labels of anything that is not a known two-label public
-//     suffix, so the boundary renders as "*.0.18, 10.0.0.18" and would admit any host ending in
-//     ".0.18". An IP literal has no registrable domain: for one, the boundary is the exact host and
-//     the domain widening is skipped entirely. RegistrableDomain itself lives in scanCredentials.go
-//     and is deliberately not touched from here.
-//
 // A port-bearing scope target is a single service, not a machine. When the target names a non-default
 // port every row on the target's own host must carry that same port, which is what separates the Juice
 // Shop on :3000 from whatever answers on :80. Another host in scope keeps its own port.
@@ -74,15 +63,10 @@ const (
 // consolidationScope is the admission decision, kept free of database access so both passes share
 // one implementation and so it is testable without a live target.
 type consolidationScope struct {
-	host     string // the scope target's own host, lowercased
-	port     int    // the non-default port the target names; 0 when it names none
-	hostIsIP bool
+	host string // the scope target's own host, lowercased
+	port int    // the non-default port the target names; 0 when it names none
 
-	// allowed is used only for an IP-literal target: the target host plus whatever the operator
-	// explicitly authorised. Nothing is inferred from the labels of an address.
-	allowed map[string]bool
-
-	// scope is the normal registrable-domain boundary, used only for a named host.
+	// scope is the boundary every tool uses.
 	scope *ScanScope
 
 	// unbounded means no host could be determined for this scope target. Consolidation records
@@ -96,28 +80,13 @@ func newConsolidationScope(scopeTargetID, scheme, base string) *consolidationSco
 	if c.unbounded {
 		return c
 	}
-	if c.hostIsIP {
-		c.allowed[c.host] = true
-		// An operator's explicit decision still counts, even for an address. InScopeCrawlHosts is
-		// the same list the scanner and the scope modal read, called rather than reimplemented so
-		// the three cannot disagree about what is in scope.
-		for _, h := range InScopeCrawlHosts(scopeTargetID) {
-			if h != "" {
-				c.allowed[strings.ToLower(h)] = true
-			}
-		}
-		return c
-	}
 	c.scope = LoadScanScope(scopeTargetID)
 	return c
 }
 
-// parseConsolidationScopeBase derives the host, the port and whether the host is an address.
-//
-// Separate from the database reads so the branch that matters, "is this target an IP literal and
-// therefore not eligible for registrable-domain widening", can be checked without a live target.
+// parseConsolidationScopeBase derives the host and the port.
 func parseConsolidationScopeBase(scheme, base string) *consolidationScope {
-	c := &consolidationScope{allowed: map[string]bool{}}
+	c := &consolidationScope{}
 
 	u, err := url.Parse(base)
 	if err != nil || u.Hostname() == "" {
@@ -136,7 +105,6 @@ func parseConsolidationScopeBase(scheme, base string) *consolidationScope {
 			c.port = n
 		}
 	}
-	c.hostIsIP = net.ParseIP(c.host) != nil
 	return c
 }
 
@@ -155,18 +123,11 @@ func (c *consolidationScope) admit(id EndpointIdentity) (bool, string) {
 	// port first reported www.w3.org and fonts.googleapis.com as "out_of_scope_port" on this target,
 	// which is true and useless: they are not this application at all. With this order the only rows
 	// that read as a port problem are the ones that really are, the nine http://10.0.0.18:80 rows.
-	inScope := false
-	if c.hostIsIP {
-		// An address has no subdomains, so nothing is inferred from its labels.
-		inScope = c.allowed[id.Host]
-	} else {
-		inScope = c.scope.AllowsURL(id.CanonicalURL)
-	}
-	if !inScope {
+	if !c.scope.AllowsURL(id.CanonicalURL) {
 		return false, exclusionOutOfHost
 	}
 
-	if c.port != 0 && id.Host == c.host && id.Port != c.port {
+	if c.port != 0 && (id.Host == c.host || id.Host == wwwTwin(c.host)) && id.Port != c.port {
 		return false, exclusionOutOfPort
 	}
 	return true, ""

@@ -526,7 +526,7 @@ func TestRequestFlowBuilderRefusesAnOutOfScopeStep(t *testing.T) {
 		refused: map[string]int{},
 		primary: "app.example.com",
 	}
-	scope.Allow("example.com")
+	scope.coverDomains("example.com")
 
 	inScope := "GET /dashboard HTTP/1.1\r\nHost: app.example.com\r\n\r\n"
 	if host, refusal := requestFlowScopeRefusal(inScope, "", flowSendRails{Scope: scope}); refusal != "" {
@@ -556,7 +556,7 @@ func TestRequestFlowBuilderStillRefusesWriteStepsOutsideTheBoundary(t *testing.T
 		refused: map[string]int{},
 		primary: "app.example.com",
 	}
-	scope.Allow("example.com")
+	scope.coverDomains("example.com")
 	rails := flowSendRails{Scope: scope, Denied: map[string]bool{"analytics.example.com": true}}
 
 	steps := []RequestFlowStep{
@@ -606,7 +606,7 @@ func TestRequestFlowBuilderPreviewMatchesWhatWouldBeSent(t *testing.T) {
 		domains: map[string]bool{}, extra: map[string]bool{}, refused: map[string]int{},
 		primary: "app.example.com",
 	}
-	scope.Allow("example.com")
+	scope.coverDomains("example.com")
 
 	steps := []RequestFlowStep{
 		{ID: "s1", StepOrder: 1, Name: "login",

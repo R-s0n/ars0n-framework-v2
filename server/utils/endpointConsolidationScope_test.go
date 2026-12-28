@@ -14,12 +14,7 @@ import (
 // database and without a live target.
 
 func ipScope(host string, port int) *consolidationScope {
-	return &consolidationScope{
-		host:     host,
-		port:     port,
-		hostIsIP: true,
-		allowed:  map[string]bool{host: true},
-	}
+	return &consolidationScope{host: host, port: port, scope: newScanScope(host, nil, nil)}
 }
 
 func domainScope(host string, port int) *consolidationScope {
@@ -109,7 +104,7 @@ func TestConsolidationRefusesSyntacticallyImpossibleHosts(t *testing.T) {
 
 	// An impossible host is refused whatever the boundary is, including when no boundary could be
 	// established at all. Otherwise a target with an unreadable scope row would still store garbage.
-	unbounded := &consolidationScope{unbounded: true, allowed: map[string]bool{}}
+	unbounded := &consolidationScope{unbounded: true}
 	if admitted, reason := admitURL(t, unbounded, "http://.10.18/robots.txt", "http"); admitted {
 		t.Errorf(".10.18 was admitted by an unbounded scope, reason %q", reason)
 	}
@@ -166,17 +161,9 @@ func TestConsolidationIPTargetDoesNotWidenToARegistrableDomain(t *testing.T) {
 			"boundary to admit any host ending in that suffix", rd, rd)
 	}
 
-	// The target is recognised as an address, which is what routes admission away from ScanScope and
-	// its "*.0.18" domain. Reverting that recognition is the whole defect.
 	c := parseConsolidationScopeBase("http", "http://10.0.0.18:3000")
-	if !c.hostIsIP {
-		t.Fatal("10.0.0.18 was not recognised as an address, so the boundary would widen to *.0.18")
-	}
 	if c.host != "10.0.0.18" || c.port != 3000 {
 		t.Fatalf("parsed host=%q port=%d, want 10.0.0.18 and 3000", c.host, c.port)
-	}
-	if c.scope != nil {
-		t.Fatal("an address target must not carry a registrable-domain boundary")
 	}
 
 	// Neighbours on the same /24 are addresses in their own right, and none of them is the target.
@@ -266,11 +253,10 @@ func TestARefusedThirdPartyHostReadsAsAHostProblemNotAPortProblem(t *testing.T) 
 	}
 }
 
-// An operator who explicitly authorised a host keeps it, even on an IP-literal target, because
-// newConsolidationScope seeds `allowed` from InScopeCrawlHosts.
+// An operator who explicitly authorised a host keeps it, even on an IP-literal target.
 func TestConsolidationHonoursExplicitlyAuthorisedHosts(t *testing.T) {
 	c := ipScope("10.0.0.18", 3000)
-	c.allowed["auth.internal"] = true
+	c.scope.extra["auth.internal"] = true
 
 	if admitted, reason := admitURL(t, c, "http://auth.internal:3000/login", "http"); !admitted {
 		t.Errorf("an authorised host was refused as %q", reason)

@@ -3595,6 +3595,12 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     },
     {
+      "method": "PUT",
+      "path": "/api/scope-rules/{scope_target_id}/whole-domain",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
       "method": "GET",
       "path": "/api/scope-target-metrics",
       "policy": "auth",
@@ -4879,5 +4885,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 813
+  "total_routes": 814
 }

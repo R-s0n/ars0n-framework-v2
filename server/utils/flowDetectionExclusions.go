@@ -418,118 +418,29 @@ func DeleteFlowDetectionExclusion(w http.ResponseWriter, r *http.Request) {
 // The hard host deny, which is not an exclusion rule and must not be confused with one
 // ---------------------------------------------------------------------------
 
-// ExcludedScopeHosts returns the hosts this target has explicitly marked in_scope=false.
-//
-// THIS IS SEPARATE FROM ScanScope ON PURPOSE, and it is not redundant with it.
-//
-// LoadScanScope drops an in_scope=false host from its `extra` list, which is enough only when that
-// host was in the boundary BECAUSE the crawl saw it. It is not enough when the host also sits inside
-// the target's own registrable domain: analytics.example.com marked in_scope=false on a target whose
-// domain is example.com is still admitted by ScanScope.Allows, because the *.example.com rule covers
-// it independently of the crawl list. The operator ticked a box that says "never send here" and the
-// boundary they were shown says otherwise.
-//
-// Active detection is the wrong feature to discover that in. So the deny is applied as a separate,
-// unconditional filter that runs BEFORE the scope check, and a host on this list is never selected,
-// never followed as a redirect destination, and reported as excluded so the operator sees why.
-func ExcludedScopeHosts(scopeTargetID string) (map[string]bool, error) {
-	rows, err := dbPool.Query(context.Background(),
-		`SELECT lower(host) FROM scope_target_scope_hosts
-		  WHERE scope_target_id = $1 AND in_scope = FALSE`, scopeTargetID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := map[string]bool{}
-	for rows.Next() {
-		var host string
-		if err := rows.Scan(&host); err != nil {
-			return nil, err
-		}
-		if host = strings.Trim(strings.TrimSpace(host), "."); host != "" {
-			out[host] = true
-		}
-	}
-	return out, rows.Err()
-}
-
-// IsDeniedFlowHost reports whether a host, or any parent domain of it, was marked in_scope=false.
-//
-// The parent walk matters: excluding example.com and then requesting tracking.example.com would
-// honour the letter of the operator's decision and break its meaning. Checking parents over-matches
-// in the safe direction, which is the same trade the pattern matcher makes.
+// IsDeniedFlowHost reports whether a host was switched off, alone or together with a host above it. The map
+// is the one ExcludedScopeHosts returns.
 func IsDeniedFlowHost(denied map[string]bool, host string) bool {
-	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "."))
-	if host == "" || len(denied) == 0 {
-		return false
-	}
-	host = stripFlowHostPort(host)
-	if denied[host] {
-		return true
-	}
-	labels := strings.Split(host, ".")
-	for i := 1; i < len(labels); i++ {
-		if denied[strings.Join(labels[i:], ".")] {
-			return true
-		}
-	}
-	return false
+	return hostListCovers(denied, host)
 }
 
-// AuthHosts returns the hosts this target has classified as auth hosts: reachable to establish or
-// refresh a session, but never scanned. It is the permission counterpart to ExcludedScopeHosts.
-//
-// It reads the flag directly from the table rather than through ScanScope, for the same reason
-// ExcludedScopeHosts does: the classification must still apply when the target is driven by authored
-// scope rules, which REPLACE the legacy host list that ScanScope would otherwise consult.
-//
-// FAIL DIRECTION IS THE OPPOSITE of the deny lists, and deliberately so. A deny list that cannot be
-// read must fail CLOSED by refusing everything, because losing it sends traffic where it should not.
-// This is a PERMISSION list: losing it must fail closed by granting NOTHING, so a read error returns
-// the error and the caller then does not widen - an auth host simply stays refused and the refresh
-// fails visibly, which is the safe direction. The caller must never substitute an empty map for an
-// error and call that "no auth hosts" as though it were a successful read; it must propagate it.
-func AuthHosts(scopeTargetID string) (map[string]bool, error) {
-	rows, err := dbPool.Query(context.Background(),
-		`SELECT lower(host) FROM scope_target_scope_hosts
-		  WHERE scope_target_id = $1 AND auth_host = TRUE`, scopeTargetID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := map[string]bool{}
-	for rows.Next() {
-		var host string
-		if err := rows.Scan(&host); err != nil {
-			return nil, err
-		}
-		if host = strings.Trim(strings.TrimSpace(host), "."); host != "" {
-			out[host] = true
-		}
-	}
-	return out, rows.Err()
-}
-
-// IsAuthFlowHost reports whether a host, or any parent domain of it, was classified as an auth host.
-//
-// The parent walk mirrors IsDeniedFlowHost: classifying example.com as an auth host should admit
-// token.example.com for auth too, the same way excluding a parent excludes its children. Over-matching
-// here admits a host for AUTH (never for scanning), so the cost of the over-match is bounded to the
-// refresh path and never widens what a scanner may touch.
+// IsAuthFlowHost reports whether a host may be used for signing in. The map is the one AuthHosts returns.
 func IsAuthFlowHost(authHosts map[string]bool, host string) bool {
+	return hostListCovers(authHosts, host)
+}
+
+// hostListCovers looks a host up in a list whose values say whether an entry covers what is below it too.
+func hostListCovers(list map[string]bool, host string) bool {
 	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "."))
-	if host == "" || len(authHosts) == 0 {
+	if host == "" || len(list) == 0 {
 		return false
 	}
 	host = stripFlowHostPort(host)
-	if authHosts[host] {
+	if _, listed := list[host]; listed {
 		return true
 	}
-	labels := strings.Split(host, ".")
-	for i := 1; i < len(labels); i++ {
-		if authHosts[strings.Join(labels[i:], ".")] {
+	for i := strings.Index(host, "."); i >= 0; i = strings.Index(host, ".") {
+		if host = host[i+1:]; list[host] {
 			return true
 		}
 	}

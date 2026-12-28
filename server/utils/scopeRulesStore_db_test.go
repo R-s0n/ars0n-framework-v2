@@ -31,6 +31,7 @@ func scopeFamily(t *testing.T, ctx context.Context) (company, wildcard, page str
 func TestRulesReachTheTargetsBelow(t *testing.T) {
 	ctx := triageTestDB(t)
 	company, wildcard, page := scopeFamily(t, ctx)
+	testExec(t, ctx, `UPDATE scope_targets SET whole_domain = TRUE WHERE id = $1`, page)
 	saveRules(t, ctx, company, "!cdn.example.test", "!/logout")
 	saveRules(t, ctx, wildcard, "!app.example.test/admin")
 
@@ -74,6 +75,7 @@ func TestRulesReachTheTargetsBelow(t *testing.T) {
 func TestAHostSwitchedOffByHandStaysOff(t *testing.T) {
 	ctx := triageTestDB(t)
 	target := urlFlowTarget(t, ctx, "https://app.example.test")
+	testExec(t, ctx, `UPDATE scope_targets SET whole_domain = TRUE WHERE id = $1`, target)
 	testExec(t, ctx, `INSERT INTO scope_target_scope_hosts (scope_target_id, host, in_scope) VALUES ($1, 'cdn.example.test', false)`, target)
 	if scope := LoadScanScope(target); scope.AllowsURL("https://cdn.example.test/") || !scope.AllowsURL("https://api.example.test/") {
 		t.Error("a host that was switched off in the host list is still in scope")

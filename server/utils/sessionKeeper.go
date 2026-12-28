@@ -18,10 +18,10 @@ package utils
 //	/tmp/session-keeper/status/<id>.json    keeper writes health; Go reads it into the row.
 //
 // SCOPE SAFETY: the keeper only ever runs the unmodified SPA's own requests (using the IdP, not
-// testing it). Its egress allowlist is derived here from the SAME scope the scanners use -
-// SuffixesByEffect over LoadScanScope - so it is exactly {in-scope hosts} UNION {classified auth
-// hosts}, fail-closed. The keeper aborts everything else and never crafts or fuzzes a request. The
-// attribution header is attached only on in-scope app requests, never to an auth host.
+// testing it). Its egress allowlist is derived here from the SAME scope the scanners use - KeeperHosts
+// over LoadScanScope - so it is {in-scope hosts} UNION {hosts to sign in on} UNION {the target's own
+// domain, which its page loads from}, fail-closed. The keeper aborts everything else and never crafts or
+// fuzzes a request. The attribution header is attached only on in-scope app requests.
 //
 // SECURITY NOTE (operator-visible, deliberate v1 choice): the cookie seed can include a long-lived
 // IdP refresh cookie, which is an account-takeover-grade credential for the operator's OWN test
@@ -41,7 +41,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -521,20 +520,8 @@ func AdoptKeeperCookies(ctx context.Context, keeperID string) (claimed int, owne
 // keeperDesiredFor builds the desired-state file for one keeper from the live scope + token store.
 func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, error) {
 	scope := LoadScanScope(k.ScopeTargetID)
-	inScope, authSuffixes := scope.SuffixesByEffect()
-
-	allowSet := map[string]bool{}
-	for _, h := range inScope {
-		allowSet[h] = true
-	}
-	for _, h := range authSuffixes {
-		allowSet[h] = true
-	}
-	allow := make([]string, 0, len(allowSet))
-	for h := range allowSet {
-		allow = append(allow, h)
-	}
-	sort.Strings(allow)
+	hosts := scope.KeeperHosts()
+	allow := hosts.all()
 
 	cookies, err := keeperCookieSeed(ctx, k.ScopeTargetID, k.Name)
 	if err != nil {
@@ -572,8 +559,8 @@ func keeperDesiredFor(ctx context.Context, k SessionKeeper) (keeperDesired, erro
 		Name:           k.Name,
 		TargetURL:      k.TargetURL,
 		Allowlist:      allow,
-		InScopeHosts:   inScope,
-		AuthHosts:      authSuffixes,
+		InScopeHosts:   hosts.inScope,
+		AuthHosts:      hosts.auth,
 		DenyPattern:    scope.denyPatternWithSignIn(),
 		Cookies:        cookies,
 		CadenceSeconds: cad,
@@ -656,21 +643,21 @@ func keeperLoginSecrets(ctx context.Context, id string) (username, password stri
 }
 
 // hostAllowed is the fail-closed egress predicate on the Go side, mirroring keeperLib.hostMatches: a
-// host is allowed only if it equals, or is a dotted subdomain of, an allowlist suffix (label boundary,
-// never a bare suffix, so "notexample.com" is not inside "example.com"). Used to refuse arming
-// auto-login for a login URL the keeper could not navigate to anyway.
-func hostAllowed(host string, suffixes []string) bool {
+// host is allowed only if it is on the list, or below the name of a "*." entry (label boundary, never a
+// bare suffix, so "notexample.com" is not inside "*.example.com"). Used to refuse arming auto-login for a
+// login URL the keeper could not navigate to anyway.
+func hostAllowed(host string, entries []string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
 		return false
 	}
-	for _, s := range suffixes {
-		s = strings.ToLower(strings.TrimSpace(s))
-		if s != "" && (host == s || strings.HasSuffix(host, "."+s)) {
-			return true
+	return slices.ContainsFunc(entries, func(entry string) bool {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if below, ok := strings.CutPrefix(entry, "*"); ok {
+			return len(below) > 1 && strings.HasSuffix(host, below)
 		}
-	}
-	return false
+		return host == entry
+	})
 }
 
 /* ------------------------------------------------------------------ the loop */

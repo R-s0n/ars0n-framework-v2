@@ -193,8 +193,8 @@ func TestACrawlStartsWhereItsFirstAddressLeads(t *testing.T) {
 	})
 	const app = "http://app.example.test"
 	authFor := func(host string) crawlAuth { return crawlAuth{Cookie: "for=" + host} }
-	for name, scope := range map[string]*ScanScope{"no rules": newScanScope("app.example.test", nil, nil),
-		"rules": scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"})} {
+	for name, scope := range map[string]*ScanScope{"no rules": wholeDomainScope("app.example.test", nil),
+		"allowed host": newScanScope("app.example.test", []string{"api.example.test"}, nil), "rules": scopeWithRules(ScopeRule{Effect: EffectAllow, Kind: KindSubtree, Value: "example.test"})} {
 		for from, want := range map[string]string{"/": app + "/login?next=%2Fapp", "/out": app + "/out", "/loop": app + "/loop",
 			"/plain": app + "/plain", "/api": "http://api.example.test/x"} {
 			if got, auth := crawlStart(context.Background(), app+from, scope, authFor); got != want || auth.Cookie != "for="+extractDomain(want) {

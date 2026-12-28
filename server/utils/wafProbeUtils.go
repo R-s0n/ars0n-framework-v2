@@ -323,12 +323,8 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 	rows, err := dbPool.Query(context.Background(), `
 		SELECT DISTINCT c.url, capture_host(c.url) AS host
 		FROM manual_crawl_captures c
-		LEFT JOIN scope_target_scope_hosts h
-		       ON h.scope_target_id = c.scope_target_id
-		      AND h.host = capture_host(c.url)
 		WHERE c.scope_target_id = $1
 		  AND c.status_code = 200
-		  AND COALESCE(h.in_scope, TRUE)
 		  AND UPPER(c.method) <> 'OPTIONS'`, scopeTargetID)
 	if err != nil {
 		return nil, est, fmt.Errorf("the endpoints could not be read: %w", err)

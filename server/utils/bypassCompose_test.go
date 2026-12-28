@@ -384,8 +384,7 @@ func TestNomore403GradesSameLengthResponsesDown(t *testing.T) {
 // scope host known the target must still be scanned" - asserted the fail-OPEN direction, and that
 // direction is the defect: see TestBypassScopeFailsClosed for what replaced it.
 func TestBypassScanStaysInScope(t *testing.T) {
-	// A URL target with no authored rules: the legacy boundary, unchanged.
-	scope := newScanScope("mercury-dev.fabrikam.example", nil, nil)
+	scope := wholeDomainScope("mercury-dev.fabrikam.example", nil)
 
 	for _, in := range []string{
 		"https://mercury-dev.fabrikam.example/admin",
