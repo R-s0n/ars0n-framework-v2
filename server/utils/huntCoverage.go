@@ -562,6 +562,7 @@ func ComputeHuntCoverage(ctx context.Context, scopeTargetID, vulnClass string) H
 }
 
 // readGoalFindings lists one row per place a tool found something, however many runs found it again.
+// Findings on hosts that are not in scope are not counted: nobody could prove them.
 func readGoalFindings(ctx context.Context, scopeTargetID, vulnClass string) (*GoalFindings, error) {
 	rows, err := dbPool.Query(ctx, `
 		SELECT id, tool, kind, severity, confidence, url, param, COUNT(*) OVER () FROM (
@@ -570,6 +571,7 @@ func readGoalFindings(ctx context.Context, scopeTargetID, vulnClass string) (*Go
 			FROM vector_findings f JOIN vector_scans s ON s.id = f.scan_id
 			WHERE s.scope_target_id = $1 AND ($2 = '' OR s.category = $2) AND f.triage <> 'dismissed'
 			  AND NOT (`+controlURLSQL("f.url")+`)
+			  AND (COALESCE(capture_host(f.url), '') = '' OR `+LoadScanScope(scopeTargetID).InScopeHostSQL("capture_host(f.url)")+`)
 			ORDER BY f.tool, f.kind, f.url, f.param, s.created_at DESC
 		) found
 		ORDER BY ARRAY_POSITION(ARRAY['critical', 'high', 'medium', 'low'], severity) NULLS LAST, tool, url, param

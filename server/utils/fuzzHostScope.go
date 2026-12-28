@@ -90,6 +90,18 @@ type checkedFuzzLists struct {
 	paths          []string
 	lists          map[string][]string
 	total, refused int
+	outOfScope     bool
+}
+
+// howToAllowNames is HowToAllow for a wordlist that tries many host names.
+func (s *ScanScope) howToAllowNames() string {
+	switch domain := WholeDomainOf(s.primary); {
+	case s.HasAllowRules():
+		return "Change the scope rules if your program covers them."
+	case domain != "":
+		return "If your program covers all of " + domain + ", include the whole domain in the scope of this target."
+	}
+	return "If your program covers them, allow the hosts in the results of Manual crawling, under Hosts."
 }
 
 // decidingPositions names the positions whose values decide where a request goes: those in the host name,
@@ -115,9 +127,6 @@ func checkFuzzLists(ctx context.Context, step FuzzStep, mode string, active []Fu
 
 	out := checkedFuzzLists{paths: slices.Clone(paths), lists: map[string][]string{}}
 	host, target := fuzzHostLine(step.RawRequest), strings.Fields(step.RawRequest)[1]
-	outside := func(what string) error {
-		return fmt.Errorf("%s is outside this scope target (%s).", what, scope.Describe())
-	}
 
 	resting := map[string]string{}
 	var positions []int // those that decide
@@ -191,7 +200,9 @@ func checkFuzzLists(ctx context.Context, step FuzzStep, mode string, active []Fu
 			return s
 		}
 		if !inScope(atRest(host), atRest(target)) {
-			return out, outside(atRest(host) + atRest(target))
+			out.outOfScope = true
+			return out, errors.New(notSentTo(scope, atRest(host)+atRest(target),
+				fuzzRequestURL("GET "+atRest(target)+"\nHost: "+atRest(host)+"\n", step.Scheme)))
 		}
 		path, query, asked := strings.Cut(target, "?")
 		if asked {
@@ -301,6 +312,7 @@ func checkFuzzLists(ctx context.Context, step FuzzStep, mode string, active []Fu
 				})
 		}
 		if refused != "" {
+			out.outOfScope = true
 			return out, fmt.Errorf("Some values lead out of scope only together, for example %s, and clusterbomb "+
 				"tries every combination. Use pitchfork, or one position in the address.", refused)
 		}
@@ -308,11 +320,13 @@ func checkFuzzLists(ctx context.Context, step FuzzStep, mode string, active []Fu
 
 	for _, i := range positions {
 		if len(keep[i]) == 0 {
-			what := "Every address the wordlist of " + active[i].Token + " leads to"
+			out.outOfScope = true
 			if strings.Contains(host, active[i].Token) {
-				what = "Every host in the wordlist of " + active[i].Token
+				return out, fmt.Errorf("No host in the wordlist of %s is in scope, so nothing was sent. %s",
+					active[i].Token, scope.howToAllowNames())
 			}
-			return out, outside(what)
+			return out, fmt.Errorf("No address that the wordlist of %s leads to is in scope, so nothing was sent. "+
+				"Change the scope rules if your program covers them.", active[i].Token)
 		}
 	}
 	for i, p := range active {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
-	"sort"
 	"strings"
 	"time"
 
@@ -68,6 +67,13 @@ func StartReflectionProbe(ctx context.Context, scopeTargetID string) (string, er
 	if len(vectors) == 0 {
 		return "", fmt.Errorf("no attack vectors to investigate. Run Consolidate first")
 	}
+	// Left out before either pass: a refused request would be stored as an error over the answer that an
+	// earlier run got.
+	scope := LoadScanScope(scopeTargetID)
+	vectors, outside := vectorsInScope(scope, vectors)
+	if len(vectors) == 0 {
+		return "", outside.nothingLeft(scope, "attack vector")
+	}
 
 	// The credential set is loaded ONCE and read per host, because the planner has to know which
 	// cookie and header names the framework itself would set: those are the inputs a canary would
@@ -87,7 +93,7 @@ func StartReflectionProbe(ctx context.Context, scopeTargetID string) (string, er
 		return "", err
 	}
 
-	go runReflectionProbe(runID, scopeTargetID, vectors, plan)
+	go runReflectionProbe(runID, scopeTargetID, vectors, plan, outside)
 	return runID, nil
 }
 
@@ -190,7 +196,8 @@ func reflectionVectorNeedsCredential(rawRequest string) bool {
 //
 // Active still runs on an input passive already proved echoes. Passive says "this comes back";
 // active says "and < survives", and only the second one is an XSS candidate.
-func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan []reflectionPlanItem) {
+func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan []reflectionPlanItem,
+	outside outsideScope) {
 	// A probe must never be able to kill the API. Same guard and the same reason as runVectorScan:
 	// this runs as a bare `go`, Go takes the whole process down when a goroutine panics, and a panic
 	// here would kill every other scan in flight. The run is marked failed rather than left on
@@ -208,6 +215,7 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 
 	ctx := context.Background()
 	authCtx := LoadScopedAuthContext(scopeTargetID)
+	scope := LoadScanScope(scopeTargetID)
 
 	// Statuses accumulate per vector so the summary column is computed with the SAME ranking
 	// function the UI and the MCP layer call, rather than with a SQL ORDER BY that would be a second
@@ -240,7 +248,7 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 	}
 
 	if reflectionRunCancelled(ctx, runID) {
-		finishReflectionRun(ctx, runID, "cancelled", 0, "Cancelled before the active pass ran.", nil)
+		finishReflectionRun(ctx, runID, "cancelled", 0, "Cancelled before the active pass ran.", outside.note(scope, "attack vector"))
 		return
 	}
 
@@ -254,14 +262,13 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 	// It runs HERE, after the passive pass, rather than before the run: a dead credential is no
 	// reason to throw away results that needed no credential at all.
 	if why := preflightReflectionCredential(ctx, scopeTargetID, plan); why != "" {
-		finishReflectionRun(ctx, runID, "error", 0, why, nil)
+		finishReflectionRun(ctx, runID, "error", 0, why, outside.note(scope, "attack vector"))
 		return
 	}
 
 	// The host boundary, enforced inside Do before the request is built. WithScope rather than a
 	// check at this call site, because the comment on it records that this boundary leaked twice
 	// exactly when a call site was left to remember it.
-	scope := LoadScanScope(scopeTargetID)
 	budget := NewHostBudget()
 	rps, concurrency := LoadProbeContext(scopeTargetID).EffectiveRate()
 	for _, item := range plan {
@@ -294,6 +301,11 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 		if reflectionRunCancelled(ctx, runID) {
 			cancelled = true
 			break
+		}
+		// The address with the canary in it can hit a rule that the vector itself does not.
+		if address := item.Target.URL; address != "" && !scope.AllowsURL(address) {
+			outside[item.Target.VectorID] = address
+			continue
 		}
 
 		// THE SESSION CHECK. The credential is proved ONCE, in preflightReflectionCredential, and a
@@ -425,7 +437,7 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 		runErr = fmt.Sprintf("Cancelled after %d of %d inputs; the rest were not sent.",
 			completed, len(plan))
 	}
-	finishReflectionRun(ctx, runID, status, completed, runErr, scope.Refused())
+	finishReflectionRun(ctx, runID, status, completed, runErr, outside.note(scope, "attack vector"))
 }
 
 // finishReflectionRun writes the terminal row.
@@ -433,17 +445,8 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 // ONE SHORT SENTENCE in error, never a paragraph. The reason a single input could not be measured
 // belongs in that input's own row, where the operator is looking at the thing it describes; the run
 // error is the headline, and a headline that runs to ninety words stops being read.
-func finishReflectionRun(ctx context.Context, runID, status string, completed int, runErr string,
-	refused map[string]int) {
-
-	if len(refused) > 0 {
-		hosts := make([]string, 0, len(refused))
-		for host := range refused {
-			hosts = append(hosts, host)
-		}
-		sort.Strings(hosts)
-		runErr = strings.TrimSpace(runErr + " Out of scope, not probed: " + strings.Join(hosts, ", ") + ".")
-	}
+func finishReflectionRun(ctx context.Context, runID, status string, completed int, runErr, leftOut string) {
+	runErr = strings.TrimSpace(runErr + " " + leftOut)
 	if _, err := SaveScanRow(`
 		UPDATE vector_reflection_runs
 		SET status = $2, phase = '', completed_probes = $3, error = NULLIF($4,''), completed_at = NOW()

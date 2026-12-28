@@ -125,21 +125,17 @@ func RunTier1(ctx context.Context, budget *HostBudget, auth *ScopedAuthContext,
 	// robots.txt, security.txt and sitemap.xml probes leaked to 91 unrelated hosts, and they are
 	// per-host so a handful of third-party endpoints cost three requests each.
 	if scope != nil {
-		kept := targets[:0]
-		refused := 0
+		kept, outside := targets[:0], outsideScope{}
 		for _, t := range targets {
 			if scope.AllowsURL(t.URL) {
 				kept = append(kept, t)
-				continue
+			} else {
+				outside[t.Method+" "+t.URL] = t.URL
 			}
-			scope.Refuse(hostOf(t.URL))
-			refused++
 		}
 		targets = kept
-		if refused > 0 {
-			run.note(fmt.Sprintf(
-				"Not probed, because they are outside %s: %s on %s.",
-				scope.Describe(), plural(refused, "endpoint"), plural(len(scope.Refused()), "host")))
+		if len(outside) > 0 {
+			run.note(outside.note(scope, "endpoint"))
 		}
 	}
 	if len(targets) == 0 {

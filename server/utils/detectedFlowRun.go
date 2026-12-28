@@ -718,18 +718,14 @@ func detectedFlowStepRefusal(node detectedFlowNode, step DetectedFlowRunStep,
 		return detectedFlowSkipNoHost, "Not sent: the request has no Host header and no usable URL.", ""
 	}
 
-	// The operator's own explicit "never send here", BEFORE the boundary. A host marked in_scope=false
-	// that also sits inside the target's registrable domain is still admitted by ScanScope.Allows, so
-	// this check is not redundant with the next one. See ExcludedScopeHosts.
+	// The operator's own explicit "never send here", BEFORE the boundary, so the reason says that the user
+	// excluded the host. See ExcludedScopeHosts.
 	if IsDeniedFlowHost(in.Denied, step.Host) {
-		return detectedFlowSkipHostExcluded, fmt.Sprintf(
-			"Not sent: %s is marked out of scope for this target.", step.Host), ""
+		return detectedFlowSkipHostExcluded, "Not sent: " + flowHostExcluded(step.Host), ""
 	}
 
 	if !in.Scope.AllowsURL(step.URL) {
-		return detectedFlowSkipOutOfScope, fmt.Sprintf(
-			"Not sent: %s is not in the scope of this target. In scope: %s. You can add the host in the "+
-				"scope settings.", step.Host, in.Scope.Describe()), ""
+		return detectedFlowSkipOutOfScope, notSentTo(in.Scope, step.Host, step.URL), ""
 	}
 
 	if d := FirstFlowExclusionMatch(in.Exclusions, step.URL); d.Excluded {

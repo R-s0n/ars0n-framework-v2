@@ -698,9 +698,8 @@ func TestRequestFlowBuilderStepUsesTheSharedSubstitution(t *testing.T) {
 // The two rails the builder was measured walking straight through
 // ---------------------------------------------------------------------------
 
-// A host marked in_scope=false is NOT covered by ScanScope.Allows when it also sits inside the
-// target's registrable domain: the *.example.com rule admits it independently of the crawl list. So
-// the deny list has to be a separate check, and this is the one that proves it.
+// A scope that covers the whole domain and was read without the host list admits a host that the user
+// excluded. The deny list is a separate check, and this is the one that proves it.
 //
 // Measured before the fix, against a listener on the compose network: a built step for
 // denied.flowlab.test, marked in_scope=false on a target scoped to app.flowlab.test, was dialled.
@@ -722,7 +721,7 @@ func TestRequestFlowBuilderRefusesADeniedHostInsideTheBoundary(t *testing.T) {
 	if refusal == "" {
 		t.Fatal("a host marked in_scope=false was allowed through by the builder")
 	}
-	if host != "analytics.example.com" || !strings.Contains(refusal, "marked out of scope") {
+	if host != "analytics.example.com" || !strings.Contains(refusal, "excluded for this target") {
 		t.Errorf("the refusal does not say the host was denied: host=%q %s", host, refusal)
 	}
 

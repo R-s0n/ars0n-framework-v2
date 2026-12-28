@@ -301,11 +301,18 @@ func SetVectorSelection(w http.ResponseWriter, r *http.Request) {
 		"now_eligible":             report.Eligible,
 		"selected_but_unreachable": unreachable,
 		"scan_will_run":            fmt.Sprintf("%d of %d vectors", report.Eligible, len(vectors)),
-		"reading": fmt.Sprintf(
-			"%d vectors are selected. The scan tests %d of %d, because %s cannot test the other "+
-				"%d selected ones.",
-			len(vectors)-len(deselected), report.Eligible, len(vectors), tool.Name, unreachable),
+		"reading":                  selectionReading("scan", len(vectors)-len(deselected), report.Eligible, unreachable),
 	})
+}
+
+// selectionReading says how a selection and what a run really tests go together. Each vector that is left
+// out has its own reason in the list: the tool cannot test it, a setting is off or its host is not in scope.
+func selectionReading(run string, selected, eligible, unreachable int) string {
+	text := fmt.Sprintf("%s selected, and the %s tests %d of them.", plural(selected, "vector"), run, eligible)
+	if unreachable > 0 {
+		text += fmt.Sprintf(" The list says why the other %d cannot be tested.", unreachable)
+	}
+	return text
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -405,6 +412,7 @@ func buildTargetSelection(ctx context.Context, scopeTargetID string) (targetSele
 		return out, err
 	}
 	out.Total = len(vectors)
+	stampScopeRefusals(LoadScanScope(scopeTargetID), vectors)
 	deselected := LoadVectorDeselections(ctx, scopeTargetID, TriageRunTool)
 
 	settings, _ := LoadTriageSettings(ctx, scopeTargetID)
@@ -464,6 +472,8 @@ func buildTargetSelection(ctx context.Context, scopeTargetID string) (targetSele
 		// switched it off", "no slot could be derived", "no enabled class reaches its slots" and
 		// "the whole derivation was refused" are four different things to do about it.
 		switch {
+		case v.ScopeRefusal != "" && !row.DeselectedByOperator:
+			row.Reason = v.ScopeRefusal
 		case out.Limitation != "":
 			row.Reason = out.Limitation
 		case row.DeselectedByOperator:
@@ -653,10 +663,7 @@ func SetTargetVectorSelection(w http.ResponseWriter, r *http.Request) {
 	// deselects and reads the response back is the most likely person to misread two numbers that
 	// disagree. now_selected 212 beside "75 of 215 vectors" is not a bug: it is 137 selected
 	// vectors that no enabled class reaches.
-	reading := fmt.Sprintf(
-		"%d vectors are selected. The run tests %d of %d, because no selected attack class tests the "+
-			"other %d selected ones.",
-		sel.Selected, sel.Eligible, sel.Total, sel.Unreachable)
+	reading := selectionReading("run", sel.Selected, sel.Eligible, sel.Unreachable)
 	if sel.Limitation != "" {
 		reading = sel.Limitation
 	}

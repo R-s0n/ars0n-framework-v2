@@ -125,9 +125,8 @@ func (j bypassScopeJudge) Describe() string {
 
 // bypassHostAllowed is the decision, deny before allow, the same order detectedFlowRun.go uses.
 //
-// The deny check is NOT redundant with the boundary. A host the operator marked in_scope=false that
-// also sits inside the target's registrable domain is still admitted by ScanScope.Allows, because
-// the legacy half of that boundary is a domain rule. See ExcludedScopeHosts.
+// The scope holds the hosts that were switched off too. They are asked for first, so an excluded host is
+// refused even when the scope was loaded before the user switched it off. See ExcludedScopeHosts.
 //
 // A nil ScanScope means no boundary was established. ScanScope.Allows answers true for a nil
 // receiver, which is right for a caller that opted out of scoping and wrong for every caller here,
@@ -140,9 +139,8 @@ func bypassHostAllowed(scope *ScanScope, denied map[string]bool, host, rawURL st
 		return false
 	}
 	// AllowsNarrow, not Allows: this decides whether to OFFER a host to nomore403 and Forbidden,
-	// which send on the order of a thousand malformed requests per URL, so a host the operator named
-	// must not carry its whole registrable domain in with it. See AllowsNarrow for why Allows itself
-	// cannot be narrowed instead.
+	// which send on the order of a thousand malformed requests per URL. See AllowsNarrow for what it
+	// leaves out.
 	// A rule can name a port or a path, which the host alone cannot answer.
 	return scope.AllowsNarrow(strings.TrimSpace(rawURL))
 }

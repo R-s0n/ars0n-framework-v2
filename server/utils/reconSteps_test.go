@@ -164,7 +164,7 @@ func TestOnlyRunsThatTestedSomethingCountAsCoverage(t *testing.T) {
 // The exhausted report said that no run produced a proof while Dalfox had verified findings.
 func TestCoverageNamesTheOpenFindingsOfTheGoal(t *testing.T) {
 	ctx := triageTestDB(t)
-	target := verdictTestTarget(t, ctx)
+	target := urlFlowTarget(t, ctx, "http://a.test")
 	found := func(category, tool, severity, url, triage string) {
 		scanID := storeVerdictScan(t, ctx, target, tool, "completed", "", 1, []verdictRow{{"findings", "", url}})
 		testExec(t, ctx, `UPDATE vector_scans SET category = $2 WHERE id = $1`, scanID, category)
@@ -177,6 +177,8 @@ func TestCoverageNamesTheOpenFindingsOfTheGoal(t *testing.T) {
 	found("xss", "dalfox", "high", "http://a.test/old?q=1", "dismissed")
 	found("xss", "dalfox", "high", "http://"+canaryHost()+"/xss?q=1", "new")
 	found("sqli", "sqlmap", "critical", "http://a.test/item?q=1", "new")
+	// Nobody can prove a finding on a host that is not in scope.
+	found("xss", "dalfox", "critical", "http://waiting.a.test/item?q=1", "new")
 
 	open := ComputeHuntCoverage(ctx, target, "Cross-site scripting").OpenFindings
 	if open == nil || open.Total != 2 || len(open.Top) != 2 {

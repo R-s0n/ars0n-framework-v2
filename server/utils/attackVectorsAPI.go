@@ -464,6 +464,12 @@ func CreateAttackVector(w http.ResponseWriter, r *http.Request) {
 		summary = fmt.Sprintf("%s added, %d updated with this request, %d already present.",
 			plural(added, "vector"), updated, existing)
 	}
+	// What is added by hand is kept, but the scans leave it out as long as scope does.
+	scope, address := LoadScanScope(scopeTargetID), candidates[0].address()
+	if why := scope.WhyNot(address); why != "" {
+		summary += fmt.Sprintf(" No scan sends anything to %s yet, because %s. %s", leftOutHost(address),
+			strings.TrimSuffix(why, "."), scope.HowToAllow(address))
+	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"added": added, "updated": updated, "already_present": existing, "vectors": len(candidates),
 		"total": total, "hosts": hosts, "manual": manual, "with_notes": withNotes,
