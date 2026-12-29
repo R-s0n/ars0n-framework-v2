@@ -7,6 +7,7 @@ import {
   SegmentedControl,
   standardRowActions,
 } from '../components/ui';
+import OwnerName from '../components/OwnerName';
 import { showToast } from '../components/ui/ToastProvider';
 import { TOOL_NAMES } from '../data/toolNames';
 import { formatCount } from '../utils/formatters';
@@ -378,11 +379,16 @@ export default function TrimRecordsModal({
     () => [
       { key: 'cidr_block', label: 'CIDR block', type: 'cidr' },
       { key: 'asn', label: 'ASN', type: 'text', mono: true },
-      { key: 'organization', label: 'Organization', type: 'text' },
+      {
+        key: 'organization',
+        label: 'Organization',
+        type: 'text',
+        render: (r) => <OwnerName owner={r.organization} company={activeTarget?.scope_target} />,
+      },
       { key: 'description', label: 'Description', type: 'text' },
       { key: 'country', label: 'Country', type: 'text' },
     ],
-    []
+    [activeTarget?.scope_target]
   );
 
   const domainColumns = useMemo(
