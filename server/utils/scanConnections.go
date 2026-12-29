@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -36,8 +37,15 @@ const (
 	controlRecoveryWait = 2 * time.Minute
 )
 
-// dockerDesktopProxy exists only in Docker Desktop, on every system it runs on.
-const dockerDesktopProxy = "http.docker.internal"
+// Docker Desktop has a small network of its own, on every system it runs on. The computer has its last
+// address, 192.168.65.254 unless somebody changed it, and the proxy has the first one. Only the DNS server
+// of Docker Desktop knows the name of the proxy. The api container asks other servers, but it has the name
+// of the computer in its hosts file.
+const (
+	dockerDesktopProxy     = "http.docker.internal"
+	dockerDesktopProxyPort = "3128"
+	dockerDesktopComputer  = "host.docker.internal"
+)
 
 // controlPoints always answer. While they do, a host that does not answer is really not there.
 var controlPoints = []string{"1.1.1.1:443", "8.8.8.8:443"}
@@ -72,8 +80,10 @@ func newPortChecker(ctx context.Context) *portChecker {
 		through := &portChecker{connect: connectThrough(proxy), perSecond: connectionsPerSecondProxy}
 		through.findControls(ctx)
 		if len(through.controls) > 0 && !answersInTime(ctx, viaProxy(proxy), neverAnswers) {
+			log.Printf("[PORT-CHECK] Connecting through the proxy of Docker Desktop at %s", proxy)
 			return through
 		}
+		log.Printf("[PORT-CHECK] The proxy of Docker Desktop at %s cannot be used, so this scan is slow", proxy)
 	}
 	direct.findControls(ctx)
 	return direct
@@ -82,11 +92,24 @@ func newPortChecker(ctx context.Context) *portChecker {
 func findDockerDesktopProxy(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", dockerDesktopProxy)
-	if err != nil || len(addrs) == 0 {
+	if addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", dockerDesktopProxy); err == nil && len(addrs) > 0 {
+		return net.JoinHostPort(addrs[0].Unmap().String(), dockerDesktopProxyPort)
+	}
+	if addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", dockerDesktopComputer); err == nil && len(addrs) > 0 {
+		return proxyBeside(addrs[0].Unmap())
+	}
+	return ""
+}
+
+// proxyBeside returns the proxy for the address of the computer in Docker Desktop's network. Without Docker
+// Desktop that name leads to the bridge of Docker, which is the first address of its network and not the last.
+func proxyBeside(computer netip.Addr) string {
+	ip := computer.As4()
+	if ip[3] != 254 {
 		return ""
 	}
-	return net.JoinHostPort(addrs[0].Unmap().String(), "3128")
+	ip[3] = 1
+	return net.JoinHostPort(netip.AddrFrom4(ip).String(), dockerDesktopProxyPort)
 }
 
 func connectDirectly(ctx context.Context, addr string) error {
