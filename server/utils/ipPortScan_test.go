@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -151,6 +152,18 @@ func TestPortScanSaysThatTheConnectionIsGone(t *testing.T) {
 	}
 	if !checker.connectionHeld(ctx, func() {}) {
 		t.Error("without control points the scan has to go on")
+	}
+}
+
+func TestDockerDesktopProxyIsFoundBesideTheComputer(t *testing.T) {
+	for computer, want := range map[string]string{
+		"192.168.65.254": "192.168.65.1:3128",
+		"10.20.30.254":   "10.20.30.1:3128",
+		"172.17.0.1":     "", // Docker without Docker Desktop
+	} {
+		if got := proxyBeside(netip.MustParseAddr(computer)); got != want {
+			t.Errorf("for the computer at %s the proxy is %q, want %q", computer, got, want)
+		}
 	}
 }
 
