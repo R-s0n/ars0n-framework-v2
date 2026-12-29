@@ -286,7 +286,7 @@ var exportTableQueries = map[string]string{
 
 	// Child tables and relationship tables that need to be exported with their parent scans
 	"discovered_live_ips": `
-		SELECT dli.id, dli.scan_id, dli.ip_address, dli.hostname, dli.network_range, 
+		SELECT dli.id, dli.scan_id, dli.ip_address, dli.hostname, dli.network_range, dli.open_ports,
 		       dli.ping_time_ms, dli.discovered_at
 		FROM discovered_live_ips dli
 		JOIN ip_port_scans ips ON dli.scan_id = ips.scan_id

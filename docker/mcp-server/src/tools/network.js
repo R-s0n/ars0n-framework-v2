@@ -61,7 +61,7 @@ const queryDiscoveredIpsSchema = z.object({
 async function queryDiscoveredIps(params) {
   const scan = await findScan('ip_port_scans', params.scan_id);
   if (!scan) return noSuchScan('IP and port');
-  const sql = `SELECT id, ip_address, hostname, ping_time_ms, discovered_at
+  const sql = `SELECT id, ip_address, hostname, open_ports, ping_time_ms, discovered_at
     FROM discovered_live_ips WHERE scan_id = $1 ORDER BY ip_address`;
 
   const result = await query(sql, [params.scan_id]);

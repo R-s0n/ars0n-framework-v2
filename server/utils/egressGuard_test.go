@@ -24,6 +24,7 @@ var unguardedOK = map[string]string{
 	"main.go getMcpHealth":                     "only calls the mcp-server, from MCP_INTERNAL_HEALTH_URL",
 	"utils/vectorCanary.go canaryServes":       "only calls the oracle, from ARS0N_CANARY_HOST",
 	"utils/ipPortScanUtils.go resolveHostname": "only calls the DNS server of the container",
+	"utils/scanConnections.go viaProxy":        "only calls the proxy of Docker Desktop, and connectThrough gives it public addresses only",
 	"utils/metaDataUtils.go PerformDNSLookups": "only calls the DNS server of the container, or 8.8.8.8",
 
 	"utils/censysCompanyUtils.go":                      "only calls Censys",

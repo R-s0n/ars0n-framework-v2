@@ -348,11 +348,13 @@ const LiveWebServersResultsModal = ({
     () => [
       { key: 'ip_address', label: 'IP address', type: 'ip', accessor: (r) => r.ip_address || '' },
       { key: 'hostname', label: 'Hostname', type: 'host', accessor: (r) => r.hostname || '' },
+      { key: 'open_ports', label: 'Open ports', type: 'tags', accessor: (r) => (r.open_ports || []).map(String) },
       { key: 'network_range', label: 'Network range', type: 'cidr', accessor: (r) => r.network_range || '' },
       {
         key: 'ping_time_ms',
         label: 'Ping',
         type: 'duration',
+        defaultHidden: true,
         accessor: (r) => (r.ping_time_ms !== undefined && r.ping_time_ms !== null ? Number(r.ping_time_ms) : null),
       },
       { key: 'discovered_at', label: 'Discovered', type: 'timestamp', accessor: (r) => r.discovered_at || r.created_at || '' },

@@ -146,8 +146,8 @@ func TestIPPortScanDefaultPlanIsUnchanged(t *testing.T) {
 	plan := applyIPPortScanSettings(tool, nil)
 
 	want := ScanConfig{
-		MaxIPsPerRange:     254,
-		MaxConcurrentIPs:   50,
+		MaxIPsPerRange:     65534,
+		MaxConcurrentIPs:   200,
 		MaxConcurrentPorts: 20,
 		HostProbeTimeout:   1 * time.Second,
 		PortScanTimeout:    1 * time.Second,
