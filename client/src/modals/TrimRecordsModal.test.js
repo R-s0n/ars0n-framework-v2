@@ -10,8 +10,8 @@ const AMASS_SCANS = [
   { scan_id: 'amass-scan-1', status: 'success' },
 ];
 const AMASS_RANGES = [
-  { id: 'r1', cidr_block: '198.51.100.0/24', asn: 'AS64512', organization: 'Northwind Corp', description: 'Primary', country: 'US' },
-  { id: 'r2', cidr_block: '203.0.113.0/24', asn: 'AS64513', organization: 'Northwind EU', description: 'Backup', country: 'DE' },
+  { id: 'r1', cidr_block: '198.51.100.0/24', asn: 'AS64512', organization: 'Northwind Corp', description: 'Primary', country: 'US', scan_type: 'ripestat' },
+  { id: 'r2', cidr_block: '203.0.113.0/24', asn: 'AS64513', organization: 'Northwind EU', description: 'Backup', country: 'DE', scan_type: 'ripestat' },
 ];
 // An older scan of the same target: one range of its own, one that the other scan found too.
 const OLDER_AMASS_RANGES = [
@@ -85,6 +85,11 @@ describe('TrimRecordsModal (BUILD-SPEC 3.13.2)', () => {
       expect(screen.getByText('203.0.113.0/24')).toBeInTheDocument();
       expect(screen.getByText('192.0.2.0/24')).toBeInTheDocument();
     });
+
+    // RIPEstat is only named for the range that no Amass Intel scan found itself.
+    const rowOf = (cidr) => screen.getByText(cidr).closest('tr').textContent;
+    expect(rowOf('203.0.113.0/24')).toContain('RIPEstat');
+    expect(rowOf('198.51.100.0/24')).toContain('Amass Intel');
 
     // Select all rows via header checkbox
     const selectAll = screen.getByRole('checkbox', { name: /Select all/i });

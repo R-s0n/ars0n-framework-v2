@@ -34,6 +34,7 @@ The tables below list every outside network contact verified in the codebase and
 | `https://crt.sh` | Running **CTL** (Company root domains or Wildcard subdomain scraping). | Company name or wildcard domain query. |
 | `https://api.certspotter.com` | Running **CTL** in the Wildcard workflow when `crt.sh` does not answer, or when you choose certspotter as the source. | Wildcard root domain (`northwind.example`), and your certspotter key if you set one. |
 | `https://api.hackertarget.com`, `https://rapiddns.io`, `https://urlscan.io` | Running **Passive OSINT** in the Wildcard workflow. | Wildcard root domain (`northwind.example`). |
+| `https://stat.ripe.net` | Running **Amass Intel** or **Metabigor** in the Company workflow, after the tool has found networks. | The number of each network (ASN). Not the company name or your target. |
 | `https://ipapi.co` | Running **Consolidate** in Company **Full attack surface** or IP lookup during **Endpoint investigation**. | Discovered target IP addresses for ASN/location metadata. |
 | `http://ip-api.com` | The same IP lookup during **Endpoint investigation**, only when `ipapi.co` does not answer. This service has no HTTPS on its free plan, so the request is not encrypted. | One target IP address. |
 | `1.1.1.1` and `8.8.8.8` | Running **IP and port scan**. While these two public servers answer, the scan knows that your connection still works and that a silent address is really not there. | An empty connection to port 443, a few times a second. No data. |

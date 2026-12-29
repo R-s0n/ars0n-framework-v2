@@ -465,6 +465,26 @@ test('the targets tab shows what the next scan will really reach, per range', as
   expect(screen.getByText(/IPv6 ranges are not scanned/)).toBeInTheDocument();
 });
 
+test('the targets tab counts an address once when a range lies inside another one', async () => {
+  mockFetch({
+    ranges: {
+      network_ranges: [
+        { cidr_block: '10.0.0.0/25', asn: 'AS64500', source: 'amass_intel, metabigor' },
+        { cidr_block: '10.0.0.0/24', asn: 'AS64500', source: 'ripestat' },
+        { cidr_block: '10.9.0.0/24', asn: 'AS64500', source: 'ripestat' },
+      ],
+    },
+  });
+  openIPPortScan();
+  await screen.findByText('10.9.0.0/24');
+  // 254 addresses in each /24. The /25 lies inside the first one.
+  ['Addresses in total', 'Addresses scanned'].forEach((label) => {
+    expect(screen.getByText(label, { selector: '.af-stat-l' }).parentElement).toHaveTextContent('508');
+  });
+  expect(screen.getByText('Amass Intel, Metabigor')).toBeInTheDocument();
+  expect(screen.getAllByText('RIPEstat')).toHaveLength(2);
+});
+
 test('the targets tab does not pretend a per-range selection exists', async () => {
   openIPPortScan();
   await waitFor(() => expect(screen.getByText('10.0.0.0/23')).toBeInTheDocument());

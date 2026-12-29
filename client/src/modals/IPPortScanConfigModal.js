@@ -8,6 +8,7 @@ import {
   draftFromToolSettings,
 } from '../components/ui';
 import { formatCount } from '../utils/formatters';
+import { countAddresses, rangeSourceNames } from '../utils/rangeSource';
 import {
   useCompanyToolSettings,
   CompanyToolSettingsPane,
@@ -75,6 +76,7 @@ const coverageOf = (cidr, perRangeLimit) => {
     notes.push(`The first ${scanned.toLocaleString()} addresses are scanned and ${(usable - scanned).toLocaleString()} are left out. Raise the limit under Options to scan more.`);
   }
   return {
+    start: parsed.base + 1,
     usable,
     scanned,
     skipped: usable - scanned,
@@ -123,18 +125,15 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
     [ranges, perRangeLimit]
   );
 
-  const totals = useMemo(
-    () =>
-      rows.reduce(
-        (acc, r) => ({
-          usable: acc.usable + r.coverage.usable,
-          scanned: acc.scanned + r.coverage.scanned,
-          dead: acc.dead + (r.coverage.usable === 0 ? 1 : 0),
-        }),
-        { usable: 0, scanned: 0, dead: 0 }
-      ),
-    [rows]
-  );
+  const totals = useMemo(() => {
+    const addresses = (key) =>
+      countAddresses(rows.filter((r) => r.coverage[key] > 0).map((r) => ({ first: r.coverage.start, count: r.coverage[key] })));
+    return {
+      usable: addresses('usable'),
+      scanned: addresses('scanned'),
+      dead: rows.filter((r) => r.coverage.usable === 0).length,
+    };
+  }, [rows]);
 
   const columns = useMemo(
     () => [
@@ -154,7 +153,7 @@ function TargetsPane({ ctl, activeTarget, onTrimNetworkRanges, onClose }) {
           </div>
         ),
       },
-      { key: 'source', label: 'Source', type: 'text', accessor: (r) => r.source || r.scan_type || '-' },
+      { key: 'source', label: 'Source', type: 'text', accessor: (r) => rangeSourceNames(r.source || r.scan_type) || '-' },
       { key: 'organization', label: 'Organization', type: 'text', accessor: (r) => r.organization || '-' },
       {
         key: 'probed',

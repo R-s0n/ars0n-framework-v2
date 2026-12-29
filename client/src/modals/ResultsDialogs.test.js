@@ -5,6 +5,8 @@ import { CensysCompanyResultsModal } from './CensysCompanyResultsModal';
 import ExploreAttackSurfaceModal from './ExploreAttackSurfaceModal';
 import { HttpxResultsModal } from './httpxModals';
 import LiveWebServersResultsModal from './LiveWebServersResultsModal';
+import { AmassIntelResultsModal } from './amassIntelModals';
+import { MetabigorCompanyResultsModal } from './MetabigorCompanyResultsModal';
 import MetaDataModal from './MetaDataModal';
 import VectorToolResultsModal from './VectorToolResultsModal';
 import { WAFProbeResultsModal } from './WAFProbeResultsModal';
@@ -286,4 +288,24 @@ test('the attack surface graph shows one node for each type until it is opened',
   expect(nodes().filter((n) => n.asset).map((n) => n.label)).toEqual(['h1199.example']);
   typeFilter('nothing like this');
   expect(screen.getByText('No assets match these filters')).toBeInTheDocument();
+});
+
+test('Amass Intel and Metabigor say which ranges came from RIPEstat', async () => {
+  const ranges = (own) => json([
+    { id: 'r1', cidr_block: '192.0.2.0/25', asn: 'AS64500', scan_type: own },
+    { id: 'r2', cidr_block: '192.0.2.0/24', asn: 'AS64500', scan_type: 'ripestat' },
+  ]);
+  const run = { scan_id: 's1', status: 'success', company_name: 'Example' };
+  const rowOf = async (cidr) => (await screen.findByText(cidr)).closest('tr').textContent;
+
+  stubFetch({ '/api/amass-intel/s1/networks': ranges('') });
+  const { unmount } = render(<AmassIntelResultsModal showAmassIntelResultsModal handleCloseAmassIntelResultsModal={() => {}} amassIntelResults={run} />);
+  expect(await rowOf('192.0.2.0/25')).toContain('Amass Intel');
+  expect(await rowOf('192.0.2.0/24')).toContain('RIPEstat');
+  unmount();
+
+  stubFetch({ '/api/metabigor-company/s1/networks': ranges('net') });
+  render(<MetabigorCompanyResultsModal showMetabigorCompanyResultsModal handleCloseMetabigorCompanyResultsModal={() => {}} metabigorCompanyResults={run} />);
+  expect(await rowOf('192.0.2.0/25')).toContain('Metabigor');
+  expect(await rowOf('192.0.2.0/24')).toContain('RIPEstat');
 });

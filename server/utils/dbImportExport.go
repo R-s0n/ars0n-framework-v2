@@ -453,7 +453,7 @@ var exportTableQueries = map[string]string{
 
 	"intel_network_ranges": `
 		SELECT inr.id, inr.scan_id, inr.cidr_block, inr.asn, inr.organization, 
-		       inr.description, inr.country, inr.created_at
+		       inr.description, inr.country, inr.scan_type, inr.created_at
 		FROM intel_network_ranges inr
 		JOIN amass_intel_scans ais ON inr.scan_id = ais.scan_id
 		WHERE ais.scope_target_id = ANY($1)`,

@@ -40,6 +40,12 @@ This table is generated directly from the application registries so names, defau
 
 Press **Results** or the count on the **Amass Intel** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
 
+### Ranges from RIPEstat
+
+The lists Amass Intel works from are not always up to date. So when it has found a company's networks (ASNs), the framework asks [RIPEstat](https://stat.ripe.net) which ranges those networks announced on the internet in the last two weeks. Ranges that Amass Intel did not find itself are added with **RIPEstat** as their source.
+
+A network can announce a large range and smaller parts of it. Both are listed, and the port scan checks each address once.
+
 ## Speed and safety
 
 > [!WARNING]

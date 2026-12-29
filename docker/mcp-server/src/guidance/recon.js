@@ -369,7 +369,8 @@ module.exports = {
     derived: true,
     actions: {
       list: {
-        tool: 'The CIDR ranges one scan discovered, before anything expensive is pointed at them.',
+        tool: 'The CIDR ranges one scan discovered, before anything expensive is pointed at them. '
+          + 'scan_type ripestat marks a range the tool missed and RIPEstat lists for the same ASN.',
         next: 'manage_network_ranges action:\"list_asn\"',
       },
       list_asn: {
