@@ -1039,10 +1039,10 @@
           "group": "Concurrency",
           "kind": "int",
           "range": "1 to 1000",
-          "default": "50.",
-          "help": "Raise it to get through large ranges sooner.",
-          "danger": "A very high value can overload your own connection, and live hosts are then missed. It also makes the scan easier to notice.",
-          "placeholder": "50."
+          "default": "200.",
+          "help": "Lower it to make the scan slower and harder to notice.",
+          "danger": "A higher value rarely makes the scan faster. The framework limits new connections to what your connection can take, because live hosts are missed beyond that.",
+          "placeholder": "200."
         },
         {
           "key": "maxConcurrentPorts",
@@ -1061,10 +1061,10 @@
           "group": "Range Coverage",
           "kind": "int",
           "range": "1 to 65534",
-          "default": "254 addresses.",
-          "help": "Raise it to cover ranges larger than a /24. A /16 has about 65,000 addresses.",
-          "danger": "Addresses beyond this number are not scanned. A higher value makes the scan longer.",
-          "placeholder": "254 addresses."
+          "default": "65534 addresses, which is every address of a range up to a /16.",
+          "help": "Lower it for a quick first look at large ranges. With 254, only the first 254 addresses of each range are scanned.",
+          "danger": "Addresses beyond this number are not scanned. The scan names the ranges it cut short.",
+          "placeholder": "65534 addresses, which is every address of a range up to a /16."
         },
         {
           "key": "portScanTimeout",

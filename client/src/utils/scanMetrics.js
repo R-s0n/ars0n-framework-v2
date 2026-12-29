@@ -7,7 +7,7 @@ export const getHttpxResultsCount = (scan) => {
   return scan.result.String.split('\n').filter((line) => line.trim()).length;
 };
 
-// Estimate IP/Port scan duration in seconds (~1000 IPs/min, Naabu).
+// Estimate IP/Port scan duration in seconds: about 1000 addresses a minute, 20 ports each.
 export const calculateEstimatedScanSeconds = (networkRanges) => {
   if (!Array.isArray(networkRanges) || networkRanges.length === 0) return null;
   const totalIPs = networkRanges.reduce((total, range) => {

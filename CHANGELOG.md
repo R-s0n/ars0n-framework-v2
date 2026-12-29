@@ -56,6 +56,8 @@ The first public beta of version 2. This is what the framework will look like wh
 - **Nuclei runs everything you choose.** Categories, uploaded templates and picked templates run one after the other. Before, they narrowed each other, and a scan could end without running any. The window shows how many templates a scan runs, and the scan names the ones that did not. Saved settings with both categories and picked templates now run both, so those scans take longer.
 - Screenshots are complete on private networks, a page that did not load is tried once more, and pictures taken before a failure are kept.
 - httpx and Nuclei ask the DNS server of your computer first, so they find internal hosts.
+- **The IP and port scan finds hosts in large ranges.** Before, it checked only the first 254 addresses of each range, and it opened connections faster than Docker Desktop can pass on, so live hosts looked dead. It now checks every address of a range up to a /16, keeps to a speed the connection can take, notices when the connection drops, and repeats what it missed. Ports 443 and 80 come first, and the results list the open ports of each address. A scan of a large range takes hours instead of seconds.
+- Metabigor no longer returns networks of companies that only have your company's name in the middle of theirs, and the port scan card names the owners of the ranges it is about to scan.
 - Cloud Enum shows each word list you uploaded and lets you remove it.
 - A scan that is cut off by a time limit or by Cancel keeps what it found and says that it is incomplete.
 - Scans that were running when the app restarts are closed and their tools are stopped.

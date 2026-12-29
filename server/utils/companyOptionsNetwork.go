@@ -211,9 +211,9 @@ var ipPortScanCompanyOptions = map[string]CompanyOptionMeta{
 	"maxIpsPerRange": {
 		Kind: "int", Group: "Range Coverage", Label: "Addresses to check in each range",
 		Provenance: "measured", Min: cfNum(1), Max: cfNum(65534),
-		Placeholder: "254 addresses.",
-		Why:         "Raise it to cover ranges larger than a /24. A /16 has about 65,000 addresses.",
-		Danger:      "Addresses beyond this number are not scanned. A higher value makes the scan longer.",
+		Placeholder: "65534 addresses, which is every address of a range up to a /16.",
+		Why:         "Lower it for a quick first look at large ranges. With 254, only the first 254 addresses of each range are scanned.",
+		Danger:      "Addresses beyond this number are not scanned. The scan names the ranges it cut short.",
 	},
 	"hostDiscoveryPorts": {
 		Kind: "list", Group: "Host Discovery", Label: "Ports that show a host is alive",
@@ -253,9 +253,9 @@ var ipPortScanCompanyOptions = map[string]CompanyOptionMeta{
 	"maxConcurrentIps": {
 		Kind: "int", Group: "Concurrency", Label: "Addresses checked at the same time",
 		Provenance: "measured", Min: cfNum(1), Max: cfNum(1000),
-		Placeholder: "50.",
-		Why:         "Raise it to get through large ranges sooner.",
-		Danger:      "A very high value can overload your own connection, and live hosts are then missed. It also makes the scan easier to notice.",
+		Placeholder: "200.",
+		Why:         "Lower it to make the scan slower and harder to notice.",
+		Danger:      "A higher value rarely makes the scan faster. The framework limits new connections to what your connection can take, because live hosts are missed beyond that.",
 	},
 	"maxConcurrentPorts": {
 		Kind: "int", Group: "Concurrency", Label: "Live hosts scanned at the same time",

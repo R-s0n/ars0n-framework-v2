@@ -38,6 +38,10 @@ func useTestPool(t *testing.T, ctx context.Context, dsn string) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
+	// A test without a database can leave a check behind, too.
+	if !WaitForRowChecks(20 * time.Second) {
+		t.Error("the check of a scan row of an earlier test did not end")
+	}
 	prev := dbPool
 	InitDB(pool)
 	t.Cleanup(func() {

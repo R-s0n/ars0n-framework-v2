@@ -36,6 +36,7 @@ The tables below list every outside network contact verified in the codebase and
 | `https://api.hackertarget.com`, `https://rapiddns.io`, `https://urlscan.io` | Running **Passive OSINT** in the Wildcard workflow. | Wildcard root domain (`northwind.example`). |
 | `https://ipapi.co` | Running **Consolidate** in Company **Full attack surface** or IP lookup during **Endpoint investigation**. | Discovered target IP addresses for ASN/location metadata. |
 | `http://ip-api.com` | The same IP lookup during **Endpoint investigation**, only when `ipapi.co` does not answer. This service has no HTTPS on its free plan, so the request is not encrypted. | One target IP address. |
+| `1.1.1.1` and `8.8.8.8` | Running **IP and port scan**. While these two public servers answer, the scan knows that your connection still works and that a silent address is really not there. | An empty connection to port 443, a few times a second. No data. |
 | `https://api.securitytrails.com` | Running **SecurityTrails** (only after you add your API key). | Organization/domain query and your SecurityTrails API key. |
 | `https://api.shodan.io` | Running **Shodan CLI / API** (only after you add your API key). | Organization/domain search query and your Shodan API key. |
 | `https://api.github.com` | Running **GitHub Recon Tools** (only after you add your token). The scanner container searches the code there, too. | A check of your GitHub token, the search term (company name or root domain) and the token itself. |
