@@ -104,6 +104,7 @@ var scopeSenders = map[string]string{
 
 	"amassIntelUtils.go ExecuteAmassIntelScan":                     "none: see amass_intel in scopeKinds",
 	"cloudEnumUtils.go ExecuteAndParseCloudEnumScan":               "none: see cloud_enum in scopeKinds",
+	"announcedRanges.go askRIPEstat":                               "none: asks RIPEstat",
 	"censysCompanyUtils.go searchCensysForCompany":                 "none: asks Censys",
 	"companyDomainUtils.go ExecuteAndParseCTLCompanyScan":          "none: asks crt.sh",
 	"consolidateAttackSurface.go getASNInfoFast":                   "none: asks ipapi.co",

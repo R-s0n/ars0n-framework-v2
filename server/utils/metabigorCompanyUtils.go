@@ -234,6 +234,11 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 	// ip.To4(). ON by default, which is today's behaviour.
 	ParseAndStoreMetabigorResultsFiltered(
 		scanID, companyName, output, "net", metabigorCompanyIncludeIPv6(settings))
+	notes = append(notes, addAnnouncedRanges(ctx, metabigorRangeSource, scanID, metabigorCompanyIncludeIPv6(settings))...)
+	if ScanStopped(ctx, "metabigor_company", scanID) {
+		UpdateMetabigorCompanyScanStatus(scanID, "cancelled", "{}", "", "", time.Since(startTime).String())
+		return
+	}
 
 	// THE SUCCESS PATH HAS ALWAYS STORED command="" AND error="", throwing away the one diagnostic
 	// metabigor produces. That is recorded as a defect on the registry entry and is deliberately NOT

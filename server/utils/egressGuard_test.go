@@ -27,6 +27,7 @@ var unguardedOK = map[string]string{
 	"utils/scanConnections.go viaProxy":        "only calls the proxy of Docker Desktop, and connectThrough gives it public addresses only",
 	"utils/metaDataUtils.go PerformDNSLookups": "only calls the DNS server of the container, or 8.8.8.8",
 
+	"utils/announcedRanges.go askRIPEstat":             "only calls RIPEstat",
 	"utils/censysCompanyUtils.go":                      "only calls Censys",
 	"utils/companyDomainUtils.go":                      "only calls crt.sh",
 	"utils/consolidateAttackSurface.go getASNInfoFast": "only calls ipapi.co",

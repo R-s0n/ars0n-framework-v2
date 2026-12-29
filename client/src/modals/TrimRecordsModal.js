@@ -11,6 +11,7 @@ import OwnerName from '../components/OwnerName';
 import { showToast } from '../components/ui/ToastProvider';
 import { TOOL_NAMES } from '../data/toolNames';
 import { formatCount } from '../utils/formatters';
+import { isAnnouncedRange } from '../utils/rangeSource';
 
 const RANGE_SOURCES = [
   {
@@ -43,12 +44,13 @@ const DOMAIN_SOURCES = [
 ];
 
 // The consolidation reads every successful scan, so the window has to list them all. A range that
-// several scans found is one row: deleting it removes every copy.
+// several scans found is one row: deleting it removes every copy. RIPEstat is only named when the tool
+// never found the range itself.
 function mergeRanges(lists) {
   const seen = new Map();
   lists.flat().forEach((item) => {
     const key = `${item.cidr_block}|${item.asn || ''}`;
-    if (!seen.has(key)) seen.set(key, item);
+    if (!seen.has(key) || isAnnouncedRange(seen.get(key))) seen.set(key, item);
   });
   return Array.from(seen.values());
 }
@@ -379,6 +381,12 @@ export default function TrimRecordsModal({
     () => [
       { key: 'cidr_block', label: 'CIDR block', type: 'cidr' },
       { key: 'asn', label: 'ASN', type: 'text', mono: true },
+      {
+        key: 'found_by',
+        label: 'Found by',
+        type: 'text',
+        accessor: (r) => (isAnnouncedRange(r) ? 'RIPEstat' : r._sourceLabel),
+      },
       {
         key: 'organization',
         label: 'Organization',

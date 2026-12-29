@@ -14,6 +14,7 @@ import {
 } from '../components/ui';
 import OwnerName from '../components/OwnerName';
 import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
+import { isAnnouncedRange } from '../utils/rangeSource';
 
 export const MetabigorCompanyResultsModal = ({
   showMetabigorCompanyResultsModal,
@@ -83,8 +84,8 @@ export const MetabigorCompanyResultsModal = ({
     () => [
       { key: 'cidr_block', label: 'CIDR block', type: 'cidr' },
       { key: 'asn', label: 'ASN', type: 'text', mono: true },
+      { key: 'source', label: 'Source', type: 'text', accessor: (r) => (isAnnouncedRange(r) ? 'RIPEstat' : 'Metabigor') },
       ownerColumn,
-      { key: 'scan_type', label: 'Scan type', type: 'tags', width: '120px' },
       { key: 'country', label: 'Country', type: 'tags', width: '100px' },
     ],
     [ownerColumn]

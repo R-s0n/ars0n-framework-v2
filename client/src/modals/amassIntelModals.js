@@ -13,6 +13,7 @@ import {
   standardRowActions,
 } from '../components/ui';
 import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
+import { rangeSourceNames } from '../utils/rangeSource';
 
 export const AmassIntelResultsModal = ({
   showAmassIntelResultsModal,
@@ -71,6 +72,7 @@ export const AmassIntelResultsModal = ({
     () => [
       { key: 'cidr_block', label: 'CIDR block', type: 'cidr' },
       { key: 'asn', label: 'ASN', type: 'text', mono: true },
+      { key: 'source', label: 'Source', type: 'text', accessor: (r) => rangeSourceNames(r.scan_type || 'amass_intel') },
       { key: 'organization', label: 'Organization', type: 'text' },
       { key: 'description', label: 'Description', type: 'text' },
       { key: 'country', label: 'Country', type: 'tags', width: '100px' },

@@ -37,6 +37,7 @@ type IntelNetworkRangeResponse struct {
 	Organization string `json:"organization"`
 	Description  string `json:"description"`
 	Country      string `json:"country"`
+	ScanType     string `json:"scan_type"`
 	ScanID       string `json:"scan_id"`
 }
 
@@ -166,6 +167,15 @@ func ExecuteAmassIntelScan(scanID, companyName string) {
 		log.Printf("[INFO] Starting to parse Intel network range results for scan %s", scanID)
 		ParseAndStoreIntelNetworkResults(scanID, companyName, result)
 		log.Printf("[INFO] Finished parsing Intel network range results for scan %s", scanID)
+		// Amass Intel lists IPv4 ranges only, so the added ones are IPv4 too.
+		if lookupNotes := addAnnouncedRanges(ctx, amassIntelRangeSource, scanID, false); len(lookupNotes) > 0 {
+			storedStderr = companySettingsPreamble(tool, scopeTargetID, settings, append(notes, lookupNotes...)) + stderr.String()
+		}
+		if ScanStopped(ctx, "amass_intel", scanID) {
+			UpdateIntelScanStatus(scanID, "cancelled", "", storedStderr, cmd.String(), time.Since(startTime).String())
+			return
+		}
+		execTime = time.Since(startTime).String()
 	} else {
 		log.Printf("[WARN] No output from Amass Intel scan for company %s", companyName)
 	}
@@ -376,7 +386,7 @@ func GetIntelNetworkRanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT id, cidr_block, asn, organization, description, country, scan_id FROM intel_network_ranges WHERE scan_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, cidr_block, asn, organization, description, country, scan_type, scan_id FROM intel_network_ranges WHERE scan_id = $1 ORDER BY created_at DESC, cidr_block`
 	rows, err := dbPool.Query(context.Background(), query, scanID)
 	if err != nil {
 		http.Error(w, "Failed to fetch Intel network ranges", http.StatusInternalServerError)
@@ -387,7 +397,7 @@ func GetIntelNetworkRanges(w http.ResponseWriter, r *http.Request) {
 	var networkRanges = []IntelNetworkRangeResponse{}
 	for rows.Next() {
 		var networkRange IntelNetworkRangeResponse
-		if err := rows.Scan(&networkRange.ID, &networkRange.CIDRBlock, &networkRange.ASN, &networkRange.Organization, &networkRange.Description, &networkRange.Country, &networkRange.ScanID); err != nil {
+		if err := rows.Scan(&networkRange.ID, &networkRange.CIDRBlock, &networkRange.ASN, &networkRange.Organization, &networkRange.Description, &networkRange.Country, &networkRange.ScanType, &networkRange.ScanID); err != nil {
 			http.Error(w, "Error scanning Intel network range", http.StatusInternalServerError)
 			return
 		}

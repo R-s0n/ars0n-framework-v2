@@ -36,15 +36,26 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	}
 	defer tx.Rollback(context.Background())
 
-	// Map to store unique network ranges by CIDR+ASN combination
+	// Unique network ranges by CIDR and ASN
 	rangeMap := make(map[string]ConsolidatedNetworkRange)
+	add := func(found ConsolidatedNetworkRange) {
+		if found.ScanType == announcedRangesSource {
+			found.Source = announcedRangesSource
+		}
+		key := found.CIDRBlock + "|" + found.ASN
+		if earlier, seen := rangeMap[key]; seen {
+			rangeMap[key] = mergeFoundRange(earlier, found)
+		} else {
+			rangeMap[key] = found
+		}
+	}
 
 	// 1. Get network ranges from every successful Amass Intel scan. The Trim window lists the same
 	// scans, so a range that is scanned can always be seen and removed there.
 	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Fetching Amass Intel network ranges...")
 	amassRows, err := tx.Query(context.Background(), `
 		SELECT inr.id, inr.cidr_block, COALESCE(inr.asn, ''), COALESCE(inr.organization, ''),
-			COALESCE(inr.description, ''), COALESCE(inr.country, ''), inr.scan_id
+			COALESCE(inr.description, ''), COALESCE(inr.country, ''), inr.scan_type
 		FROM intel_network_ranges inr
 		JOIN amass_intel_scans ais ON inr.scan_id = ais.scan_id
 		WHERE ais.scope_target_id = $1 AND ais.status = 'success'
@@ -55,19 +66,10 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	} else {
 		defer amassRows.Close()
 		for amassRows.Next() {
-			var id, cidrBlock, asn, organization, description, country, scanID string
-			if err := amassRows.Scan(&id, &cidrBlock, &asn, &organization, &description, &country, &scanID); err == nil {
-				// Create unique key using CIDR block and ASN
-				key := fmt.Sprintf("%s|%s", cidrBlock, asn)
-				rangeMap[key] = ConsolidatedNetworkRange{
-					ID:           id,
-					CIDRBlock:    cidrBlock,
-					ASN:          asn,
-					Organization: organization,
-					Description:  description,
-					Country:      country,
-					Source:       "amass_intel",
-				}
+			found := ConsolidatedNetworkRange{Source: "amass_intel"}
+			if err := amassRows.Scan(&found.ID, &found.CIDRBlock, &found.ASN, &found.Organization,
+				&found.Description, &found.Country, &found.ScanType); err == nil {
+				add(found)
 			}
 		}
 	}
@@ -76,7 +78,7 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Fetching Metabigor network ranges...")
 	metabigorRows, err := tx.Query(context.Background(), `
 		SELECT mnr.id, mnr.cidr_block, COALESCE(mnr.asn, ''), COALESCE(mnr.organization, ''),
-			COALESCE(mnr.country, ''), mnr.scan_type, mnr.scan_id
+			COALESCE(mnr.country, ''), mnr.scan_type
 		FROM metabigor_network_ranges mnr
 		JOIN metabigor_company_scans mcs ON mnr.scan_id = mcs.scan_id
 		WHERE mcs.scope_target_id = $1 AND mcs.status = 'success'
@@ -87,27 +89,10 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	} else {
 		defer metabigorRows.Close()
 		for metabigorRows.Next() {
-			var id, cidrBlock, asn, organization, country, scanType, scanID string
-			if err := metabigorRows.Scan(&id, &cidrBlock, &asn, &organization, &country, &scanType, &scanID); err == nil {
-				// Create unique key using CIDR block and ASN
-				key := fmt.Sprintf("%s|%s", cidrBlock, asn)
-				if existing, exists := rangeMap[key]; exists {
-					// If already exists from Amass Intel, combine sources
-					existing.Source = "amass_intel, metabigor"
-					existing.ScanType = scanType // Add scan type from Metabigor
-					rangeMap[key] = existing
-				} else {
-					// New entry from Metabigor only
-					rangeMap[key] = ConsolidatedNetworkRange{
-						ID:           id,
-						CIDRBlock:    cidrBlock,
-						ASN:          asn,
-						Organization: organization,
-						Country:      country,
-						Source:       "metabigor",
-						ScanType:     scanType,
-					}
-				}
+			found := ConsolidatedNetworkRange{Source: "metabigor"}
+			if err := metabigorRows.Scan(&found.ID, &found.CIDRBlock, &found.ASN, &found.Organization,
+				&found.Country, &found.ScanType); err == nil {
+				add(found)
 			}
 		}
 	}
@@ -165,15 +150,38 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	return consolidatedRanges, nil
 }
 
-// networkRangeSource names the two tables one range discovery tool writes to.
+// mergeFoundRange joins two finds of the same range. What a tool says goes before what RIPEstat says,
+// and RIPEstat is only named as the source of a range that no tool found.
+func mergeFoundRange(earlier, found ConsolidatedNetworkRange) ConsolidatedNetworkRange {
+	if found.Source == announcedRangesSource {
+		return earlier
+	}
+	if earlier.Source == announcedRangesSource {
+		return found
+	}
+	if found.Source == "metabigor" {
+		earlier.ScanType = found.ScanType
+		if earlier.Source == "amass_intel" {
+			earlier.Source = "amass_intel, metabigor"
+		}
+	}
+	return earlier
+}
+
+// networkRangeSource names the tables one range discovery tool writes to, and the columns that say who
+// owns a network.
 type networkRangeSource struct {
 	ranges string
 	scans  string
+	asns   string
+	owner  string
 }
 
 var (
-	amassIntelRangeSource = networkRangeSource{ranges: "intel_network_ranges", scans: "amass_intel_scans"}
-	metabigorRangeSource  = networkRangeSource{ranges: "metabigor_network_ranges", scans: "metabigor_company_scans"}
+	amassIntelRangeSource = networkRangeSource{ranges: "intel_network_ranges", scans: "amass_intel_scans",
+		asns: "intel_asn_data", owner: "organization, description, country"}
+	metabigorRangeSource = networkRangeSource{ranges: "metabigor_network_ranges", scans: "metabigor_company_scans",
+		asns: "metabigor_asn_data", owner: "organization, country"}
 )
 
 // trimNetworkRange deletes one range, with the copies that the tool's other scans of the same
@@ -240,17 +248,17 @@ func trimNetworkRangesOfScan(ctx context.Context, src networkRangeSource, scanID
 }
 
 // dropTrimmedConsolidatedRanges takes the given ranges out of the consolidated list, which is what
-// the port scan reads, unless a tool named as their source still holds them.
+// the port scan reads, unless a scan still holds them.
 func dropTrimmedConsolidatedRanges(ctx context.Context, tx pgx.Tx, scopeTargetID string, cidrs []string) error {
 	_, err := tx.Exec(ctx, `
 		DELETE FROM consolidated_network_ranges c
 		WHERE c.scope_target_id = $1 AND c.cidr_block = ANY($2)
-		AND NOT (c.source LIKE '%amass_intel%' AND EXISTS (
+		AND NOT EXISTS (
 			SELECT 1 FROM intel_network_ranges r JOIN amass_intel_scans s ON r.scan_id = s.scan_id
-			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block))
-		AND NOT (c.source LIKE '%metabigor%' AND EXISTS (
+			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block)
+		AND NOT EXISTS (
 			SELECT 1 FROM metabigor_network_ranges r JOIN metabigor_company_scans s ON r.scan_id = s.scan_id
-			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block))`,
+			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block)`,
 		scopeTargetID, cidrs)
 	if err != nil {
 		return fmt.Errorf("remove the trimmed ranges from the consolidated list: %w", err)

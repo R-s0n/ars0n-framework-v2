@@ -16,7 +16,7 @@ A Company scope target (for example `Northwind Group`). No prior step is require
 
 1. Review the requirements and configure any needed options on the cards in **ASN and network ranges**.
 2. Start the tools (**Amass Intel**, **Metabigor**) and watch progress on the cards or in **Activity**.
-3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
+3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope. Ranges with the source **RIPEstat** are announced by the same networks today, but were missing in the tool's own list.
 
 ## What good looks like
 
