@@ -9,11 +9,9 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -156,25 +154,14 @@ func ExecuteMetabigorCompanyScan(scanID, companyName string) {
 			return string(output), 0, err
 		}
 
-		var kept, foreign []string
 		resultCount := 0
 		for _, line := range strings.Split(string(output), "\n") {
-			parsed, ok := parseMetabigorRangeLine(line)
-			if ok && !nameStartsAWord(parsed.Organization, name) {
-				foreign = append(foreign, parsed.CIDRBlock+" ("+parsed.Organization+")")
-				continue
-			}
-			if ok {
+			if _, ok := parseMetabigorRangeLine(line); ok {
 				resultCount++
 			}
-			kept = append(kept, line)
-		}
-		if len(foreign) > 0 {
-			notes = append(notes, "Left out, because the name of the owner only contains "+strconv.Quote(name)+
-				" in the middle of a word: "+strings.Join(foreign, ", ")+".")
 		}
 
-		return strings.Join(kept, "\n"), resultCount, nil
+		return string(output), resultCount, nil
 	}
 
 	if ScanStopped(ctx, "metabigor_company", scanID) {
@@ -356,24 +343,6 @@ func parseMetabigorRangeLine(line string) (MetabigorNetworkRange, bool) {
 		Organization: strings.TrimSpace(m[3]),
 		Country:      m[4],
 	}, true
-}
-
-// nameStartsAWord reports whether an organisation can be the company. Metabigor finds the name anywhere
-// in the text, so a search for "Acme" also returns the networks of "Bigacme Ltd", and the port scan that
-// follows would scan them. An organisation without the name in it was matched some other way and stays.
-func nameStartsAWord(organization, company string) bool {
-	text, name := []rune(strings.ToLower(organization)), []rune(strings.ToLower(strings.TrimSpace(company)))
-	found := false
-	for i := 0; len(name) > 0 && i+len(name) <= len(text); i++ {
-		if !slices.Equal(text[i:i+len(name)], name) {
-			continue
-		}
-		if i == 0 || !unicode.IsLetter(text[i-1]) && !unicode.IsDigit(text[i-1]) {
-			return true
-		}
-		found = true
-	}
-	return !found
 }
 
 func extractOrganization(line string) string {

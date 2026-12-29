@@ -12,6 +12,7 @@ import {
   Tabs,
   standardRowActions,
 } from '../components/ui';
+import OwnerName from '../components/OwnerName';
 import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
 
 export const MetabigorCompanyResultsModal = ({
@@ -67,25 +68,36 @@ export const MetabigorCompanyResultsModal = ({
     }
   };
 
+  const company = metabigorCompanyResults?.company_name;
+  const ownerColumn = useMemo(
+    () => ({
+      key: 'organization',
+      label: 'Organization',
+      type: 'text',
+      render: (r) => <OwnerName owner={r.organization} company={company} />,
+    }),
+    [company]
+  );
+
   const networkColumns = useMemo(
     () => [
       { key: 'cidr_block', label: 'CIDR block', type: 'cidr' },
       { key: 'asn', label: 'ASN', type: 'text', mono: true },
-      { key: 'organization', label: 'Organization', type: 'text' },
+      ownerColumn,
       { key: 'scan_type', label: 'Scan type', type: 'tags', width: '120px' },
       { key: 'country', label: 'Country', type: 'tags', width: '100px' },
     ],
-    []
+    [ownerColumn]
   );
 
   const asnColumns = useMemo(
     () => [
       { key: 'asn_number', label: 'ASN', type: 'text', mono: true },
-      { key: 'organization', label: 'Organization', type: 'text' },
+      ownerColumn,
       { key: 'scan_type', label: 'Scan type', type: 'tags', width: '120px' },
       { key: 'country', label: 'Country', type: 'tags', width: '100px' },
     ],
-    []
+    [ownerColumn]
   );
 
   const leadParts = [];

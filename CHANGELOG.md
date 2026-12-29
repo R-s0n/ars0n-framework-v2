@@ -57,7 +57,7 @@ The first public beta of version 2. This is what the framework will look like wh
 - Screenshots are complete on private networks, a page that did not load is tried once more, and pictures taken before a failure are kept.
 - httpx and Nuclei ask the DNS server of your computer first, so they find internal hosts.
 - **The IP and port scan finds hosts in large ranges.** Before, it checked only the first 254 addresses of each range, and it opened connections faster than Docker Desktop can pass on, so live hosts looked dead. It now checks every address of a range up to a /16, keeps to a speed the connection can take, notices when the connection drops, and repeats what it missed. Ports 443 and 80 come first, and the results list the open ports of each address. A scan of a large range takes hours instead of seconds.
-- Metabigor no longer returns networks of companies that only have your company's name in the middle of theirs, and the port scan card names the owners of the ranges it is about to scan.
+- The owner of a network range has a mark when no word in it starts with your company's name: **Check the owner**. You see it in the Metabigor results and where you remove ranges. A search by name also finds other companies.
 - Cloud Enum shows each word list you uploaded and lets you remove it.
 - A scan that is cut off by a time limit or by Cancel keeps what it found and says that it is incomplete.
 - Scans that were running when the app restarts are closed and their tools are stopped.

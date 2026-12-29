@@ -154,14 +154,6 @@ export function CompanyNetworkRangesBody({ ws }) {
   );
 }
 
-// Whose networks the scan is about to reach. A search by name also finds companies with a similar name.
-export const rangeOwners = (ranges) => {
-  const owners = [...new Set((ranges || []).map((r) => (r.organization || '').trim()).filter(Boolean))];
-  if (owners.length === 0) return '';
-  const more = owners.length - 3;
-  return `${owners.slice(0, 3).join('; ')}${more > 0 ? ` and ${more} more` : ''}`;
-};
-
 export function CompanyLiveWebServersBody({ ws }) {
   const ipPortScan = useScanState('ip-port');
   const metaScan = useScanState('company-metadata');
@@ -171,7 +163,6 @@ export function CompanyLiveWebServersBody({ ws }) {
   const rangesCount = ws.consolidatedNetworkRangesCount || 0;
   const estSeconds = calculateEstimatedScanSeconds(ws.consolidatedNetworkRanges);
   const liveCount = ws.mostRecentIPPortScan?.live_web_servers_found ?? 0;
-  const owners = rangeOwners(ws.consolidatedNetworkRanges);
 
   const steps = [
     {
@@ -222,9 +213,7 @@ export function CompanyLiveWebServersBody({ ws }) {
               cardKey="company/live-web-servers/pipeline"
               kind="pipeline"
               title="Discover live web servers"
-              description={owners
-                ? `Scan the network ranges of ${owners} for live hosts and capture metadata. Check that this is your target.`
-                : 'Scan the consolidated network ranges for live hosts and capture metadata.'}
+              description="Scan the consolidated network ranges for live hosts and capture metadata."
               metrics={[
                 { label: 'Network ranges', value: rangesCount },
                 { label: 'Est. scan time', value: formatEstimate(estSeconds) },

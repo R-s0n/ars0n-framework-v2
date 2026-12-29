@@ -262,23 +262,3 @@ func TestIPPortScanEndToEnd(t *testing.T) {
 	assertStrings(t, companyColumn(t, ctx, `SELECT url || ' ' || title FROM live_web_servers WHERE scan_id = $1`, scan),
 		[]string{"http://127.77.1.200:8080 Far away"}, "web servers")
 }
-
-func TestMetabigorLeavesOutNamesInTheMiddleOfAWord(t *testing.T) {
-	for _, tt := range []struct {
-		organization, name string
-		want               bool
-	}{
-		{"ACME-AS Acme Corporation", "acme", true},
-		{"ACMESTORES-2", "Acme", true},
-		{"AS-ACME Holding", "Acme", true},
-		{"BIGACMEPLC-AS-AP BIGACME PLC.", "Acme", false},
-		{"BIGACME-AS Acme of Somewhere", "Acme", true},
-		{"Example Holding", "Acme", true},
-		{"ÉACME", "acme", false},
-		{"Acme", "", true},
-	} {
-		if got := nameStartsAWord(tt.organization, tt.name); got != tt.want {
-			t.Errorf("nameStartsAWord(%q, %q) = %v, want %v", tt.organization, tt.name, got, tt.want)
-		}
-	}
-}
