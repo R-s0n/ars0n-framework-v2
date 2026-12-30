@@ -413,7 +413,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const isNested = section.kind === 'workflow' || Boolean(lessonProgress?.nested);
   const Body = section.Body;
 
-  // Determine the next open lesson after this one for the "Lesson complete" green panel.
+  // Determine the next open lesson after this one for the "Lesson complete" panel.
   const nextSectionAfter = (() => {
     if (!lessonProgress || lessonProgress.state !== 'done' || isNested) return null;
     const lpByPath = new Map(siblingLessonsProgress.map((l) => [l.path, l]));

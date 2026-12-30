@@ -172,7 +172,7 @@ export function SegmentedBar({
 }
 
 /**
- * Green completion panel shown when every counted step in a lesson is done.
+ * Completion panel shown when every counted step in a lesson is done.
  */
 export function LessonCompleteBanner({
   message = '',

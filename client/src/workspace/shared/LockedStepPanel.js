@@ -70,7 +70,7 @@ export function LockedStepPanel({
 }
 
 /**
- * Green notification line shown when a dependency flips from no to yes while the user
+ * Unlock notification banner shown when a dependency flips from no to yes while the user
  * is on the target. Never shown on first load.
  */
 export function UnlockBanner({

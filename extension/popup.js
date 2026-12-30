@@ -220,7 +220,7 @@ function renderPairingStatus() {
       (extensionAuthUser && (extensionAuthUser.displayName || extensionAuthUser.email)) ||
       'Paired Account';
     badgeEl.textContent = `Paired as ${label}`;
-    badgeEl.className = 'small mb-2 text-success';
+    badgeEl.className = 'small mb-2 text-light';
     if (pairBlock) pairBlock.classList.add('d-none');
     if (unpairBtn) unpairBtn.classList.remove('d-none');
   } else {
@@ -974,7 +974,7 @@ function renderDeepCaptureStatus() {
   el.textContent = '';
 
   const attached = document.createElement('div');
-  attached.className = 'text-success';
+  attached.className = 'text-light';
   attached.style.fontSize = '11px';
   const count = (deep.attachedTabs || []).length;
   attached.textContent = `Attached to ${count} tab${count === 1 ? '' : 's'}`;
@@ -1018,13 +1018,13 @@ async function checkFrameworkConnection() {
     if (!response.ok) throw new Error('Framework not responding');
 
     isConnected = true;
-    indicator.innerHTML = '<i class="bi bi-circle-fill text-success"></i> <span>Connected</span>';
+    indicator.innerHTML = '<i class="bi bi-circle-fill text-danger"></i> <span>Connected</span>';
     await loadURLTargets();
   } catch (error) {
     isConnected = false;
     availableTargets = [];
     targetsLoaded = false;
-    indicator.innerHTML = '<i class="bi bi-circle-fill text-danger"></i> <span>Not Connected</span>';
+    indicator.innerHTML = '<i class="bi bi-circle-fill text-secondary"></i> <span>Not Connected</span>';
 
     const targetSelect = document.getElementById('targetSelect');
     targetSelect.innerHTML = '<option value="">Cannot connect to framework</option>';
@@ -1152,7 +1152,7 @@ function updateUI() {
 
   if (sessionState.active) {
     statusBadge.textContent = 'Capturing';
-    statusBadge.className = 'badge bg-success capturing';
+    statusBadge.className = 'badge bg-danger capturing';
     startBtn.classList.add('d-none');
     stopBtn.classList.remove('d-none');
     progressBar.style.width = '100%';
@@ -1238,8 +1238,8 @@ async function stopCapture() {
     const stats = response.stats || {};
     const statusDiv = document.getElementById('connectionStatus');
     const messageSpan = document.getElementById('connectionMessage');
-    statusDiv.classList.remove('d-none', 'alert-danger');
-    statusDiv.classList.add('alert-success');
+    statusDiv.classList.remove('d-none', 'alert-danger', 'alert-info');
+    statusDiv.classList.add('alert-secondary');
     messageSpan.innerHTML = `<i class="bi bi-check-circle-fill me-2"></i>Capture stopped. ${stats.requestCount || 0} requests captured.`;
     setTimeout(() => statusDiv.classList.add('d-none'), 5000);
   } else {

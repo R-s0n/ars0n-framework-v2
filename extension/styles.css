@@ -210,8 +210,10 @@ body {
   background-color: #0dcaf0 !important;
 }
 
-.badge.bg-success {
-  background-color: #198754 !important;
+.alert-secondary {
+  background-color: #303030 !important;
+  border-color: #4a4a4a !important;
+  color: #f2f2f2 !important;
 }
 
 .badge.bg-warning {

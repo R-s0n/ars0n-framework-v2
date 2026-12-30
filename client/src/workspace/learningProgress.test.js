@@ -245,7 +245,7 @@ describe('Learning UI PR 1', () => {
     expect(screen.getByRole('heading', { name: 'Lessons' })).toBeTruthy();
   });
 
-  it('shows green Lesson complete panel (role="status") with real count and Next link when lesson is done', () => {
+  it('shows Lesson complete panel (role="status") with real count and Next link when lesson is done', () => {
     const progress = makeCompanyProgress();
     wrapWithProviders(<WorkflowPane workflow={WORKFLOWS.company} />, {
       ws: {

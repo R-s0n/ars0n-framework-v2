@@ -2,8 +2,8 @@ import { ATTACK_TOOL_SECTIONS } from '../../data/attackTools';
 
 export const THREAT_TEST_STATUS = {
   untested: { key: 'untested', tone: 'off', label: 'Untested', itemClass: '' },
-  validated: { key: 'validated', tone: 'success', label: 'Validated', itemClass: 'is-validated threat-validated' },
-  rejected: { key: 'rejected', tone: 'off', label: 'Rejected', itemClass: 'is-rejected' },
+  validated: { key: 'validated', tone: 'danger', label: 'Validated', itemClass: 'is-validated threat-validated' },
+  rejected: { key: 'rejected', tone: 'info', label: 'Rejected', itemClass: 'is-rejected' },
   not_enough_info: { key: 'not_enough_info', tone: 'warning', label: 'Not enough info', itemClass: 'is-not-enough-info' },
 };
 

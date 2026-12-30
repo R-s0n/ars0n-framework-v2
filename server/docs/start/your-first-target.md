@@ -35,7 +35,7 @@ You will have one active Wildcard target (`*.northwind.example`), a completed pa
 - The **Subfinder** card shows a completed run and a non-zero subdomain count (or `0` if the domain is brand new).
 - **Unique subdomains** on the **Consolidate and probe** card lists the merged subdomains of `*.northwind.example`.
 - The **Live web servers** window displays live URLs with HTTP status codes, titles, and server headers.
-- Downstream steps such as **Decision point** and **URL workflow** unlock in the left rail with a green notice.
+- Downstream steps such as **Decision point** and **URL workflow** unlock in the left rail with a red notice.
 
 ## What to try next
 

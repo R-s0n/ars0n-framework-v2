@@ -1181,7 +1181,8 @@
 }
 
 .af-rail-item--new {
-  background: var(--success-bg);
+  background: var(--surface-raised);
+  border-left: 2px solid var(--done-line);
 }
 
 /* The number badge is 20px tall and starts 10px down, so its middle is at 20px and its foot at 30px. */
@@ -1458,9 +1459,10 @@
   padding: var(--space-3) var(--space-4);
   margin-bottom: var(--space-4);
   border-radius: var(--radius-md);
-  border: 1px solid var(--af-validated-border);
-  background: var(--success-bg);
-  color: var(--success-text);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--done-line);
+  background: var(--surface-raised);
+  color: var(--text);
   font-size: var(--font-size-13);
   font-weight: var(--font-weight-medium);
 }
@@ -2944,9 +2946,9 @@ button.af-kpi:focus-visible {
 }
 
 .af-step-circle.is-done {
-  background: var(--success-bg);
+  background: var(--done);
   border-color: transparent;
-  color: var(--success-icon);
+  color: var(--done-fg);
 }
 
 .af-step-circle.is-partial {
@@ -4904,11 +4906,11 @@ html.af-resizing-col * {
 }
 
 .af-ring-done-fill {
-  fill: var(--success-icon);
+  fill: var(--done);
 }
 
 .af-ring-check {
-  stroke: var(--check-ink);
+  stroke: var(--done-fg);
 }
 
 .af-ring--locked,
@@ -4922,7 +4924,7 @@ html.af-resizing-col * {
 }
 
 .af-ring-arc {
-  stroke: var(--success-icon);
+  stroke: var(--done-line);
   transition: stroke-dashoffset var(--duration-progress) var(--ease-out);
 }
 
@@ -4961,14 +4963,14 @@ html.af-resizing-col * {
 .af-segbar-fill {
   display: block;
   height: 100%;
-  background: var(--success-icon);
+  background: var(--done-line);
   border-radius: var(--radius-pill);
   transition: width var(--duration-progress) var(--ease-out);
 }
 
 /* Target chip progress percentage */
 .af-target-pct {
-  color: var(--success-text);
+  color: var(--done-line);
   font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
   margin-left: var(--space-2);
@@ -5042,7 +5044,7 @@ html.af-resizing-col * {
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--success-icon);
+  background: var(--done-line);
   transition: width var(--duration-progress) var(--ease-out);
 }
 
@@ -5288,7 +5290,7 @@ html.af-resizing-col * {
 }
 
 .af-rail-row-pct.is-done {
-  color: var(--success-text);
+  color: var(--done-line);
 }
 
 .af-rail-row-chev {
@@ -5534,7 +5536,7 @@ html.af-resizing-col * {
 }
 
 .af-overview-lesson-right.is-done {
-  color: var(--success-text);
+  color: var(--done-line);
 }
 
 .af-overview-lesson-right.is-muted {
@@ -5587,7 +5589,9 @@ html.af-resizing-col * {
 }
 
 .af-lesson-complete {
-  background: var(--success-bg);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--done-line);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
   display: flex;
@@ -5613,7 +5617,7 @@ html.af-resizing-col * {
 .af-lesson-complete-msg {
   margin: 0;
   font-size: var(--font-size-16);
-  color: var(--success-text);
+  color: var(--text);
 }
 
 .af-understand-aside {
@@ -5830,7 +5834,7 @@ html.af-resizing-col * {
 }
 
 .af-nested-row-now.is-done {
-  color: var(--success-text);
+  color: var(--done-line);
 }
 
 .af-nested-row-prog {
