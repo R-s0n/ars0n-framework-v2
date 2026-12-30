@@ -7,6 +7,8 @@
 //
 // Run with: node lib/deepcapture.test.mjs
 
+import { readFileSync } from 'node:fs';
+
 let pass = 0;
 let fail = 0;
 const failures = [];
@@ -20,6 +22,17 @@ function check(label, got, want) {
   }
 }
 const section = (name) => console.log(`\n--- ${name} ---`);
+
+/* ------------------------------------------------------------------ the permission */
+
+// Chrome drops "debugger" when it is listed as optional, with nothing but a line on the extensions
+// page. Deep capture then cannot be switched on at all, so this has to be a normal permission.
+section('Chrome gives the extension its debugger permission');
+{
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  check('listed as a normal permission', manifest.permissions.includes('debugger'), true);
+  check('not listed as optional', (manifest.optional_permissions || []).includes('debugger'), false);
+}
 
 /* ------------------------------------------------------------------ chrome stub */
 

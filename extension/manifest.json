@@ -9,9 +9,7 @@
     "tabs",
     "storage",
     "alarms",
-    "webRequest"
-  ],
-  "optional_permissions": [
+    "webRequest",
     "debugger"
   ],
   "host_permissions": [

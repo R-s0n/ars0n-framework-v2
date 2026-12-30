@@ -39,7 +39,7 @@ A login that you saved on the domain of the target can be replayed and refreshed
 
 ### Response bodies are missing from captured requests
 
-Standard capture records URLs, methods, status codes, and headers via `webRequest`. Toggle **Deep Capture** on in the extension popup and approve Chrome's optional `debugger` permission prompt to record full HTML, JSON, and script bodies.
+Standard capture records URLs, methods, status codes, and headers via `webRequest`. Toggle **Deep Capture** on in the extension popup to record full HTML, JSON, and script bodies. If the switch does nothing, reload the extension on `chrome://extensions`, and close DevTools on the tab: only one of the two can be attached to it.
 
 ### Session keeper enters `needs_recapture`
 

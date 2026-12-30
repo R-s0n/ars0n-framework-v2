@@ -12,7 +12,7 @@ summary: Use the app yourself while the requests are saved.
 ## Steps
 
 1. Open the target in Chrome and click the Ars0n extension icon. Under **Testing** the popup shows the target it found for this tab, by its name or its IP address. If it is another one, click **Switch target**.
-2. Optional: if you want full response bodies captured (HTML, JSON API payloads, JavaScript responses), toggle **Deep Capture** on in the popup. Chrome will prompt once to grant the optional `debugger` permission. Leave it off if you only want request/response metadata and headers.
+2. Optional: if you want full response bodies captured (HTML, JSON API payloads, JavaScript responses), toggle **Deep Capture** on in the popup. Chrome shows a banner while it runs. Leave it off if you only want request/response metadata and headers.
 3. Click **Start recording**. A small recording indicator appears inside an isolated Shadow DOM badge so it does not interfere with the target page's CSS or DOM.
 4. Browse the target application like a real user:
    - Open navigation menus, dashboards, settings pages, search forms, and modals.
@@ -41,7 +41,7 @@ summary: Use the app yourself while the requests are saved.
 
 - **Zero requests captured:** Check that the page you are browsing belongs to the domain of the target you selected in the popup, and that no scope rule shuts it out. Requests to other sites are dropped before anything leaves Chrome.
 - **The API is recorded, but no tool scans it:** Its host waits for you. Open **Hosts** in the results and click **Allow**.
-- **Missing response bodies:** Standard capture uses `webRequest` metadata only. Enable **Deep Capture** in the popup and approve Chrome's `debugger` prompt to capture full response bodies.
+- **Missing response bodies:** Standard capture uses `webRequest` metadata only. Enable **Deep Capture** in the popup to capture full response bodies.
 - **Requests fail to flush:** Confirm your framework instance is reachable and your `ars0n_ext_...` token has not been revoked under **Account security**.
 
 ## Related pages
