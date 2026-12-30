@@ -135,6 +135,8 @@ var bundleSkipTables = map[string]bool{
 	"security_audit_log":   true,
 	"scope_target_members": true,
 	"custom_workflows":     true,
+	"custom_tools":         true,
+	"custom_steps":         true,
 	"assistant_events":     true,
 }
 
@@ -163,6 +165,8 @@ var bundleDeniedTables = map[string]bool{
 	"security_audit_log":   true,
 	"scope_target_members": true,
 	"custom_workflows":     true,
+	"custom_tools":         true,
+	"custom_steps":         true,
 	"assistant_events":     true,
 }
 
@@ -616,6 +620,10 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 		rowExpr := "to_jsonb(t)"
 		if table == "workflow_step_marks" {
 			rowExpr = "(to_jsonb(t) - 'set_by')"
+		} else if table == "custom_tool_runs" {
+			rowExpr = "(to_jsonb(t) - 'tool_id')"
+		} else if table == "custom_tool_items" {
+			rowExpr = "(to_jsonb(t) - 'id')"
 		}
 		sqlStr := fmt.Sprintf("SELECT %s::text FROM %s t", rowExpr, qt)
 		if where != "" {
@@ -816,6 +824,10 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		rowExpr := "to_jsonb(t)"
 		if table == "workflow_step_marks" {
 			rowExpr = "(to_jsonb(t) - 'set_by')"
+		} else if table == "custom_tool_runs" {
+			rowExpr = "(to_jsonb(t) - 'tool_id')"
+		} else if table == "custom_tool_items" {
+			rowExpr = "(to_jsonb(t) - 'id')"
 		}
 		sql := fmt.Sprintf("SELECT %s::text FROM %s t", rowExpr, qt)
 		if where != "" {
@@ -1088,8 +1100,10 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 	for _, c := range schema.columns[table] {
 		if (table == "scope_targets" && (c == "created_by" || c == "workflow_id")) ||
 			(table == "tool_preferences" && c == "updated_by") ||
-			(table == "workflow_step_marks" && c == "set_by") {
-			// User UUIDs and custom workflow IDs are install-local; never write foreign IDs on import.
+			(table == "workflow_step_marks" && c == "set_by") ||
+			(table == "custom_tool_runs" && c == "tool_id") ||
+			(table == "custom_tool_items" && c == "id") {
+			// User UUIDs, custom workflow IDs, and BIGSERIAL surrogate IDs are install-local; never write foreign IDs on import.
 			continue
 		}
 		if wanted[c] {
@@ -1123,7 +1137,9 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 	}
 
 	var conflict string
-	if allPKPresent {
+	if table == "custom_tool_items" {
+		conflict = "ON CONFLICT (scan_id, md5(value)) DO NOTHING"
+	} else if allPKPresent {
 		quotedPK := make([]string, 0, len(pkCols))
 		pkSet := map[string]bool{}
 		for _, c := range pkCols {

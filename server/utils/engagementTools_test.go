@@ -512,6 +512,7 @@ var filesWithOwnRequests = map[string]string{
 	"subdomainScrapingUtils.go": "outside service",
 
 	"httpNoFollow.go": "builds clients for others", "safeHTTP.go": "builds clients for others", "vectorCanary.go": "the framework's own oracle",
+	"customToolBroker.go": "the framework's own docker broker",
 
 	"authFlowsUtils.go":  "sendRawRequestFor labels the text first",
 	"detectedFlowRun.go": "takes the values with the run's settings",

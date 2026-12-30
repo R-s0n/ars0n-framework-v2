@@ -216,7 +216,13 @@ async function main() {
   if (process.platform === 'linux' && ['true', '1', 'yes'].includes(String(process.env.ARS0N_PUBLIC_MODE || '').toLowerCase())) {
     const chainOut = run('iptables', ['-C', 'ARS0N-EGRESS', '-d', '169.254.0.0/16', '-j', 'DROP']);
     if (chainOut !== null) {
-      ok('Scanner Egress Firewall', 'ARS0N-EGRESS chain active blocking IMDS (169.254.0.0/16)');
+      const bridges = ['br-ars0n-scan', 'br-ars0n-keep', 'br-ars0n-tools'];
+      const missing = bridges.filter((br) => run('iptables', ['-C', 'DOCKER-USER', '-i', br, '-j', 'ARS0N-EGRESS']) === null);
+      if (missing.length === 0) {
+        ok('Scanner Egress Firewall', `ARS0N-EGRESS chain active on ${bridges.join(', ')} blocking IMDS (169.254.0.0/16)`);
+      } else {
+        warn('Scanner Egress Firewall', `ARS0N-EGRESS is missing DOCKER-USER jumps for: ${missing.join(', ')}. Re-run sudo ./scripts/setup-egress-firewall.sh --install-systemd`);
+      }
     } else {
       warn('Scanner Egress Firewall', 'ARS0N_PUBLIC_MODE=true on Linux without ARS0N-EGRESS firewall; run sudo ./scripts/setup-egress-firewall.sh --install-systemd');
     }

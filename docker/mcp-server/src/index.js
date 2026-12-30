@@ -50,6 +50,7 @@ const { manageToolConfigSchema, manageToolConfig, manageWordlistsSchema, manageW
   getArchiveHostsSchema, getArchiveHosts } = require('./tools/toolconfigs');
 const { manageWildcardToolsSchema, manageWildcardTools } = require('./tools/wildcardtools');
 const { manageCompanyToolsSchema, manageCompanyTools } = require('./tools/companytools');
+const { manageCustomToolsSchema, manageCustomTools } = require('./tools/customtools');
 const {
   queryAmassResultsSchema, queryAmassResults,
   listNucleiTemplatesSchema, listNucleiTemplates,
@@ -326,6 +327,7 @@ const HUNT_ACTIONS = {
   manage_detected_flows: ['run'],
   manage_flow_builder: ['replay', 'replay_step'],
   manage_attack_vectors: ['probe_reflection'],
+  manage_custom_tools: ['run'],
 };
 
 function isHuntAction(toolName, params) {
@@ -935,6 +937,11 @@ A flag that the framework sets itself is refused when you save it, and so are an
 
   server.tool('get_workflow', 'Read one stored workflow: its preconditions, its ordered steps as do/assert/verify/looks-like units, the lessons the last run learned, and the gotchas. READ THE GOTCHAS FIRST. Every gotcha carries the measurement that produced it, a source naming where that measurement can be re-checked, the symptom, and the fix, because the failures these workflows record are all of one kind: a tool that was told something it did not understand, exited 0, reported nothing, and was recorded as clean. Nothing here is truncated to fit a budget, since a cut list of gotchas reads exactly like a complete one; a workflow too large for one read is refused with its section sizes so you can ask for one section. This is a knowledge store and reading it starts nothing.', getWorkflowSchema.shape, async (params) => {
     const result = await getWorkflow(params);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  });
+
+  server.tool('manage_custom_tools', 'List operator-installed custom Docker tools, inspect their runs/results on a target, and run a custom tool that is already configured in a step of the target workflow. Enforces the same scope, step membership, and ARS0N_CUSTOM_TOOLS checks as the UI. Adding, changing, deleting, looking up images, and Try it are not available through MCP.', manageCustomToolsSchema.shape, async (params) => {
+    const result = await manageCustomTools(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 

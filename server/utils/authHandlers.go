@@ -74,10 +74,11 @@ func HandleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]interface{}{
-		"setup_required": setupRequired,
-		"authenticated":  user != nil,
-		"public_mode":    IsPublicMode(),
-		"rp_id":          EffectiveWebAuthnRPID(r),
+		"setup_required":       setupRequired,
+		"authenticated":        user != nil,
+		"public_mode":          IsPublicMode(),
+		"custom_tools_enabled": CustomToolsEnabled(),
+		"rp_id":                EffectiveWebAuthnRPID(r),
 	}
 	if user != nil {
 		resp["user"] = map[string]interface{}{

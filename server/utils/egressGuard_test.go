@@ -21,6 +21,7 @@ var unguardedOK = map[string]string{
 	"utils/httpNoFollow.go": "NewNoFollowClient puts the guard on every client it is given",
 
 	"cmd/docker-shim/main.go":                  "only calls the docker-broker, from ARS0N_BROKER_URL",
+	"utils/customToolBroker.go":                "only calls the docker-broker, from ARS0N_BROKER_URL",
 	"main.go getMcpHealth":                     "only calls the mcp-server, from MCP_INTERNAL_HEALTH_URL",
 	"utils/vectorCanary.go canaryServes":       "only calls the oracle, from ARS0N_CANARY_HOST",
 	"utils/ipPortScanUtils.go resolveHostname": "only calls the DNS server of the container",

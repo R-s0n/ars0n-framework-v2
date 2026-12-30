@@ -391,6 +391,8 @@ func activityArmForKind(k ScanKind, mode activityArmMode) string {
 		metaExpr = "jsonb_build_object('current_step', COALESCE((SELECT st.current_step FROM auto_scan_state st WHERE st.scope_target_id = t.scope_target_id ORDER BY st.updated_at DESC LIMIT 1), ''))"
 	case "endpoint_scan":
 		metaExpr = "jsonb_build_object('note', COALESCE(t.note, ''))"
+	case "custom_tool":
+		metaExpr = "jsonb_build_object('step_key', COALESCE(t.step_key, ''), 'tool_slug', COALESCE(t.tool_slug, ''), 'tool_name', COALESCE(t.tool_name, ''))"
 	}
 
 	var where string
@@ -653,6 +655,13 @@ func buildActivityItem(
 			} else {
 				label = toolID
 			}
+		}
+	} else if kind.Key == "custom_tool" {
+		if slug, ok := meta["tool_slug"].(string); ok && strings.TrimSpace(slug) != "" {
+			toolID = "own-" + strings.TrimSpace(slug)
+		}
+		if name, ok := meta["tool_name"].(string); ok && strings.TrimSpace(name) != "" {
+			label = strings.TrimSpace(name)
 		}
 	}
 

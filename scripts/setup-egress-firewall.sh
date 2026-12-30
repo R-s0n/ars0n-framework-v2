@@ -17,7 +17,7 @@
 set -euo pipefail
 
 CHAIN="ARS0N-EGRESS"
-BRIDGES=("br-ars0n-scan" "br-ars0n-keep")
+BRIDGES=("br-ars0n-scan" "br-ars0n-keep" "br-ars0n-tools")
 IMDS_ONLY=0
 INSTALL_SYSTEMD=0
 MODE="apply"

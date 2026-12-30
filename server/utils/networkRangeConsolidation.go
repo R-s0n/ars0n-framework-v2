@@ -97,6 +97,37 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 		}
 	}
 
+	// 3. Get network ranges from the newest finished custom tool run per tool_slug with gives = 'network_ranges'
+	customRangeRows, cerr := tx.Query(context.Background(), `
+		SELECT r.tool_slug, i.value
+		FROM custom_tool_items i
+		JOIN (
+			SELECT DISTINCT ON (tool_slug) scan_id, tool_slug
+			FROM custom_tool_runs
+			WHERE scope_target_id = $1::uuid
+			  AND gives = 'network_ranges'
+			  AND status IN ('success', 'partial')
+			ORDER BY tool_slug, created_at DESC
+		) r ON i.scan_id = r.scan_id`, scopeTargetID)
+	if cerr != nil {
+		log.Printf("[NETWORK-CONSOLIDATION] [ERROR] Failed to get custom tool network ranges: %v", cerr)
+	} else {
+		defer customRangeRows.Close()
+		for customRangeRows.Next() {
+			var slug, rawVal string
+			if customRangeRows.Scan(&slug, &rawVal) == nil {
+				_, ipNet, perr := net.ParseCIDR(rawVal)
+				if perr != nil || ipNet == nil {
+					continue
+				}
+				add(ConsolidatedNetworkRange{
+					CIDRBlock: ipNet.String(),
+					Source:    "own:" + slug,
+				})
+			}
+		}
+	}
+
 	// Convert to sorted slice
 	var consolidatedRanges []ConsolidatedNetworkRange
 	for _, networkRange := range rangeMap {
