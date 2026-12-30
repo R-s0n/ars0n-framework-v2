@@ -15,8 +15,9 @@ import {
 import { showToast } from '../components/ui/ToastProvider';
 import { LockedStepPanel, UnlockBanner } from './shared/LockedStepPanel';
 import CustomToolStepRows from './shared/CustomToolStepRows';
-import { SectionOffToolsProvider } from '../contexts/SectionOffToolsContext';
+import { SectionMovedToolsProvider, SectionOffToolsProvider } from '../contexts/SectionOffToolsContext';
 import { LessonStepProvider } from '../contexts/LessonStepContext';
+import { SectionRegistryCardGrid } from './sections/cardRegistry';
 import { getLessonText } from '../data/lessonText';
 import { displayIndex, headlineOf, orderSections } from './sections/derive';
 import { resolveSectionByPath, serializeHashRoute } from '../shell/useHashRoute';
@@ -129,6 +130,17 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
       markingStep: progressCtx?.markingStep || null,
     };
   }, [section, workflow, lessonProgress, progressCtx, ws]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const movedToolsCtx = useMemo(() => {
+    const movedOut = new Set();
+    for (const s of containingWorkflow?.sections || []) {
+      if (Array.isArray(s.movedTools)) {
+        for (const ck of s.movedTools) movedOut.add(ck);
+      }
+    }
+    const movedIn = Array.isArray(section?.movedTools) ? section.movedTools : [];
+    return { movedOut, movedIn };
+  }, [containingWorkflow, section]);
 
   if (!workflow) return null;
 
@@ -308,6 +320,11 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
 
   // Custom step with user-added tools (kind: "custom").
   if (section.kind === 'custom') {
+    const sectionLocks = ws.sectionLocks || {};
+    const isCustomLocked = Boolean(
+      lessonProgress ? lessonProgress.locked : sectionLocks[section.id]?.locked
+    );
+    const isCustomOverridden = overriddenKey === visitKey;
     const isDone = lessonProgress?.state === 'done';
     const lpByPath = new Map(siblingLessonsProgress.map((l) => [l.path, l]));
     const curIdx = orderedSections.findIndex((s) => s.id === section.id);
@@ -330,34 +347,60 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
           hrefForSection={hrefForSibling}
         />
 
-        <div className="af-lesson-layout">
-          <div className="af-lesson-main">
-            {section.note && (
-              <div className="af-manual-note-box" data-testid="custom-step-note">
-                <p className="af-manual-note-text">{section.note}</p>
-              </div>
-            )}
+        {isCustomLocked && !isCustomOverridden ? (
+          <LockedStepPanel
+            section={section}
+            workflow={containingWorkflow}
+            ws={ws}
+            sectionLocks={sectionLocks}
+            onOverride={() => setOverriddenKey(visitKey)}
+            hrefForSection={hrefForSibling}
+          />
+        ) : (
+          <div className="af-lesson-layout">
+            <div className="af-lesson-main">
+              {section.note && (
+                <div className="af-manual-note-box" data-testid="custom-step-note">
+                  <p className="af-manual-note-text">{section.note}</p>
+                </div>
+              )}
 
-            <CustomToolStepRows
-              targetId={targetId}
-              workflowId={section.sourceWorkflowId || containingWorkflow?.customWorkflowId || ''}
-              sectionId={section.id}
-              isCustomSection
-              workflowKey={workflow.workflow}
-              toolRefs={section.tools || []}
-              lessonProgress={lessonProgress}
-              onSetMark={runSetMark}
-            />
+              {Array.isArray(section.movedTools) && section.movedTools.length > 0 && (
+                <SectionOffToolsProvider value={section.offTools || null}>
+                  <SectionMovedToolsProvider value={movedToolsCtx}>
+                    <LessonStepProvider value={lessonStepCtxValue}>
+                      <SectionRegistryCardGrid
+                        sectionKey={`custom/${section.id}`}
+                        ws={ws}
+                        cards={[]}
+                      />
+                    </LessonStepProvider>
+                  </SectionMovedToolsProvider>
+                </SectionOffToolsProvider>
+              )}
 
-            {isDone && (
-              <LessonCompleteBanner
-                message={`You finished ${section.title}.`}
-                nextLabel={nextAfterCustom ? `Next: ${nextAfterCustom.title}` : ''}
-                nextHref={nextAfterCustom ? hrefForSibling(nextAfterCustom.id) : ''}
+              <CustomToolStepRows
+                targetId={targetId}
+                workflowId={section.sourceWorkflowId || containingWorkflow?.customWorkflowId || ''}
+                sectionId={section.id}
+                isCustomSection
+                workflowKey={workflow.workflow}
+                toolRefs={section.tools || []}
+                lessonProgress={lessonProgress}
+                onSetMark={runSetMark}
+                startIndex={(Array.isArray(section.movedTools) ? section.movedTools.length : 0) + 1}
               />
-            )}
+
+              {isDone && (
+                <LessonCompleteBanner
+                  message={`You finished ${section.title}.`}
+                  nextLabel={nextAfterCustom ? `Next: ${nextAfterCustom.title}` : ''}
+                  nextHref={nextAfterCustom ? hrefForSibling(nextAfterCustom.id) : ''}
+                />
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         <Pager workflow={containingWorkflow} sectionId={section.id} hrefForSection={hrefForSibling} />
       </div>
@@ -547,9 +590,11 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
           <div className="af-lesson-main">
             {Body ? (
               <SectionOffToolsProvider value={section.offTools || null}>
-                <LessonStepProvider value={lessonStepCtxValue}>
-                  <Body ws={ws} section={section} />
-                </LessonStepProvider>
+                <SectionMovedToolsProvider value={movedToolsCtx}>
+                  <LessonStepProvider value={lessonStepCtxValue}>
+                    <Body ws={ws} section={section} />
+                  </LessonStepProvider>
+                </SectionMovedToolsProvider>
               </SectionOffToolsProvider>
             ) : null}
 

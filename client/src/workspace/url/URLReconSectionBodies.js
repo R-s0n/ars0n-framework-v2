@@ -1,53 +1,11 @@
 import React from 'react';
-import { CardGrid, Callout, ToolCard } from '../../components/ui';
+import { Callout, ToolCard } from '../../components/ui';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { useNow } from '../../scan/useNow';
 import { countOf, formatCount, formatElapsedClock, parseServerTime } from '../../utils/formatters';
 import { VECTOR_INSERTION_POINTS, insertionPointLabel } from '../shared/threatHelpers';
-
-function UrlScanCard({
-  cardKey,
-  toolKey,
-  sectionKey,
-  metrics,
-  onStart,
-  onResults,
-  onHistory = null,
-  onConfigure = null,
-  more = undefined,
-  span = 'auto',
-  resultsDisabledOverride = undefined,
-  children = null,
-}) {
-  const scan = useScanState(toolKey);
-  const { isTurnedOff } = useToolPreferences();
-  const { start } = useScanActions(toolKey, { sectionKey, isTurnedOff });
-
-  const resultsDisabled =
-    resultsDisabledOverride !== undefined ? resultsDisabledOverride : !scan.hasEverRun;
-
-  const actions = {
-    primary: { onClick: () => start(onStart) },
-    views: [{ label: 'Results', onClick: onResults, disabled: resultsDisabled }],
-    ...(onHistory ? { history: { onClick: onHistory } } : {}),
-    ...(onConfigure ? { configure: { onClick: onConfigure } } : {}),
-    ...(more ? { more } : {}),
-  };
-
-  return (
-    <ToolCard
-      cardKey={cardKey}
-      toolKey={toolKey}
-      scan={scan}
-      span={span}
-      metrics={metrics}
-      actions={actions}
-    >
-      {children}
-    </ToolCard>
-  );
-}
+import { SectionRegistryCardGrid } from '../sections/cardRegistry';
 
 /** Hosts that were found and that no tool requests until the user decides. Shown on both cards that find them. */
 function WaitingHosts({ ws }) {
@@ -60,7 +18,6 @@ function WaitingHosts({ ws }) {
 
 export function URLStartingPointBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
-  const wafScan = useScanState('waf-probe');
   const liveSession = ws.manualCrawlLiveSession || null;
   const isRecording = Boolean(ws.manualCrawlConnected);
   const startedAtMs = parseServerTime(liveSession?.started_at);
@@ -68,38 +25,10 @@ export function URLStartingPointBody({ ws }) {
   const recClock = isRecording && startedAtMs ? formatElapsedClock(Math.max(0, nowMs - startedAtMs)) : undefined;
   const reqCaptured = liveSession?.request_count ?? 0;
 
-  const waf = ws.wafProbeCard || {};
-  const hasWafResults =
-    wafScan.hasEverRun || (Array.isArray(ws.wafProbeScans) && ws.wafProbeScans.some((s) => s?.result));
-  const postureEntry = waf.posture && ws.WAF_POSTURE ? ws.WAF_POSTURE[waf.posture] : null;
-
-  let postureLead = null;
-  let postureDanger = false;
-  if (waf.topBlocker) {
-    postureLead = waf.topBlocker;
-    postureDanger = true;
-  } else if (waf.state === 'ok' && waf.blockers > 0) {
-    postureLead = `${waf.blockers} ${waf.blockers === 1 ? 'finding' : 'findings'} will break your scans`;
-    postureDanger = true;
-  } else if (postureEntry) {
-    postureLead = postureEntry.text;
-  }
-
-  const wafDetails = [];
-  if (waf.state === 'ok' && waf.rateLimited !== null && waf.rateLimited !== undefined) {
-    wafDetails.push(
-      `${waf.rateLimited ? 'Rate limiting observed under load' : 'No rate limiting observed under load'}${
-        waf.concurrency ? ` | throughput plateaus at ${waf.concurrency} concurrent` : ''
-      }`
-    );
-  }
-  if (waf.state === 'ok' && waf.hostRoutingText) {
-    wafDetails.push(waf.hostRoutingText);
-  }
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/starting-point"
+      ws={ws}
       cards={[
         {
           cardKey: 'url/starting-point/manual-crawl',
@@ -143,63 +72,7 @@ export function URLStartingPointBody({ ws }) {
             </ToolCard>
           ),
         },
-        {
-          cardKey: 'url/starting-point/waf-probe',
-          toolKey: 'waf-probe',
-          turnedOff: isTurnedOff('waf-probe'),
-          element: (
-            <UrlScanCard
-              cardKey="url/starting-point/waf-probe"
-              toolKey="waf-probe"
-              sectionKey="url/starting-point"
-              metrics={[
-                {
-                  label: 'Targets configured',
-                  value: waf.targetsInFlightRun || ws.wafProbeTargetCount,
-                },
-                {
-                  label: 'Targets scanned',
-                  value: waf.targetsScanned || null,
-                },
-                {
-                  label: 'Recommended req/s',
-                  value: waf.rate || null,
-                  title: waf.rateNote || undefined,
-                },
-                {
-                  label: 'Blockers',
-                  value: waf.state === 'ok' ? waf.blockers : null,
-                  tone: waf.blockers > 0 ? 'critical' : undefined,
-                  sub: waf.blockers > 0 ? 'blocking seen' : undefined,
-                },
-              ]}
-              onStart={ws.startWAFProbeScan}
-              onResults={ws.handleOpenWAFProbeResultsModal}
-              onHistory={ws.handleOpenWAFProbeResultsModal}
-              onConfigure={() => ws.setShowWAFProbeConfigModal(true)}
-              resultsDisabledOverride={!hasWafResults}
-            >
-              {(postureLead || wafDetails.length > 0 || ws.wafProbeRunError || ws.wafProbeRunNote) && (
-                <div className="af-waf-posture">
-                  {postureLead && (
-                    <div className={`af-waf-posture-lead${postureDanger ? ' is-danger' : ''}`}>
-                      {postureLead}
-                    </div>
-                  )}
-                  {wafDetails.map((line, i) => (
-                    <div key={i}>{line}</div>
-                  ))}
-                  {ws.wafProbeRunError && (
-                    <Callout tone="danger" compact>
-                      {ws.wafProbeRunError}
-                    </Callout>
-                  )}
-                  {ws.wafProbeRunNote && <Callout tone="info" compact>{ws.wafProbeRunNote}</Callout>}
-                </div>
-              )}
-            </UrlScanCard>
-          ),
-        },
+        'url/starting-point/waf-probe',
       ]}
     />
   );
@@ -241,8 +114,9 @@ export function URLRequestFlowsBody({ ws }) {
   const verSub = verParts ? `of ${formatCount(verParts.total || 0)} saved` : undefined;
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/request-flows"
+      ws={ws}
       cards={[
         {
           cardKey: 'url/request-flows/flow-detection',
@@ -321,8 +195,9 @@ export function URLAuthenticationBody({ ws }) {
   const active = st.active ?? 0;
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/authentication"
+      ws={ws}
       cards={[
         {
           cardKey: 'url/authentication/authentication',
@@ -432,8 +307,9 @@ export function URLAuthorizationBody({ ws }) {
   ];
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/authorization"
+      ws={ws}
       cards={[
         {
           cardKey: 'url/authorization/authorization',
@@ -467,140 +343,28 @@ export function URLAuthorizationBody({ ws }) {
 }
 
 export function URLArchiveJsMiningBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-  const ahc = ws.archiveHostCounts || {};
-  const counts = ws.toolEndpointCounts || {};
-
-  const items = [
-    {
-      cardKey: 'url/archive-js-mining/waybackurls',
-      toolKey: 'waybackurls',
-      metrics: [
-        {
-          label: 'Scan targets',
-          value: ahc.waybackurls ? ahc.waybackurls.selected : null,
-          of: ahc.waybackurls ? ahc.waybackurls.total : null,
-        },
-        { label: 'Endpoints', value: counts.waybackurls?.total ?? 0 },
-      ],
-      onStart: ws.startWaybackURLsScan,
-      onResults: ws.handleOpenWaybackURLsResultsModal,
-      onConfigure: () => ws.setCrawlerConfigTool('waybackurls'),
-    },
-    {
-      cardKey: 'url/archive-js-mining/linkfinder-url',
-      toolKey: 'linkfinder-url',
-      metrics: [
-        {
-          label: 'JS files',
-          value: ws.linkFinderJS ? ws.linkFinderJS.scanned : null,
-          of: ws.linkFinderJS ? ws.linkFinderJS.available : null,
-        },
-        { label: 'Endpoints', value: counts.linkfinder?.total ?? 0 },
-      ],
-      onStart: ws.startLinkFinderURLScan,
-      onResults: ws.handleOpenLinkFinderURLResultsModal,
-      onConfigure: () => ws.setCrawlerConfigTool('linkfinder'),
-    },
-    {
-      cardKey: 'url/archive-js-mining/gau-url',
-      toolKey: 'gau-url',
-      metrics: [
-        {
-          label: 'Scan targets',
-          value: ahc.gau ? ahc.gau.selected : null,
-          of: ahc.gau ? ahc.gau.total : null,
-        },
-        { label: 'Endpoints', value: counts.gau?.total ?? 0 },
-      ],
-      onStart: ws.startGAUURLScan,
-      onResults: ws.handleOpenGAUURLResultsModal,
-      onConfigure: () => ws.setCrawlerConfigTool('gau'),
-    },
-  ];
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/archive-js-mining"
-      cards={items.map((item) => ({
-        cardKey: item.cardKey,
-        toolKey: item.toolKey,
-        turnedOff: isTurnedOff(item.toolKey),
-        element: (
-          <UrlScanCard
-            cardKey={item.cardKey}
-            toolKey={item.toolKey}
-            sectionKey="url/archive-js-mining"
-            metrics={item.metrics}
-            onStart={item.onStart}
-            onResults={item.onResults}
-            onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
-            onConfigure={item.onConfigure}
-          />
-        ),
-      }))}
+      ws={ws}
+      cards={[
+        'url/archive-js-mining/waybackurls',
+        'url/archive-js-mining/linkfinder-url',
+        'url/archive-js-mining/gau-url',
+      ]}
     />
   );
 }
 
 export function URLLiveCrawlingBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-  const ahc = ws.archiveHostCounts || {};
-  const counts = ws.toolEndpointCounts || {};
-
-  const items = [
-    {
-      cardKey: 'url/live-crawling/katana-url',
-      toolKey: 'katana-url',
-      metrics: [
-        {
-          label: 'Scan targets',
-          value: ahc.katana ? ahc.katana.selected : null,
-          of: ahc.katana ? ahc.katana.total : null,
-        },
-        { label: 'Endpoints', value: counts.katana?.total ?? 0 },
-      ],
-      onStart: ws.startKatanaURLScan,
-      onResults: ws.handleOpenKatanaURLResultsModal,
-      onConfigure: () => ws.setCrawlerConfigTool('katana'),
-    },
-    {
-      cardKey: 'url/live-crawling/gospider-url',
-      toolKey: 'gospider-url',
-      metrics: [
-        {
-          label: 'Scan targets',
-          value: ahc.gospider ? ahc.gospider.selected : null,
-          of: ahc.gospider ? ahc.gospider.total : null,
-        },
-        { label: 'Endpoints', value: counts.gospider?.total ?? 0 },
-      ],
-      onStart: ws.startGoSpiderURLScan,
-      onResults: ws.handleOpenGoSpiderURLResultsModal,
-      onConfigure: () => ws.setCrawlerConfigTool('gospider'),
-    },
-  ];
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/live-crawling"
-      cards={items.map((item) => ({
-        cardKey: item.cardKey,
-        toolKey: item.toolKey,
-        turnedOff: isTurnedOff(item.toolKey),
-        element: (
-          <UrlScanCard
-            cardKey={item.cardKey}
-            toolKey={item.toolKey}
-            sectionKey="url/live-crawling"
-            metrics={item.metrics}
-            onStart={item.onStart}
-            onResults={item.onResults}
-            onHistory={ws.openRunHistory ? () => ws.openRunHistory(item.toolKey) : null}
-            onConfigure={item.onConfigure}
-          />
-        ),
-      }))}
+      ws={ws}
+      cards={[
+        'url/live-crawling/katana-url',
+        'url/live-crawling/gospider-url',
+      ]}
     />
   );
 }
@@ -648,8 +412,9 @@ export function URLEndpointsBody({ ws }) {
   ];
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/endpoints"
+      ws={ws}
       cards={[
         {
           cardKey: 'url/endpoints/pipeline',
@@ -700,123 +465,24 @@ export function URLEndpointsBody({ ws }) {
 }
 
 export function URLHiddenVectorsChunkingBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-  const ptc = ws.paramTargetCounts || {};
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/hidden-vectors-chunking"
+      ws={ws}
       cards={[
-        {
-          cardKey: 'url/hidden-vectors-chunking/arjun',
-          toolKey: 'arjun',
-          turnedOff: isTurnedOff('arjun'),
-          element: (
-            <UrlScanCard
-              cardKey="url/hidden-vectors-chunking/arjun"
-              toolKey="arjun"
-              sectionKey="url/hidden-vectors-chunking"
-              metrics={[
-                {
-                  label: 'Targets enabled',
-                  value: ptc.arjun ? ptc.arjun.enabled : null,
-                  of: ptc.arjun ? ptc.arjun.total : null,
-                },
-                {
-                  label: 'Parameters found',
-                  value: ws.mostRecentArjunScan?.parameters_found ?? 0,
-                },
-              ]}
-              onStart={ws.startArjunScan}
-              onResults={ws.handleOpenArjunResultsModal}
-              onHistory={ws.openRunHistory ? () => ws.openRunHistory('arjun') : null}
-              onConfigure={ws.handleOpenArjunConfigModal}
-            />
-          ),
-        },
-        {
-          cardKey: 'url/hidden-vectors-chunking/x8',
-          toolKey: 'x8',
-          turnedOff: isTurnedOff('x8'),
-          element: (
-            <UrlScanCard
-              cardKey="url/hidden-vectors-chunking/x8"
-              toolKey="x8"
-              sectionKey="url/hidden-vectors-chunking"
-              metrics={[
-                {
-                  label: 'Targets enabled',
-                  value: ptc.x8 ? ptc.x8.enabled : null,
-                  of: ptc.x8 ? ptc.x8.total : null,
-                },
-                {
-                  label: 'Parameters found',
-                  value: ws.mostRecentX8Scan?.parameters_found ?? 0,
-                },
-              ]}
-              onStart={ws.startX8Scan}
-              onResults={ws.handleOpenX8ResultsModal}
-              onHistory={ws.openRunHistory ? () => ws.openRunHistory('x8') : null}
-              onConfigure={ws.handleOpenX8ConfigModal}
-            />
-          ),
-        },
+        'url/hidden-vectors-chunking/arjun',
+        'url/hidden-vectors-chunking/x8',
       ]}
     />
   );
 }
 
 export function URLHiddenVectorsBruteForceBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-  const scan = useScanState('ffuf');
-  const steps = ws.ffufFlowSteps || { enabled: 0, total: 0 };
-  const ffufDisplay = ws.ffufNotableCount === null ? (ws.ffufFindingCount ?? 0) : ws.ffufNotableCount;
-  const storedSub =
-    ws.ffufNotableCount !== null && ws.ffufNotableCount !== ws.ffufFindingCount
-      ? `${formatCount(ws.ffufFindingCount ?? 0)} stored`
-      : undefined;
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/hidden-vectors-brute-force"
-      cards={[
-        {
-          cardKey: 'url/hidden-vectors-brute-force/ffuf',
-          toolKey: 'ffuf',
-          turnedOff: isTurnedOff('ffuf'),
-          element: (
-            <UrlScanCard
-              cardKey="url/hidden-vectors-brute-force/ffuf"
-              toolKey="ffuf"
-              sectionKey="url/hidden-vectors-brute-force"
-              span="full"
-              metrics={[
-                {
-                  label: 'Scans enabled',
-                  value: steps.total > 0 ? steps.enabled : null,
-                  of: steps.total > 0 ? steps.total : null,
-                },
-                {
-                  label: 'Findings',
-                  value: ffufDisplay,
-                  sub: storedSub,
-                },
-              ]}
-              onStart={ws.startFFUFFlow}
-              onResults={ws.handleOpenFFUFURLResultsModal}
-              onConfigure={ws.handleOpenFFUFConfigModal}
-              resultsDisabledOverride={!ws.activeTarget || (!scan.hasEverRun && !ws.ffufRun)}
-              more={[
-                {
-                  group: 'manage',
-                  label: 'Tool settings',
-                  onClick: ws.handleOpenFFUFSettingsModal,
-                },
-              ]}
-            />
-          ),
-        },
-      ]}
+      ws={ws}
+      cards={['url/hidden-vectors-brute-force/ffuf']}
     />
   );
 }
@@ -904,8 +570,9 @@ export function URLAttackVectorsBody({ ws }) {
   ];
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="url/attack-vectors"
+      ws={ws}
       cards={[
         {
           cardKey: 'url/attack-vectors/pipeline',

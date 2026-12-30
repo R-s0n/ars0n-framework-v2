@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -24,8 +25,12 @@ const (
 	maxCustomWorkflowBodyBytes = 64 * 1024
 	maxWorkflowImportBodyBytes = 256 * 1024
 	maxWorkflowImportCount     = 20
+	maxWorkflowImportTools     = 50
 	maxWorkflowNestingLevels   = 5
 	maxManualStepNoteRunes     = 2000
+	maxWorkflowConnections     = 200
+	maxWorkflowBoardCoord      = 20000.0
+	maxMovedToolsPerStep       = 20
 
 	// Lessons in one workflow, counting every workflow inside it. Five levels of 100 steps that all
 	// name the next workflow fit in a 23 KB file and unfold to 10^10 lessons.
@@ -42,17 +47,51 @@ var (
 )
 
 // CustomWorkflowStep is one entry in custom_workflows.steps JSONB.
-// Old saved workflows have empty Kind and keep working without data migration.
+// Old saved workflows have empty Kind, nil X/Y, and empty After/MovedTools and keep working without migration.
 type CustomWorkflowStep struct {
 	ID         string              `json:"id"`
 	Kind       string              `json:"kind,omitempty"` // "" (built-in) | "manual" | "workflow" | "custom"
 	Parent     *string             `json:"parent"`
+	After      []string            `json:"after,omitempty"`
+	X          *float64            `json:"x,omitempty"`
+	Y          *float64            `json:"y,omitempty"`
 	Title      string              `json:"title,omitempty"`
 	Note       string              `json:"note,omitempty"`
 	OffTools   []string            `json:"off_tools,omitempty"`
-	Tools      []CustomStepToolRef `json:"tools,omitempty"`     // for kind == "custom"
-	OwnTools   []CustomStepToolRef `json:"own_tools,omitempty"` // for built-in kind == ""
+	MovedTools []string            `json:"moved_tools,omitempty"` // built-in scan card keys moved into this step
+	Tools      []CustomStepToolRef `json:"tools,omitempty"`       // for kind == "custom"
+	OwnTools   []CustomStepToolRef `json:"own_tools,omitempty"`   // for built-in kind == ""
 	WorkflowID *string             `json:"workflow_id,omitempty"`
+}
+
+// nonMovableScanStepKeys lists built-in scan steps that live inside one of the 9 pipeline cards
+// (or a workspace card) and therefore stay in their step rather than moving on the board.
+var nonMovableScanStepKeys = map[string]bool{
+	"company/live-web-servers/ip-port":          true,
+	"company/live-web-servers/company-metadata": true,
+	"company/consolidate-root-domains/investigate": true,
+	"company/attack-surface/investigate-fqdns":  true,
+	"wildcard/consolidate-round-1/httpx":        true,
+	"wildcard/consolidate-round-2/httpx":        true,
+	"wildcard/consolidate-round-3/httpx":        true,
+	"url/endpoints/endpoint-scan":               true,
+	"url/attack-vectors/reflection-probe":       true,
+	"url/attack-vectors/triage":                 true,
+	"url/request-flows/flow-detection":          true,
+}
+
+// IsMovableBuiltinScanStep reports whether cardKey is a standalone built-in kind:"scan" card
+// belonging to base workflow that may move between steps on the workflow board.
+func IsMovableBuiltinScanStep(base, cardKey string) bool {
+	k := strings.TrimSpace(cardKey)
+	if k == "" || nonMovableScanStepKeys[k] {
+		return false
+	}
+	sd, ok := LookupLessonStep(k)
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(sd.Workflow, base) && sd.Type == "scan"
 }
 
 // CustomWorkflow is the API wire representation of a saved custom workflow.
@@ -138,8 +177,11 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 		return "", "", nil, "Workflow cannot exceed 100 steps"
 	}
 
-	seen := make(map[string]int, len(req.Steps)) // id -> depth (1-based)
+	seen := make(map[string]int, len(req.Steps)) // id -> index in cleaned
 	cleaned := make([]CustomWorkflowStep, 0, len(req.Steps))
+	rawParents := make([]string, 0, len(req.Steps))
+	rawAfters := make([][]string, 0, len(req.Steps))
+	movedGlobally := map[string]bool{}
 
 	for _, raw := range req.Steps {
 		id := strings.TrimSpace(raw.ID)
@@ -155,22 +197,21 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			return "", "", nil, "Invalid step kind on step " + id + ": " + raw.Kind
 		}
 
-		var parentPtr *string
-		depth := 1
-		if raw.Parent != nil {
-			p := strings.TrimSpace(*raw.Parent)
-			if p != "" {
-				parentDepth, ok := seen[p]
-				if !ok {
-					return "", "", nil, "Step " + id + " references parent " + p + " which does not appear earlier"
-				}
-				depth = parentDepth + 1
-				if depth > 3 {
-					return "", "", nil, "Step " + id + " exceeds the maximum nesting depth of 3 levels"
-				}
-				pCopy := p
-				parentPtr = &pCopy
+		// Validate optional board coordinates: if either is present, both must be finite within +-20,000.
+		var xPtr, yPtr *float64
+		if raw.X != nil || raw.Y != nil {
+			if raw.X == nil || raw.Y == nil {
+				return "", "", nil, "Step " + id + " must provide both x and y positions together"
 			}
+			xv, yv := *raw.X, *raw.Y
+			if math.IsNaN(xv) || math.IsInf(xv, 0) || math.IsNaN(yv) || math.IsInf(yv, 0) {
+				return "", "", nil, "Step " + id + " position must be finite numbers"
+			}
+			if math.Abs(xv) > maxWorkflowBoardCoord || math.Abs(yv) > maxWorkflowBoardCoord {
+				return "", "", nil, fmt.Sprintf("Step %s position must be within +/-%.0f", id, maxWorkflowBoardCoord)
+			}
+			xCopy, yCopy := xv, yv
+			xPtr, yPtr = &xCopy, &yCopy
 		}
 
 		title := cleanPlainText(raw.Title, false)
@@ -180,6 +221,7 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 
 		var note string
 		var offTools []string
+		var movedTools []string
 		var stepTools []CustomStepToolRef
 		var ownTools []CustomStepToolRef
 		var wfIDPtr *string
@@ -207,6 +249,36 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			return out, ""
 		}
 
+		cleanMovedTools := func(keys []string) ([]string, string) {
+			if len(keys) == 0 {
+				return nil, ""
+			}
+			if len(keys) > maxMovedToolsPerStep {
+				return nil, fmt.Sprintf("Step %s can have at most %d moved built-in tools", id, maxMovedToolsPerStep)
+			}
+			out := make([]string, 0, len(keys))
+			seenHere := map[string]bool{}
+			for _, mk := range keys {
+				ck := strings.TrimSpace(mk)
+				if ck == "" {
+					continue
+				}
+				if !IsMovableBuiltinScanStep(base, ck) {
+					return nil, fmt.Sprintf("Step %s cannot include non-movable or mismatched built-in tool %q", id, ck)
+				}
+				if seenHere[ck] {
+					continue
+				}
+				if movedGlobally[ck] {
+					return nil, fmt.Sprintf("Built-in tool %q is moved into more than one step", ck)
+				}
+				seenHere[ck] = true
+				movedGlobally[ck] = true
+				out = append(out, ck)
+			}
+			return out, ""
+		}
+
 		switch kind {
 		case "manual":
 			if len([]rune(title)) < 1 {
@@ -218,6 +290,9 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			}
 			if raw.WorkflowID != nil && strings.TrimSpace(*raw.WorkflowID) != "" {
 				return "", "", nil, "Manual step cannot reference a workflow: " + id
+			}
+			if len(raw.MovedTools) > 0 {
+				return "", "", nil, "Manual step cannot hold moved scan tools: " + id
 			}
 
 		case "custom":
@@ -236,6 +311,10 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			if msg != "" {
 				return "", "", nil, msg
 			}
+			movedTools, msg = cleanMovedTools(raw.MovedTools)
+			if msg != "" {
+				return "", "", nil, msg
+			}
 
 		case "workflow":
 			if raw.WorkflowID == nil || strings.TrimSpace(*raw.WorkflowID) == "" {
@@ -244,6 +323,9 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			w := strings.TrimSpace(*raw.WorkflowID)
 			if _, err := uuid.Parse(w); err != nil {
 				return "", "", nil, "Invalid workflow_id on step " + id
+			}
+			if len(raw.MovedTools) > 0 {
+				return "", "", nil, "Nested workflow step cannot hold moved scan tools: " + id
 			}
 			wCopy := w
 			wfIDPtr = &wCopy
@@ -270,6 +352,10 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			if msg != "" {
 				return "", "", nil, msg
 			}
+			movedTools, msg = cleanMovedTools(raw.MovedTools)
+			if msg != "" {
+				return "", "", nil, msg
+			}
 
 			if raw.WorkflowID != nil {
 				w := strings.TrimSpace(*raw.WorkflowID)
@@ -286,18 +372,131 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			}
 		}
 
-		seen[id] = depth
+		p := ""
+		if raw.Parent != nil {
+			p = strings.TrimSpace(*raw.Parent)
+		}
+		seen[id] = len(cleaned)
+		rawParents = append(rawParents, p)
+		rawAfters = append(rawAfters, raw.After)
 		cleaned = append(cleaned, CustomWorkflowStep{
 			ID:         id,
 			Kind:       kind,
-			Parent:     parentPtr,
+			X:          xPtr,
+			Y:          yPtr,
 			Title:      title,
 			Note:       note,
 			OffTools:   offTools,
+			MovedTools: movedTools,
 			Tools:      stepTools,
 			OwnTools:   ownTools,
 			WorkflowID: wfIDPtr,
 		})
+	}
+
+	// Pass 2: validate parent and after references, parent nesting depth (<= 3), total connection count (<= 200),
+	// and acyclicity across parent + after combined.
+	adj := make(map[string][]string, len(cleaned))
+	inDegree := make(map[string]int, len(cleaned))
+	for _, st := range cleaned {
+		inDegree[st.ID] = 0
+	}
+	totalEdges := 0
+	for i := range cleaned {
+		id := cleaned[i].ID
+		p := rawParents[i]
+		seenIn := map[string]bool{}
+		if p != "" {
+			if p == id {
+				return "", "", nil, "Step " + id + " cannot connect to itself"
+			}
+			pIdx, ok := seen[p]
+			if !ok || pIdx >= i {
+				return "", "", nil, "Step " + id + " references an unknown or later parent: " + p
+			}
+			pCopy := p
+			cleaned[i].Parent = &pCopy
+			seenIn[p] = true
+			adj[p] = append(adj[p], id)
+			inDegree[id]++
+			totalEdges++
+		}
+		var cleanedAfter []string
+		for _, rawA := range rawAfters[i] {
+			a := strings.TrimSpace(rawA)
+			if a == "" {
+				continue
+			}
+			if a == id {
+				return "", "", nil, "Step " + id + " cannot depend on itself"
+			}
+			if _, ok := seen[a]; !ok {
+				return "", "", nil, "Step " + id + " references unknown step in after: " + a
+			}
+			if seenIn[a] {
+				continue
+			}
+			seenIn[a] = true
+			cleanedAfter = append(cleanedAfter, a)
+			adj[a] = append(adj[a], id)
+			inDegree[id]++
+			totalEdges++
+		}
+		cleaned[i].After = cleanedAfter
+		if totalEdges > maxWorkflowConnections {
+			return "", "", nil, fmt.Sprintf("Workflow cannot exceed %d connections", maxWorkflowConnections)
+		}
+	}
+
+	// Verify parent chains do not cycle and stay within depth 3.
+	parentOf := make(map[string]string, len(cleaned))
+	for _, st := range cleaned {
+		if st.Parent != nil && *st.Parent != "" {
+			parentOf[st.ID] = *st.Parent
+		}
+	}
+	for _, st := range cleaned {
+		depth := 1
+		curr := st.ID
+		visitedChain := map[string]bool{curr: true}
+		for {
+			p, hasParent := parentOf[curr]
+			if !hasParent || p == "" {
+				break
+			}
+			if visitedChain[p] {
+				return "", "", nil, "Workflow contains a cycle across step connections"
+			}
+			visitedChain[p] = true
+			depth++
+			if depth > 3 {
+				return "", "", nil, "Step " + st.ID + " exceeds the maximum nesting depth of 3 levels"
+			}
+			curr = p
+		}
+	}
+
+	// Verify DAG acyclicity over parent + after combined using Kahn's algorithm.
+	queue := make([]string, 0, len(cleaned))
+	for _, st := range cleaned {
+		if inDegree[st.ID] == 0 {
+			queue = append(queue, st.ID)
+		}
+	}
+	visitedCount := 0
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		visitedCount++
+		for _, v := range adj[u] {
+			inDegree[v]--
+			if inDegree[v] == 0 {
+				queue = append(queue, v)
+			}
+		}
+	}
+	if visitedCount != len(cleaned) {
+		return "", "", nil, "Workflow contains a cycle across step connections"
 	}
 
 	return name, base, cleaned, ""
@@ -1122,6 +1321,11 @@ type workflowImportItem struct {
 	Steps []CustomWorkflowStep `json:"steps"`
 }
 
+type workflowImportTool struct {
+	ID   string          `json:"id"`
+	Spec json.RawMessage `json:"spec"`
+}
+
 type workflowImportFile struct {
 	Format    string               `json:"format"`
 	Version   int                  `json:"version"`
@@ -1130,11 +1334,63 @@ type workflowImportFile struct {
 	Base      string               `json:"base"`
 	Steps     []CustomWorkflowStep `json:"steps"`
 	Workflows []workflowImportItem `json:"workflows,omitempty"`
+	Tools     []workflowImportTool `json:"tools,omitempty"`
+}
+
+func canonicalCustomToolContent(spec CustomToolSpec, pinnedImg string) string {
+	copySpec := spec
+	copySpec.Image = strings.TrimSpace(pinnedImg)
+	copySpec.SizeBytes = 0
+	b, _ := json.Marshal(copySpec)
+	return string(b)
+}
+
+func ensureUniqueCustomToolSlugTx(ctx context.Context, tx pgx.Tx, baseName string) (string, error) {
+	base := MakeCustomToolSlug(baseName)
+	for i := 0; i < 1000; i++ {
+		cand := base
+		if i > 0 {
+			cand = fmt.Sprintf("%s-%d", base, i+1)
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM custom_tools WHERE slug = $1)`, cand).Scan(&exists); err != nil {
+			return "", err
+		}
+		if !exists {
+			return cand, nil
+		}
+	}
+	return base + "-" + uuid.New().String()[:8], nil
+}
+
+func disambiguateCustomToolName(baseName string, usedNames map[string]bool) string {
+	clean := strings.TrimSpace(baseName)
+	if !usedNames[strings.ToLower(clean)] {
+		return clean
+	}
+	for i := 2; i < 1000; i++ {
+		suffix := fmt.Sprintf(" (%d)", i)
+		runes := []rune(clean)
+		maxPrefix := 40 - len([]rune(suffix))
+		if maxPrefix < 1 {
+			maxPrefix = 1
+		}
+		if len(runes) > maxPrefix {
+			runes = runes[:maxPrefix]
+		}
+		cand := strings.TrimSpace(string(runes)) + suffix
+		if !usedNames[strings.ToLower(cand)] {
+			return cand
+		}
+	}
+	return clean
 }
 
 // HandleImportCustomWorkflows handles POST /workflows/import.
-// Accepts version 1 and version 2 ars0n-workflow JSON up to 256 KB and 20 workflows.
+// Accepts version 1, 2, and 3 ars0n-workflow JSON up to 256 KB, 20 workflows, and 50 bundled tools.
 // Always creates new workflows owned by the caller in one advisory-locked transaction.
+// Version 3 bundles own tools inside: same content is reused, same name with other content
+// becomes a new tool, and existing tools are never overwritten.
 func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	limited := http.MaxBytesReader(w, r.Body, maxWorkflowImportBodyBytes)
@@ -1158,8 +1414,12 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Import file is not valid JSON", http.StatusBadRequest)
 		return
 	}
-	if file.Format != "ars0n-workflow" || (file.Version != 1 && file.Version != 2) {
-		http.Error(w, "Unsupported workflow file format. Expected ars0n-workflow version 1 or 2.", http.StatusBadRequest)
+	if file.Format != "ars0n-workflow" || (file.Version != 1 && file.Version != 2 && file.Version != 3) {
+		http.Error(w, "Unsupported workflow file format. Expected ars0n-workflow version 1, 2, or 3.", http.StatusBadRequest)
+		return
+	}
+	if len(file.Tools) > maxWorkflowImportTools {
+		http.Error(w, fmt.Sprintf("Import file cannot contain more than %d tools", maxWorkflowImportTools), http.StatusBadRequest)
 		return
 	}
 
@@ -1174,7 +1434,7 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 		Base:  file.Base,
 		Steps: file.Steps,
 	})
-	if file.Version == 2 && len(file.Workflows) > 0 {
+	if (file.Version == 2 || file.Version == 3) && len(file.Workflows) > 0 {
 		for idx, sub := range file.Workflows {
 			lid := strings.TrimSpace(sub.ID)
 			if lid == "" {
@@ -1192,6 +1452,33 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 	if len(rawItems) > maxWorkflowImportCount {
 		http.Error(w, fmt.Sprintf("Import file cannot contain more than %d workflows", maxWorkflowImportCount), http.StatusBadRequest)
 		return
+	}
+
+	hasAnyCustomTools := file.Version == 3 && len(file.Tools) > 0
+	if !hasAnyCustomTools {
+		for _, it := range rawItems {
+			for _, st := range it.Steps {
+				k := strings.ToLower(strings.TrimSpace(st.Kind))
+				if k == "custom" || len(st.Tools) > 0 || len(st.OwnTools) > 0 {
+					hasAnyCustomTools = true
+					break
+				}
+			}
+			if hasAnyCustomTools {
+				break
+			}
+		}
+	}
+	if hasAnyCustomTools {
+		if !CustomToolsEnabled() {
+			http.Error(w, "Custom tools are disabled on this installation.", http.StatusForbidden)
+			return
+		}
+		importUser := AuthUserFromContext(ctx)
+		if importUser == nil || !strings.EqualFold(importUser.Role, "admin") {
+			http.Error(w, "Only an admin can import a workflow that includes custom tools.", http.StatusForbidden)
+			return
+		}
 	}
 
 	// Always allocate brand-new UUIDs so imports never overwrite existing workflows.
@@ -1243,6 +1530,126 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	user := AuthUserFromContext(ctx)
+	var createdBy interface{}
+	if user != nil && user.ID != "" {
+		createdBy = user.ID
+	}
+
+	// Process version 3 bundled tools inside the same transaction.
+	// Never overwrite an existing tool: identical content is reused; same name with other content gets a new row.
+	existingTools, err := loadAllCustomToolsMap(ctx, tx)
+	if err != nil {
+		http.Error(w, "Failed to load existing custom tools", http.StatusInternalServerError)
+		return
+	}
+	existingByContent := make(map[string]CustomToolRecord, len(existingTools))
+	usedToolNames := make(map[string]bool, len(existingTools))
+	for _, rec := range existingTools {
+		existingByContent[canonicalCustomToolContent(rec.Spec, rec.Image)] = rec
+		usedToolNames[strings.ToLower(strings.TrimSpace(rec.Spec.Name))] = true
+	}
+
+	localToolToRealID := map[string]string{}
+	toolsCreated := make([]CustomToolRecord, 0)
+	toolsReused := make([]CustomToolRecord, 0)
+	if file.Version == 3 && len(file.Tools) > 0 {
+		seenLocalTools := map[string]bool{}
+		for idx, bundled := range file.Tools {
+			localTID := strings.TrimSpace(bundled.ID)
+			if localTID == "" {
+				http.Error(w, fmt.Sprintf("Included tool #%d is missing an id", idx+1), http.StatusBadRequest)
+				return
+			}
+			if seenLocalTools[localTID] {
+				http.Error(w, "Duplicate tool id in import file: "+localTID, http.StatusBadRequest)
+				return
+			}
+			seenLocalTools[localTID] = true
+
+			spec, argv, pinnedImg, verr := DecodeStrictCustomToolSpec(bundled.Spec)
+			if verr != nil {
+				http.Error(w, fmt.Sprintf("Invalid bundled tool %q: %s", localTID, verr.Error()), http.StatusBadRequest)
+				return
+			}
+
+			contentKey := canonicalCustomToolContent(spec, pinnedImg)
+			if ex, ok := existingByContent[contentKey]; ok {
+				localToolToRealID[localTID] = ex.ID
+				toolsReused = append(toolsReused, ex)
+				continue
+			}
+
+			// New tool (never overwrites an existing tool; disambiguate name if same name has different content).
+			spec.Name = disambiguateCustomToolName(spec.Name, usedToolNames)
+			usedToolNames[strings.ToLower(strings.TrimSpace(spec.Name))] = true
+			slug, serr := ensureUniqueCustomToolSlugTx(ctx, tx, spec.Name)
+			if serr != nil {
+				http.Error(w, "Failed allocating slug for imported tool", http.StatusInternalServerError)
+				return
+			}
+			newToolID := uuid.New().String()
+			specJSON, _ := json.Marshal(spec)
+			argvJSON, _ := json.Marshal(argv)
+			var createdAt, updatedAt time.Time
+			if ierr := tx.QueryRow(ctx, `
+				INSERT INTO custom_tools (id, slug, spec, argv, image, version, created_by)
+				VALUES ($1::uuid, $2, $3::jsonb, $4::jsonb, $5, 1, $6)
+				RETURNING created_at, updated_at`,
+				newToolID, slug, string(specJSON), string(argvJSON), pinnedImg, createdBy,
+			).Scan(&createdAt, &updatedAt); ierr != nil {
+				log.Printf("[WORKFLOWS] import tool insert failed: %v", ierr)
+				http.Error(w, "Failed saving imported custom tool", http.StatusInternalServerError)
+				return
+			}
+			wfs, _ := CustomToolWorkflows(spec.Takes, spec.Gives)
+			rec := CustomToolRecord{
+				ID:        newToolID,
+				Slug:      slug,
+				Spec:      spec,
+				Argv:      argv,
+				Image:     pinnedImg,
+				Version:   1,
+				Workflows: wfs,
+				CreatedAt: createdAt,
+				UpdatedAt: updatedAt,
+			}
+			existingTools[newToolID] = rec
+			existingByContent[contentKey] = rec
+			localToolToRealID[localTID] = newToolID
+			toolsCreated = append(toolsCreated, rec)
+		}
+	}
+
+	remapToolRefs := func(refs []CustomStepToolRef, base string) ([]CustomStepToolRef, string) {
+		if len(refs) == 0 {
+			return nil, ""
+		}
+		out := make([]CustomStepToolRef, 0, len(refs))
+		for _, ref := range refs {
+			orig := strings.TrimSpace(ref.ToolID)
+			realID := orig
+			if mapped, ok := localToolToRealID[orig]; ok {
+				realID = mapped
+			} else if _, exists := existingTools[orig]; !exists {
+				return nil, "Referenced custom tool is missing from import file: " + orig
+			}
+			toolRec := existingTools[realID]
+			fits := false
+			for _, w := range toolRec.Workflows {
+				if strings.EqualFold(w, base) {
+					fits = true
+					break
+				}
+			}
+			if !fits {
+				return nil, fmt.Sprintf("Tool %q does not fit a %s workflow", toolRec.Spec.Name, base)
+			}
+			out = append(out, CustomStepToolRef{ToolID: realID, Settings: ref.Settings})
+		}
+		return out, ""
+	}
+
 	var droppedIDs []string
 	var resetChildIDs []string
 	overrides := make(map[string]CustomWorkflow, len(rawItems))
@@ -1257,25 +1664,12 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Filter unknown built-in step IDs and remap workflow_id references cleanly.
+		// Pass 1: filter unknown built-in step IDs and track which step IDs remain in this workflow.
 		keptSteps := make([]CustomWorkflowStep, 0, len(it.Steps))
 		keptSet := map[string]bool{}
 		for _, rawStep := range it.Steps {
 			kind := strings.ToLower(strings.TrimSpace(rawStep.Kind))
 			sid := strings.TrimSpace(rawStep.ID)
-
-			// Workflow imports containing custom tools require an admin and ARS0N_CUSTOM_TOOLS=1.
-			if len(rawStep.Tools) > 0 || len(rawStep.OwnTools) > 0 || kind == "custom" {
-				if !CustomToolsEnabled() {
-					http.Error(w, "Custom tools are disabled on this installation.", http.StatusForbidden)
-					return
-				}
-				importUser := AuthUserFromContext(ctx)
-				if importUser == nil || !strings.EqualFold(importUser.Role, "admin") {
-					http.Error(w, "Only an admin can import a workflow that includes custom tools.", http.StatusForbidden)
-					return
-				}
-			}
 
 			if kind == "" && len(knownBuiltIn) > 0 && !knownBuiltIn[sid] {
 				if sid != "" {
@@ -1287,14 +1681,31 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 			stepCopy := rawStep
 			stepCopy.ID = sid
 			stepCopy.Kind = kind
-			if stepCopy.Parent != nil {
-				p := strings.TrimSpace(*stepCopy.Parent)
-				if p == "" || !keptSet[p] {
-					stepCopy.Parent = nil
-				} else {
-					pCopy := p
-					stepCopy.Parent = &pCopy
+
+			if len(stepCopy.Tools) > 0 {
+				remapped, rerr := remapToolRefs(stepCopy.Tools, base)
+				if rerr != "" {
+					http.Error(w, rerr, http.StatusBadRequest)
+					return
 				}
+				stepCopy.Tools = remapped
+			}
+			if len(stepCopy.OwnTools) > 0 {
+				remapped, rerr := remapToolRefs(stepCopy.OwnTools, base)
+				if rerr != "" {
+					http.Error(w, rerr, http.StatusBadRequest)
+					return
+				}
+				stepCopy.OwnTools = remapped
+			}
+			if len(stepCopy.MovedTools) > 0 {
+				filteredMoved := make([]string, 0, len(stepCopy.MovedTools))
+				for _, mk := range stepCopy.MovedTools {
+					if IsMovableBuiltinScanStep(base, mk) {
+						filteredMoved = append(filteredMoved, strings.TrimSpace(mk))
+					}
+				}
+				stepCopy.MovedTools = filteredMoved
 			}
 
 			if stepCopy.WorkflowID != nil && strings.TrimSpace(*stepCopy.WorkflowID) != "" {
@@ -1325,6 +1736,29 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 
 			keptSet[sid] = true
 			keptSteps = append(keptSteps, stepCopy)
+		}
+
+		// Pass 2: drop parent/after links pointing at dropped unknown step IDs.
+		for i := range keptSteps {
+			if keptSteps[i].Parent != nil {
+				p := strings.TrimSpace(*keptSteps[i].Parent)
+				if p == "" || !keptSet[p] {
+					keptSteps[i].Parent = nil
+				} else {
+					pCopy := p
+					keptSteps[i].Parent = &pCopy
+				}
+			}
+			if len(keptSteps[i].After) > 0 {
+				keptAfter := make([]string, 0, len(keptSteps[i].After))
+				for _, a := range keptSteps[i].After {
+					ac := strings.TrimSpace(a)
+					if ac != "" && keptSet[ac] {
+						keptAfter = append(keptAfter, ac)
+					}
+				}
+				keptSteps[i].After = keptAfter
+			}
 		}
 
 		name, validBase, cleanedSteps, valErr := validateCustomWorkflowPayload(&customWorkflowUpsertReq{
@@ -1358,12 +1792,6 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user := AuthUserFromContext(ctx)
-	var createdBy interface{}
-	if user != nil && user.ID != "" {
-		createdBy = user.ID
-	}
-
 	createdList := make([]CustomWorkflow, 0, len(orderedNew))
 	for _, wf := range orderedNew {
 		stepsJSON, err := json.Marshal(wf.Steps)
@@ -1395,11 +1823,23 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if user != nil && len(toolsCreated) > 0 {
+		for _, tc := range toolsCreated {
+			RecordSecurityAudit(ctx, user.ID, "custom_tool_imported", "custom_tool", tc.ID, ClientIPFromRequest(r), map[string]interface{}{
+				"slug":  tc.Slug,
+				"name":  tc.Spec.Name,
+				"image": tc.Image,
+			})
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"workflow":        createdList[0],
 		"workflows":       createdList,
+		"tools_created":   toolsCreated,
+		"tools_reused":    toolsReused,
 		"dropped_ids":     droppedIDs,
 		"reset_child_ids": resetChildIDs,
 	})
@@ -1501,12 +1941,18 @@ func HandleSetScopeTargetWorkflow(w http.ResponseWriter, r *http.Request) {
 type TargetWorkflowFilter struct {
 	IncludedSections  map[string]bool
 	OffToolsBySection map[string]map[string]bool
+	// MovedTools are built-in tools that sit in another step now. They run even when the step they come
+	// from is not in the workflow, and that step lists them as off.
+	MovedTools map[string]map[string]bool
 }
 
 // ShouldSkip reports whether an Auto scan step belonging to sectionID (and optional toolKey)
 // is excluded by the target's custom workflow.
 func (f *TargetWorkflowFilter) ShouldSkip(sectionID, toolKey string) bool {
 	if f == nil || sectionID == "" {
+		return false
+	}
+	if toolKey != "" && f.MovedTools[sectionID][toolKey] {
 		return false
 	}
 	if !f.IncludedSections[sectionID] {
@@ -1549,6 +1995,7 @@ func LoadTargetWorkflowFilter(ctx context.Context, targetID string) (*TargetWork
 	filter := &TargetWorkflowFilter{
 		IncludedSections:  map[string]bool{},
 		OffToolsBySection: map[string]map[string]bool{},
+		MovedTools:        map[string]map[string]bool{},
 	}
 
 	visited := map[string]bool{rootWfID: true}
@@ -1559,7 +2006,18 @@ func LoadTargetWorkflowFilter(ctx context.Context, targetID string) (*TargetWork
 		}
 		for _, s := range steps {
 			kind := strings.ToLower(strings.TrimSpace(s.Kind))
-			if kind == "manual" || kind == "custom" {
+			if kind == "manual" {
+				continue
+			}
+			for _, mk := range s.MovedTools {
+				if sd, ok := LookupLessonStep(mk); ok && sd.Section != "" && sd.ToolKey != "" {
+					if filter.MovedTools[sd.Section] == nil {
+						filter.MovedTools[sd.Section] = map[string]bool{}
+					}
+					filter.MovedTools[sd.Section][sd.ToolKey] = true
+				}
+			}
+			if kind == "custom" {
 				continue
 			}
 			if kind == "workflow" {

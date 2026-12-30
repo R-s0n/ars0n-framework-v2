@@ -1,0 +1,499 @@
+/* ============================================================================
+ * Workflow Board Editor (PR 2: @xyflow/react lazy-loaded board)
+ * Strictly uses tokens from styles/tokens.css (zero raw colors, >= 12px floor).
+ * ============================================================================ */
+
+.af-pane:has(.is-board-view) {
+  max-width: none;
+  padding: var(--space-3) var(--space-4) var(--space-5);
+}
+
+.af-wf-page.is-board-view {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.af-board-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  /* The whole board fits in the window under the page head, so nothing lands below the fold. */
+  height: calc(100vh - 262px);
+  min-height: 520px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.af-board-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  min-height: 54px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--surface-panel);
+}
+
+.af-board-status {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-board-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-board-grid {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: stretch;
+}
+
+/* ---- Left Library Sidebar ---- */
+.af-board-lib {
+  flex: 0 0 252px;
+  width: 252px;
+  box-sizing: border-box;
+  border-right: 1px solid var(--border-hairline);
+  background: var(--surface-panel);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-board-lib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.af-board-lib-item {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 2px;
+  width: 100%;
+  min-height: 54px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  text-align: left;
+  cursor: grab;
+}
+
+.af-board-lib-item:hover {
+  border-color: var(--border-control);
+  background: var(--surface-overlay);
+}
+
+.af-board-lib-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-board-lib-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.af-board-lib-item-sub {
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.af-board-add-own-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+}
+
+.af-board-add-own-link:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+/* ---- Center React Flow Canvas ---- */
+.af-board-canvas {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+  background: var(--surface-canvas);
+}
+
+.af-board-canvas .react-flow {
+  --xy-attribution-background-color: transparent;
+  background: var(--surface-canvas);
+}
+
+.af-board-canvas .react-flow__attribution a {
+  color: var(--text-tertiary);
+}
+
+.af-board-canvas .react-flow__controls {
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+.af-board-canvas .react-flow__controls-button {
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text);
+  fill: var(--text);
+}
+
+.af-board-canvas .react-flow__controls-button:hover {
+  background: var(--surface-raised);
+}
+
+.af-board-canvas .react-flow__edge-path {
+  stroke: var(--text-tertiary);
+  stroke-width: 2;
+}
+
+.af-board-canvas .react-flow__edge.is-hot .react-flow__edge-path,
+.af-board-canvas .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+.af-board-canvas .react-flow__connection-path {
+  stroke: var(--done-line);
+  stroke-width: 2;
+  stroke-dasharray: 6 6;
+}
+
+/* ---- Step Node Card (matches 01-board.png..04-tidied-up.png) ---- */
+.af-board-node {
+  width: 228px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  color: var(--text);
+  user-select: none;
+  transition: opacity 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.af-board-node.is-selected {
+  border-color: var(--text);
+  box-shadow: 0 0 0 1px var(--text);
+}
+
+.af-board-node.is-drop-fit {
+  border-color: var(--done-line);
+  box-shadow: 0 0 0 3px var(--af-validated-sweep);
+}
+
+.af-board-node.is-drop-dim {
+  opacity: 0.4;
+}
+
+.af-board-node:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-board-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+  cursor: grab;
+}
+
+.af-board-node-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-board-node-io {
+  position: relative;
+  min-height: 36px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-13);
+}
+
+.af-board-node-io.is-gives {
+  justify-content: flex-end;
+  min-height: 40px;
+}
+
+.af-board-node-io-label {
+  color: var(--text-secondary);
+}
+
+.af-board-node-io-val {
+  color: var(--text);
+  font-weight: var(--font-weight-medium);
+}
+
+.af-board-node-tools {
+  padding: 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.af-board-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-13);
+  text-align: left;
+  cursor: pointer;
+}
+
+.af-board-tool-row:hover {
+  border-color: var(--border-control);
+}
+
+.af-board-tool-row.is-selected {
+  border-color: var(--text);
+  background: var(--surface-overlay);
+}
+
+.af-board-drop-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  box-sizing: border-box;
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-board-node.is-drop-fit .af-board-drop-slot {
+  border-color: var(--done-line);
+  color: var(--done-line);
+}
+
+/* React Flow handles styled with design tokens */
+.af-board-canvas .af-board-handle {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--text-secondary);
+  background: var(--surface-canvas);
+}
+
+.af-board-canvas .af-board-handle.is-out {
+  background: var(--text-secondary);
+  border-color: var(--text-secondary);
+}
+
+.af-board-node.is-drop-fit .af-board-handle.is-in {
+  border-color: var(--done-line);
+}
+
+.af-board-canvas .af-board-handle.is-out:hover {
+  background: var(--done-line);
+  border-color: var(--done-line);
+}
+
+/* ---- Right Details Inspector ---- */
+.af-board-inspector {
+  flex: 0 0 296px;
+  width: 296px;
+  box-sizing: border-box;
+  border-left: 1px solid var(--border-hairline);
+  background: var(--surface-panel);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow-y: auto;
+}
+
+.af-board-inspector-kicker {
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-board-inspector h2 {
+  margin: 0;
+  font-size: var(--font-size-20);
+  line-height: 1.25;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-board-io-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  font-size: var(--font-size-13);
+}
+
+.af-board-check-list {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.af-board-check-list legend {
+  padding: 0 0 4px;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-board-link-btn {
+  align-self: flex-start;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.af-board-link-btn:hover {
+  color: var(--done-line);
+}
+
+/* ---- Mode Switcher Pill in Editor Header ---- */
+.af-wf-view-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+
+.af-wf-view-btn {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-13);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.af-wf-view-btn.is-active {
+  background: var(--surface-overlay);
+  color: var(--text);
+}
+
+/* ---- Version 3 Import Preview Table ---- */
+.af-v3-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.af-v3-tool-card {
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.af-v3-tool-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-v3-tool-kv {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1180px) {
+  .af-board-lib {
+    flex: 0 0 212px;
+    width: 212px;
+  }
+  .af-board-inspector {
+    flex: 0 0 248px;
+    width: 248px;
+  }
+}

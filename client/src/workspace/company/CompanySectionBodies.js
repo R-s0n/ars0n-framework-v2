@@ -1,56 +1,13 @@
 import React from 'react';
-import { CardGrid, ToolCard, buildRequirementDisabledReason } from '../../components/ui';
+import { ToolCard } from '../../components/ui';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
-import { nucleiEstimateSeconds, useNucleiPlan } from '../../hooks/useNucleiPlan';
-import { calculateEstimatedScanSeconds, countNucleiSeverities } from '../../utils/scanMetrics';
-import { domainsFromScan, cloudEnumAssetCount } from '../sections/metricHelpers';
-
-function ScanToolCard({
-  cardKey,
-  toolKey,
-  metrics,
-  onStart,
-  onResults,
-  onHistory = null,
-  onConfigure = null,
-  more = undefined,
-  setup = null,
-  disabledReason = null,
-  severity = null,
-  span = 'auto',
-}) {
-  const scan = useScanState(toolKey);
-  const { isTurnedOff } = useToolPreferences();
-  const { start } = useScanActions(toolKey, { isTurnedOff });
-
-  const actions = {
-    primary: { onClick: () => start(onStart) },
-    views: [{ label: 'Results', onClick: onResults, disabled: !scan.hasEverRun }],
-    ...(onHistory ? { history: { onClick: onHistory } } : {}),
-    ...(onConfigure ? { configure: { onClick: onConfigure } } : {}),
-    ...(more ? { more } : {}),
-  };
-
-  return (
-    <ToolCard
-      cardKey={cardKey}
-      toolKey={toolKey}
-      scan={scan}
-      span={span}
-      metrics={metrics}
-      severity={severity}
-      setup={setup}
-      disabledReason={disabledReason}
-      actions={actions}
-    />
-  );
-}
+import { calculateEstimatedScanSeconds } from '../../utils/scanMetrics';
+import { SectionRegistryCardGrid } from '../sections/cardRegistry';
 
 export function CompanyNetworkRangesBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
   const amassCount = ws.mostRecentAmassIntelScan ? (ws.amassIntelNetworkRanges?.length ?? 0) : 0;
   const metabigorCount = ws.mostRecentMetabigorCompanyScan ? (ws.metabigorNetworkRanges?.length ?? 0) : 0;
   const rangesCount = ws.consolidatedNetworkRangesCount || 0;
@@ -82,51 +39,12 @@ export function CompanyNetworkRangesBody({ ws }) {
   ];
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/network-ranges"
+      ws={ws}
       cards={[
-        {
-          cardKey: 'company/network-ranges/amass-intel',
-          toolKey: 'amass-intel',
-          turnedOff: isTurnedOff('amass-intel'),
-          element: (
-            <ScanToolCard
-              cardKey="company/network-ranges/amass-intel"
-              toolKey="amass-intel"
-              metrics={[{ label: 'Network ranges', value: amassCount }]}
-              onStart={ws.startAmassIntelScan}
-              onResults={ws.handleOpenAmassIntelResultsModal}
-              onHistory={ws.handleOpenAmassIntelHistoryModal}
-              onConfigure={() =>
-                ws.setCompanyConfigTool({
-                  key: 'amass_intel',
-                  name: TOOL_NAMES['amass-intel'].name,
-                })
-              }
-            />
-          ),
-        },
-        {
-          cardKey: 'company/network-ranges/metabigor-company',
-          toolKey: 'metabigor-company',
-          turnedOff: isTurnedOff('metabigor-company'),
-          element: (
-            <ScanToolCard
-              cardKey="company/network-ranges/metabigor-company"
-              toolKey="metabigor-company"
-              metrics={[{ label: 'Network ranges', value: metabigorCount }]}
-              onStart={ws.startMetabigorCompanyScan}
-              onResults={ws.handleOpenMetabigorCompanyResultsModal}
-              onHistory={ws.handleOpenMetabigorCompanyHistoryModal}
-              onConfigure={() =>
-                ws.setCompanyConfigTool({
-                  key: 'metabigor_company',
-                  name: TOOL_NAMES['metabigor-company'].name,
-                })
-              }
-            />
-          ),
-        },
+        'company/network-ranges/amass-intel',
+        'company/network-ranges/metabigor-company',
         {
           cardKey: 'company/network-ranges/consolidate',
           element: (
@@ -203,8 +121,9 @@ export function CompanyLiveWebServersBody({ ws }) {
   ];
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/live-web-servers"
+      ws={ws}
       cards={[
         {
           cardKey: 'company/live-web-servers/pipeline',
@@ -242,11 +161,11 @@ export function CompanyLiveWebServersBody({ ws }) {
 
 export function CompanyRootDomainsNoKeyBody({ ws }) {
   const { isTurnedOff } = useToolPreferences();
-  const ctlCount = domainsFromScan(ws.mostRecentCTLCompanyScan) ?? 0;
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/root-domains-no-key"
+      ws={ws}
       cards={[
         {
           cardKey: 'company/root-domains-no-key/google-dorking',
@@ -279,21 +198,7 @@ export function CompanyRootDomainsNoKeyBody({ ws }) {
             />
           ),
         },
-        {
-          cardKey: 'company/root-domains-no-key/ctl-company',
-          toolKey: 'ctl-company',
-          turnedOff: isTurnedOff('ctl-company'),
-          element: (
-            <ScanToolCard
-              cardKey="company/root-domains-no-key/ctl-company"
-              toolKey="ctl-company"
-              metrics={[{ label: 'Domains', value: ctlCount }]}
-              onStart={ws.startCTLCompanyScan}
-              onResults={ws.handleOpenCTLCompanyResultsModal}
-              onHistory={ws.handleOpenCTLCompanyHistoryModal}
-            />
-          ),
-        },
+        'company/root-domains-no-key/ctl-company',
         {
           cardKey: 'company/root-domains-no-key/reverse-whois',
           toolKey: 'reverse-whois',
@@ -331,87 +236,16 @@ export function CompanyRootDomainsNoKeyBody({ ws }) {
 }
 
 export function CompanyRootDomainsApiKeyBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-  // Only an admin can save a key.
-  const keyHandlers = ws.isAdmin ? { onAddKey: () => ws.handleOpenSettingsApiKeys?.() } : { askAdmin: true };
-
-  const items = [
-    {
-      cardKey: 'company/root-domains-api-key/securitytrails-company',
-      toolKey: 'securitytrails-company',
-      hasKey: Boolean(ws.hasSecurityTrailsApiKey),
-      req: { apiKey: 'securitytrails' },
-      scanObj: ws.mostRecentSecurityTrailsCompanyScan,
-      onStart: ws.startSecurityTrailsCompanyScan,
-      onResults: ws.handleOpenSecurityTrailsCompanyResultsModal,
-      onHistory: ws.handleOpenSecurityTrailsCompanyHistoryModal,
-    },
-    {
-      cardKey: 'company/root-domains-api-key/github-recon',
-      toolKey: 'github-recon',
-      hasKey: Boolean(ws.hasGitHubApiKey),
-      req: { apiKey: 'github' },
-      scanObj: ws.mostRecentGitHubReconScan,
-      onStart: ws.startGitHubReconScan,
-      onResults: ws.handleOpenGitHubReconResultsModal,
-      onHistory: ws.handleOpenGitHubReconHistoryModal,
-    },
-    {
-      cardKey: 'company/root-domains-api-key/shodan-company',
-      toolKey: 'shodan-company',
-      hasKey: Boolean(ws.hasShodanApiKey),
-      req: { paidPlan: 'shodan' },
-      scanObj: ws.mostRecentShodanCompanyScan,
-      onStart: ws.startShodanCompanyScan,
-      onResults: ws.handleOpenShodanCompanyResultsModal,
-      onHistory: ws.handleOpenShodanCompanyHistoryModal,
-    },
-    {
-      cardKey: 'company/root-domains-api-key/censys-company',
-      toolKey: 'censys-company',
-      hasKey: Boolean(ws.hasCensysApiKey),
-      req: { paidPlan: 'censys' },
-      scanObj: ws.mostRecentCensysCompanyScan,
-      onStart: ws.startCensysCompanyScan,
-      onResults: ws.handleOpenCensysCompanyResultsModal,
-      onHistory: ws.handleOpenCensysCompanyHistoryModal,
-    },
-  ];
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/root-domains-api-key"
-      cards={items.map((item) => {
-        const count = domainsFromScan(item.scanObj);
-        const unmet = item.hasKey ? [] : [item.req];
-        const disabledReason = item.hasKey
-          ? null
-          : buildRequirementDisabledReason(item.req, keyHandlers);
-
-        return {
-          cardKey: item.cardKey,
-          toolKey: item.toolKey,
-          turnedOff: isTurnedOff(item.toolKey),
-          element: (
-            <ScanToolCard
-              cardKey={item.cardKey}
-              toolKey={item.toolKey}
-              metrics={[
-                {
-                  label: 'Domains',
-                  value: count === null && !item.hasKey ? null : (count ?? 0),
-                  emptyReason: !item.hasKey && count === null ? 'Not recorded' : undefined,
-                },
-              ]}
-              setup={{ unmet }}
-              disabledReason={disabledReason}
-              onStart={item.onStart}
-              onResults={item.onResults}
-              onHistory={item.onHistory}
-            />
-          ),
-        };
-      })}
+      ws={ws}
+      cards={[
+        'company/root-domains-api-key/securitytrails-company',
+        'company/root-domains-api-key/github-recon',
+        'company/root-domains-api-key/shodan-company',
+        'company/root-domains-api-key/censys-company',
+      ]}
     />
   );
 }
@@ -484,8 +318,9 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
   ];
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/consolidate-root-domains"
+      ws={ws}
       cards={[
         {
           cardKey: 'company/consolidate-root-domains/pipeline',
@@ -509,95 +344,26 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
 }
 
 export function CompanyCloudAssetsDnsBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/cloud-assets-dns"
+      ws={ws}
       cards={[
-        {
-          cardKey: 'company/cloud-assets-dns/amass-enum-company',
-          toolKey: 'amass-enum-company',
-          turnedOff: isTurnedOff('amass-enum-company'),
-          element: (
-            <ScanToolCard
-              cardKey="company/cloud-assets-dns/amass-enum-company"
-              toolKey="amass-enum-company"
-              metrics={[
-                { label: 'Domains scanned', value: ws.amassEnumScannedDomainsCount || 0 },
-                { label: 'Cloud assets', value: ws.amassEnumCompanyCloudDomains?.length ?? 0 },
-              ]}
-              onStart={ws.startAmassEnumCompanyScan}
-              onResults={ws.handleOpenAmassEnumCompanyResultsModal}
-              onHistory={ws.handleOpenAmassEnumCompanyHistoryModal}
-              onConfigure={ws.handleOpenAmassEnumConfigModal}
-            />
-          ),
-        },
-        {
-          cardKey: 'company/cloud-assets-dns/dnsx-company',
-          toolKey: 'dnsx-company',
-          turnedOff: isTurnedOff('dnsx-company'),
-          element: (
-            <ScanToolCard
-              cardKey="company/cloud-assets-dns/dnsx-company"
-              toolKey="dnsx-company"
-              metrics={[
-                { label: 'Domains scanned', value: ws.dnsxScannedDomainsCount || 0 },
-                { label: 'DNS records', value: ws.dnsxCompanyDnsRecords?.length ?? 0 },
-              ]}
-              onStart={ws.startDNSxCompanyScan}
-              onResults={ws.handleOpenDNSxCompanyResultsModal}
-              onHistory={ws.handleOpenDNSxCompanyHistoryModal}
-              onConfigure={ws.handleOpenDNSxConfigModal}
-            />
-          ),
-        },
+        'company/cloud-assets-dns/amass-enum-company',
+        'company/cloud-assets-dns/dnsx-company',
       ]}
     />
   );
 }
 
 export function CompanyCloudAssetsBruteForceBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-  const cloudCount = cloudEnumAssetCount(ws.mostRecentCloudEnumScan) ?? 0;
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/cloud-assets-brute-force"
+      ws={ws}
       cards={[
-        {
-          cardKey: 'company/cloud-assets-brute-force/cloud-enum',
-          toolKey: 'cloud-enum',
-          turnedOff: isTurnedOff('cloud-enum'),
-          element: (
-            <ScanToolCard
-              cardKey="company/cloud-assets-brute-force/cloud-enum"
-              toolKey="cloud-enum"
-              metrics={[{ label: 'Cloud assets', value: cloudCount }]}
-              onStart={ws.startCloudEnumScan}
-              onResults={ws.handleOpenCloudEnumResultsModal}
-              onHistory={ws.handleOpenCloudEnumHistoryModal}
-              onConfigure={ws.handleOpenCloudEnumConfigModal}
-            />
-          ),
-        },
-        {
-          cardKey: 'company/cloud-assets-brute-force/katana-company',
-          toolKey: 'katana-company',
-          turnedOff: isTurnedOff('katana-company'),
-          element: (
-            <ScanToolCard
-              cardKey="company/cloud-assets-brute-force/katana-company"
-              toolKey="katana-company"
-              metrics={[{ label: 'Cloud assets', value: ws.katanaCompanyCloudAssets?.length ?? 0 }]}
-              onStart={ws.startKatanaCompanyScan}
-              onResults={ws.handleOpenKatanaCompanyResultsModal}
-              onHistory={ws.handleOpenKatanaCompanyHistoryModal}
-              onConfigure={ws.handleOpenKatanaCompanyConfigModal}
-            />
-          ),
-        },
+        'company/cloud-assets-brute-force/cloud-enum',
+        'company/cloud-assets-brute-force/katana-company',
       ]}
     />
   );
@@ -631,8 +397,9 @@ export function CompanyAttackSurfaceBody({ ws }) {
   ];
 
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/attack-surface"
+      ws={ws}
       cards={[
         {
           cardKey: 'company/attack-surface/pipeline',
@@ -668,62 +435,11 @@ export function CompanyAttackSurfaceBody({ ws }) {
 }
 
 export function CompanyNucleiBody({ ws }) {
-  const { isTurnedOff } = useToolPreferences();
-  const selTargets = ws.getNucleiSelectedTargetsCount?.() ?? 0;
-  const plan = useNucleiPlan(ws.nucleiConfig);
-  const estSeconds = nucleiEstimateSeconds(selTargets, plan.total, ws.nucleiConfig?.advanced_config?.rate_limit);
-  const totalFindings = ws.getNucleiTotalFindings?.() ?? 0;
-  const severities = countNucleiSeverities(ws.mostRecentNucleiScan?.result);
-  const disabled = Boolean(ws.isNucleiScanDisabled?.());
-
   return (
-    <CardGrid
+    <SectionRegistryCardGrid
       sectionKey="company/nuclei"
-      cards={[
-        {
-          cardKey: 'company/nuclei/nuclei',
-          toolKey: 'nuclei',
-          turnedOff: isTurnedOff('nuclei'),
-          element: (
-            <ScanToolCard
-              cardKey="company/nuclei/nuclei"
-              toolKey="nuclei"
-              span="full"
-              metrics={[
-                { label: 'Selected targets', value: selTargets },
-                { label: 'Selected templates', value: plan.total, loading: plan.total === null && !plan.failed },
-                { label: 'Est. scan time', value: formatEstimate(estSeconds) },
-                { label: 'Findings', value: totalFindings },
-              ]}
-              severity={severities}
-              disabledReason={
-                disabled
-                  ? {
-                      text: 'Pick targets and templates in Configure first.',
-                      link: { label: 'Configure', onClick: ws.handleOpenNucleiConfigModal },
-                      setup: false,
-                    }
-                  : null
-              }
-              onStart={ws.startNucleiScan}
-              onResults={ws.handleOpenNucleiResultsModal}
-              onHistory={ws.handleOpenNucleiHistoryModal}
-              onConfigure={ws.handleOpenNucleiConfigModal}
-              more={[
-                {
-                  group: 'manage',
-                  label: 'Tool settings',
-                  onClick: () =>
-                    ws.setCompanyConfigTool({
-                      key: 'nuclei',
-                      name: TOOL_NAMES.nuclei.name,
-                    }),
-                },
-              ]}
-            />
-          ),
-        },
-      ]}
+      ws={ws}
+      cards={['company/nuclei/nuclei']}
     />
   );
 }

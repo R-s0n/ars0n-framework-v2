@@ -1,16 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Callout, NestedLayersIcon, TreeGuides, useTypedForm, useUnsavedGuard } from '../components/ui';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Callout, LoadingState, NestedLayersIcon, TreeGuides, useTypedForm, useUnsavedGuard } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
-import ToolOptionField from '../components/ToolOptionField';
-import { buildSettingsPayload } from '../components/toolOptionSchema';
 import { useAuth } from '../contexts/AuthContext';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { TOOL_NAMES } from '../data/toolNames';
 import { WORKFLOWS } from './sections';
-import {
-  customToolSettingsToOptionSchema,
-  toolFitsWorkflow,
-} from './shared/customToolHelpers';
+import { toolFitsWorkflow } from './shared/customToolHelpers';
+import OwnToolSettings, { ownToolSettingsPayload } from './shared/OwnToolSettings';
 import { dataKeyMeta, sectionGivesKeys } from './sections/dataKeys';
 import { computeTreeGuides, placementsFor, providersForDataKey } from './sections/derive';
 import {
@@ -24,8 +20,11 @@ import {
 } from './sections/customWorkflow';
 import { useWorkspace } from './WorkspaceContext';
 
-function downloadWorkflowJson(draft, allCustomWorkflows) {
-  const payload = buildWorkflowExportPayload(draft, allCustomWorkflows);
+const WorkflowBoardEditor = lazy(() => import('./WorkflowBoardEditor'));
+const MAX_BOARD_HISTORY = 60;
+
+function downloadWorkflowJson(draft, allCustomWorkflows, allCustomTools = []) {
+  const payload = buildWorkflowExportPayload(draft, allCustomWorkflows, allCustomTools);
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const slug = String(draft.name || 'workflow')
@@ -47,7 +46,7 @@ function downloadWorkflowJson(draft, allCustomWorkflows) {
  * (kind:"workflow") up to 5 levels deep with read-only inline preview and "Open this workflow",
  * ineligible-workflow explanations, drag/keyboard reorder, and v2 JSON export.
  */
-export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor }) {
+export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, initialView = 'board' }) {
   const ws = useWorkspace();
   const { customToolsEnabled } = useAuth();
   const customWorkflows = useMemo(
@@ -86,9 +85,70 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
   const [saveError, setSaveError] = useState('');
   const [addPanel, setAddPanel] = useState(null); // null | 'builtin' | 'workflow'
   const [expandedNested, setExpandedNested] = useState({});
+  const [preferredView, setPreferredView] = useState(initialView === 'list' ? 'list' : 'board');
+  const [isNarrowViewport, setIsNarrowViewport] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 900
+  );
+  const [history, setHistory] = useState({ past: [], future: [] });
+  const initialRowsRef = useRef([]);
   const usedStepIdsRef = useRef(new Set());
   const stepListRef = useRef(null);
   const addedStepRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setIsNarrowViewport(window.innerWidth < 900);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const effectiveView = isNarrowViewport ? 'list' : preferredView;
+
+  // typing names the field a change was typed into. A word typed in one go is one change to undo, not
+  // one per letter.
+  const typingRef = useRef({ field: '', at: 0 });
+  const commitRows = useCallback(
+    (next, typing = '') => {
+      if (next === rows) return;
+      const last = typingRef.current;
+      const now = Date.now();
+      typingRef.current = { field: typing, at: now };
+      setRows(next);
+      if (typing && last.field === typing && now - last.at < 1500) return;
+      setHistory((h) => ({ past: [...h.past.slice(-(MAX_BOARD_HISTORY - 1)), rows], future: [] }));
+    },
+    [rows, setRows]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (history.past.length === 0) return;
+    typingRef.current = { field: '', at: 0 };
+    setRows(history.past[history.past.length - 1]);
+    setHistory({
+      past: history.past.slice(0, -1),
+      future: [rows, ...history.future.slice(0, MAX_BOARD_HISTORY - 1)],
+    });
+  }, [history, rows, setRows]);
+
+  const handleRedo = useCallback(() => {
+    if (history.future.length === 0) return;
+    typingRef.current = { field: '', at: 0 };
+    setRows(history.future[0]);
+    setHistory({
+      past: [...history.past.slice(-(MAX_BOARD_HISTORY - 1)), rows],
+      future: history.future.slice(1),
+    });
+  }, [history, rows, setRows]);
+
+  // The list editor doesn't record its changes, so an undo from before would take them back unseen.
+  useEffect(() => {
+    setHistory({ past: [], future: [] });
+  }, [effectiveView]);
+
+  const handleResetToLoaded = useCallback(() => {
+    if (readOnly || initialRowsRef.current.length === 0) return;
+    commitRows(initialRowsRef.current.map((r) => ({ ...r })));
+  }, [readOnly, commitRows]);
 
   const wfById = useMemo(
     () => new Map(customWorkflows.map((w) => [w.id, w])),
@@ -105,9 +165,15 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
       loadName(rec ? rec.label : baseWf.workflow);
       const defaults = buildDefaultStepsFromBase(baseWf.workflow).map((s) => ({
         ...s,
+        after: [],
+        moved_tools: [],
+        tools: [],
+        own_tools: [],
         enabled: true,
       }));
       usedStepIdsRef.current = new Set(defaults.map((d) => d.id));
+      initialRowsRef.current = defaults;
+      setHistory({ past: [], future: [] });
       loadRows(defaults);
       setSelectedId(defaults[0]?.id || null);
       return;
@@ -123,14 +189,23 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     for (const s of savedWf.steps || []) {
       const kind = String(s.kind || '').toLowerCase();
       seenIds.add(s.id);
+      const pos =
+        typeof s.x === 'number' && Number.isFinite(s.x) && typeof s.y === 'number' && Number.isFinite(s.y)
+          ? { x: s.x, y: s.y }
+          : {};
+      const after = Array.isArray(s.after) ? [...s.after] : [];
+      const movedTools = Array.isArray(s.moved_tools) ? [...s.moved_tools] : [];
       if (kind === 'manual') {
         enabledList.push({
           id: s.id,
           kind: 'manual',
           parent: s.parent || null,
+          after,
+          ...pos,
           title: s.title || s.id,
           note: s.note || '',
           off_tools: [],
+          moved_tools: [],
           tools: [],
           own_tools: [],
           workflow_id: null,
@@ -143,9 +218,12 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           id: s.id,
           kind: 'custom',
           parent: s.parent || null,
+          after,
+          ...pos,
           title: s.title || s.id,
           note: s.note || '',
           off_tools: [],
+          moved_tools: movedTools,
           tools: Array.isArray(s.tools) ? s.tools.map((t) => ({ ...t, settings: { ...(t.settings || {}) } })) : [],
           own_tools: [],
           workflow_id: null,
@@ -159,9 +237,12 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           id: s.id,
           kind: 'workflow',
           parent: s.parent || null,
+          after,
+          ...pos,
           title: s.title || refWf?.name || 'Nested workflow',
           note: '',
           off_tools: [],
+          moved_tools: [],
           tools: [],
           own_tools: [],
           workflow_id: s.workflow_id || null,
@@ -176,9 +257,12 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         id: baseSec.id,
         kind: '',
         parent: s.parent || null,
+        after,
+        ...pos,
         title: s.title || baseSec.title,
         note: '',
         off_tools: Array.isArray(s.off_tools) ? [...s.off_tools] : [],
+        moved_tools: movedTools,
         tools: [],
         own_tools: Array.isArray(s.own_tools) ? s.own_tools.map((t) => ({ ...t, settings: { ...(t.settings || {}) } })) : [],
         workflow_id: s.workflow_id || null,
@@ -193,15 +277,21 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         id: s.id,
         kind: '',
         parent: s.parent || null,
+        after: [],
         title: s.title,
         note: '',
         off_tools: [],
+        moved_tools: [],
+        tools: [],
+        own_tools: [],
         workflow_id: null,
         enabled: false,
       }));
 
     // Keep enabled steps in exact saved order, followed by disabled built-in steps.
     const merged = [...enabledList, ...disabledBuiltIn];
+    initialRowsRef.current = merged;
+    setHistory({ past: [], future: [] });
     loadRows(merged);
     setSelectedId((prev) => (prev && merged.some((r) => r.id === prev) ? prev : merged[0]?.id || null));
   }, [baseWf, isBaseView, savedWf, loadName, loadRows, wfById]);
@@ -215,17 +305,26 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     () =>
       rows
         .filter((r) => r.enabled)
-        .map((r) => ({
-          id: r.id,
-          kind: r.kind || '',
-          parent: r.parent || null,
-          title: r.title,
-          note: r.note || '',
-          off_tools: r.off_tools || [],
-          tools: r.tools || [],
-          own_tools: r.own_tools || [],
-          workflow_id: r.workflow_id || null,
-        })),
+        .map((r) => {
+          const pos =
+            typeof r.x === 'number' && Number.isFinite(r.x) && typeof r.y === 'number' && Number.isFinite(r.y)
+              ? { x: r.x, y: r.y }
+              : {};
+          return {
+            id: r.id,
+            kind: r.kind || '',
+            parent: r.parent || null,
+            after: Array.isArray(r.after) ? r.after : [],
+            ...pos,
+            title: r.title,
+            note: r.note || '',
+            off_tools: r.off_tools || [],
+            moved_tools: r.moved_tools || [],
+            tools: r.tools || [],
+            own_tools: r.own_tools || [],
+            workflow_id: r.workflow_id || null,
+          };
+        }),
     [rows]
   );
 
@@ -260,12 +359,35 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
 
   const handleSave = async () => {
     if (readOnly || !validation.valid || saving || !savedWf) return false;
+    let settingsError = '';
+    const toolRefsPayload = (refs) =>
+      (Array.isArray(refs) ? refs : []).map((ref) => {
+        const tool = toolById.get(ref.tool_id);
+        if (!tool) return ref;
+        const { settings, error } = ownToolSettingsPayload(tool, ref.settings);
+        if (error && !settingsError) settingsError = error;
+        return { ...ref, settings: settings || {} };
+      });
+    const ownRefsByStep = new Map(
+      enabledSteps.map((s) => [s.id, { tools: toolRefsPayload(s.tools), own: toolRefsPayload(s.own_tools) }])
+    );
+    if (settingsError) {
+      setSaveError(settingsError);
+      return false;
+    }
     setSaving(true);
     setSaveError('');
     try {
       const stepsPayload = enabledSteps.map((s) => {
         const kind = String(s.kind || '').toLowerCase();
         const entry = { id: s.id, parent: s.parent || null };
+        if (Array.isArray(s.after) && s.after.length > 0) {
+          entry.after = s.after;
+        }
+        if (typeof s.x === 'number' && Number.isFinite(s.x) && typeof s.y === 'number' && Number.isFinite(s.y)) {
+          entry.x = Math.round(s.x);
+          entry.y = Math.round(s.y);
+        }
         if (kind === 'manual') {
           entry.kind = 'manual';
           entry.title = String(s.title || '').trim();
@@ -276,7 +398,10 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           entry.kind = 'custom';
           entry.title = String(s.title || '').trim();
           if (s.note && s.note.trim()) entry.note = s.note.trim();
-          entry.tools = Array.isArray(s.tools) ? s.tools : [];
+          entry.tools = ownRefsByStep.get(s.id).tools;
+          if (Array.isArray(s.moved_tools) && s.moved_tools.length > 0) {
+            entry.moved_tools = s.moved_tools;
+          }
           return entry;
         }
         if (kind === 'workflow') {
@@ -292,8 +417,11 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         if (Array.isArray(s.off_tools) && s.off_tools.length > 0) {
           entry.off_tools = s.off_tools;
         }
+        if (Array.isArray(s.moved_tools) && s.moved_tools.length > 0) {
+          entry.moved_tools = s.moved_tools;
+        }
         if (Array.isArray(s.own_tools) && s.own_tools.length > 0) {
-          entry.own_tools = s.own_tools;
+          entry.own_tools = ownRefsByStep.get(s.id).own;
         }
         if (s.workflow_id) {
           entry.workflow_id = s.workflow_id;
@@ -452,7 +580,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     );
   };
 
-  const updateCustomToolSettingInStep = (stepId, toolId, schema, optionKey, rawVal) => {
+  const updateCustomToolSettingInStep = (stepId, toolId, optionKey, rawVal) => {
     if (readOnly) return;
     setRows((prev) =>
       prev.map((r) => {
@@ -461,17 +589,11 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         const list = Array.isArray(r[field]) ? r[field] : [];
         return {
           ...r,
-          [field]: list.map((ref) => {
-            if (ref.tool_id !== toolId) return ref;
-            const draftVals = {};
-            for (const [k, meta] of Object.entries(schema)) {
-              const cur = k === optionKey ? rawVal : ref.settings?.[k];
-              if (cur !== undefined && cur !== null) {
-                draftVals[k] = meta.kind === 'bool' ? String(Boolean(cur === true || cur === 'true')) : String(cur);
-              }
-            }
-            return { ...ref, settings: buildSettingsPayload(schema, draftVals) };
-          }),
+          [field]: list.map((ref) =>
+            ref.tool_id === toolId
+              ? { ...ref, settings: { ...(ref.settings || {}), [optionKey]: rawVal } }
+              : ref
+          ),
         };
       })
     );
@@ -719,7 +841,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
   }
 
   return (
-    <div className="af-wf-page">
+    <div className={`af-wf-page${effectiveView === 'board' ? ' is-board-view' : ''}`}>
       <div className="af-wf-editor-head">
         <div>
           <a
@@ -747,13 +869,36 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         </div>
 
         <div className="af-wf-editor-actions">
+          {!isNarrowViewport && (
+            <div className="af-wf-view-switch" role="tablist" aria-label="Editor view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveView === 'board'}
+                className={`af-wf-view-btn${effectiveView === 'board' ? ' is-active' : ''}`}
+                onClick={() => setPreferredView('board')}
+              >
+                Board
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveView === 'list'}
+                className={`af-wf-view-btn${effectiveView === 'list' ? ' is-active' : ''}`}
+                onClick={() => setPreferredView('list')}
+              >
+                List
+              </button>
+            </div>
+          )}
           <Button
             tier="secondary"
             size="lg"
             onClick={() =>
               downloadWorkflowJson(
                 { id: savedWf?.id, name, base: baseKey, steps: enabledSteps },
-                customWorkflows
+                customWorkflows,
+                customTools
               )
             }
           >
@@ -797,6 +942,26 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         </Callout>
       )}
 
+      {effectiveView === 'board' ? (
+        <Suspense fallback={<LoadingState message="Loading workflow board..." />}>
+          <WorkflowBoardEditor
+            baseKey={baseKey}
+            baseWf={baseWf}
+            rows={rows}
+            readOnly={readOnly}
+            customTools={customTools}
+            customSteps={customSteps}
+            selectedId={selectedId}
+            onSelectId={setSelectedId}
+            onCommitRows={commitRows}
+            canUndo={history.past.length > 0}
+            canRedo={history.future.length > 0}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onResetPositions={readOnly ? null : handleResetToLoaded}
+          />
+        </Suspense>
+      ) : (
       <div className="af-wf-editor-grid">
         <section className="af-wf-steps-panel" aria-label="Workflow steps">
           <div className="af-wf-steps-head">
@@ -1251,8 +1416,6 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                       <div className="d-flex flex-column gap-2">
                         {attached.map((ref) => {
                           const tObj = toolById.get(ref.tool_id);
-                          const schema = tObj ? customToolSettingsToOptionSchema(tObj.spec?.settings || []) : {};
-                          const schemaKeys = Object.keys(schema);
                           return (
                             <div key={ref.tool_id} className="af-ct-editor-tool">
                               <div className="af-ct-editor-tool-head">
@@ -1270,30 +1433,14 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                                   </Button>
                                 )}
                               </div>
-                              {schemaKeys.length > 0 && (
-                                <div className="d-flex flex-column gap-2">
-                                  {schemaKeys.map((k) => {
-                                    const meta = schema[k];
-                                    const cur = ref.settings?.[k] !== undefined ? ref.settings[k] : meta.default;
-                                    const val = meta.kind === 'bool'
-                                      ? (cur === true || cur === 'true' ? 'true' : cur === false || cur === 'false' ? 'false' : '')
-                                      : String(cur ?? '');
-                                    return (
-                                      <ToolOptionField
-                                        key={k}
-                                        tool={tObj.slug}
-                                        optionKey={k}
-                                        meta={meta}
-                                        disabled={readOnly}
-                                        value={val}
-                                        onChange={(nextVal) =>
-                                          updateCustomToolSettingInStep(selectedRow.id, ref.tool_id, schema, k, nextVal)
-                                        }
-                                      />
-                                    );
-                                  })}
-                                </div>
-                              )}
+                              <OwnToolSettings
+                                tool={tObj}
+                                settings={ref.settings}
+                                readOnly={readOnly}
+                                onChange={(key, val) =>
+                                  updateCustomToolSettingInStep(selectedRow.id, ref.tool_id, key, val)
+                                }
+                              />
                             </div>
                           );
                         })}
@@ -1399,6 +1546,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           )}
         </aside>
       </div>
+      )}
     </div>
   );
 }

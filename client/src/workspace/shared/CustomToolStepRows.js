@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppModal, Button, Callout, ProgressRing } from '../../components/ui';
 import { showToast } from '../../components/ui/ToastProvider';
-import ToolOptionField from '../../components/ToolOptionField';
-import { buildSettingsPayload, invalidFields } from '../../components/toolOptionSchema';
 import { formatCount, formatTimestamp } from '../../utils/formatters';
 import { useWorkspace } from '../WorkspaceContext';
 import { useOptionalTargetProgress } from '../useTargetProgress';
 import { CustomToolHistoryModal, CustomToolResultsModal } from './CustomToolResultsModal';
-import { customToolSettingsToOptionSchema, givesLowLabel } from './customToolHelpers';
+import { givesLowLabel } from './customToolHelpers';
+import OwnToolSettings, { ownToolSettingsPayload } from './OwnToolSettings';
 
 function isLiveStatus(status) {
   const s = String(status || '').toLowerCase();
@@ -17,8 +16,7 @@ function isLiveStatus(status) {
 /**
  * Renders one or more custom tool rows inside a lesson (both kind:"custom" lessons and
  * own_tools attached to built-in lessons). Matches standard ToolCard lesson row layout
- * with Run, Run again, Cancel, Results, History, Configure (per-step settings via
- * ToolOptionField), and Skip / Bring it back.
+ * with Run, Run again, Cancel, Results, History, Configure (per-step settings), and Skip / Bring it back.
  */
 export default function CustomToolStepRows({
   targetId,
@@ -173,31 +171,18 @@ export default function CustomToolStepRows({
   };
 
   const openConfigure = (tool, stepRef, stepKey) => {
-    const schema = customToolSettingsToOptionSchema(tool.spec?.settings || []);
-    const initial = {};
-    for (const [k, meta] of Object.entries(schema)) {
-      const savedVal = stepRef?.settings?.[k];
-      if (savedVal !== undefined && savedVal !== null) {
-        initial[k] = meta.kind === 'bool' ? String(Boolean(savedVal)) : String(savedVal);
-      } else if (meta.default !== undefined && meta.default !== null) {
-        initial[k] = meta.kind === 'bool' ? String(Boolean(meta.default)) : String(meta.default);
-      } else {
-        initial[k] = '';
-      }
-    }
-    setConfigValues(initial);
+    setConfigValues({ ...(stepRef?.settings || {}) });
     setConfigError('');
-    setConfigureFor({ tool, stepRef, stepKey, schema });
+    setConfigureFor({ tool, stepRef, stepKey });
   };
 
   const handleSaveStepConfig = async () => {
     if (!configureFor || configSaving) return;
-    const errs = invalidFields(configureFor.schema, configValues);
-    if (Object.keys(errs).length > 0) {
-      setConfigError(Object.values(errs)[0]);
+    const { settings: payloadSettings, error } = ownToolSettingsPayload(configureFor.tool, configValues);
+    if (error) {
+      setConfigError(error);
       return;
     }
-    const payloadSettings = buildSettingsPayload(configureFor.schema, configValues);
     const wf = customWorkflows.find((w) => w.id === workflowId);
     if (!wf || wf.can_edit === false) {
       setConfigError('You do not have permission to edit this workflow step settings.');
@@ -432,16 +417,11 @@ export default function CustomToolStepRows({
               Settings are saved on this workflow step, not on the tool itself.
             </p>
             {configError && <Callout tone="danger" compact>{configError}</Callout>}
-            {Object.entries(configureFor.schema).map(([key, meta]) => (
-              <ToolOptionField
-                key={key}
-                tool={configureFor.tool.slug}
-                optionKey={key}
-                meta={meta}
-                value={configValues[key]}
-                onChange={(val) => setConfigValues((prev) => ({ ...prev, [key]: val }))}
-              />
-            ))}
+            <OwnToolSettings
+              tool={configureFor.tool}
+              settings={configValues}
+              onChange={(key, val) => setConfigValues((prev) => ({ ...prev, [key]: val }))}
+            />
           </div>
         )}
       </AppModal>
