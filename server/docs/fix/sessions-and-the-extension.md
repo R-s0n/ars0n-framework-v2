@@ -18,6 +18,10 @@ The extension enforces HTTPS for non-loopback hosts, records only the domain of 
 
 Plain `http://` is only allowed for `localhost` and `127.0.0.1`. When pairing with a remote VPS, enter `https://your-domain.example` backed by `docker-compose.prod.yml` and Caddy.
 
+### The extension is not connected to your account
+
+Open Ars0n Framework in the same browser, sign in, and reload the page once if it was open before you loaded the extension. Then click **Start recording** again. The extension connects itself.
+
 ### Pairing code fails
 
 Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open **Account security > Tokens**, generate a fresh code, and paste it into the extension popup immediately.
@@ -40,6 +44,8 @@ A login that you saved on the domain of the target can be replayed and refreshed
 ### Response bodies are missing from captured requests
 
 Standard capture records URLs, methods, status codes, and headers via `webRequest`. Toggle **Deep Capture** on in the extension popup to record full HTML, JSON, and script bodies. If the switch does nothing, reload the extension on `chrome://extensions`, and close DevTools on the tab: only one of the two can be attached to it.
+
+Chrome hands over the body of a page only if Deep Capture was connected before the page was requested. Start recording first, then click **Open target** on the **Manual crawling** card: the first page and the pages after redirects and a sign-in are complete. A page that a site opens in a new tab by itself is recorded without its body. Reload that tab to get it.
 
 ### Session keeper enters `needs_recapture`
 

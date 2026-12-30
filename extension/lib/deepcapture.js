@@ -87,14 +87,16 @@ export async function attachToTab(tabId) {
     return { ok: false, error: message };
   }
 
+  // Set before the answer: the first page can already be reported while Chrome is still switching on.
+  attached.add(tabId);
   try {
     await chrome.debugger.sendCommand({ tabId }, 'Network.enable', {
       maxTotalBufferSize: 20000000,
       maxResourceBufferSize: 10000000,
     });
-    attached.add(tabId);
     return { ok: true };
   } catch (error) {
+    attached.delete(tabId);
     try {
       await chrome.debugger.detach({ tabId });
     } catch (detachError) {
@@ -129,9 +131,19 @@ export async function detachAll() {
   );
 }
 
+function hostOf(url) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:' ? hostname.toLowerCase() : '';
+  } catch (error) {
+    return '';
+  }
+}
+
 // Attaches to every open tab on a host that inScopeFor accepts, and reports which ones refused. It has to be
 // the boundary the capture path uses, or the "being debugged" banner appears on sites the user excluded.
-export async function syncAttachments(inScopeFor) {
+// staysFor says on which other hosts a tab that is attached already stays attached.
+export async function syncAttachments(inScopeFor, staysFor = () => false) {
   const errors = [];
   let tabs = [];
   try {
@@ -140,28 +152,24 @@ export async function syncAttachments(inScopeFor) {
     return { attached: getAttachedTabs(), errors: [{ tabId: null, error: String(error) }] };
   }
 
-  const wanted = new Set();
   for (const tab of tabs) {
     if (!tab.id || !tab.url) continue;
-    let host;
-    try {
-      host = new URL(tab.url).hostname.toLowerCase();
-    } catch (error) {
-      continue;
-    }
-    if (!inScopeFor(host)) continue;
+    const host = hostOf(tab.url);
+    if (!host || !inScopeFor(host)) continue;
 
-    wanted.add(tab.id);
     const result = await attachToTab(tab.id);
     if (!result.ok) {
       errors.push({ tabId: tab.id, url: tab.url, error: result.error });
     }
   }
 
-  // Release tabs that navigated out of scope so the automation banner disappears from pages we no
-  // longer care about.
+  // Each address is read again here: a tab may have been opened or have moved on since the list was read.
+  // An empty tab is on its way to its first page and keeps its connection.
   for (const tabId of Array.from(attached)) {
-    if (!wanted.has(tabId)) await detachFromTab(tabId);
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab && (!tab.url || tab.url === 'about:blank')) continue;
+    const host = tab ? hostOf(tab.url) : '';
+    if (!host || !(inScopeFor(host) || staysFor(host))) await detachFromTab(tabId);
   }
 
   return { attached: getAttachedTabs(), errors };
@@ -183,10 +191,12 @@ async function routeEvent(tabId, method, params) {
 
   if (method === 'Network.requestWillBeSent') {
     const request = params.request || {};
+    // A redirect reuses the requestId for the destination. The hop itself is stored by the webRequest
+    // source, which has its status and cookies, so the destination starts clean here. Without this, the
+    // page of a host that is not recorded would be stored as the answer of the hop before it.
+    inflight.delete(key);
     if (!config.inScope(request.url)) return;
 
-    // A redirect reuses the requestId for the destination. The hop itself is stored by the webRequest
-    // source, which has its status and cookies, so the destination starts clean here.
     inflight.set(key, {
       tabId,
       url: request.url,

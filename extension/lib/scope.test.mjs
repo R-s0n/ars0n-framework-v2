@@ -146,7 +146,7 @@ section('scope: rules');
 {
   const denied = scopeOf([hostRow('login.example.org', 'sign_in')],
     [ruleRow('!/logout'), ruleRow('!cdn.example.com'), ruleRow('!login.example.org'), ruleRow('!off.example.com', { enabled: false })]);
-  check('a denied path', judgeCapture(denied, 'https://app.example.com/logout'), { capture: false });
+  check('a denied path', judgeCapture(denied, 'https://app.example.com/logout'), { capture: false, refused: true });
   check('says nothing against the host', judgeHost(denied, 'app.example.com').capture, true);
   check('a denied host', recorded(denied, 'https://cdn.example.com/'), false);
   check('a deny also stops a host for signing in', recorded(denied, 'https://login.example.org/'), false);

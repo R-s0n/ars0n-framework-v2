@@ -720,6 +720,50 @@ section('the target of a tab is found by name, by address and by where it signs 
   check('any other page: the one that is open in the framework', pick([SHOP, { ...BARE, active: true }], tabAt('news.example.org')), 'bare');
   check('no page and nothing open', pick(all, tabAt('')), '');
   check('no targets', pick([], tabAt('news.example.org')), '');
+  const onFramework = { ...tabAt('localhost'), framework: true, frameworkTarget: 'shop' };
+  check('on the framework: the target of the open page', pick([SHOP, { ...BARE, active: true }], onFramework, 'portal'), 'shop');
+  check('on another page of the framework', pick([SHOP, { ...BARE, active: true }], { ...onFramework, frameworkTarget: '' }), 'bare');
+}
+
+section('Start connects the extension by itself');
+{
+  let pairing = { success: false, error: 'Sign in to Ars0n Framework first, then try again.' };
+  const sent = [];
+  let context;
+  context = buildContext(async (msg) => {
+    sent.push(msg.action);
+    if (msg.action === 'getSessionState' && context.__state) return { success: true, state: context.__state };
+    if (msg.action === 'pairFromPage') {
+      if (pairing.success) context.storage.extensionAuthToken = 'token-1';
+      return pairing;
+    }
+    if (msg.action === 'startCapture') return { success: true, sessionId: 's1' };
+    return { success: true };
+  });
+  context.chrome.tabs.query = async () => [{ id: 4, url: 'http://localhost/#/url/starting-point?t=shop' }];
+  context.fetch = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/scopetarget/read') ? [SHOP, { ...PORTAL, active: true }] : {}) });
+  const el = (id) => context.document.getElementById(id);
+  context.initializeEventListeners();
+  await context.loadSettings();
+  await context.checkFrameworkConnection();
+  check('the target of the framework page is chosen', [el('targetSelect').value, el('tabLine').textContent], ['shop', 'Press Start, then Open target on the framework page.']);
+
+  const select = el('targetSelect');
+  select.options = select.children;
+  select.selectedIndex = select.children.findIndex((o) => o.value === 'shop');
+
+  sent.length = 0;
+  await context.startCapture();
+  check('not signed in: nothing starts, and it says why', [sent.includes('startCapture'), el('errorMessage').textContent], [false, 'Sign in to Ars0n Framework first, then try again.']);
+  pairing = { success: true, user: { displayName: 'A' } };
+  sent.length = 0;
+  await context.startCapture();
+  check('signed in: it connects, then starts', sent.filter((a) => /pair|startCapture/.test(a)), ['pairFromPage', 'startCapture']);
+  sent.length = 0;
+  await context.startCapture();
+  check('connected: no second time', sent.includes('pairFromPage'), false);
+  await withState(context, { ...baseState({}), scopeTargetId: 'shop' });
+  check('while it records, the next step', el('tabLine').textContent, 'Now press Open target on the framework page.');
 }
 
 section('the popup says where the tab is');

@@ -76,6 +76,8 @@ let frameworkUrl = DEFAULT_FRAMEWORK_URL;
 let extensionAuthToken = '';
 let extensionAuthUser = null;
 let allowInsecureHttp = false;
+// Set by Disconnect: from then on only a click on Start pairs again.
+let pairingOff = false;
 let availableTargets = [];
 let isConnected = false;
 let targetsLoaded = false;
@@ -85,7 +87,7 @@ let pollInFlight = false;
 // What the framework says the target covers. The worker reads it, see describeTargetScope in lib/scope.js.
 let targetScope = { targetId: '', view: null, error: '', readAt: 0 };
 // The tab the popup was opened on: its host, and the hosts it went through since it was on a target.
-let currentTab = { host: '', port: '', trail: [], signsIn: false };
+let currentTab = { host: '', port: '', trail: [], signsIn: false, framework: false, frameworkTarget: '' };
 let targetPickerOpen = false;
 // Errors raised by a user action stay visible until the next action, so the 2s state poll cannot
 // wipe a message the user has not read yet.
@@ -112,6 +114,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setInterval(pollTick, POLL_INTERVAL_MS);
   await refreshSessionState();
   await refreshAuthState();
+  if (!extensionAuthToken && !pairingOff) await pairFromPage();
   await checkFrameworkConnection();
   await loadScope();
 });
@@ -198,6 +201,7 @@ async function loadSettings() {
     'allowInsecureHttp',
     'extensionAuthToken',
     'extensionAuthUser',
+    'pairingOff',
     'authFlowName',
     'authFlowCategory',
   ]);
@@ -214,6 +218,7 @@ async function loadSettings() {
   allowInsecureHttp = Boolean(result.allowInsecureHttp);
   extensionAuthToken = String(result.extensionAuthToken || '').trim();
   extensionAuthUser = result.extensionAuthUser || null;
+  pairingOff = Boolean(result.pairingOff);
   document.getElementById('frameworkUrl').value = frameworkUrl;
   const insecureEl = document.getElementById('allowInsecureHttp');
   if (insecureEl) insecureEl.checked = allowInsecureHttp;
@@ -237,7 +242,7 @@ function renderPairingStatus() {
     if (pairBlock) pairBlock.classList.add('d-none');
     if (unpairBtn) unpairBtn.classList.remove('d-none');
   } else {
-    badgeEl.textContent = 'Not paired - paste a pairing code from Ars0n Framework > Account security';
+    badgeEl.textContent = 'Not connected. Press Start with Ars0n Framework open and signed in, or paste a pairing code from Account security.';
     badgeEl.className = 'small mb-2 text-warning';
     if (pairBlock) pairBlock.classList.remove('d-none');
     if (unpairBtn) unpairBtn.classList.add('d-none');
@@ -480,11 +485,15 @@ function hostsOfTarget(target) {
   return [own && own.hostname, ...(target.other_hosts || [])].filter(Boolean).map(plainHost);
 }
 
-// The target that a tab is about. A server can be opened by its name or by its address, and a login can
+// The target that a tab is about. On the framework it is the target of the open page. A server can be
+// opened by its name or by its address, and a login can
 // start on another host, so all of these count. Of several, the one that is open in the framework wins.
 function chooseTarget(targets, tab, lastId) {
   const best = (list) => list.find((t) => t.active) || list.find((t) => t.id === lastId) || list[0];
   const of = (host) => targets.filter((t) => hostsOfTarget(t).includes(plainHost(host)));
+
+  const shown = tab.frameworkTarget && targets.find((t) => t.id === tab.frameworkTarget);
+  if (shown) return shown;
 
   const here = tab.host ? of(tab.host) : [];
   if (here.length) {
@@ -500,6 +509,10 @@ function chooseTarget(targets, tab, lastId) {
 // What the popup says about the tab: one line, the way it took, and the host to ask about.
 function describeTab(target, tab, view) {
   if (!target) return { line: '', trail: [], ask: '', choice: '', decided: false };
+  if (tab.framework) {
+    const line = sessionState.active ? 'Now press Open target on the framework page.' : 'Press Start, then Open target on the framework page.';
+    return { line, trail: [], ask: '', choice: '', decided: false };
+  }
   const own = hostsOfTarget(target);
   const isOwn = (host) => own.includes(plainHost(host));
   const holds = (list, host) => (list || []).some((h) => h.host === host);
@@ -550,15 +563,18 @@ async function refreshCurrentTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     const url = tab && /^https?:/i.test(tab.url || '') ? new URL(tab.url) : null;
+    const framework = Boolean(url) && url.origin === new URL(frameworkUrl).origin;
     const answer = url ? await sendToWorker({ action: 'getTabTrail', tabId: tab.id, url: url.origin + url.pathname }) : null;
     currentTab = {
       host: url ? url.hostname.replace(/^\[|\]$/g, '') : '',
       port: url ? url.port : '',
       trail: (answer && answer.success && answer.trail) || [],
       signsIn: Boolean(answer && answer.signsIn),
+      framework,
+      frameworkTarget: framework ? (/[?&]t=([^&]+)/.exec(url.hash) || [])[1] || '' : '',
     };
   } catch (error) {
-    currentTab = { host: '', port: '', trail: [], signsIn: false };
+    currentTab = { host: '', port: '', trail: [], signsIn: false, framework: false, frameworkTarget: '' };
   }
 }
 
@@ -1192,11 +1208,16 @@ function normalizeTargetUrl(raw) {
   }
 }
 
-async function loadURLTargets() {
+async function loadURLTargets(retried) {
   const targetSelect = document.getElementById('targetSelect');
 
   try {
     const response = await fetchJSONWithTimeout(`${frameworkUrl}/api/scopetarget/read`, {}, 8000);
+    // Expired or revoked. The framework page gives a new one if it can.
+    if (response.status === 401 && extensionAuthToken && !pairingOff && !retried && (await pairFromPage()).success) {
+      await loadURLTargets(true);
+      return;
+    }
     if (response.status === 401) {
       targetsLoaded = false;
       availableTargets = [];
@@ -1205,7 +1226,7 @@ async function loadURLTargets() {
       authOpt.value = '';
       authOpt.textContent = 'Pairing required - open Connection Settings to pair';
       targetSelect.appendChild(authOpt);
-      localError = 'Authentication required: open Connection Settings and paste a pairing code from Account security.';
+      localError = 'Sign in to Ars0n Framework in this browser and open this window again, or paste a pairing code from Account security.';
       const panel = document.getElementById('settingsPanel');
       if (panel) panel.classList.remove('d-none');
       updateUI();
@@ -1358,6 +1379,8 @@ async function startCapture() {
     return;
   }
 
+  if (!(await ensurePaired())) return;
+
   const about = describeTab(availableTargets.find((t) => t.id === scopeTargetId), currentTab, targetScope.view);
   if (about.choice === 'signIn' && !about.decided && !scopeRulesActive) await decideHost(about.ask, 'signIn');
 
@@ -1501,6 +1524,8 @@ async function startAuthRecording() {
     return;
   }
 
+  if (!(await ensurePaired())) return;
+
   const category = document.getElementById('authFlowCategory').value || 'login';
   // The flow's base URL is the target's origin, not the tab's: replay resolves every step against
   // it, and the tab may well be sitting on an identity provider by the time the user stops.
@@ -1615,18 +1640,42 @@ async function pairWithFramework() {
   frameworkUrl = resp.frameworkUrl || check.url;
   allowInsecureHttp = allowInsecure;
   if (codeInput) codeInput.value = '';
+  await readPairing(resp);
+  await checkFrameworkConnection();
+  await loadScope();
+}
+
+async function readPairing(resp) {
   const stored = await chrome.storage.local.get(['extensionAuthToken', 'extensionAuthUser']);
   extensionAuthToken = String(stored.extensionAuthToken || '').trim();
   extensionAuthUser = stored.extensionAuthUser || resp.user || null;
+  pairingOff = false;
   renderPairingStatus();
-  await checkFrameworkConnection();
-  await loadScope();
+}
+
+// The framework tab where the user is signed in gives the code, so there is nothing to copy.
+async function pairFromPage() {
+  const resp = await sendToWorker({ action: 'pairFromPage', frameworkUrl, allowInsecureHttp, name: 'Chrome Extension' });
+  if (resp && resp.success) await readPairing(resp);
+  return resp || { success: false, error: '' };
+}
+
+// Before anything that writes to the framework. Without a token Chrome sends the sign-in of the framework
+// page instead, which is enough to read the targets but not to start.
+async function ensurePaired() {
+  if (extensionAuthToken) return true;
+  const resp = await pairFromPage();
+  if (resp.success) return true;
+  localError = resp.error || 'The extension could not connect to your account.';
+  updateUI();
+  return false;
 }
 
 async function unpairFromFramework() {
   await sendToWorker({ action: 'unpairExtension' });
   extensionAuthToken = '';
   extensionAuthUser = null;
+  pairingOff = true;
   availableTargets = [];
   targetsLoaded = false;
   renderPairingStatus();

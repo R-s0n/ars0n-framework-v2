@@ -1,14 +1,14 @@
 ---
 title: Install and pair the browser extension
 type: how-to
-summary: One pairing code, no password in the extension.
+summary: It connects to your account by itself, with no password in the extension.
 ---
 
 ## Before you start
 
 - Use Google Chrome or a Chromium-based browser on the machine where you browse targets.
 - Make sure your Ars0n Framework v2 instance is running (`http://localhost` locally, or `https://your-domain.example` on a server).
-- The extension never asks for your password or browser session cookie. It exchanges a one-time pairing code for a revocable, least-privilege token (`ars0n_ext_...`) scoped strictly to `targets:read`, `scope_rules:read`, `crawl:write`, and `auth_recording:write`.
+- The extension never asks for your password or browser session cookie. It gets a revocable, least-privilege token (`ars0n_ext_...`) scoped strictly to `targets:read`, `scope_rules:read`, `crawl:write`, and `auth_recording:write`.
 
 ## Steps
 
@@ -22,13 +22,13 @@ summary: One pairing code, no password in the extension.
 
 ### 2. Pair the extension with your instance
 
-1. Sign in to Ars0n Framework v2 in your browser.
-2. Open **Account security > Tokens** and click **Generate pairing code**.
-3. Click the Ars0n extension icon in Chrome.
-4. Enter your framework address:
-   - Local install: `http://localhost`
-   - Server install: `https://your-domain.example`
-5. Paste the short-lived pairing code and click **Pair**.
+1. Open Ars0n Framework in the same browser and sign in. If the page was open already, reload it once.
+2. Click the Ars0n extension icon. The extension connects itself to the account you are signed in with.
+3. On a server, enter its address under **Connection Settings** first, for example `https://your-domain.example`. The default is `http://localhost`.
+
+**With a code instead**, for example when you are signed in somewhere else: open **Account security > Tokens**, click **Generate pairing code**, paste the code under **Connection Settings** in the extension and click **Pair**.
+
+After **Disconnect Paired Token** the extension stays disconnected until you start a recording or pair it again.
 
 > [!NOTE]
 > **HTTPS is required for remote servers.** The extension allows plain `http://` only for `localhost` and `127.0.0.1`. Any remote host must use `https://` so captured target cookies and requests never travel in cleartext.
@@ -41,6 +41,8 @@ summary: One pairing code, no password in the extension.
 ## If something goes wrong
 
 - **Extension says `HTTPS required`:** Use `https://` for any non-loopback address. See [Run it on a server](../run/run-it-on-a-server.md).
+- **`The extension is not connected to your account yet`:** Open Ars0n Framework in the same browser, sign in, and click **Start recording** again.
+- **`Reload the Ars0n Framework page once`:** The page was open before you loaded or reloaded the extension. Reload it and try again.
 - **Pairing code rejected or expired:** Pairing codes are short-lived and single-use. Generate a fresh code and paste it right away.
 - **No targets appear in the popup:** Create or select a URL scope target first, or confirm your account has access to the target.
 - See [Sessions and the extension](../fix/sessions-and-the-extension.md).

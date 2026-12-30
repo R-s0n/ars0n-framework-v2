@@ -55,12 +55,17 @@ const framework = {
   // The scope: what GET /manual-crawl/hosts/{id} and GET /scope-rules/{id} answer.
   boundary: { host: 'app.example.test', www_host: 'www.app.example.test', domain: 'example.test', whole_domain: false, rules_decide: false },
   hosts: [], rules: { rules: [] }, version: 'v1', scopeStatus: 200, scopeReads: 0,
-  decisions: [], sessions: 0, observed: [], stopped: null, beats: 0,
+  anonymous: 0, decisions: [], sessions: 0, observed: [], stopped: null, beats: 0,
 };
 globalThis.fetch = async (url, init = {}) => {
   const path = new URL(url).pathname.replace('/api', '');
   const body = init.body ? JSON.parse(init.body) : {};
   const answer = (status, value) => ({ ok: status < 300, status, json: async () => value });
+  if (path === '/auth/extension/exchange') {
+    if (body.pair_code !== 'code-1') return answer(400, { message: 'invalid code' });
+    return answer(200, { token: framework.token, token_prefix: 'ars0n_ext_1', scopes: [], user: { email: 'a@example.test', display_name: 'A' } });
+  }
+  if (!(init.headers || {}).Authorization) framework.anonymous += 1;
   if ((init.headers || {}).Authorization !== `Bearer ${framework.token}`) {
     if (path.endsWith('/capture/batch') || path === '/auth-recording/capture') framework.uploads += 1;
     return answer(401, { message: 'token expired' });
@@ -388,6 +393,75 @@ check('a page cannot ask', await page({ action: 'getTabTrail', tabId: 8 }, APP),
 check('it was only written down, no recording is running', framework.decisions.filter((d) => d.hosts[0] === 'login.northwind.example'), []);
 chrome.tabs.onRemoved.fire(8);
 check('a closed tab is forgotten', await trailOf(8), []);
+
+/* ------------------------------------------------------------------ pairing through the framework page */
+
+if ((await state()).active) await popup({ action: 'stopCapture' });
+await popup({ action: 'unpairExtension' });
+check('Disconnect holds until the user pairs again', [chrome.storage.local.data.extensionAuthToken, chrome.storage.local.data.pairingOff], [undefined, true]);
+framework.anonymous = 0;
+const unpaired = await start();
+check('without a token nothing is started, and the reason is clear', [unpaired.success, /not connected to your account/.test(unpaired.error || ''), framework.anonymous], [false, true, 0]);
+
+const pair = () => popup({ action: 'pairFromPage', frameworkUrl: FRAMEWORK });
+const asked = [];
+let answers = {};
+let openTabs = [];
+chrome.tabs.query = async () => openTabs;
+chrome.tabs.sendMessage = async (id, message) => {
+  if (message.action !== 'createPairCode') return undefined;
+  asked.push(id);
+  if (!(id in answers)) throw new Error('Could not establish connection. Receiving end does not exist.');
+  return answers[id];
+};
+check('a page cannot start it', await page({ action: 'pairFromPage', frameworkUrl: FRAMEWORK }, `${FRAMEWORK}/`), { success: false, error: 'Unauthorized message sender' });
+openTabs = [{ id: 21, active: true, url: 'https://framework.example.test.evil.example/' }];
+check('no framework tab', [/not connected to your account/.test((await pair()).error), asked], [true, []]);
+openTabs.push({ id: 22, active: false, url: `${FRAMEWORK}/#/url` });
+check('a tab from before the extension was loaded', (await pair()).error, 'Reload the Ars0n Framework page once, then try again.');
+answers = { 22: { error: 'Sign in to Ars0n Framework first, then try again.' } };
+check('not signed in', (await pair()).error, 'Sign in to Ars0n Framework first, then try again.');
+asked.length = 0;
+openTabs.push({ id: 23, url: `${FRAMEWORK}/`, active: true });
+answers = { 22: { error: 'x' }, 23: { pairCode: 'code-1' } };
+const paired = await pair();
+check('the tab in front hands over the code', [paired.success, asked, chrome.storage.local.data.extensionAuthToken], [true, [23], framework.token]);
+check('and the extension is on again', 'pairingOff' in chrome.storage.local.data, false);
+
+await popup({ action: 'unpairExtension' });
+framework.recording = { id: 'r3', name: 'login', category: 'login', base_url: APP };
+check('a login recording that the framework page starts connects it too', [(await page(join, `${FRAMEWORK}/`)).joined, chrome.storage.local.data.extensionAuthToken], [true, framework.token]);
+framework.recording = null;
+await popup({ action: 'stopAuthRecording' });
+
+/* ------------------------------------------------------------------ Open target */
+
+const calls = [];
+const tabs = new Map();
+chrome.debugger = {
+  onEvent: event(), onDetach: event(),
+  attach: async ({ tabId }) => { calls.push(`attach ${tabId}`); }, detach: async () => {}, sendCommand: async () => ({}),
+};
+chrome.tabs.query = async () => [...tabs].map(([id, url]) => ({ id, url })).filter((t) => t.url.startsWith('http'));
+chrome.tabs.get = async (id) => ({ id, url: tabs.get(id) });
+chrome.tabs.create = async ({ url }) => { calls.push(`create ${url}`); tabs.set(31, url); return { id: 31 }; };
+chrome.tabs.update = async (id, { url }) => { calls.push(`go ${id} ${url}`); tabs.set(id, url); };
+const openTarget = (more, from = `${FRAMEWORK}/`) => page({ action: 'openTarget', url: `${APP}/`, scopeTargetId: TARGET, until: Date.now() + 1000, ...more }, from);
+
+check('without a recording the page opens the tab itself', await openTarget(), { success: true, opened: false });
+const deep = await popup({ action: 'startCapture', frameworkUrl: FRAMEWORK, settings: { scopeTargetId: TARGET, targetUrl: APP, captureStatic: true, deepCapture: true } });
+check('it records with deep capture', [deep.success, (await state()).deepCapture.enabled], [true, true]);
+check('another site cannot open tabs', await openTarget({}, 'https://evil.example.org/'), { success: false });
+check('another target, a host out of scope and a script address are left to the page', [
+  (await openTarget({ scopeTargetId: 'other' })).opened,
+  (await openTarget({ url: 'https://elsewhere.example.org/' })).opened,
+  (await openTarget({ url: 'javascript:alert(1)' })).opened,
+], [false, false, false]);
+check('too late: the page has opened it already', (await openTarget({ until: Date.now() - 1 })).opened, false);
+check('so no tab yet', calls, []);
+check('the target of the recording', (await openTarget()).opened, true);
+await until(() => calls.length === 3);
+check('is opened empty, connected, and only then sent to the page', calls, ['create about:blank', 'attach 31', `go 31 ${APP}/`]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

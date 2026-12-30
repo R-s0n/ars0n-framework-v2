@@ -349,6 +349,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     syncKeepalive();
     sendResponse({ success: true });
   }
+  if (message.action === 'createPairCode' && IS_TOP_FRAME) {
+    createPairCode(message.apiBase).then(sendResponse);
+    return true;
+  }
   return false;
 });
 
@@ -356,12 +360,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 const FRAMEWORK_MESSAGE = '__ars0n_framework__';
 
+// The worker asks the framework page for a pairing code when the user starts to record. The request comes
+// from this page, so it uses the user's sign-in and the framework takes it. Only the worker gets the code.
+async function createPairCode(apiBase) {
+  try {
+    if (new URL(apiBase).origin !== window.location.origin) return { error: '' };
+    const status = await (await fetch(`${apiBase}/auth/status`)).json();
+    if (!status.csrf_token) return { error: 'Sign in to Ars0n Framework first, then try again.' };
+    const res = await fetch(`${apiBase}/auth/extension/pair-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': status.csrf_token },
+      body: JSON.stringify({ name: 'Chrome Extension' }),
+    });
+    const body = await res.json();
+    return { pairCode: body.pair_code || '', error: body.message || '' };
+  } catch (error) {
+    return { error: `The framework did not answer: ${error.message}` };
+  }
+}
+
 // The framework page says it has opened a recording, so the worker joins it now instead of at its next
 // poll. Every page can post this message; the worker answers only the framework it is paired with.
 function listenForFrameworkPage() {
   window.addEventListener('message', (event) => {
     const data = event.data;
     if (event.source !== window || !data || data.__ars0n !== FRAMEWORK_MESSAGE) return;
+    if (data.action === 'openTarget') {
+      const { url, scopeTargetId, until } = data;
+      chrome.runtime
+        .sendMessage({ action: 'openTarget', url: String(url || ''), scopeTargetId: String(scopeTargetId || ''), until })
+        .then((response) => {
+          if (!response || !response.success) return;
+          window.postMessage({ __ars0n: FRAMEWORK_MESSAGE, action: 'openTargetResult', opened: response.opened }, window.location.origin);
+        })
+        .catch(() => {});
+      return;
+    }
     if (data.action !== 'joinAuthRecording') return;
     chrome.runtime
       .sendMessage({ action: 'joinAuthRecording', scopeTargetId: String(data.scopeTargetId || '') })

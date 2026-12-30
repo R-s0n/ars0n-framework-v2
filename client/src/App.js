@@ -173,6 +173,7 @@ import { summariseSessionTtl } from './utils/sessionCardHelpers';
 import { importScopeTargets, planOutOfScope } from './utils/addChildTarget';
 import { addCompanyDomains, describeLeftOut } from './utils/addCompanyDomains';
 import { hackerOnePage, readProgram } from './utils/hackerOne';
+import { openTargetUrl } from './utils/extensionBridge';
 import { assetsOfProgram, readHackerOneAssets } from './utils/scopeImport';
 import { threatControls, threatSteps } from './utils/threatLists';
 import { wholeDomainChoice } from './utils/wholeDomain';
@@ -5436,7 +5437,7 @@ function App() {
   
   const handleOpenTargetUrl = () => {
     if (activeTarget && activeTarget.scope_target) {
-      window.open(activeTarget.scope_target, '_blank', 'noopener,noreferrer');
+      void openTargetUrl(activeTarget.scope_target, activeTarget.id);
     }
   };
 
