@@ -96,6 +96,7 @@ export default function StepList({
             stepKey && lessonCtx.nextStepKey === stepKey && !isDone && !isSkipped && !isNothing && !isLive
           );
           const isMuted = isSkipped || isNothing;
+          const isRunning = isLive && step.scan?.status !== 'paused';
 
           const actionLabel = step.action?.label || '';
           const actionBusyLabel = step.action?.busyLabel || busyLabelFor(actionLabel);
@@ -125,7 +126,7 @@ export default function StepList({
           }
 
           const menuItems = [];
-          if (isDone && !isHand && step.action && !step.action.disabled) {
+          if (isDone && !isLive && !isHand && step.action && !step.action.disabled) {
             menuItems.push({
               id: 'run-again',
               label: 'Run again',
@@ -147,7 +148,9 @@ export default function StepList({
               aria-current={isNext || isLive ? 'step' : undefined}
             >
               <div className="af-lesson-step-mainline">
-                {isDone ? (
+                {isRunning ? (
+                  <ProgressRing state="running" size={32} label="Running" />
+                ) : isDone && !isLive ? (
                   <ProgressRing percent={100} state="done" size={32} label="Done" />
                 ) : isMuted || step.optional ? (
                   <span
@@ -178,7 +181,7 @@ export default function StepList({
                   ) : (
                     lineText && <p className="af-lesson-step-line">{lineText}</p>
                   )}
-                  {isDone && resultFound && stepText?.look && (
+                  {isDone && !isLive && resultFound && stepText?.look && (
                     <p className="af-lesson-step-look">
                       <b>Look at:</b> {stepText.look}
                     </p>

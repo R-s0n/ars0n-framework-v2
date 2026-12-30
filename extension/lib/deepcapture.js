@@ -53,7 +53,7 @@ export function getAttachedTabs() {
 
 export async function attachToTab(tabId) {
   if (typeof chrome === 'undefined' || !chrome.debugger) {
-    return { ok: false, error: 'Debugger permission not granted. Enable Deep Capture in the popup to grant it.' };
+    return { ok: false, error: 'Chrome did not give the extension its debugger permission. Reload the extension on chrome://extensions.' };
   }
   bindListeners();
   if (attached.has(tabId)) return { ok: true };

@@ -231,9 +231,6 @@
   flex-direction: column;
 }
 
-.af-menu-panel--right {
-  right: 0;
-}
 
 .af-menu-panel--left {
   left: 0;
@@ -4957,6 +4954,20 @@ html.af-resizing-col * {
 .af-ring-arc {
   stroke: var(--done-line);
   transition: stroke-dashoffset var(--duration-progress) var(--ease-out);
+}
+
+.af-ring--running {
+  animation: af-spin 0.8s linear infinite;
+}
+
+.af-ring-turn {
+  stroke: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .af-ring--running {
+    animation: none;
+  }
 }
 
 .af-layers-ico {

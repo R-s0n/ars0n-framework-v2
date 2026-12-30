@@ -5,6 +5,7 @@ import StepList from './StepList';
 import ScanStateProvider from '../../scan/ScanStateProvider';
 import { createScanStore } from '../../scan/scanStore';
 import { useScanActions } from '../../scan/useScanState';
+import { LessonStepProvider } from '../../contexts/LessonStepContext';
 
 function Pipeline() {
   const actions = useScanActions('httpx');
@@ -64,5 +65,36 @@ describe('Cancel on a pipeline step', () => {
     });
     expect(cancelButton()).toBeInTheDocument();
     expect(question()).toBeNull();
+  });
+});
+
+describe('a finished lesson step that runs again', () => {
+  const key = 'company/live-web-servers/metadata';
+  const lesson = {
+    active: true,
+    workflowKey: 'company',
+    sectionId: 'live-web-servers',
+    stepsByKey: new Map([[key, { key, type: 'scan', state: 'done', displayNum: 2 }]]),
+    nextStepKey: null,
+    setMark: () => {},
+  };
+  const show = (scan) => render(
+    <LessonStepProvider value={lesson}>
+      <StepList name="Servers" steps={[{ key, name: 'Capture metadata', meta: '13 servers', scan, action: { label: 'Capture', onClick: () => {} } }]} />
+    </LessonStepProvider>
+  );
+
+  test('shows that it runs and no check mark, and offers no second start', () => {
+    show({ status: 'running', isLive: true, isBusy: true });
+    expect(screen.getByRole('img', { name: 'Running' })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Done' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions for Capture metadata' })).toBeNull();
+  });
+
+  test('has its check mark and "Run again" back afterwards', () => {
+    show({ status: 'completed', isLive: false, isBusy: false });
+    expect(screen.getByRole('img', { name: 'Done' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Capture metadata' }));
+    expect(screen.getByRole('menuitem', { name: 'Run again' })).toBeInTheDocument();
   });
 });

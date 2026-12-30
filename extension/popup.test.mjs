@@ -493,6 +493,22 @@ section('the settings hold nothing about the scope');
   check('only how to record', Object.keys(update.settings), ['captureStatic', 'captureResponseBodies', 'captureMediaBodies', 'deepCapture']);
 }
 
+section('the deep capture switch goes straight to the worker');
+{
+  const sent = [];
+  const context = buildContext(async (msg) => {
+    sent.push(msg);
+    if (msg.action === 'getSessionState') return { success: true, state: context.__state };
+    return { success: true };
+  });
+  await withState(context, baseState({}));
+  for (const wanted of [true, false]) {
+    context.document.getElementById('deepCapture').checked = wanted;
+    await context.toggleDeepCapture();
+  }
+  check('on, then off', sent.filter((m) => m.action === 'setDeepCapture').map((m) => m.enabled), [true, false]);
+}
+
 /* ------------------------------------------------ pasting a block of scope rules */
 
 // One line, one rule, or a whole pasted block all take the same add path. The splitter is where the

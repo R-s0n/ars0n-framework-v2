@@ -14,7 +14,7 @@ The Ars0n Framework Manual Crawling Extension (`extension/`, Manifest V3) reques
 | `storage` | Required | Saves your framework URL, scoped extension token (`ars0n_ext_...`), cached scope rules, and capture toggles across Manifest V3 service-worker restarts. |
 | `alarms` | Required | Triggers periodic batch flushes and heartbeat checks during an active crawl without keeping a background process running while idle. |
 | `webRequest` | Required | Observes HTTP request and response metadata (URLs, methods, status codes, headers) for the domain of the target and the hosts you allowed while a Manual Crawl is active, and of every request while an Auth Recording is active. |
-| `debugger` | **Optional (`optional_permissions`)** | Never requested or attached unless you explicitly toggle **Deep Capture** on in the popup. Uses Chrome DevTools Protocol (`Network.getResponseBody`) to capture full HTML, JSON, and script response bodies. |
+| `debugger` | Required | Used only by **Deep Capture**, which is off until you switch it on in the popup. It then attaches Chrome DevTools Protocol (`Network.getResponseBody`) to tabs on hosts it records, to capture full HTML, JSON, and script response bodies. Chrome shows a banner while it is attached. |
 | `<all_urls>` (`host_permissions`) | Required | Bug bounty and pentest targets can live on any domain you authorize in Ars0n Framework. Traffic is filtered client-side by your active target's scope rules before anything is sent. |
 
 ## Notes

@@ -474,9 +474,15 @@ button.af-tool-repo {
 }
 
 /* OverflowMenu extensions (2.8.2) */
-.af-menu-panel.af-menu-panel--above {
-  top: auto;
-  bottom: calc(100% + 4px);
+/* The menu lies above the whole page. OverflowMenu.js sets left, top and max-height. */
+.af-menu-panel.af-menu-panel--float {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  color: var(--text);
 }
 .af-menu-item-body {
   display: flex;

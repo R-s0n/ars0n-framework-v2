@@ -321,22 +321,6 @@ async function saveSettings() {
 async function toggleDeepCapture() {
   const checkbox = document.getElementById('deepCapture');
   const enabled = checkbox.checked;
-  if (enabled && typeof chrome !== 'undefined' && chrome.permissions && typeof chrome.permissions.request === 'function') {
-    try {
-      const granted = await chrome.permissions.request({ permissions: ['debugger'] });
-      if (!granted) {
-        checkbox.checked = false;
-        localError = 'Deep capture requires optional debugger permission.';
-        await refreshSessionState();
-        return;
-      }
-    } catch (err) {
-      checkbox.checked = false;
-      localError = 'Could not request debugger permission: ' + (err && err.message ? err.message : String(err));
-      await refreshSessionState();
-      return;
-    }
-  }
   const response = await sendToWorker({ action: 'setDeepCapture', enabled });
   if (response && !response.success) {
     localError = response.error || 'Could not change deep capture';
