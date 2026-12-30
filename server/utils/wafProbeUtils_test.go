@@ -1,124 +1,49 @@
 package utils
 
 import (
-	"strings"
+	"encoding/json"
+	"reflect"
 	"testing"
 )
 
-// The trip-budget rule, exercised without a probe container or a live target.
-//
-// The bug this pins down: a trip_budget of 0 was refused unconditionally, which made the passive and
-// safe presets unrunnable. Both ship trip_budget 0 deliberately, and safe additionally disables all
-// seven trip-taking tests, so a budget of zero has nothing left to skip. On a single endpoint the
-// refusal also claimed the budget had been "split across 1 endpoints" and told the operator to select
-// fewer than one.
-func TestTripBudgetProblem(t *testing.T) {
-	cases := []struct {
-		name          string
-		perScanTrips  int
-		totalTrips    int
-		endpointCount int
-		tripsRequired int
-		testsEnabled  int
-		wantProblem   bool
-		wantContains  string
+// A limit of requests that is split between the endpoints is too low for every one of them. The probe then
+// could not start with its own default settings and two endpoints.
+func TestEveryEndpointOfAProbeRunGetsTheFullRequestLimit(t *testing.T) {
+	ctx := wildcardTestDB(t)
+	target := targetWithHTTP(t, ctx, testTargetHTTP)
+	settings := json.RawMessage(`{"global":{"request_budget":900,"wall_clock_seconds":660,"trip_budget":4}}`)
+	for _, tc := range []struct {
+		endpoints int
+		blocks    []int
 	}{
-		{
-			name:          "safe preset on one endpoint: zero budget, zero trip tests, runnable",
-			perScanTrips:  0,
-			totalTrips:    0,
-			endpointCount: 1,
-			tripsRequired: 0,
-			testsEnabled:  29,
-			wantProblem:   false,
-		},
-		{
-			name:          "passive preset across several endpoints is still runnable",
-			perScanTrips:  0,
-			totalTrips:    0,
-			endpointCount: 6,
-			tripsRequired: 0,
-			testsEnabled:  14,
-			wantProblem:   false,
-		},
-		{
-			name:          "zero budget with trip-taking tests enabled is refused",
-			perScanTrips:  0,
-			totalTrips:    0,
-			endpointCount: 1,
-			tripsRequired: 4,
-			testsEnabled:  35,
-			wantProblem:   true,
-			wantContains:  "4 of the 35 selected tests need to be blocked",
-		},
-		{
-			name:          "a real budget floored to zero by the division is refused",
-			perScanTrips:  0,
-			totalTrips:    3,
-			endpointCount: 6,
-			tripsRequired: 4,
-			testsEnabled:  35,
-			wantProblem:   true,
-			wantContains:  "3 blocked requests for 6 endpoints",
-		},
-		{
-			name:          "the division message quotes the operator's total, not the floored share",
-			perScanTrips:  0,
-			totalTrips:    5,
-			endpointCount: 10,
-			tripsRequired: 0,
-			testsEnabled:  40,
-			wantProblem:   true,
-			wantContains:  "Raise it to at least 10",
-		},
-		{
-			name:          "a budget that survives the division is fine",
-			perScanTrips:  2,
-			totalTrips:    12,
-			endpointCount: 6,
-			tripsRequired: 4,
-			testsEnabled:  44,
-			wantProblem:   false,
-		},
-		{
-			name:          "standard preset on one endpoint",
-			perScanTrips:  4,
-			totalTrips:    4,
-			endpointCount: 1,
-			tripsRequired: 7,
-			testsEnabled:  44,
-			wantProblem:   false,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := tripBudgetProblem(tc.perScanTrips, tc.totalTrips, tc.endpointCount,
-				tc.tripsRequired, tc.testsEnabled)
-			if tc.wantProblem && got == "" {
-				t.Fatalf("expected a refusal, got none")
+		{1, []int{4}},
+		{2, []int{2, 2}},
+		{3, []int{2, 1, 1}},
+		{6, []int{1, 1, 1, 1, 0, 0}},
+	} {
+		var blocks []int
+		for i := 0; i < tc.endpoints; i++ {
+			raw, err := resolveProbeConfigForRun(target, "https://www.example.com/", settings, i, tc.endpoints)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !tc.wantProblem && got != "" {
-				t.Fatalf("expected the run to be allowed, got refusal: %s", got)
+			var cfg struct {
+				Global struct {
+					Requests int `json:"request_budget"`
+					Seconds  int `json:"wall_clock_seconds"`
+					Blocks   int `json:"trip_budget"`
+				} `json:"global"`
 			}
-			if tc.wantContains != "" && !strings.Contains(got, tc.wantContains) {
-				t.Fatalf("message did not mention %q:\n%s", tc.wantContains, got)
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				t.Fatal(err)
 			}
-		})
-	}
-}
-
-// A single-endpoint run can never produce the "split across N endpoints" message, because nothing is
-// divided when there is one endpoint and the share therefore equals the total. That wording appearing
-// on a one-endpoint run was the visible half of the bug, and it advised an impossible remedy.
-func TestTripBudgetProblemNeverBlamesSplittingOnOneEndpoint(t *testing.T) {
-	for _, tripsRequired := range []int{0, 1, 7} {
-		got := tripBudgetProblem(0, 0, 1, tripsRequired, 30)
-		if strings.Contains(got, "split across") {
-			t.Fatalf("one endpoint cannot be a split problem, got: %s", got)
+			if cfg.Global.Requests != 900 || cfg.Global.Seconds != 660 {
+				t.Errorf("endpoint %d of %d gets %d requests and %d seconds", i+1, tc.endpoints, cfg.Global.Requests, cfg.Global.Seconds)
+			}
+			blocks = append(blocks, cfg.Global.Blocks)
 		}
-		if strings.Contains(got, "select fewer endpoints") {
-			t.Fatalf("cannot advise selecting fewer than one endpoint, got: %s", got)
+		if !reflect.DeepEqual(blocks, tc.blocks) {
+			t.Errorf("%d endpoints share the deliberate blocks as %v, want %v", tc.endpoints, blocks, tc.blocks)
 		}
 	}
 }

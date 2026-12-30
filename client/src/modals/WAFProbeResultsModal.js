@@ -395,7 +395,7 @@ export const WAFProbeResultsModal = ({
             {(run.status === 'partial' || run.status === 'aborted') && (
               <Callout tone="warning" compact>
                 This run did not finish. Everything below was measured before it stopped and is valid.
-                {formatAbortReason(run.abort_reason) && <> Reason: {formatAbortReason(run.abort_reason)}</>}
+                {formatAbortReason(run.abort_reason || run.limit_reached) && <> Reason: {formatAbortReason(run.abort_reason || run.limit_reached)}</>}
                 {run.stopped_phases?.length > 0 && <> Stopped phases: {formatStoppedPhases(run.stopped_phases)}.</>}
               </Callout>
             )}

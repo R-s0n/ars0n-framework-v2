@@ -58,6 +58,7 @@ globalThis.chrome = {
 
 const {
   configureDeepCapture,
+  finishPages,
   attachToTab,
   getAttachedTabs,
   syncAttachments,
@@ -246,6 +247,63 @@ section('a page that Chrome reports while the connection is still being made');
   check('is complete', captured.map((c) => [c.url, c.responseBody]), [['https://app.example.com/', '<p>first</p>']]);
   chrome.debugger.sendCommand = async () => { throw new Error('refused'); };
   check('a tab that refuses is not counted', [(await attachToTab(3)).ok, getAttachedTabs()], [false, [1, 2]]);
+  chrome.debugger.sendCommand = send;
+}
+
+// The page that a sign-in answers with sends itself on at once, and Chrome forgets its content then.
+section('a page that the tab leaves at once');
+{
+  config = baseConfig();
+  const send = chrome.debugger.sendCommand;
+  const base64 = (text) => Buffer.from(text).toString('base64');
+  const from = async (url, requestId, frameId = 'top') => {
+    await fireAt(1, 'Network.requestWillBeSent', { ...document(url), requestId, frameId });
+    await fireAt(1, 'Network.responseReceived', { ...html, requestId, frameId });
+  };
+  const seen = () => captured.map((c) => [new URL(c.url).pathname, c.responseBody]);
+
+  // Still loading: Chrome hands over what it has, then the rest as it arrives.
+  captured.length = 0;
+  chrome.debugger.sendCommand = async (target, method) => {
+    if (method === 'Network.streamResourceContent') return { bufferedData: base64('<form>\u00e9').slice(0, 8) };
+    if (method === 'Network.getResponseBody') throw new Error('No resource with given identifier found');
+    return send(target, method);
+  };
+  await from('https://app.example.com/reply', 'p1');
+  await fireAt(1, 'Network.dataReceived', { requestId: 'p1', data: Buffer.from('<form>\u00e9').subarray(6, 7).toString('base64') });
+  await fireAt(1, 'Network.dataReceived', { requestId: 'p1', data: Buffer.from('<form>\u00e9').subarray(7).toString('base64') });
+  await from('https://app.example.com/frame', 'p2', 'inner');
+  check('a page in a frame does not end it', seen(), []);
+  await from('https://app.example.com/next', 'p3');
+  check('it is stored when the next page arrives, also with a letter split in two', seen(), [['/reply', '<form>\u00e9']]);
+  await finishPages();
+  check('the rest is stored when the recording ends', seen().map(([path]) => path).sort(), ['/frame', '/next', '/reply']);
+  await fireAt(1, 'Network.loadingFinished', { requestId: 'p3' });
+  check('and only once', captured.length, 3);
+
+  // Loaded already: the content is asked for at once, not after a refusal.
+  captured.length = 0;
+  let there = true;
+  const asked = [];
+  chrome.debugger.sendCommand = async (target, method) => {
+    asked.push(method);
+    if (method === 'Network.streamResourceContent') { there = false; throw new Error('already finished loading'); }
+    if (method === 'Network.getResponseBody') {
+      if (!there) throw new Error('No resource with given identifier found');
+      return { body: '<p>done</p>', base64Encoded: false };
+    }
+    return send(target, method);
+  };
+  await from('https://app.example.com/reply', 'p4');
+  await fireAt(1, 'Network.loadingFinished', { requestId: 'p4' });
+  check('a page that had loaded already', seen(), [['/reply', '<p>done</p>']]);
+
+  captured.length = 0;
+  asked.length = 0;
+  config = baseConfig({ captureResponseBodies: false });
+  await from('https://app.example.com/reply', 'p5');
+  await fireAt(1, 'Network.loadingFinished', { requestId: 'p5' });
+  check('nothing is read when contents are switched off', [seen(), asked.filter((m) => m.startsWith('Network.'))], [[['/reply', '']], []]);
   chrome.debugger.sendCommand = send;
 }
 

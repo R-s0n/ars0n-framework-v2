@@ -80,6 +80,7 @@ import {
 import {
   attachToTab,
   configureDeepCapture,
+  finishPages,
   syncAttachments,
   detachAll,
   detachFromTab,
@@ -908,6 +909,7 @@ async function stopCaptureSession(options) {
   try {
     if (state.active && state.sessionId) {
       if (opts.flushFirst !== false) {
+        await finishPages();
         // Wait out any flush already running (it would otherwise swallow the force), then ship
         // everything, including records still inside their merge window.
         await flushQueue();
@@ -2881,6 +2883,7 @@ async function pairFromPage(request) {
 function publicState(state) {
   return {
     active: state.active,
+    apiBase: state.apiBase,
     sessionId: state.sessionId,
     scopeTargetId: state.scopeTargetId,
     targetUrl: state.targetUrl,

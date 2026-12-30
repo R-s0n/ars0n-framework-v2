@@ -501,7 +501,7 @@ func TestTheFrameworksOwnRequestsCarryTheHeader(t *testing.T) {
 func TestTheWAFProbeGetsTheTargetsHeader(t *testing.T) {
 	ctx := wildcardTestDB(t)
 	targetID := targetWithHTTP(t, ctx, testTargetHTTP)
-	raw, err := resolveProbeConfigForRun(targetID, "https://www.example.com/", nil, 1)
+	raw, err := resolveProbeConfigForRun(targetID, "https://www.example.com/", nil, 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +517,7 @@ func TestTheWAFProbeGetsTheTargetsHeader(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Target.HTTP, want) {
 		t.Errorf("got %v", cfg.Target.HTTP)
 	}
-	if _, err := resolveProbeConfigForRun("not-a-uuid", "https://www.example.com/", nil, 1); err == nil {
+	if _, err := resolveProbeConfigForRun("not-a-uuid", "https://www.example.com/", nil, 0, 1); err == nil {
 		t.Error("the probe would run without the header")
 	}
 }

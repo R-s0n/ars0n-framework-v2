@@ -57,6 +57,31 @@ function deepMerge(base, overlay) {
   return out;
 }
 
+// What the limits do to a run. A limit never keeps the probe from starting.
+export function probeLimits(config, estimate, endpointCount) {
+  const { request_budget: requests = 0, wall_clock_seconds: seconds = 0, trip_budget: blocks = 0 } = config?.global || {};
+  const need = estimate?.requests || 0;
+  const time = estimate?.seconds || 0;
+  const needBlocks = estimate?.trips_required || 0;
+  const notes = [];
+  if (need > requests) {
+    notes.push(`The probe stops at ${formatCount(requests)} requests per endpoint. The selected tests need about ${formatCount(need)}, so the last ones are left out.`);
+  }
+  if (time > seconds) {
+    notes.push(`The probe stops after ${formatDuration(seconds)} per endpoint. The selected tests need about ${formatDuration(time)}, so the last ones are left out.`);
+  }
+  if (needBlocks > 0 && blocks < Math.max(endpointCount, 1)) {
+    notes.push(`${needBlocks} of the selected tests only measure something when they get blocked. ${blocks > 0
+      ? `With a trip budget of ${blocks} they run on the first ${blocks} of the ${endpointCount} endpoints only.`
+      : 'With a trip budget of 0 they are left out.'}`);
+  }
+  return {
+    notes,
+    totalRequests: Math.min(need, requests) * endpointCount,
+    totalSeconds: Math.min(time, seconds) * endpointCount,
+  };
+}
+
 export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, onRunNow }) => {
   const [schema, setSchema] = useState(null);
   const [estimate, setEstimate] = useState(null);
@@ -246,30 +271,9 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
     return out;
   }, [registry, testSearch]);
 
-  const runMath = useMemo(() => {
-    const n = Math.max(selectedTargets.length, 1);
-    const reqTotal = config?.global?.request_budget || 0;
-    const tripTotal = config?.global?.trip_budget || 0;
-    const perReq = Math.floor(reqTotal / n);
-    const perTrip = Math.floor(tripTotal / n);
-    const need = estimate?.requests || 0;
-    return {
-      n,
-      perReq,
-      perTrip,
-      need,
-      requestShortfall: need > 0 && perReq < need,
-      minRequestBudget: need * n,
-      tripStarved: tripTotal > 0 && perTrip < 1,
-      totalRequests: need * selectedTargets.length,
-      totalSeconds: (estimate?.seconds || 0) * selectedTargets.length,
-    };
-  }, [selectedTargets, config, estimate]);
-
   const problems = estimate?.problems || [];
   const noTargets = selectedTargets.length === 0;
-  const blockedByProblems =
-    problems.length > 0 || (!noTargets && (runMath.requestShortfall || runMath.tripStarved));
+  const limits = probeLimits(config, estimate, selectedTargets.length);
 
   const candidateColumns = useMemo(
     () => [
@@ -309,7 +313,7 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
               <>
                 <span>{'\u00b7'}</span>
                 <span>
-                  <strong>{selectedTargets.length} endpoints</strong> ({formatDuration(runMath.totalSeconds)}, {formatCount(runMath.totalRequests)} requests total)
+                  <strong>{selectedTargets.length} endpoints</strong> ({formatDuration(limits.totalSeconds)}, {formatCount(limits.totalRequests)} requests total)
                 </span>
               </>
             )}
@@ -322,16 +326,9 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
       {problems.map((p, i) => (
         <Callout key={i} tone="warning" compact>{p}</Callout>
       ))}
-      {runMath.requestShortfall && (
-        <Callout tone="warning" compact>
-          The request budget splits across {runMath.n} endpoints ({runMath.perReq} each), but enabled tests need about {runMath.need} each. Raise the request budget to at least {runMath.minRequestBudget}, disable tests, or select fewer endpoints.
-        </Callout>
-      )}
-      {runMath.tripStarved && (
-        <Callout tone="warning" compact>
-          The trip budget splits across {runMath.n} endpoints (0 deliberate blocks each). Raise the trip budget to at least {runMath.n} or select fewer endpoints.
-        </Callout>
-      )}
+      {limits.notes.map((note) => (
+        <Callout key={note} tone="info" compact>{note}</Callout>
+      ))}
     </div>
   ) : null;
 
@@ -467,10 +464,10 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
               title: 'Limits',
               content: (
                 <>
-                  <FormField label="Request budget" htmlFor="waf-req-budget" hint="Total requests including controls and canaries.">
+                  <FormField label="Request budget" htmlFor="waf-req-budget" hint="For each endpoint. The probe stops when it is used up and lists the tests it left out.">
                     <Form.Control id="waf-req-budget" type="number" min={25} max={20000} className="af-tabular" value={config.global.request_budget} onChange={(e) => setGlobal('request_budget', Number(e.target.value))} />
                   </FormField>
-                  <FormField label="Wall clock (seconds)" htmlFor="waf-wall-clock" hint="Binding constraint; backend timeout derives from it.">
+                  <FormField label="Wall clock (seconds)" htmlFor="waf-wall-clock" hint="For each endpoint. The probe stops when the time is up and lists the tests it left out.">
                     <Form.Control id="waf-wall-clock" type="number" min={30} max={1800} className="af-tabular" value={config.global.wall_clock_seconds} onChange={(e) => setGlobal('wall_clock_seconds', Number(e.target.value))} />
                   </FormField>
                   <FormField label="Max concurrency" htmlFor="waf-max-conc" hint="Global ceiling overriding per-test concurrency.">
@@ -479,7 +476,7 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
                   <FormField label="Max request rate (req/s)" htmlFor="waf-max-rps" hint="Hard offered-rate ceiling.">
                     <Form.Control id="waf-max-rps" type="number" min={0.5} max={50} step={0.5} className="af-tabular" value={config.global.max_rps} onChange={(e) => setGlobal('max_rps', Number(e.target.value))} />
                   </FormField>
-                  <FormField label="Trip budget" htmlFor="waf-trip-budget" hint="Deliberate blocks allowed across the whole run.">
+                  <FormField label="Trip budget" htmlFor="waf-trip-budget" hint="Deliberate blocks allowed in the whole run, shared by its endpoints.">
                     <Form.Control id="waf-trip-budget" type="number" min={0} max={50} className="af-tabular" value={config.global.trip_budget} onChange={(e) => setGlobal('trip_budget', Number(e.target.value))} />
                   </FormField>
                   <FormField label="Backend timeout (seconds)" htmlFor="waf-go-timeout" hint="Must exceed wall clock by at least 90s.">
@@ -734,13 +731,13 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
           : null
       }
       saveAndScanLabel={scanLabel}
-      saveAndScanDisabled={!config || blockedByProblems}
+      saveAndScanDisabled={!config || problems.length > 0}
       metaText={
-        blockedByProblems
+        problems.length > 0
           ? 'Resolve the warnings above before running.'
           : noTargets
             ? 'One scan against the scope target root'
-            : `${selectedTargets.length} ${selectedTargets.length === 1 ? 'endpoint' : 'endpoints'} \u00b7 about ${formatDuration(runMath.totalSeconds)}`
+            : `${selectedTargets.length} ${selectedTargets.length === 1 ? 'endpoint' : 'endpoints'} \u00b7 about ${formatDuration(limits.totalSeconds)}`
       }
     />
   );
