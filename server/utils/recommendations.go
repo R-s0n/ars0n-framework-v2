@@ -600,7 +600,7 @@ func computeWildcardRecommendations(
 	}
 
 	// 3. behind: subdomains came after the last brute force -> brute-force
-	// Leave out names only brute force found itself (shuffledns, shufflednscustom).
+	// Leave out names only brute force found itself. The history calls the second tool shuffledns_custom.
 	if _, secPath := findLessonProgressInWorkflow(prog, "brute-force"); secPath != "" {
 		var latestBF time.Time
 		for _, kind := range []string{"shuffledns", "cewl", "shufflednscustom"} {
@@ -609,7 +609,7 @@ func computeWildcardRecommendations(
 			}
 		}
 		if !latestBF.IsZero() {
-			excludeBF := map[string]bool{"shuffledns": true, "shufflednscustom": true}
+			excludeBF := map[string]bool{"shuffledns": true, "shuffledns_custom": true}
 			behindCount, sources, err := countBehindItems(ctx, target.ID, AssetKindSubdomains, latestBF, excludeBF)
 			if err != nil {
 				return nil, err

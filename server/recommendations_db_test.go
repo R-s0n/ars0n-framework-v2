@@ -487,6 +487,7 @@ func TestRecommendationsWildcardAllRulesBruteForceSelfExcludeAndSecurity(t *test
 	_, _, err = utils.RecordAssetSnapshotTx(ctx, tx, wcID, utils.AssetKindSubdomains, []utils.AssetSnapshotEntry{
 		{Item: "www.northwind.example", Label: "www.northwind.example", FoundBy: []string{"subfinder"}},
 		{Item: "bf1.northwind.example", Label: "bf1.northwind.example", FoundBy: []string{"shuffledns"}},
+		{Item: "bf2.northwind.example", Label: "bf2.northwind.example", FoundBy: []string{"shuffledns_custom"}},
 	}, afterBF, afterBF)
 	if err != nil {
 		t.Fatal(err)
@@ -546,6 +547,7 @@ func TestRecommendationsWildcardAllRulesBruteForceSelfExcludeAndSecurity(t *test
 	_, _, err = utils.RecordAssetSnapshotTx(ctx, tx2, wcID, utils.AssetKindSubdomains, []utils.AssetSnapshotEntry{
 		{Item: "www.northwind.example", Label: "www.northwind.example", FoundBy: []string{"subfinder"}},
 		{Item: "bf1.northwind.example", Label: "bf1.northwind.example", FoundBy: []string{"shuffledns"}},
+		{Item: "bf2.northwind.example", Label: "bf2.northwind.example", FoundBy: []string{"shuffledns_custom"}},
 		{Item: "js-api.northwind.example", Label: "js-api.northwind.example", FoundBy: []string{"gospider"}},
 	}, jsAt, jsAt)
 	if err != nil {
