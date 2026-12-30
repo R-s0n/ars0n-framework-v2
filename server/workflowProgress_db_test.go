@@ -762,3 +762,44 @@ func TestTestingByHandFinishesItsStepsWhenARequestIsSent(t *testing.T) {
 		t.Fatalf("numbers of the Flow builder card: %+v", m.BuiltFlows)
 	}
 }
+
+// Every lesson after "Consolidate root domains" works on the merged list, so that step can't be skipped. A
+// skip from before this rule doesn't count either.
+func TestConsolidatingRootDomainsCannotBeSkipped(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	targetID, userID := uuid.New().String(), uuid.New().String()
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, targetID)
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	})
+	exec := func(q string, args ...interface{}) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("exec %q: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Must Tester', 'member')`, userID, "must-"+userID[:8]+"@test.local")
+	exec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility, created_by) VALUES ($1, 'Company', 'Passive', 'Northwind', false, 'workspace', $2)`, targetID, userID)
+
+	const consolidate, investigate = "company/consolidate-root-domains/consolidate", "company/consolidate-root-domains/investigate"
+	user := &utils.AuthUser{ID: userID, Email: "must@test.local", Role: "member", AuthMethod: "session", CSRFToken: "tok"}
+	if code, _, body := putProgressMarkHTTP(t, r, targetID, user, consolidate, "", "skipped"); code != http.StatusBadRequest || !strings.Contains(body, "cannot_skip") {
+		t.Fatalf("skipping Consolidate = %d %s, want 400 cannot_skip", code, body)
+	}
+	exec(`INSERT INTO workflow_step_marks (scope_target_id, step_key, item_hash, item, state) VALUES ($1, $2, '', '', 'skipped')`, targetID, consolidate)
+	code, p, body := putProgressMarkHTTP(t, r, targetID, user, investigate, "", "skipped")
+	if code != http.StatusOK {
+		t.Fatalf("skipping Investigate = %d %s", code, body)
+	}
+	lesson := findLesson(t, p, "consolidate-root-domains")
+	if s := findStep(t, lesson, consolidate); s.State != "todo" || !s.Required {
+		t.Errorf("Consolidate = %+v, want an open step that is required", s)
+	}
+	if s := findStep(t, lesson, investigate); s.State != "skipped" || s.Required {
+		t.Errorf("Investigate = %+v, want a skipped step", s)
+	}
+	if lesson.State != "open" || lesson.StepsTotal != 1 {
+		t.Errorf("the lesson is %s with %d steps, want open with 1", lesson.State, lesson.StepsTotal)
+	}
+}

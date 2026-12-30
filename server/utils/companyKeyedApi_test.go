@@ -419,6 +419,8 @@ func TestKeyedScanOutcome(t *testing.T) {
 	}{
 		{3, keyedReading{Read: 3, Total: 3}, nil, true, "success", ""},
 		{3, keyedReading{Read: 3, Total: 3}, refused, true, "success", "refused"},
+		{3, keyedReading{Read: 319, Total: 321, Pages: 7, TotalPages: 7}, nil, true, "success", ""},
+		{3, keyedReading{Read: 300, Total: 321, Pages: 3, TotalPages: 4}, nil, true, "success", "Read 300 of 321 files (3 of 4 pages). To see more, raise the number of pages in the settings of this tool. Every page counts against your allowance."},
 		{0, keyedReading{}, refused, false, "error", "refused"},
 		{0, keyedReading{}, nil, true, "error", `GitHub found nothing for "Example Inc". Choose another search term in the settings of this tool.`},
 		{0, keyedReading{Read: 1200, Total: 1200}, nil, true, "error", `GitHub has 1,200 files for "Example Inc", but no domain in them was kept. Check the settings of this tool.`},

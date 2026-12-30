@@ -900,6 +900,14 @@ button.af-tool-repo {
   color: var(--done-line);
 }
 
+/* The way to a missing API key. The tool can't run until it is there, so it is the one thing on the
+   row that has to be seen: the same red as "Look at:". */
+.af-ui-btn--link.af-setup-link,
+.af-ui-btn--link.af-setup-link:hover:not(:disabled):not([aria-busy="true"]) {
+  font-weight: var(--font-weight-semibold);
+  color: var(--done-line);
+}
+
 .af-lesson-step-actions {
   flex: none;
   display: flex;

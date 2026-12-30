@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import StepList from './StepList';
 import ScanStateProvider from '../../scan/ScanStateProvider';
 import { createScanStore } from '../../scan/scanStore';
@@ -97,4 +97,35 @@ describe('a finished lesson step that runs again', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Capture metadata' }));
     expect(screen.getByRole('menuitem', { name: 'Run again' })).toBeInTheDocument();
   });
+});
+
+test('a step that everything after it needs has no Skip, the others have one', () => {
+  const [merge, probe] = ['consolidate', 'investigate'].map((slug) => `company/consolidate-root-domains/${slug}`);
+  render(
+    <LessonStepProvider
+      value={{
+        active: true,
+        workflowKey: 'company',
+        sectionId: 'consolidate-root-domains',
+        stepsByKey: new Map([
+          [merge, { key: merge, type: 'auto', state: 'todo', required: true, displayNum: 1 }],
+          [probe, { key: probe, type: 'scan', state: 'todo', displayNum: 2 }],
+        ]),
+        nextStepKey: merge,
+        setMark: () => {},
+      }}
+    >
+      <StepList
+        name="Root domains"
+        steps={[
+          { key: 'consolidate-company-domains', name: 'Consolidate', action: { label: 'Consolidate', onClick: () => {} } },
+          { key: 'investigate', name: 'Investigate', action: { label: 'Probe', onClick: () => {} } },
+        ]}
+      />
+    </LessonStepProvider>
+  );
+  const [first, second] = screen.getAllByRole('listitem');
+  expect(within(first).getByRole('button', { name: 'Consolidate' })).toBeInTheDocument();
+  expect(within(first).queryByRole('button', { name: 'Skip' })).toBeNull();
+  expect(within(second).getByRole('button', { name: 'Skip' })).toBeInTheDocument();
 });

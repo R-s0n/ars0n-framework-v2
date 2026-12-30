@@ -218,7 +218,7 @@ export default function StepList({
                     )
                   )}
 
-                  {stepKey && !isDone && !isLive && !isNothing && (
+                  {stepKey && !isDone && !isLive && !isNothing && !stepProg?.required && (
                     <Button
                       tier="link"
                       size="sm"

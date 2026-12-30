@@ -289,7 +289,7 @@ func TestGitHubReconDefaultCommandIsUnchanged(t *testing.T) {
 		t.Errorf("the hardcoded 120-second deadline changed: %s", plan.ScanTimeout)
 	}
 	if !reflect.DeepEqual(plan.FileExtensions, githubReconDefaultFileExtensions()) {
-		t.Error("the 40-suffix file-extension list changed")
+		t.Error("the default file-extension list changed")
 	}
 
 	got, notes := githubReconCommandArgs(plan, "ghp_TOKEN", tool, nil)
@@ -371,6 +371,23 @@ func TestGitHubReconDefaultExtractionMatchesTheOriginal(t *testing.T) {
 	if !containsFlag(got, "docs.github.com") {
 		t.Error("the corpus was meant to reproduce the measured docs.github.com leak and did not")
 	}
+}
+
+// A link found in code has file names in its path, the host of a picture, and other links inside it. The
+// domains are its hosts and nothing else.
+func TestGitHubReconTakesHostsAndNoFileNames(t *testing.T) {
+	stdout := strings.Join([]string{
+		"https://www.example.com/en/product/white-lamp/10721100.aspx?icmp=banner",
+		"https://static.example.net/img/logo.png",
+		"https://www.example.com/signin?redirectUrl=https%3A%2F%2Fwww.example.org%2Fcheckout",
+		"https://www.example.com/out?u=https%253A%252F%252Fshop.example.co.uk%252F",
+		"http://api.example.com/items?accept=application%2Fvnd.example.standardproduct.v1%2Bjson",
+		"http://user@files.example.com:8080/report.",
+	}, "\n")
+	got, _ := githubReconExtractDomains(githubReconPlanFor("Example", "", nil), stdout)
+	assertArgs(t, got, []string{
+		"api.example.com", "example.com", "example.org", "files.example.com", "shop.example.co.uk", "static.example.net",
+	}, "only the hosts of the links are domains")
 }
 
 // NOTHING-CHANGED: shodan_company (updated for v2.0 reliability fixes: query encoding, 60s timeout, PSL, error surfacing)

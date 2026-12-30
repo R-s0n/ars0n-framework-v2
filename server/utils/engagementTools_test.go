@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -453,6 +454,22 @@ func recordingServer(t *testing.T) (*httptest.Server, *seenRequests) {
 	}))
 	t.Cleanup(srv.Close)
 	return srv, seen
+}
+
+// A site with a certificate for another name answers all the same, and the answer belongs in the results.
+func TestASiteWithAWrongCertificateStillAnswers(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Server", "lab")
+		_, _ = io.WriteString(w, "<title>Northwind shop</title>")
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "https://")
+	if info, match := getHTTPInfo(t.Context(), nil, host, "northwind"); info == nil || info.StatusCode != 200 || info.Title != "Northwind shop" || !match {
+		t.Errorf("root domains: got %+v, company match %v", info, match)
+	}
+	if status, title, server := getHTTPInfoFast(t.Context(), host); status != 200 || title != "Northwind shop" || server != "lab" {
+		t.Errorf("attack surface: got %d, %q, %q", status, title, server)
+	}
 }
 
 func TestTheFrameworksOwnRequestsCarryTheHeader(t *testing.T) {
