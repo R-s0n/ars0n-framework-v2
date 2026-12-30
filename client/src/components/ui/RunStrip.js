@@ -590,7 +590,12 @@ export default function RunStrip({
         <div className="af-run-line">
           <span>{disabledReason.text}</span>
           {disabledReason.link && (
-            <Button tier="link" size="sm" onClick={disabledReason.link.onClick}>
+            <Button
+              tier="link"
+              size="sm"
+              className={disabledReason.setup ? 'af-setup-link' : ''}
+              onClick={disabledReason.link.onClick}
+            >
               {disabledReason.link.label}
             </Button>
           )}

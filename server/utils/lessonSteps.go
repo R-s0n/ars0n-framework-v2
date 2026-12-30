@@ -101,6 +101,7 @@ type LessonStepDef struct {
 	RequestReplay  bool     // true for url/starting-point/replay-requests (a saved request was sent OR mark)
 	BuiltFlowRun   bool     // true for url/request-flows/flow-builder (a built flow sent a request OR mark)
 	AllowsUserDone bool     // true only when the user may mark state="done" via PUT /progress/marks
+	Required       bool     // true when everything after this step works on its result, so it can't be skipped
 }
 
 // LessonNestedDef describes a built-in section whose lesson is a nested target workflow.
@@ -205,6 +206,12 @@ func lessonAutoStep(wf, sec, slug, toolKey, autoKind string, round int) LessonSt
 	}
 }
 
+// requiredStep marks a step that can't be skipped.
+func requiredStep(sd LessonStepDef) LessonStepDef {
+	sd.Required = true
+	return sd
+}
+
 func lessonVectorStep(sec, toolKey string) LessonStepDef {
 	return LessonStepDef{
 		Key:            "url/" + sec + "/" + toolKey,
@@ -243,7 +250,7 @@ var BuiltinLessonSteps = map[string][]LessonStepDef{
 		lessonScanStep("company", "root-domains-api-key", "censys-company", "censys-company", "censys_company"),
 	},
 	"company/consolidate-root-domains": {
-		lessonAutoStep("company", "consolidate-root-domains", "consolidate", "consolidate-company-domains", "consolidate_company_domains", 0),
+		requiredStep(lessonAutoStep("company", "consolidate-root-domains", "consolidate", "consolidate-company-domains", "consolidate_company_domains", 0)),
 		lessonScanStep("company", "consolidate-root-domains", "investigate", "investigate", "investigate"),
 	},
 	"company/cloud-assets-dns": {

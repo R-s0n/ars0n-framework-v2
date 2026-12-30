@@ -229,11 +229,17 @@ func (r keyedReading) meta() map[string]any {
 	return map[string]any{"read": r.Read, "total": r.Total, "pages_read": r.Pages, "pages_total": r.TotalPages}
 }
 
+// unread reports whether there are results left that a scan could have read. A service may hand over fewer
+// results than it announced, so a scan that was given its last page has read everything there is.
+func (r keyedReading) unread() bool {
+	return r.Read < r.Total && (r.TotalPages == 0 || r.Pages < r.TotalPages)
+}
+
 // partial says what a scan did not read, or "" if it read everything. stopped is what ended it early. The
 // cards look for the first sentence, so it always has one of these two forms.
 func (r keyedReading) partial(s keyedService, stopped error) string {
 	var parts []string
-	if r.Read < r.Total {
+	if r.unread() {
 		parts = append(parts, fmt.Sprintf("Read %s of %s %s (%d of %d pages).", groupDigits(r.Read), groupDigits(r.Total), s.Noun, r.Pages, r.TotalPages))
 	}
 	if r.Missed > 0 {
@@ -241,7 +247,7 @@ func (r keyedReading) partial(s keyedService, stopped error) string {
 	}
 	if stopped != nil {
 		parts = append(parts, stopped.Error())
-	} else if r.Read < r.Total {
+	} else if r.unread() {
 		parts = append(parts, "To see more, raise the number of pages in the settings of this tool. Every page counts against your allowance.")
 	}
 	return strings.Join(parts, " ")

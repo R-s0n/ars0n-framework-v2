@@ -326,7 +326,7 @@ func getHTTPInfo(ctx context.Context, scope *ScanScope, domain, companyName stri
 	}
 	client := paceRedirects(ctx, &http.Client{
 		Timeout:       10 * time.Second,
-		Transport:     WrapTransportWithEgressGuard(nil),
+		Transport:     anyCertificateTransport(),
 		CheckRedirect: scope.FollowInScope(3),
 	})
 	get := func(url string) (*http.Response, error) {

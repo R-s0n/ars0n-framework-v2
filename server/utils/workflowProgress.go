@@ -85,6 +85,7 @@ type StepProgress struct {
 	State     string     `json:"state"` // "todo" | "done" | "skipped" | "nothing"
 	At        *time.Time `json:"at,omitempty"`
 	TurnedOff bool       `json:"turned_off,omitempty"`
+	Required  bool       `json:"required,omitempty"` // can't be skipped
 }
 
 type NestedProgress struct {
@@ -1770,7 +1771,7 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 			*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "done", At: at})
 			return
 		}
-		if mark, ok := d.getMark(target.ID, sd.Key); ok {
+		if mark, ok := d.getMark(target.ID, sd.Key); ok && !sd.Required {
 			if mark.State == "skipped" {
 				*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "skipped"})
 				return
@@ -1784,7 +1785,7 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		}
 		*countedSteps++
 		*allSkipped = false
-		*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "todo"})
+		*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "todo", Required: sd.Required})
 	}
 
 	lessons := make([]LessonProgress, len(sections))
@@ -1975,7 +1976,7 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 				continue
 			}
 
-			if mark, ok := d.getMark(target.ID, sd.Key); ok {
+			if mark, ok := d.getMark(target.ID, sd.Key); ok && !sd.Required {
 				if mark.State == "skipped" {
 					stepOut = append(stepOut, StepProgress{
 						Key:   sd.Key,
@@ -1999,9 +2000,10 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 			countedSteps++
 			allSkipped = false
 			stepOut = append(stepOut, StepProgress{
-				Key:   sd.Key,
-				Type:  sd.Type,
-				State: "todo",
+				Key:      sd.Key,
+				Type:     sd.Type,
+				State:    "todo",
+				Required: sd.Required,
 			})
 		}
 
@@ -2850,6 +2852,10 @@ func HandlePutScopeTargetProgressMark(w http.ResponseWriter, r *http.Request) {
 		}
 		if state == "done" && !stepDef.AllowsUserDone {
 			WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Tool steps are finished by running the tool, not by marking done")
+			return
+		}
+		if state == "skipped" && stepDef.Required {
+			WriteError(w, http.StatusBadRequest, "cannot_skip", "This step can't be skipped: everything after it works on its result")
 			return
 		}
 	} else if strings.HasPrefix(stepKey, "custom/") {

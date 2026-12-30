@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,8 +62,7 @@ var githubReconUnwireable = map[string]string{
 	"rawFetchTimeoutSeconds":  "The search script always waits up to 5 seconds for a file.",
 }
 
-// githubReconDefaultFileExtensions is the 40-suffix list the runner has always applied, verbatim and
-// in order.
+// githubReconDefaultFileExtensions is the list of suffixes that make a name a file.
 //
 // MEASURED FALSE POSITIVES, kept anyway because removing them would change what every existing target
 // stores: .md, .py, .zip and .mov are all real top-level domains, so acme.md, tienda.acme.py and
@@ -76,7 +76,7 @@ func githubReconDefaultFileExtensions() []string {
 		".zip", ".rar", ".tar", ".gz", ".7z", // Archives
 		".mp4", ".avi", ".mov", ".mp3", ".wav", // Media
 		".txt", ".log", ".md", ".readme", // Text files
-		".php", ".asp", ".jsp", ".py", ".rb", ".go", ".java", // Code files
+		".php", ".asp", ".aspx", ".ashx", ".asmx", ".jsp", ".jspx", ".cfm", ".py", ".rb", ".go", ".java", // Code files
 	}
 }
 
@@ -192,11 +192,33 @@ func githubReconCommandArgs(plan githubReconPlan, apiKey string, tool CompanyToo
 	return overlay.apply(base)
 }
 
+// dottedNameRegex finds whole names in a URL. A name is judged as a whole: the first three parts of
+// vnd.acme.report.v1 look like a domain, but the name isn't one.
+var dottedNameRegex = regexp.MustCompile(`[a-zA-Z0-9.\-]+`)
+
+var percentEscapeRegex = regexp.MustCompile(`%[2-7][0-9a-fA-F]`)
+
+// percentDecoded undoes the percent encoding of printable characters, also of a URL inside a URL inside a
+// URL. Without it the name in https%3A%2F%2Fwww.example.com reads as 2fwww.example.com.
+func percentDecoded(line string) string {
+	for range 3 {
+		decoded := percentEscapeRegex.ReplaceAllStringFunc(line, func(escape string) string {
+			char, _ := strconv.ParseUint(escape[1:], 16, 8)
+			return string(rune(char))
+		})
+		if decoded == line {
+			break
+		}
+		line = decoded
+	}
+	return line
+}
+
 // githubReconExtractDomains is the runner's post-filter, verbatim by default and switchable.
 //
-// The default path is exactly what ExecuteGitHubReconScan did inline: drop a line that ends in one of
-// forty file suffixes, accept a line that is itself a valid domain, otherwise pull domains out of it
-// with the URL regex and re-check each one.
+// A line that is itself a valid domain is accepted, otherwise every whole name in it is checked. A name
+// that ends in one of the file suffixes is a file. That goes for the name and not for the line: the address
+// of a picture still names the host that serves it.
 //
 // ONE DELIBERATE DEVIATION FROM THE ORIGINAL: the returned list is SORTED. The original built its
 // slice by ranging a map, so the order of the stored array was Go's randomised map iteration order -
@@ -204,7 +226,6 @@ func githubReconCommandArgs(plan githubReconPlan, apiKey string, tool CompanyToo
 // makes a scan-to-scan diff mean anything.
 func githubReconExtractDomains(plan githubReconPlan, stdout string) ([]string, []string) {
 	domainRegex := regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$`)
-	urlDomainRegex := regexp.MustCompile(`(?:https?://)?(?:www\.)?([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,})`)
 
 	isFileExtension := func(s string) bool {
 		s = strings.ToLower(s)
@@ -248,19 +269,16 @@ func githubReconExtractDomains(plan githubReconPlan, stdout string) ([]string, [
 		if line == "" {
 			continue
 		}
-		if isFileExtension(line) {
-			continue
-		}
 		if domainRegex.MatchString(line) {
-			keep(line)
+			if !isFileExtension(line) {
+				keep(line)
+			}
 			continue
 		}
-		for _, match := range urlDomainRegex.FindAllStringSubmatch(line, -1) {
-			if len(match) > 1 {
-				candidate := strings.ToLower(match[1])
-				if !isFileExtension(candidate) && domainRegex.MatchString(candidate) {
-					keep(candidate)
-				}
+		for _, name := range dottedNameRegex.FindAllString(percentDecoded(line), -1) {
+			candidate := strings.TrimPrefix(strings.ToLower(strings.Trim(name, ".-")), "www.")
+			if !isFileExtension(candidate) && domainRegex.MatchString(candidate) {
+				keep(candidate)
 			}
 		}
 	}

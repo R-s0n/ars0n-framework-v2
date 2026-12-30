@@ -302,6 +302,15 @@ func WrapTransportWithEgressGuard(base http.RoundTripper) http.RoundTripper {
 	return base
 }
 
+// anyCertificateTransport is the guarded transport for looking at a target's sites. It takes any certificate,
+// as httpx does: a site whose certificate is expired or made for another name still answers, and its answer
+// is what the scan is there to record. The certificate itself is judged separately.
+func anyCertificateTransport() http.RoundTripper {
+	transport := WrapTransportWithEgressGuard(nil).(*http.Transport)
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return transport
+}
+
 // NewSafeHTTPClient builds an HTTP client that blocks SSRF to loopback, RFC 1918, link-local,
 // cloud metadata, and internal hosts on both the initial request and every redirect hop.
 func NewSafeHTTPClient(timeout time.Duration, maxRedirects int) *http.Client {

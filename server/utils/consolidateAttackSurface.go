@@ -3770,7 +3770,7 @@ func getHTTPInfoFast(ctx context.Context, domain string) (int, string, string) {
 	// consults CheckRedirect, so ErrUseLastResponse does not stop Client.Do from discarding a
 	// response whose Location will not parse as a URL. The hop is the observation here, and a
 	// hop that only a malformed Location makes interesting is the one most worth keeping.
-	client := NewNoFollowClient(&http.Client{Timeout: 3 * time.Second})
+	client := NewNoFollowClient(&http.Client{Timeout: 3 * time.Second, Transport: anyCertificateTransport()})
 
 	// Try HTTPS first, then HTTP
 	urls := []string{

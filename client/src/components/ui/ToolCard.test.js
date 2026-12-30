@@ -50,7 +50,7 @@ describe('ToolCard, RunStrip, StepList, and CardGrid (BUILD-SPEC 2.4-2.11)', () 
     expect(screen.getByRole('link', { name: 'Open SecurityTrails website' })).toHaveAttribute('href', 'https://securitytrails.com');
     expect(screen.getByText('API key')).toBeInTheDocument();
     expect(screen.getByText('Needs a SecurityTrails API key.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add key' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add key' })).toHaveClass('af-setup-link');
     expect(screen.getByRole('button', { name: 'Scan' })).toBeDisabled();
 
     // More ends with Open tool website + Turn off
