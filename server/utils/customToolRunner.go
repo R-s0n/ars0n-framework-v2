@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -17,11 +18,11 @@ import (
 )
 
 const (
-	maxCustomEachTargets   = 500
-	maxCustomEachWorkers   = 4
-	customItemBatchSize    = 200
-	customItemFlushEvery   = 2 * time.Second
-	maxCustomTryInputs     = 3
+	maxCustomEachTargets = 500
+	maxCustomEachWorkers = 4
+	customItemBatchSize  = 200
+	customItemFlushEvery = 2 * time.Second
+	maxCustomTryInputs   = 3
 )
 
 // CustomToolRecord is one row from custom_tools.
@@ -333,7 +334,14 @@ func persistDirectCustomGifts(ctx context.Context, scopeTargetID, targetType, to
 	}
 }
 
+// storableText makes tool output fit a Postgres text column, which takes neither NUL bytes nor broken
+// UTF-8. Page titles in an old encoding and binary banners are normal output for a scanner.
+func storableText(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+}
+
 func persistCustomToolRunRow(scanID, status, errMsg, stdoutStr, stderrStr, execTime string) {
+	errMsg, stdoutStr, stderrStr = storableText(errMsg), storableText(stdoutStr), storableText(stderrStr)
 	saveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_, uerr := dbPool.Exec(saveCtx, `
@@ -347,6 +355,38 @@ func persistCustomToolRunRow(scanID, status, errMsg, stdoutStr, stderrStr, execT
 		scanID, status, errMsg, stdoutStr, stderrStr, execTime)
 	if uerr != nil {
 		log.Printf("[CUSTOM-TOOL] failed updating run %s: %v", scanID, uerr)
+		// Without this the run would say "running" until the next restart.
+		endCtx, endCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer endCancel()
+		_, _ = dbPool.Exec(endCtx, `
+			UPDATE custom_tool_runs SET status = 'error', error = 'The output of this run could not be saved.'
+			WHERE scan_id = $1::uuid AND status <> 'cancelled'`, scanID)
+	}
+}
+
+// lineRelay hands one container's output on in whole lines. Several containers print into the same
+// reader, and a line that arrives in two pieces must not be mixed with another container's line.
+type lineRelay struct {
+	rest []byte
+	next func([]byte)
+}
+
+func (l *lineRelay) write(chunk []byte) {
+	l.rest = append(l.rest, chunk...)
+	// A line over the limit goes on as it is, so that the reader can stop the run.
+	if cut := bytes.LastIndexByte(l.rest, '\n'); cut >= 0 {
+		l.next(l.rest[:cut+1])
+		l.rest = append([]byte(nil), l.rest[cut+1:]...)
+	} else if len(l.rest) > maxCustomLineBytes {
+		l.next(l.rest)
+		l.rest = nil
+	}
+}
+
+func (l *lineRelay) end() {
+	if len(l.rest) > 0 {
+		l.next(append(l.rest, '\n'))
+		l.rest = nil
 	}
 }
 
@@ -422,17 +462,14 @@ func ExecuteCustomToolRun(
 	allItems := make([]string, 0, 128)
 	lastFlush := time.Now()
 
-	flushLocked := func() {
-		if len(pendingBatch) == 0 {
-			return
-		}
+	// takeBatchLocked empties the batch. The caller saves it after releasing the lock: the reader keeps
+	// half-read lines, so nothing may let another container write into it while it is still reading.
+	takeBatchLocked := func() []string {
 		toSave := make([]string, len(pendingBatch))
 		copy(toSave, pendingBatch)
 		pendingBatch = pendingBatch[:0]
 		lastFlush = time.Now()
-		mu.Unlock()
-		saveCustomToolItemBatch(context.Background(), scanID, scopeTargetID, toSave)
-		mu.Lock()
+		return toSave
 	}
 
 	toolCtx, cancelTool := context.WithCancel(runCtx)
@@ -443,9 +480,6 @@ func ExecuteCustomToolRun(
 		func(val string) {
 			pendingBatch = append(pendingBatch, val)
 			allItems = append(allItems, val)
-			if len(pendingBatch) >= customItemBatchSize || time.Since(lastFlush) >= customItemFlushEvery {
-				flushLocked()
-			}
 		},
 		func(reason string) {
 			cancelTool()
@@ -454,6 +488,22 @@ func ExecuteCustomToolRun(
 	if err != nil {
 		finishRow("error", err.Error(), "", "")
 		return
+	}
+
+	writeOut := func(chunk []byte) {
+		mu.Lock()
+		reader.WriteStdout(chunk)
+		var toSave []string
+		if len(pendingBatch) >= customItemBatchSize || time.Since(lastFlush) >= customItemFlushEvery {
+			toSave = takeBatchLocked()
+		}
+		mu.Unlock()
+		saveCustomToolItemBatch(context.Background(), scanID, scopeTargetID, toSave)
+	}
+	writeErr := func(chunk []byte) {
+		mu.Lock()
+		reader.WriteStderr(chunk)
+		mu.Unlock()
 	}
 
 	seconds := tool.Spec.Minutes * 60
@@ -513,6 +563,7 @@ func ExecuteCustomToolRun(
 						mu.Unlock()
 						continue
 					}
+					stdout, stderr := lineRelay{next: writeOut}, lineRelay{next: writeErr}
 					code, berr := brokerCustomRunFunc(
 						toolCtx,
 						BrokerCustomRunReq{
@@ -522,19 +573,12 @@ func ExecuteCustomToolRun(
 							Args:    args,
 							Seconds: seconds,
 						},
-						func(chunk []byte) {
-							mu.Lock()
-							reader.WriteStdout(chunk)
-							mu.Unlock()
-						},
-						func(chunk []byte) {
-							mu.Lock()
-							reader.WriteStderr(chunk)
-							mu.Unlock()
-						},
+						stdout.write,
+						stderr.write,
 					)
+					stdout.end()
+					stderr.end()
 					mu.Lock()
-					reader.Flush()
 					doneCount++
 					dc := doneCount
 					if berr != nil && runErr == nil {
@@ -573,16 +617,8 @@ func ExecuteCustomToolRun(
 				FileB64: base64.StdEncoding.EncodeToString([]byte(filePayload)),
 				Seconds: seconds,
 			},
-			func(chunk []byte) {
-				mu.Lock()
-				reader.WriteStdout(chunk)
-				mu.Unlock()
-			},
-			func(chunk []byte) {
-				mu.Lock()
-				reader.WriteStderr(chunk)
-				mu.Unlock()
-			},
+			writeOut,
+			writeErr,
 		)
 		mu.Lock()
 		reader.Flush()
@@ -590,7 +626,7 @@ func ExecuteCustomToolRun(
 	}
 
 	mu.Lock()
-	flushLocked()
+	lastBatch := takeBatchLocked()
 	itemsCopy := make([]string, len(allItems))
 	copy(itemsCopy, allItems)
 	stdoutStr := reader.StdoutBuf.String()
@@ -598,6 +634,7 @@ func ExecuteCustomToolRun(
 	limitReason := reader.LimitReason
 	limitHit := reader.LimitHit
 	mu.Unlock()
+	saveCustomToolItemBatch(context.Background(), scanID, scopeTargetID, lastBatch)
 
 	// Persist direct gifts (Wildcard target_urls / URL consolidated_url_endpoints) even on partial/limit/cancel.
 	if len(itemsCopy) > 0 {

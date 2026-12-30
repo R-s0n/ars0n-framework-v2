@@ -419,9 +419,8 @@ func validateWorkflowGraphTx(
 			if !fits {
 				return http.StatusBadRequest, fmt.Sprintf("Tool %q does not fit a %s workflow.", rec.Spec.Name, wfBase)
 			}
-			if _, serr := ValidateCustomToolSettingValues(rec.Spec, ref.Settings); serr != nil {
-				return http.StatusBadRequest, fmt.Sprintf("Tool %q settings: %v", rec.Spec.Name, serr)
-			}
+			// The saved settings aren't checked here. The tool may have changed since, and then no other
+			// change to this workflow could be saved. A run takes only the values the tool still accepts.
 		}
 		return 0, ""
 	}

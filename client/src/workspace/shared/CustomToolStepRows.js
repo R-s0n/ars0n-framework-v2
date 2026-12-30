@@ -126,7 +126,8 @@ export default function CustomToolStepRows({
     }
   };
 
-  const handleRunTool = async (tool, stepRef) => {
+  // The server reads this step's saved settings itself.
+  const handleRunTool = async (tool) => {
     if (!targetId || !tool || startingToolId) return;
     const stepKey = stepKeyFor(tool);
     setStartingToolId(tool.id);
@@ -136,10 +137,7 @@ export default function CustomToolStepRows({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            step_key: stepKey,
-            settings: stepRef?.settings || undefined,
-          }),
+          body: JSON.stringify({ step_key: stepKey }),
         }
       );
       if (!res.ok) {
@@ -266,7 +264,7 @@ export default function CustomToolStepRows({
           }
 
           const stepKey = stepKeyFor(tool);
-          const stepRuns = runs.filter((r) => r.step_key === stepKey || r.tool_slug === tool.slug);
+          const stepRuns = runs.filter((r) => r.step_key === stepKey);
           const latestRun = stepRuns[0] || null;
           const liveRun = stepRuns.find((r) => isLiveStatus(r.status)) || null;
           const stepProg = stepProgByKey.get(stepKey) || null;
@@ -374,7 +372,7 @@ export default function CustomToolStepRows({
                         size="md"
                         busy={startingToolId === tool.id}
                         busyLabel="Starting..."
-                        onClick={() => handleRunTool(tool, ref)}
+                        onClick={() => handleRunTool(tool)}
                       >
                         {latestRun ? 'Run again' : 'Run'}
                       </Button>
