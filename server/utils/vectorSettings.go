@@ -196,6 +196,7 @@ func SaveVectorSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	RefreshVectorNothingMarks(ctx, scopeTargetID)
 
 	overlaySectionSettings(ctx, tool, scopeTargetID, merged)
 	out := map[string]interface{}{"settings": merged, "saved": true}

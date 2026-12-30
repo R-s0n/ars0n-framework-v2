@@ -146,6 +146,7 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 	if err = tx.Commit(context.Background()); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %v", err)
 	}
+	RecordServerStepDone(context.Background(), scopeTargetID, "company/network-ranges/consolidate")
 
 	return consolidatedRanges, nil
 }

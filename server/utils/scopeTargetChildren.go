@@ -105,15 +105,21 @@ func isLiveScanStatus(status string) bool {
 }
 
 type scopeTargetChildItem struct {
-	Name        string         `json:"name"`
-	TargetID    *string        `json:"target_id"`
-	Linked      bool           `json:"linked"`
-	LinkedTo    string         `json:"linked_to,omitempty"` // the other parent it belongs to
-	WorkflowID  *string        `json:"workflow_id,omitempty"`
-	Status      string         `json:"status"`
-	CurrentStep string         `json:"current_step"`
-	Counts      map[string]int `json:"counts"`
-	Primary     *int           `json:"primary_count,omitempty"`
+	Name         string         `json:"name"`
+	ItemKey      string         `json:"item_key,omitempty"`
+	TargetID     *string        `json:"target_id"`
+	Linked       bool           `json:"linked"`
+	LinkedTo     string         `json:"linked_to,omitempty"` // the other parent it belongs to
+	WorkflowID   *string        `json:"workflow_id,omitempty"`
+	Status       string         `json:"status"`
+	CurrentStep  string         `json:"current_step"`
+	Counts       map[string]int `json:"counts"`
+	Primary      *int           `json:"primary_count,omitempty"`
+	Percent      int            `json:"percent"`
+	LessonsDone  int            `json:"lessons_done"`
+	LessonsTotal int            `json:"lessons_total"`
+	NextLesson   *NextLessonRef `json:"next_lesson,omitempty"`
+	LeftOut      bool           `json:"left_out"`
 }
 
 type existingChildRow struct {
@@ -382,21 +388,6 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	var accessible []existingChildRow
-	for rows.Next() {
-		var row existingChildRow
-		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.ParentName, &row.WorkflowID) != nil {
-			continue
-		}
-		if allowedIDs != nil && !allowedIDs[row.ID] {
-			continue
-		}
-		if allowedIDs != nil && !allowedIDs[row.ParentID] {
-			row.ParentName = ""
-		}
-		accessible = append(accessible, row)
-	}
-
 	matchKey := func(val string) string {
 		if childType == "URL" {
 			return normalizeURLMatchKey(val)
@@ -408,10 +399,34 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		return strings.ToLower(strings.TrimSpace(val))
 	}
 
-	candidateKeys := map[string]bool{}
-	for _, c := range candidates {
-		candidateKeys[matchKey(c)] = true
+	var accessible []existingChildRow
+	restrictedKeys := map[string]bool{}
+	for rows.Next() {
+		var row existingChildRow
+		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.ParentName, &row.WorkflowID) != nil {
+			continue
+		}
+		if allowedIDs != nil && !allowedIDs[row.ID] {
+			restrictedKeys[matchKey(row.ScopeTarget)] = true
+			continue
+		}
+		if allowedIDs != nil && !allowedIDs[row.ParentID] {
+			row.ParentName = ""
+		}
+		accessible = append(accessible, row)
 	}
+
+	candidateKeys := map[string]bool{}
+	filteredCandidates := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		ck := matchKey(c)
+		if restrictedKeys[ck] {
+			continue
+		}
+		candidateKeys[ck] = true
+		filteredCandidates = append(filteredCandidates, c)
+	}
+	candidates = filteredCandidates
 
 	matchedByKey := map[string]existingChildRow{}
 	linkedTargets := make([]existingChildRow, 0)
@@ -547,12 +562,33 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		emittedKeys[k] = true
 		items = append(items, scopeTargetChildItem{
 			Name:        cand,
+			ItemKey:     k,
 			TargetID:    nil,
 			Linked:      false,
 			Status:      "not_added",
 			CurrentStep: "",
 			Counts:      map[string]int{},
 		})
+	}
+
+	// Merge server-computed progress summaries onto every child row.
+	if progSummaries, perr := ComputeChildProgressSummaries(ctx, parentID, parentType, childType, items, AuthUserFromContext(ctx)); perr == nil {
+		for idx := range items {
+			mk := matchKey(items[idx].Name)
+			items[idx].ItemKey = mk
+			if s, ok := progSummaries[mk]; ok {
+				items[idx].Percent = s.Percent
+				items[idx].LessonsDone = s.LessonsDone
+				items[idx].LessonsTotal = s.LessonsTotal
+				items[idx].NextLesson = s.NextLesson
+				items[idx].LeftOut = s.LeftOut
+				if s.LessonsTotal > 0 && s.LessonsDone == s.LessonsTotal && items[idx].Status != "running" {
+					items[idx].Status = "finished"
+				}
+			}
+		}
+	} else {
+		log.Printf("[CHILDREN] compute child progress summaries for %s: %v", parentID, perr)
 	}
 
 	statusRank := map[string]int{

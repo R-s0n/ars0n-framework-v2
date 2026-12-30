@@ -19,6 +19,7 @@ import {
   writeLastSection,
 } from './shell/useHashRoute.js';
 import { WorkspaceContext } from './workspace/WorkspaceContext.js';
+import { TargetProgressProvider, useTargetProgressState } from './workspace/useTargetProgress.js';
 import { useAutoScanState } from './workspace/useAutoScanState.js';
 import CompanyWorkflow from './workspace/CompanyWorkflow.js';
 import WildcardWorkflow from './workspace/WildcardWorkflow.js';
@@ -7116,6 +7117,32 @@ function App() {
   // same ~3 network calls each on every target switch). The canonical one remains.
 
   const scanStore = useMemo(() => createScanStore(), []);
+  const turnedOffSig = useMemo(() => {
+    if (!toolPreferences?.turnedOffMap) return '';
+    return [...toolPreferences.turnedOffMap.entries()]
+      .map(([k, v]) => `${k}:${v}`)
+      .sort()
+      .join('|');
+  }, [toolPreferences?.turnedOffMap]);
+  const workflowVersion = useMemo(
+    () => (Array.isArray(customWorkflows) ? customWorkflows.map((w) => `${w.id}:${w.updated_at || ''}`).join('|') : ''),
+    [customWorkflows]
+  );
+  const hasRunningChildren = useMemo(() => {
+    for (const list of Object.values(childTargetsBySection || {})) {
+      if (Array.isArray(list) && list.some((c) => c && c.status === 'running')) return true;
+    }
+    return false;
+  }, [childTargetsBySection]);
+  const targetProgressState = useTargetProgressState({
+    targetId: activeTarget?.id || null,
+    workflowId: activeTarget?.workflow_id || null,
+    workflowVersion,
+    turnedOffSig,
+    scopeTargetsCount: Array.isArray(scopeTargets) ? scopeTargets.length : 0,
+    scanStore,
+    hasRunningChildren,
+  });
   const openActivityRef = useRef(null);
   const scanSources = buildScanSources({
     activeTarget,
@@ -8121,6 +8148,10 @@ function App() {
     toolEndpointCounts,
     toolPreferences,
     isTurnedOff: toolPreferences.isTurnedOff,
+    targetProgress: targetProgressState.progress,
+    targetProgressState,
+    setProgressMark: targetProgressState.setMark,
+    reloadProgress: targetProgressState.reload,
     triageLine,
     triageRunError,
     triageRunStatus,
@@ -8153,6 +8184,7 @@ function App() {
       onOpenActivity={(opts) => openActivityRef.current?.(opts)}
     >
       <ToolPreferencesProvider value={toolPreferences}>
+      <TargetProgressProvider value={targetProgressState}>
       <ActivityProvider
         activeTarget={activeTarget}
         scopeTargets={scopeTargets}
@@ -9137,6 +9169,7 @@ function App() {
 
     </WorkspaceContext.Provider>
       </ActivityProvider>
+      </TargetProgressProvider>
       </ToolPreferencesProvider>
     </ScanStateProvider>
   );

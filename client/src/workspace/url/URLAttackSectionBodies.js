@@ -6,11 +6,14 @@ import {
   CardGrid,
   MetricGrid,
   OverflowMenu,
+  ProgressRing,
   SegmentedControl,
   SeverityBadge,
   StatusPill,
   ToolCard,
 } from '../../components/ui';
+import { useLessonStepContext } from '../../contexts/LessonStepContext';
+import { getStepText } from '../../data/lessonText';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { unprovenRun } from '../../scan/unprovenRun';
 import { useScanActions, useScanState } from '../../scan/useScanState';
@@ -444,6 +447,16 @@ export function URLThreatModelResultsBody({ ws }) {
   } = ws;
 
   const [openThreats, setOpenThreats] = useState(() => new Set());
+  const lessonCtx = useLessonStepContext();
+  const reviewStepKey = 'url/threat-model-results/review';
+  const reviewStep = lessonCtx?.stepsByKey?.get(reviewStepKey) || null;
+  const reviewText = getStepText(reviewStepKey);
+  const reviewDone = reviewStep?.state === 'done';
+  const reviewSkipped = reviewStep?.state === 'skipped';
+  const totalThreatsCount = STRIDE_CATEGORIES.reduce(
+    (sum, cat) => sum + ((threatModelResults && threatModelResults[cat.key]?.length) || 0),
+    0
+  );
 
   const toggleThreat = (key) => {
     setOpenThreats((prev) => {
@@ -456,6 +469,71 @@ export function URLThreatModelResultsBody({ ws }) {
 
   return (
     <>
+      {lessonCtx?.active && (
+        <div className="af-cards af-cards--lesson" data-section-grid="url/threat-model-results">
+          <div className={`af-lesson-step-row${reviewSkipped ? ' is-muted' : ''}`}>
+            <div className="af-lesson-step-mainline">
+              {reviewDone ? (
+                <ProgressRing percent={100} state="done" size={32} label="Done" />
+              ) : reviewSkipped ? (
+                <span className="af-lesson-step-badge is-muted" aria-label="Skipped">-</span>
+              ) : (
+                <span className="af-lesson-step-badge is-next">1</span>
+              )}
+              <div className="af-lesson-step-copy">
+                <div className="af-lesson-step-title-row">
+                  <span className="af-lesson-step-title">Go through your threats</span>
+                </div>
+                <p className="af-lesson-step-line">
+                  {reviewSkipped
+                    ? "Skipped. It doesn't count against you."
+                    : reviewDone
+                      ? `${totalThreatsCount} documented ${totalThreatsCount === 1 ? 'threat' : 'threats'} reviewed`
+                      : reviewText?.line || 'Go through your threats, link supporting flows and mark each status.'}
+                </p>
+                {reviewDone && totalThreatsCount > 0 && reviewText?.look && (
+                  <p className="af-lesson-step-look">
+                    <b>Look at:</b> {reviewText.look}
+                  </p>
+                )}
+              </div>
+              <div className="af-lesson-step-actions">
+                {!reviewDone && (
+                  <Button
+                    tier="link"
+                    size="sm"
+                    onClick={() => lessonCtx.setMark(reviewStepKey, reviewSkipped ? '' : 'skipped')}
+                  >
+                    {reviewSkipped ? 'Bring it back' : 'Skip'}
+                  </Button>
+                )}
+                {!reviewDone && !reviewSkipped && (
+                  <Button
+                    tier="primary"
+                    size="md"
+                    onClick={() => lessonCtx.setMark(reviewStepKey, 'done')}
+                  >
+                    Mark as done
+                  </Button>
+                )}
+                {reviewDone && (
+                  <OverflowMenu
+                    label="More actions for Go through your threats"
+                    items={[
+                      {
+                        id: 'review-mark-undone',
+                        label: 'Mark not done',
+                        onClick: () => lessonCtx.setMark(reviewStepKey, ''),
+                      },
+                    ]}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="af-threat-bar">
         <ThreatFilterDropdown
           id="threat-severity-filter"

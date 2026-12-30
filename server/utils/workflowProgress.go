@@ -1,0 +1,1941 @@
+package utils
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"math"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+	"github.com/jackc/pgx/v5"
+)
+
+// TargetProgress is the authoritative progress payload returned by GET /scopetarget/{id}/progress.
+// Only the server computes these numbers so the sidebar, overview, lesson page, target chip,
+// and nested workflow tables never disagree.
+type TargetProgress struct {
+	TargetID     string           `json:"target_id"`
+	Type         string           `json:"type"`
+	WorkflowID   *string          `json:"workflow_id"`
+	Percent      int              `json:"percent"`
+	LessonsDone  int              `json:"lessons_done"`
+	LessonsTotal int              `json:"lessons_total"`
+	NextLesson   *NextLessonRef   `json:"next_lesson,omitempty"`
+	Lessons      []LessonProgress `json:"lessons"`
+	rawPercent   float64
+	allDone      bool
+	noneDone     bool
+}
+
+type NextLessonRef struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
+
+type LessonProgress struct {
+	Path       string          `json:"path"`
+	Title      string          `json:"title,omitempty"`
+	State      string          `json:"state"` // "open" | "done" | "skipped" | "nothing"
+	Percent    int             `json:"percent"`
+	StepsDone  int             `json:"steps_done"`
+	StepsTotal int             `json:"steps_total"`
+	Steps      []StepProgress  `json:"steps,omitempty"`
+	Nested     *NestedProgress `json:"nested,omitempty"`
+	Locked     bool            `json:"locked,omitempty"`
+	rawPercent float64
+}
+
+type StepProgress struct {
+	Key       string     `json:"key"`
+	Type      string     `json:"type"`  // "scan" | "auto" | "hand"
+	State     string     `json:"state"` // "todo" | "done" | "skipped" | "nothing"
+	At        *time.Time `json:"at,omitempty"`
+	TurnedOff bool       `json:"turned_off,omitempty"`
+}
+
+type NestedProgress struct {
+	Over        string  `json:"over"` // "targets" | "lessons"
+	ChildType   string  `json:"child_type,omitempty"`
+	LessonsEach int     `json:"lessons_each,omitempty"`
+	Found       int     `json:"found"`
+	Finished    int     `json:"finished"`
+	LeftOut     int     `json:"left_out"`
+	WorkflowID  *string `json:"workflow_id,omitempty"`
+	Percents    []int   `json:"percents,omitempty"`
+}
+
+// ChildProgressSummary holds per-child fields merged into GET /scopetarget/{id}/children.
+type ChildProgressSummary struct {
+	Percent      int
+	LessonsDone  int
+	LessonsTotal int
+	NextLesson   *NextLessonRef
+	LeftOut      bool
+}
+
+// Optional test hook that counts SQL queries issued by progress computation.
+var (
+	progressQueryHookMu sync.RWMutex
+	progressQueryHook   func(label string)
+)
+
+// SetProgressQueryHookForTests installs a query counter hook for performance tests.
+func SetProgressQueryHookForTests(fn func(label string)) {
+	progressQueryHookMu.Lock()
+	defer progressQueryHookMu.Unlock()
+	progressQueryHook = fn
+}
+
+func observeProgressQuery(label string) {
+	progressQueryHookMu.RLock()
+	fn := progressQueryHook
+	progressQueryHookMu.RUnlock()
+	if fn != nil {
+		fn(label)
+	}
+}
+
+// RoundProgressPercent enforces BUILD.md rule 11:
+// 100 only when everything is done, 0 only when nothing is (99.6 -> 99, 0.2 -> 1).
+func RoundProgressPercent(raw float64, allDone, noneDone bool) int {
+	if allDone {
+		return 100
+	}
+	if noneDone || raw <= 0 {
+		return 0
+	}
+	p := int(math.Round(raw))
+	if p <= 0 {
+		return 1
+	}
+	if p >= 100 {
+		return 99
+	}
+	return p
+}
+
+// activityStatusFinished calls activityAPI.go's activityState so progress uses the exact same
+// finished-status definition as the Activity panel (completed or partial only).
+func activityStatusFinished(kind, rawStatus string, cancelReq bool, stopReason string) bool {
+	res := activityState(activityStateInput{
+		Kind:            kind,
+		RawStatus:       rawStatus,
+		CancelRequested: cancelReq,
+		StopReason:      stopReason,
+	})
+	return res.State == "completed" || res.State == "partial"
+}
+
+type progressMarkRow struct {
+	StepKey   string
+	Item      string
+	State     string
+	UpdatedAt time.Time
+}
+
+type targetRowInfo struct {
+	ID          string
+	Type        string
+	ScopeTarget string
+	ParentID    string
+	WorkflowID  string
+}
+
+type scanFinishSummary struct {
+	Done             bool
+	EarliestFinishAt time.Time
+	LatestFinishAt   time.Time
+	LatestCreatedAt  time.Time
+}
+
+type progressBatchData struct {
+	catalog       *ClientCatalog
+	sectionsByWf  map[string][]CatalogSection
+	sectionByKey  map[string]CatalogSection
+	targetsByID   map[string]targetRowInfo
+	allAccessible []targetRowInfo
+	restrictedKey map[string]map[string]bool // childType -> matchKey -> true (inaccessible targets)
+	workflowsByID map[string]CustomWorkflow
+
+	// Per-parent child candidates (normalized keys + display names)
+	candidatesByParent map[string][]string // "<parentID>|<childType>" -> normalized values
+
+	// Marks & tool preferences
+	marksByTarget      map[string]map[string]progressMarkRow            // targetID -> stepKey (item=="") -> mark
+	itemMarksByTarget  map[string]map[string]map[string]progressMarkRow // targetID -> stepKey -> item -> mark
+	globalTurnedOff    map[string]bool
+	turnedOffByTarget  map[string]map[string]bool
+
+	// Per-target scan & proof summaries
+	scanDone           map[string]map[string]scanFinishSummary // targetID -> kind -> summary
+	vectorDone         map[string]map[string]time.Time         // targetID -> "<category>|<tool>" -> latest finish
+	manualCrawlDone    map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
+	consolidateSubAt   map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
+	dataPresent        map[string]map[string]bool              // targetID -> dataKey -> exists
+}
+
+func newProgressBatchData(cat *ClientCatalog) *progressBatchData {
+	d := &progressBatchData{
+		catalog:            cat,
+		sectionsByWf:       map[string][]CatalogSection{},
+		sectionByKey:       map[string]CatalogSection{},
+		targetsByID:        map[string]targetRowInfo{},
+		restrictedKey:      map[string]map[string]bool{"Wildcard": {}, "URL": {}},
+		workflowsByID:      map[string]CustomWorkflow{},
+		candidatesByParent: map[string][]string{},
+		marksByTarget:      map[string]map[string]progressMarkRow{},
+		itemMarksByTarget:  map[string]map[string]map[string]progressMarkRow{},
+		globalTurnedOff:    map[string]bool{},
+		turnedOffByTarget:  map[string]map[string]bool{},
+		scanDone:           map[string]map[string]scanFinishSummary{},
+		vectorDone:         map[string]map[string]time.Time{},
+		manualCrawlDone:    map[string]time.Time{},
+		consolidateSubAt:   map[string]time.Time{},
+		dataPresent:        map[string]map[string]bool{},
+	}
+	for _, wf := range cat.Workflows {
+		k := strings.ToLower(strings.TrimSpace(wf.Workflow))
+		d.sectionsByWf[k] = wf.Sections
+		for _, sec := range wf.Sections {
+			d.sectionByKey[k+"/"+sec.ID] = sec
+		}
+	}
+	return d
+}
+
+func (d *progressBatchData) recordScanFinish(targetID, kind string, createdAt, finishedAt time.Time) {
+	if d.scanDone[targetID] == nil {
+		d.scanDone[targetID] = map[string]scanFinishSummary{}
+	}
+	s := d.scanDone[targetID][kind]
+	s.Done = true
+	fin := finishedAt
+	if fin.IsZero() {
+		fin = createdAt
+	}
+	if !fin.IsZero() && (s.EarliestFinishAt.IsZero() || fin.Before(s.EarliestFinishAt)) {
+		s.EarliestFinishAt = fin
+	}
+	if !fin.IsZero() && fin.After(s.LatestFinishAt) {
+		s.LatestFinishAt = fin
+	}
+	if !createdAt.IsZero() && createdAt.After(s.LatestCreatedAt) {
+		s.LatestCreatedAt = createdAt
+	}
+	d.scanDone[targetID][kind] = s
+}
+
+func (d *progressBatchData) setDataPresent(targetID, key string, val bool) {
+	if !val {
+		return
+	}
+	if d.dataPresent[targetID] == nil {
+		d.dataPresent[targetID] = map[string]bool{}
+	}
+	d.dataPresent[targetID][key] = true
+}
+
+func (d *progressBatchData) hasData(targetID, key string) bool {
+	return d.dataPresent[targetID] != nil && d.dataPresent[targetID][key]
+}
+
+func (d *progressBatchData) isToolTurnedOff(targetID, toolKey string) bool {
+	if toolKey == "" {
+		return false
+	}
+	if d.globalTurnedOff[toolKey] {
+		return true
+	}
+	return d.turnedOffByTarget[targetID] != nil && d.turnedOffByTarget[targetID][toolKey]
+}
+
+func (d *progressBatchData) getMark(targetID, stepKey string) (progressMarkRow, bool) {
+	m := d.marksByTarget[targetID]
+	if m == nil {
+		return progressMarkRow{}, false
+	}
+	r, ok := m[stepKey]
+	return r, ok
+}
+
+func (d *progressBatchData) isItemLeftOut(targetID, stepKey, normItem string) bool {
+	m := d.itemMarksByTarget[targetID]
+	if m == nil || m[stepKey] == nil {
+		return false
+	}
+	r, ok := m[stepKey][normItem]
+	return ok && r.State == "skipped"
+}
+
+func parseHttpxResultURLs(result string) []string {
+	var urls []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(result, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		address := line
+		var parsed struct {
+			URL string `json:"url"`
+		}
+		if json.Unmarshal([]byte(line), &parsed) == nil && parsed.URL != "" {
+			address = parsed.URL
+		}
+		if address == "" || seen[address] {
+			continue
+		}
+		seen[address] = true
+		urls = append(urls, address)
+	}
+	return urls
+}
+
+func (d *progressBatchData) addCandidate(parentID, childType, raw string) {
+	norm, ok := normalizeChildValue(childType, raw)
+	if !ok {
+		return
+	}
+	k := parentID + "|" + childType
+	d.candidatesByParent[k] = append(d.candidatesByParent[k], norm)
+}
+
+type resolvedChildEntry struct {
+	Name     string
+	ItemKey  string
+	TargetID string // empty when discovered candidate not yet added as a scope_target
+}
+
+// resolveChildrenForParent matches linked children and discovered candidates using the exact
+// same rules as HandleGetScopeTargetChildren, while keeping inaccessible targets out of both
+// the target list and discovered candidates.
+func (d *progressBatchData) resolveChildrenForParent(parent targetRowInfo, childType string) []resolvedChildEntry {
+	restricted := d.restrictedKey[childType]
+
+	// Deduplicate raw candidates while excluding any restricted target key.
+	candKeyToName := map[string]string{}
+	var candKeys []string
+	for _, norm := range d.candidatesByParent[parent.ID+"|"+childType] {
+		mk := NormalizeNestedItemKey(childType, norm)
+		if mk == "" || restricted[mk] {
+			continue
+		}
+		if _, exists := candKeyToName[mk]; !exists {
+			candKeyToName[mk] = norm
+			candKeys = append(candKeys, mk)
+		}
+	}
+
+	matchedByKey := map[string]targetRowInfo{}
+	var linked []targetRowInfo
+	var elsewhere []targetRowInfo
+	for _, t := range d.allAccessible {
+		if !strings.EqualFold(t.Type, childType) {
+			continue
+		}
+		mk := NormalizeNestedItemKey(childType, t.ScopeTarget)
+		if t.ParentID == parent.ID {
+			linked = append(linked, t)
+			matchedByKey[mk] = t
+			continue
+		}
+		if t.ParentID != "" {
+			elsewhere = append(elsewhere, t)
+			continue
+		}
+		matched := false
+		if strings.EqualFold(parent.Type, "Company") && childType == "Wildcard" {
+			_, matched = candKeyToName[mk]
+		} else if strings.EqualFold(parent.Type, "Wildcard") && childType == "URL" {
+			_, matched = candKeyToName[mk]
+			if !matched {
+				matched = hostMatchesWildcard(hostFromURL(t.ScopeTarget), parent.ScopeTarget)
+			}
+		} else if strings.EqualFold(parent.Type, "Company") && childType == "URL" {
+			_, matched = candKeyToName[mk]
+		}
+		if matched {
+			if _, exists := matchedByKey[mk]; !exists {
+				matchedByKey[mk] = t
+			}
+		}
+	}
+	for _, t := range elsewhere {
+		mk := NormalizeNestedItemKey(childType, t.ScopeTarget)
+		if _, exists := matchedByKey[mk]; !exists {
+			if _, inCand := candKeyToName[mk]; inCand {
+				matchedByKey[mk] = t
+			}
+		}
+	}
+
+	seenKeys := map[string]bool{}
+	seenIDs := map[string]bool{}
+	out := make([]resolvedChildEntry, 0, len(linked)+len(candKeys))
+
+	for _, t := range linked {
+		if seenIDs[t.ID] {
+			continue
+		}
+		mk := NormalizeNestedItemKey(childType, t.ScopeTarget)
+		seenIDs[t.ID] = true
+		seenKeys[mk] = true
+		out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID})
+	}
+	for _, mk := range candKeys {
+		if seenKeys[mk] {
+			continue
+		}
+		seenKeys[mk] = true
+		if t, ok := matchedByKey[mk]; ok && !seenIDs[t.ID] {
+			seenIDs[t.ID] = true
+			out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID})
+		} else {
+			out = append(out, resolvedChildEntry{Name: candKeyToName[mk], ItemKey: mk})
+		}
+	}
+	for mk, t := range matchedByKey {
+		if seenIDs[t.ID] {
+			continue
+		}
+		seenIDs[t.ID] = true
+		seenKeys[mk] = true
+		out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID})
+	}
+	return out
+}
+
+// loadProgressBatch loads every needed table in O(1) grouped queries using scope_target_id = ANY($1).
+func loadProgressBatch(ctx context.Context, rootIDs []string, user *AuthUser) (*progressBatchData, error) {
+	cat, err := LoadClientCatalog()
+	if err != nil {
+		return nil, err
+	}
+	d := newProgressBatchData(cat)
+
+	allowedIDs, err := AccessibleScopeTargetIDSet(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+
+	// 1. Load requested root targets plus all Wildcard and URL targets (to resolve child trees
+	//    and detect restricted target keys so inaccessible targets stay out of candidate lists).
+	observeProgressQuery("scope_targets")
+	tRows, err := dbPool.Query(ctx, `
+		SELECT id::text, type, scope_target, COALESCE(parent_id::text, ''), COALESCE(workflow_id::text, '')
+		  FROM scope_targets
+		 WHERE id = ANY($1::uuid[]) OR type IN ('Wildcard', 'URL')
+		 ORDER BY created_at ASC`, rootIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer tRows.Close()
+
+	rootSet := map[string]bool{}
+	for _, id := range rootIDs {
+		rootSet[id] = true
+	}
+	for tRows.Next() {
+		var r targetRowInfo
+		if err := tRows.Scan(&r.ID, &r.Type, &r.ScopeTarget, &r.ParentID, &r.WorkflowID); err != nil {
+			return nil, err
+		}
+		if allowedIDs != nil && !allowedIDs[r.ID] {
+			if strings.EqualFold(r.Type, "Wildcard") || strings.EqualFold(r.Type, "URL") {
+				ct := "URL"
+				if strings.EqualFold(r.Type, "Wildcard") {
+					ct = "Wildcard"
+				}
+				d.restrictedKey[ct][NormalizeNestedItemKey(ct, r.ScopeTarget)] = true
+			}
+			continue
+		}
+		d.targetsByID[r.ID] = r
+		d.allAccessible = append(d.allAccessible, r)
+	}
+	if err := tRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Determine the reachable target IDs from rootIDs so we only query scan tables for relevant targets.
+	companyIDs := make([]string, 0)
+	wildcardIDs := make([]string, 0)
+	urlIDs := make([]string, 0)
+	seenTarget := map[string]bool{}
+
+	addReachable := func(r targetRowInfo) {
+		if seenTarget[r.ID] {
+			return
+		}
+		seenTarget[r.ID] = true
+		switch strings.ToLower(strings.TrimSpace(r.Type)) {
+		case "company":
+			companyIDs = append(companyIDs, r.ID)
+		case "wildcard":
+			wildcardIDs = append(wildcardIDs, r.ID)
+		case "url":
+			urlIDs = append(urlIDs, r.ID)
+		}
+	}
+	for _, rid := range rootIDs {
+		if r, ok := d.targetsByID[rid]; ok {
+			addReachable(r)
+		}
+	}
+
+	// 2. Batch-collect Company child candidates so we know which Wildcard & URL targets belong to them.
+	if len(companyIDs) > 0 {
+		observeProgressQuery("company_wildcard_candidates")
+		rows, qerr := dbPool.Query(ctx, `
+			SELECT scope_target_id::text, domain
+			  FROM consolidated_company_domains
+			 WHERE scope_target_id = ANY($1::uuid[])
+			 ORDER BY domain ASC`, companyIDs)
+		if qerr != nil {
+			return nil, qerr
+		}
+		for rows.Next() {
+			var pid, dom string
+			if rows.Scan(&pid, &dom) == nil {
+				d.addCandidate(pid, "Wildcard", dom)
+			}
+		}
+		rows.Close()
+
+		observeProgressQuery("company_url_candidates")
+		rows2, qerr2 := dbPool.Query(ctx, `
+			SELECT DISTINCT ips.scope_target_id::text, lws.url
+			  FROM live_web_servers lws
+			  JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
+			 WHERE ips.scope_target_id = ANY($1::uuid[]) AND lws.url IS NOT NULL AND lws.url <> ''
+			 ORDER BY lws.url ASC`, companyIDs)
+		if qerr2 != nil {
+			return nil, qerr2
+		}
+		for rows2.Next() {
+			var pid, u string
+			if rows2.Scan(&pid, &u) == nil {
+				d.addCandidate(pid, "URL", u)
+			}
+		}
+		rows2.Close()
+
+		for _, cid := range companyIDs {
+			parent := d.targetsByID[cid]
+			for _, child := range d.resolveChildrenForParent(parent, "Wildcard") {
+				if child.TargetID != "" {
+					if tr, ok := d.targetsByID[child.TargetID]; ok {
+						addReachable(tr)
+					}
+				}
+			}
+			for _, child := range d.resolveChildrenForParent(parent, "URL") {
+				if child.TargetID != "" {
+					if tr, ok := d.targetsByID[child.TargetID]; ok {
+						addReachable(tr)
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Batch-collect Wildcard child URL candidates so we know which URL targets belong to them.
+	if len(wildcardIDs) > 0 {
+		observeProgressQuery("wildcard_httpx_candidates")
+		rows, qerr := dbPool.Query(ctx, `
+			SELECT DISTINCT ON (scope_target_id) scope_target_id::text, COALESCE(result, '')
+			  FROM httpx_scans
+			 WHERE scope_target_id = ANY($1::uuid[]) AND LOWER(COALESCE(status, '')) IN ('success', 'completed')
+			 ORDER BY scope_target_id, created_at DESC`, wildcardIDs)
+		if qerr != nil {
+			return nil, qerr
+		}
+		for rows.Next() {
+			var pid, res string
+			if rows.Scan(&pid, &res) == nil {
+				if strings.TrimSpace(res) != "" {
+					d.setDataPresent(pid, "live_web_servers", true)
+				}
+				for _, u := range parseHttpxResultURLs(res) {
+					d.addCandidate(pid, "URL", u)
+				}
+			}
+		}
+		rows.Close()
+
+		observeProgressQuery("wildcard_target_url_candidates")
+		rows2, qerr2 := dbPool.Query(ctx, `
+			SELECT DISTINCT scope_target_id::text, url
+			  FROM target_urls
+			 WHERE scope_target_id = ANY($1::uuid[]) AND url IS NOT NULL AND url <> '' AND NOT COALESCE(no_longer_live, false)
+			 ORDER BY url ASC`, wildcardIDs)
+		if qerr2 != nil {
+			return nil, qerr2
+		}
+		for rows2.Next() {
+			var pid, u string
+			if rows2.Scan(&pid, &u) == nil {
+				d.setDataPresent(pid, "live_web_servers", true)
+				d.addCandidate(pid, "URL", u)
+			}
+		}
+		rows2.Close()
+
+		for _, wid := range wildcardIDs {
+			parent := d.targetsByID[wid]
+			for _, child := range d.resolveChildrenForParent(parent, "URL") {
+				if child.TargetID != "" {
+					if tr, ok := d.targetsByID[child.TargetID]; ok {
+						addReachable(tr)
+					}
+				}
+			}
+		}
+	}
+
+	allTargetIDs := make([]string, 0, len(companyIDs)+len(wildcardIDs)+len(urlIDs))
+	allTargetIDs = append(allTargetIDs, companyIDs...)
+	allTargetIDs = append(allTargetIDs, wildcardIDs...)
+	allTargetIDs = append(allTargetIDs, urlIDs...)
+	if len(allTargetIDs) == 0 {
+		return d, nil
+	}
+
+	// 4. Load custom workflows referenced by any reachable target (plus nested workflow_ids).
+	wfIDSet := map[string]bool{}
+	for _, tid := range allTargetIDs {
+		if wfID := d.targetsByID[tid].WorkflowID; wfID != "" {
+			wfIDSet[wfID] = true
+		}
+	}
+	if len(wfIDSet) > 0 {
+		if err := d.loadReferencedWorkflows(ctx, wfIDSet); err != nil {
+			return nil, err
+		}
+	}
+
+	// 5. Load workflow_step_marks for all reachable targets in ONE query.
+	observeProgressQuery("workflow_step_marks")
+	mRows, err := dbPool.Query(ctx, `
+		SELECT scope_target_id::text, step_key, item, state, updated_at
+		  FROM workflow_step_marks
+		 WHERE scope_target_id = ANY($1::uuid[])`, allTargetIDs)
+	if err != nil {
+		return nil, err
+	}
+	for mRows.Next() {
+		var tid string
+		var r progressMarkRow
+		if mRows.Scan(&tid, &r.StepKey, &r.Item, &r.State, &r.UpdatedAt) == nil {
+			if r.Item == "" {
+				if d.marksByTarget[tid] == nil {
+					d.marksByTarget[tid] = map[string]progressMarkRow{}
+				}
+				d.marksByTarget[tid][r.StepKey] = r
+			} else {
+				if d.itemMarksByTarget[tid] == nil {
+					d.itemMarksByTarget[tid] = map[string]map[string]progressMarkRow{}
+				}
+				if d.itemMarksByTarget[tid][r.StepKey] == nil {
+					d.itemMarksByTarget[tid][r.StepKey] = map[string]progressMarkRow{}
+				}
+				d.itemMarksByTarget[tid][r.StepKey][r.Item] = r
+			}
+		}
+	}
+	mRows.Close()
+
+	// 6. Load tool_preferences for all reachable targets + global in ONE query.
+	observeProgressQuery("tool_preferences")
+	pRows, err := dbPool.Query(ctx, `
+		SELECT COALESCE(scope_target_id::text, ''), tool_key
+		  FROM tool_preferences
+		 WHERE turned_off = TRUE
+		   AND (scope_target_id IS NULL OR scope_target_id = ANY($1::uuid[]))`, allTargetIDs)
+	if err != nil {
+		return nil, err
+	}
+	for pRows.Next() {
+		var tid, toolKey string
+		if pRows.Scan(&tid, &toolKey) == nil {
+			if tid == "" {
+				d.globalTurnedOff[toolKey] = true
+			} else {
+				if d.turnedOffByTarget[tid] == nil {
+					d.turnedOffByTarget[tid] = map[string]bool{}
+				}
+				d.turnedOffByTarget[tid][toolKey] = true
+			}
+		}
+	}
+	pRows.Close()
+
+	// 7. Company batched scan & data queries.
+	if len(companyIDs) > 0 {
+		if err := d.loadCompanyBatch(ctx, companyIDs); err != nil {
+			return nil, err
+		}
+	}
+
+	// 8. Wildcard batched scan & data queries.
+	if len(wildcardIDs) > 0 {
+		if err := d.loadWildcardBatch(ctx, wildcardIDs); err != nil {
+			return nil, err
+		}
+	}
+
+	// 9. URL batched scan, vector, manual crawl & data queries.
+	if len(urlIDs) > 0 {
+		if err := d.loadURLBatch(ctx, urlIDs); err != nil {
+			return nil, err
+		}
+	}
+
+	return d, nil
+}
+
+func (d *progressBatchData) loadReferencedWorkflows(ctx context.Context, seedIDs map[string]bool) error {
+	pending := make([]string, 0, len(seedIDs))
+	for id := range seedIDs {
+		pending = append(pending, id)
+	}
+	// Up to 5 levels of workflow references.
+	for depth := 0; depth < 6 && len(pending) > 0; depth++ {
+		observeProgressQuery("custom_workflows")
+		rows, err := dbPool.Query(ctx, `
+			SELECT id::text, name, base, steps
+			  FROM custom_workflows
+			 WHERE id = ANY($1::uuid[])`, pending)
+		if err != nil {
+			return err
+		}
+		var nextPending []string
+		for rows.Next() {
+			var wf CustomWorkflow
+			var rawSteps []byte
+			if err := rows.Scan(&wf.ID, &wf.Name, &wf.Base, &rawSteps); err != nil {
+				rows.Close()
+				return err
+			}
+			_ = json.Unmarshal(rawSteps, &wf.Steps)
+			d.workflowsByID[wf.ID] = wf
+			for _, st := range wf.Steps {
+				if st.WorkflowID != nil && *st.WorkflowID != "" {
+					if _, loaded := d.workflowsByID[*st.WorkflowID]; !loaded {
+						nextPending = append(nextPending, *st.WorkflowID)
+					}
+				}
+			}
+		}
+		rows.Close()
+		pending = nextPending
+	}
+	return nil
+}
+
+func (d *progressBatchData) loadCompanyBatch(ctx context.Context, companyIDs []string) error {
+	observeProgressQuery("company_scans")
+	rows, err := dbPool.Query(ctx, `
+		SELECT 'amass_intel', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM amass_intel_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'metabigor_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM metabigor_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'ip_port_scan', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM ip_port_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'company_metadata', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM company_metadata_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'ctl_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM ctl_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'securitytrails_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM securitytrails_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'github_recon', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM github_recon_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'shodan_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM shodan_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'censys_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM censys_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'investigate', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM investigate_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'amass_enum_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM amass_enum_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'dnsx_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM dnsx_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'cloud_enum', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM cloud_enum_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'katana_company', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM katana_company_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'investigate_fqdns', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM fqdn_investigation_runs WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'nuclei', scope_target_id::text, COALESCE(status, ''), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM nuclei_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3`, companyIDs)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var kind, tid, status string
+		var minFin, maxFin, maxCreated *time.Time
+		if rows.Scan(&kind, &tid, &status, &minFin, &maxFin, &maxCreated) == nil {
+			if activityStatusFinished(kind, status, false, "") {
+				var c, f time.Time
+				if maxCreated != nil {
+					c = *maxCreated
+				}
+				if maxFin != nil {
+					f = *maxFin
+				}
+				d.recordScanFinish(tid, kind, c, f)
+				if minFin != nil {
+					s := d.scanDone[tid][kind]
+					if s.EarliestFinishAt.IsZero() || minFin.Before(s.EarliestFinishAt) {
+						s.EarliestFinishAt = *minFin
+						d.scanDone[tid][kind] = s
+					}
+				}
+			}
+		}
+	}
+	rows.Close()
+
+	// Company data presence & auto-consolidate proof from existing rows.
+	observeProgressQuery("company_data")
+	dRows, err := dbPool.Query(ctx, `
+		SELECT 'network_ranges', scope_target_id::text, MAX(created_at)
+		  FROM consolidated_network_ranges WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2
+		UNION ALL
+		SELECT 'onprem_live_web_servers', ips.scope_target_id::text, MAX(ips.created_at)
+		  FROM live_web_servers lws JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
+		 WHERE ips.scope_target_id = ANY($1::uuid[]) GROUP BY 2
+		UNION ALL
+		SELECT 'consolidated_root_domains', scope_target_id::text, MAX(created_at)
+		  FROM consolidated_company_domains WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2
+		UNION ALL
+		SELECT 'attack_surface_assets', scope_target_id::text, MAX(created_at)
+		  FROM consolidated_attack_surface_assets WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2`, companyIDs)
+	if err != nil {
+		return err
+	}
+	for dRows.Next() {
+		var key, tid string
+		var ts *time.Time
+		if dRows.Scan(&key, &tid, &ts) == nil {
+			d.setDataPresent(tid, key, true)
+			var at time.Time
+			if ts != nil {
+				at = *ts
+			}
+			switch key {
+			case "network_ranges":
+				d.recordScanFinish(tid, "auto:consolidate_network_ranges", at, at)
+			case "consolidated_root_domains":
+				d.recordScanFinish(tid, "auto:consolidate_company_domains", at, at)
+			case "attack_surface_assets":
+				d.recordScanFinish(tid, "auto:consolidate_attack_surface", at, at)
+			}
+		}
+	}
+	dRows.Close()
+
+	// Root domains existence (same sources as CollectCompanyRootDomains; companyIDs is normally 1).
+	for _, cid := range companyIDs {
+		observeProgressQuery("company_root_domains")
+		doms, derr := CollectCompanyRootDomains(ctx, dbPool, cid)
+		if derr == nil && len(doms) > 0 {
+			d.setDataPresent(cid, "root_domains", true)
+		}
+	}
+	return nil
+}
+
+func (d *progressBatchData) loadWildcardBatch(ctx context.Context, wildcardIDs []string) error {
+	observeProgressQuery("wildcard_scans")
+	rows, err := dbPool.Query(ctx, `
+		SELECT 'amass', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM amass_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'sublist3r', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM sublist3r_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'assetfinder', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM assetfinder_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'gau', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM gau_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'ctl', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM ctl_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'subfinder', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM subfinder_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'httpx', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at),
+		       BOOL_OR(NULLIF(BTRIM(COALESCE(result, '')), '') IS NOT NULL)
+		  FROM httpx_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'shuffledns', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at),
+		       BOOL_OR(NULLIF(BTRIM(COALESCE(result, '')), '') IS NOT NULL)
+		  FROM shuffledns_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'cewl', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at),
+		       BOOL_OR(NULLIF(BTRIM(COALESCE(result, '')), '') IS NOT NULL)
+		  FROM cewl_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'shufflednscustom', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at),
+		       BOOL_OR(NULLIF(BTRIM(COALESCE(result, '')), '') IS NOT NULL)
+		  FROM shufflednscustom_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'gospider', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at),
+		       BOOL_OR(NULLIF(BTRIM(COALESCE(result, '')), '') IS NOT NULL)
+		  FROM gospider_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'subdomainizer', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at),
+		       BOOL_OR(NULLIF(BTRIM(COALESCE(result, '')), '') IS NOT NULL)
+		  FROM subdomainizer_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'metadata', scope_target_id::text, COALESCE(status, ''), COALESCE(cancel_requested, FALSE), MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM metadata_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3, 4
+		UNION ALL
+		SELECT 'nuclei', scope_target_id::text, COALESCE(status, ''), FALSE, MIN(COALESCE(finished_at, created_at)), MAX(COALESCE(finished_at, created_at)), MAX(created_at), FALSE
+		  FROM nuclei_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3`, wildcardIDs)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var kind, tid, status string
+		var cancelReq, hasResult bool
+		var minFin, maxFin, maxCreated *time.Time
+		if rows.Scan(&kind, &tid, &status, &cancelReq, &minFin, &maxFin, &maxCreated, &hasResult) == nil {
+			if activityStatusFinished(kind, status, cancelReq, "") {
+				var c, f time.Time
+				if maxCreated != nil {
+					c = *maxCreated
+				}
+				if maxFin != nil {
+					f = *maxFin
+				}
+				d.recordScanFinish(tid, kind, c, f)
+				if minFin != nil {
+					s := d.scanDone[tid][kind]
+					if s.EarliestFinishAt.IsZero() || minFin.Before(s.EarliestFinishAt) {
+						s.EarliestFinishAt = *minFin
+						d.scanDone[tid][kind] = s
+					}
+				}
+				if hasResult {
+					switch kind {
+					case "shuffledns", "cewl", "shufflednscustom":
+						d.setDataPresent(tid, "brute_force_results", true)
+					case "gospider", "subdomainizer":
+						d.setDataPresent(tid, "crawl_results", true)
+					}
+				}
+			}
+		}
+	}
+	rows.Close()
+
+	observeProgressQuery("wildcard_consolidated_subdomains")
+	cRows, err := dbPool.Query(ctx, `
+		SELECT scope_target_id::text, MAX(created_at)
+		  FROM consolidated_subdomains
+		 WHERE scope_target_id = ANY($1::uuid[])
+		 GROUP BY 1`, wildcardIDs)
+	if err != nil {
+		return err
+	}
+	for cRows.Next() {
+		var tid string
+		var ts *time.Time
+		if cRows.Scan(&tid, &ts) == nil && ts != nil {
+			d.consolidateSubAt[tid] = *ts
+		}
+	}
+	cRows.Close()
+	return nil
+}
+
+func (d *progressBatchData) loadURLBatch(ctx context.Context, urlIDs []string) error {
+	observeProgressQuery("url_scans")
+	rows, err := dbPool.Query(ctx, `
+		SELECT 'waf_probe', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM waf_probe_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'flow_detection', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM flow_detection_runs WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'waybackurls', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM waybackurls_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'linkfinder_url', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM linkfinder_url_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'gau_url', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM gau_url_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'katana_url', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM katana_url_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'gospider_url', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM gospider_url_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'endpoint_consolidation', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, updated_at, created_at)), MAX(created_at)
+		  FROM endpoint_consolidation_runs WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'endpoint_scan', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM endpoint_scan_runs WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'arjun', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM arjun_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'x8', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM x8_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'fuzz_run', scope_target_id::text, COALESCE(status, ''), COALESCE(cancel_requested, FALSE), MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM fuzz_runs WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3, 4
+		UNION ALL
+		SELECT 'ffuf_url', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM ffuf_url_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'ffuf', scope_target_id::text, COALESCE(status, ''), FALSE, MAX(COALESCE(finished_at, created_at)), MAX(created_at)
+		  FROM ffuf_scans WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3
+		UNION ALL
+		SELECT 'reflection_probe', scope_target_id::text, COALESCE(status, ''), COALESCE(cancel_requested, FALSE), MAX(COALESCE(finished_at, completed_at, created_at)), MAX(created_at)
+		  FROM vector_reflection_runs WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3, 4
+		UNION ALL
+		SELECT 'triage_run', scope_target_id::text, COALESCE(status, ''), COALESCE(cancel_requested, FALSE), MAX(COALESCE(finished_at, completed_at, created_at)), MAX(created_at)
+		  FROM triage_runs WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2, 3, 4`, urlIDs)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var kind, tid, status string
+		var cancelReq bool
+		var maxFin, maxCreated *time.Time
+		if rows.Scan(&kind, &tid, &status, &cancelReq, &maxFin, &maxCreated) == nil {
+			if activityStatusFinished(kind, status, cancelReq, "") {
+				var c, f time.Time
+				if maxCreated != nil {
+					c = *maxCreated
+				}
+				if maxFin != nil {
+					f = *maxFin
+				}
+				d.recordScanFinish(tid, kind, c, f)
+			}
+		}
+	}
+	rows.Close()
+
+	// Vector scans grouped by (scope_target_id, category, tool, status, cancel_requested).
+	observeProgressQuery("url_vector_scans")
+	vRows, err := dbPool.Query(ctx, `
+		SELECT scope_target_id::text, COALESCE(category, ''), COALESCE(tool, ''), COALESCE(status, ''),
+		       COALESCE(cancel_requested, FALSE), MAX(COALESCE(finished_at, completed_at, created_at))
+		  FROM vector_scans
+		 WHERE scope_target_id = ANY($1::uuid[])
+		 GROUP BY 1, 2, 3, 4, 5`, urlIDs)
+	if err != nil {
+		return err
+	}
+	for vRows.Next() {
+		var tid, cat, tool, status string
+		var cancelReq bool
+		var maxFin *time.Time
+		if vRows.Scan(&tid, &cat, &tool, &status, &cancelReq, &maxFin) == nil {
+			if activityStatusFinished("vector_scan", status, cancelReq, "") {
+				if d.vectorDone[tid] == nil {
+					d.vectorDone[tid] = map[string]time.Time{}
+				}
+				key := strings.ToLower(strings.TrimSpace(cat)) + "|" + strings.ToLower(strings.TrimSpace(tool))
+				var f time.Time
+				if maxFin != nil {
+					f = *maxFin
+				}
+				if prev, ok := d.vectorDone[tid][key]; !ok || f.After(prev) {
+					d.vectorDone[tid][key] = f
+				}
+			}
+		}
+	}
+	vRows.Close()
+
+	// Manual crawl sessions: finished session with at least one captured request.
+	observeProgressQuery("url_manual_crawl")
+	mcRows, err := dbPool.Query(ctx, `
+		SELECT scope_target_id::text, MAX(COALESCE(ended_at, created_at))
+		  FROM manual_crawl_sessions
+		 WHERE scope_target_id = ANY($1::uuid[])
+		   AND LOWER(COALESCE(status, '')) IN ('completed', 'stopped')
+		   AND COALESCE(request_count, 0) > 0
+		 GROUP BY 1`, urlIDs)
+	if err != nil {
+		return err
+	}
+	for mcRows.Next() {
+		var tid string
+		var ts *time.Time
+		if mcRows.Scan(&tid, &ts) == nil && ts != nil {
+			d.manualCrawlDone[tid] = *ts
+		}
+	}
+	mcRows.Close()
+
+	// URL data existence + attack vector consolidation proof from existing rows.
+	batchParamElig := strings.Replace(ParamEnumEligibility, "scope_target_id = $1", "scope_target_id = ANY($1::uuid[])", 1)
+	observeProgressQuery("url_data")
+	uRows, err := dbPool.Query(ctx, `
+		SELECT 'valid_endpoints', scope_target_id::text, MAX(last_seen)
+		  FROM consolidated_url_endpoints WHERE `+batchParamElig+` GROUP BY 2
+		UNION ALL
+		SELECT 'attack_vectors', scope_target_id::text, MAX(last_seen)
+		  FROM attack_vectors WHERE scope_target_id = ANY($1::uuid[]) AND deleted_at IS NULL GROUP BY 2`, urlIDs)
+	if err != nil {
+		return err
+	}
+	for uRows.Next() {
+		var key, tid string
+		var ts *time.Time
+		if uRows.Scan(&key, &tid, &ts) == nil {
+			d.setDataPresent(tid, key, true)
+			if key == "attack_vectors" {
+				var at time.Time
+				if ts != nil {
+					at = *ts
+				}
+				d.recordScanFinish(tid, "auto:consolidate_attack_vectors", at, at)
+			}
+		}
+	}
+	uRows.Close()
+	return nil
+}
+
+func earliestFinishAcross(scans map[string]scanFinishSummary, kinds ...string) time.Time {
+	var best time.Time
+	for _, k := range kinds {
+		s, ok := scans[k]
+		if !ok || !s.Done || s.EarliestFinishAt.IsZero() {
+			continue
+		}
+		if best.IsZero() || s.EarliestFinishAt.Before(best) {
+			best = s.EarliestFinishAt
+		}
+	}
+	return best
+}
+
+func (d *progressBatchData) evaluateStepProof(targetID string, step LessonStepDef) (bool, *time.Time) {
+	scans := d.scanDone[targetID]
+	switch {
+	case step.ManualCrawl:
+		if ts, ok := d.manualCrawlDone[targetID]; ok {
+			t := ts
+			return true, &t
+		}
+		if m, ok := d.getMark(targetID, step.Key); ok && m.State == "done" {
+			t := m.UpdatedAt
+			return true, &t
+		}
+		return false, nil
+
+	case step.Type == "hand":
+		if m, ok := d.getMark(targetID, step.Key); ok && m.State == "done" {
+			t := m.UpdatedAt
+			return true, &t
+		}
+		return false, nil
+
+	case step.VectorTool != "":
+		if vm := d.vectorDone[targetID]; vm != nil {
+			key := strings.ToLower(step.VectorCategory) + "|" + strings.ToLower(step.VectorTool)
+			if ts, ok := vm[key]; ok {
+				t := ts
+				return true, &t
+			}
+		}
+		return false, nil
+
+	case step.WildcardRound > 0 && step.AutoKind == "consolidate_subdomains":
+		// Latest consolidation time is max(consolidated_subdomains.created_at, any wildcard consolidate done mark).
+		var latest time.Time
+		if ts, ok := d.consolidateSubAt[targetID]; ok && ts.After(latest) {
+			latest = ts
+		}
+		for _, mk := range []string{
+			"wildcard/consolidate-round-1/consolidate",
+			"wildcard/consolidate-round-2/consolidate",
+			"wildcard/consolidate-round-3/consolidate",
+		} {
+			if m, ok := d.getMark(targetID, mk); ok && m.State == "done" && m.UpdatedAt.After(latest) {
+				latest = m.UpdatedAt
+			}
+		}
+		if latest.IsZero() {
+			return false, nil
+		}
+		switch step.WildcardRound {
+		case 1:
+			t := latest
+			return true, &t
+		case 2:
+			bfAt := earliestFinishAcross(scans, "shuffledns", "cewl", "shufflednscustom")
+			if !bfAt.IsZero() && latest.After(bfAt) {
+				t := latest
+				return true, &t
+			}
+			return false, nil
+		case 3:
+			jsAt := earliestFinishAcross(scans, "gospider", "subdomainizer")
+			if !jsAt.IsZero() && latest.After(jsAt) {
+				t := latest
+				return true, &t
+			}
+			return false, nil
+		}
+		return false, nil
+
+	case step.WildcardRound > 0 && len(step.ScanKinds) == 1 && step.ScanKinds[0] == "httpx":
+		s, ok := scans["httpx"]
+		if !ok || !s.Done {
+			return false, nil
+		}
+		switch step.WildcardRound {
+		case 1:
+			t := s.LatestFinishAt
+			return true, &t
+		case 2:
+			bfAt := earliestFinishAcross(scans, "shuffledns", "cewl", "shufflednscustom")
+			if !bfAt.IsZero() && s.LatestCreatedAt.After(bfAt) {
+				t := s.LatestFinishAt
+				return true, &t
+			}
+			return false, nil
+		case 3:
+			jsAt := earliestFinishAcross(scans, "gospider", "subdomainizer")
+			if !jsAt.IsZero() && s.LatestCreatedAt.After(jsAt) {
+				t := s.LatestFinishAt
+				return true, &t
+			}
+			return false, nil
+		}
+		return false, nil
+
+	case step.Type == "auto":
+		// Proof from either scan table (e.g. endpoint_consolidation), existing consolidated rows,
+		// or the server-written done mark (which covers 0-row consolidations).
+		var latest time.Time
+		found := false
+		for _, k := range step.ScanKinds {
+			if s, ok := scans[k]; ok && s.Done {
+				found = true
+				if s.LatestFinishAt.After(latest) {
+					latest = s.LatestFinishAt
+				}
+			}
+		}
+		if step.AutoKind != "" {
+			if s, ok := scans["auto:"+step.AutoKind]; ok && s.Done {
+				found = true
+				if s.LatestFinishAt.After(latest) {
+					latest = s.LatestFinishAt
+				}
+			}
+		}
+		if m, ok := d.getMark(targetID, step.Key); ok && m.State == "done" {
+			found = true
+			if m.UpdatedAt.After(latest) {
+				latest = m.UpdatedAt
+			}
+		}
+		if found {
+			t := latest
+			return true, &t
+		}
+		return false, nil
+
+	default:
+		var latest time.Time
+		found := false
+		for _, k := range step.ScanKinds {
+			if s, ok := scans[k]; ok && s.Done {
+				found = true
+				if s.LatestFinishAt.After(latest) {
+					latest = s.LatestFinishAt
+				}
+			}
+		}
+		if found {
+			t := latest
+			return true, &t
+		}
+		return false, nil
+	}
+}
+
+type effectiveSection struct {
+	CatalogSection
+	TitleOverride string
+	OffTools      map[string]bool
+	ChildWfID     *string
+}
+
+func (d *progressBatchData) effectiveSectionsFor(target targetRowInfo) ([]effectiveSection, *string) {
+	base := strings.ToLower(strings.TrimSpace(target.Type))
+	baseSections := d.sectionsByWf[base]
+	if target.WorkflowID == "" {
+		out := make([]effectiveSection, 0, len(baseSections))
+		for _, sec := range baseSections {
+			out = append(out, effectiveSection{CatalogSection: sec})
+		}
+		return out, nil
+	}
+	wf, ok := d.workflowsByID[target.WorkflowID]
+	if !ok || !strings.EqualFold(wf.Base, base) {
+		out := make([]effectiveSection, 0, len(baseSections))
+		for _, sec := range baseSections {
+			out = append(out, effectiveSection{CatalogSection: sec})
+		}
+		return out, nil
+	}
+	byID := map[string]CatalogSection{}
+	for _, sec := range baseSections {
+		byID[sec.ID] = sec
+	}
+	out := make([]effectiveSection, 0, len(wf.Steps))
+	for _, st := range wf.Steps {
+		sec, ok := byID[st.ID]
+		if !ok {
+			continue
+		}
+		off := map[string]bool{}
+		for _, tk := range st.OffTools {
+			off[tk] = true
+		}
+		title := sec.Title
+		if strings.TrimSpace(st.Title) != "" {
+			title = strings.TrimSpace(st.Title)
+		}
+		out = append(out, effectiveSection{
+			CatalogSection: sec,
+			TitleOverride:  title,
+			OffTools:       off,
+			ChildWfID:      st.WorkflowID,
+		})
+	}
+	wfID := wf.ID
+	return out, &wfID
+}
+
+func (d *progressBatchData) childWorkflowLessonCount(childType string, wfID *string) int {
+	base := strings.ToLower(strings.TrimSpace(childType))
+	if wfID != nil && *wfID != "" {
+		if wf, ok := d.workflowsByID[*wfID]; ok && strings.EqualFold(wf.Base, base) {
+			if len(wf.Steps) > 0 {
+				return len(wf.Steps)
+			}
+		}
+	}
+	return len(d.sectionsByWf[base])
+}
+
+func (d *progressBatchData) computeTarget(targetID string, cache map[string]*TargetProgress, visiting map[string]bool) *TargetProgress {
+	if cached, ok := cache[targetID]; ok {
+		return cached
+	}
+	target, ok := d.targetsByID[targetID]
+	if !ok {
+		return nil
+	}
+	if visiting[targetID] {
+		return &TargetProgress{TargetID: targetID, Type: target.Type}
+	}
+	visiting[targetID] = true
+	defer delete(visiting, targetID)
+
+	base := strings.ToLower(strings.TrimSpace(target.Type))
+	sections, activeWfID := d.effectiveSectionsFor(target)
+
+	// Map each data key to the sections in THIS workflow that give it.
+	givers := map[string][]string{}
+	sectionByID := map[string]effectiveSection{}
+	for _, sec := range sections {
+		sectionByID[sec.ID] = sec
+		if sec.Gives != nil && *sec.Gives != "" {
+			givers[*sec.Gives] = append(givers[*sec.Gives], sec.ID)
+		}
+	}
+
+	lessons := make([]LessonProgress, len(sections))
+	lessonHasRealRun := make([]bool, len(sections))
+
+	// First pass: evaluate each lesson's own steps or nested targets.
+	for i, sec := range sections {
+		title := sec.Title
+		if sec.TitleOverride != "" {
+			title = sec.TitleOverride
+		}
+		secKey := base + "/" + sec.ID
+		if nestedDef, isNested := LookupNestedSection(secKey); isNested {
+			lessons[i], lessonHasRealRun[i] = d.evaluateNestedLesson(target, sec, title, nestedDef, cache, visiting)
+			continue
+		}
+
+		stepDefs := LessonStepsFor(base, sec.ID)
+		stepOut := make([]StepProgress, 0, len(stepDefs))
+		doneCount := 0
+		countedSteps := 0
+		allSkipped := true
+		anyNothing := false
+		hasRealRun := false
+
+		for _, sd := range stepDefs {
+			turnedOff := d.isToolTurnedOff(target.ID, sd.ToolKey) || (sec.OffTools != nil && sec.OffTools[sd.ToolKey])
+			if turnedOff {
+				stepOut = append(stepOut, StepProgress{
+					Key:       sd.Key,
+					Type:      sd.Type,
+					State:     "skipped",
+					TurnedOff: true,
+				})
+				continue
+			}
+
+			done, at := d.evaluateStepProof(target.ID, sd)
+			if done {
+				hasRealRun = true
+				doneCount++
+				countedSteps++
+				allSkipped = false
+				stepOut = append(stepOut, StepProgress{
+					Key:   sd.Key,
+					Type:  sd.Type,
+					State: "done",
+					At:    at,
+				})
+				continue
+			}
+
+			if mark, ok := d.getMark(target.ID, sd.Key); ok {
+				if mark.State == "skipped" {
+					stepOut = append(stepOut, StepProgress{
+						Key:   sd.Key,
+						Type:  sd.Type,
+						State: "skipped",
+					})
+					continue
+				}
+				if mark.State == "nothing" {
+					anyNothing = true
+					allSkipped = false
+					stepOut = append(stepOut, StepProgress{
+						Key:   sd.Key,
+						Type:  sd.Type,
+						State: "nothing",
+					})
+					continue
+				}
+			}
+
+			countedSteps++
+			allSkipped = false
+			stepOut = append(stepOut, StepProgress{
+				Key:   sd.Key,
+				Type:  sd.Type,
+				State: "todo",
+			})
+		}
+
+		lessonHasRealRun[i] = hasRealRun
+		lp := LessonProgress{
+			Path:       sec.ID,
+			Title:      title,
+			StepsDone:  doneCount,
+			StepsTotal: countedSteps,
+			Steps:      stepOut,
+		}
+		if countedSteps == 0 {
+			if anyNothing && !allSkipped {
+				lp.State = "nothing"
+			} else {
+				lp.State = "skipped"
+			}
+			lp.Percent = 0
+			lp.rawPercent = 0
+		} else {
+			lp.rawPercent = 100.0 * float64(doneCount) / float64(countedSteps)
+			lp.Percent = RoundProgressPercent(lp.rawPercent, doneCount == countedSteps, doneCount == 0)
+			if doneCount == countedSteps {
+				lp.State = "done"
+			} else {
+				lp.State = "open"
+			}
+		}
+		lessons[i] = lp
+	}
+
+	// Second pass (fixed-point): apply "Nothing to do" for lessons whose `needs` data is absent
+	// after every upstream provider lesson in this workflow has finished (done, skipped, or nothing).
+	idxByPath := map[string]int{}
+	for i, lp := range lessons {
+		idxByPath[lp.Path] = i
+	}
+	isTerminal := func(st string) bool {
+		return st == "done" || st == "skipped" || st == "nothing"
+	}
+	for pass := 0; pass < 6; pass++ {
+		changed := false
+		for i, sec := range sections {
+			if sec.Needs == nil || *sec.Needs == "" {
+				continue
+			}
+			need := *sec.Needs
+			hasNeed := d.hasData(target.ID, need)
+			if !hasNeed && lessons[i].Nested != nil && lessons[i].Nested.Found > 0 {
+				hasNeed = true
+			}
+			if hasNeed {
+				lessons[i].Locked = false
+				continue
+			}
+			// Never override a lesson that already has a real run.
+			if lessonHasRealRun[i] {
+				continue
+			}
+			// Gather upstream providers of `need`, excluding any downstream section that depends
+			// on what this section itself gives (avoids the wildcard round-3 / js-discovery cycle).
+			providers := givers[need]
+			upstreamCount := 0
+			allUpstreamTerminal := true
+			for _, pid := range providers {
+				if pid == sec.ID {
+					continue
+				}
+				pSec := sectionByID[pid]
+				if sec.Gives != nil && *sec.Gives != "" && pSec.Needs != nil && *pSec.Needs == *sec.Gives {
+					continue
+				}
+				upstreamCount++
+				pIdx, ok := idxByPath[pid]
+				if !ok || !isTerminal(lessons[pIdx].State) {
+					allUpstreamTerminal = false
+					break
+				}
+			}
+			if upstreamCount > 0 && allUpstreamTerminal {
+				if lessons[i].State != "nothing" && lessons[i].State != "skipped" {
+					lessons[i].State = "nothing"
+					lessons[i].Percent = 0
+					lessons[i].rawPercent = 0
+					lessons[i].StepsDone = 0
+					lessons[i].StepsTotal = 0
+					lessons[i].Locked = false
+					for si := range lessons[i].Steps {
+						if lessons[i].Steps[si].State == "todo" {
+							lessons[i].Steps[si].State = "nothing"
+						}
+					}
+					changed = true
+				}
+			} else if lessons[i].State == "open" {
+				lessons[i].Locked = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	// Compute overall workflow progress (Rule 7: every counted lesson weighs the same).
+	var sumRaw float64
+	lessonsDone := 0
+	lessonsTotal := 0
+	var firstOpenUnlocked *NextLessonRef
+	var firstOpenAny *NextLessonRef
+	for _, lp := range lessons {
+		if lp.State == "skipped" || lp.State == "nothing" {
+			continue
+		}
+		lessonsTotal++
+		sumRaw += lp.rawPercent
+		if lp.State == "done" {
+			lessonsDone++
+		} else if lp.State == "open" {
+			ref := &NextLessonRef{Path: lp.Path, Title: lp.Title}
+			if firstOpenAny == nil {
+				firstOpenAny = ref
+			}
+			if !lp.Locked && firstOpenUnlocked == nil {
+				firstOpenUnlocked = ref
+			}
+		}
+	}
+
+	var rawTotal float64
+	allDone := false
+	noneDone := true
+	if lessonsTotal > 0 {
+		rawTotal = sumRaw / float64(lessonsTotal)
+		allDone = lessonsDone == lessonsTotal
+		noneDone = sumRaw == 0
+	}
+	nextLesson := firstOpenUnlocked
+	if nextLesson == nil {
+		nextLesson = firstOpenAny
+	}
+
+	res := &TargetProgress{
+		TargetID:     target.ID,
+		Type:         target.Type,
+		WorkflowID:   activeWfID,
+		Percent:      RoundProgressPercent(rawTotal, allDone, noneDone),
+		LessonsDone:  lessonsDone,
+		LessonsTotal: lessonsTotal,
+		NextLesson:   nextLesson,
+		Lessons:      lessons,
+		rawPercent:   rawTotal,
+		allDone:      allDone,
+		noneDone:     noneDone,
+	}
+	cache[targetID] = res
+	return res
+}
+
+func (d *progressBatchData) evaluateNestedLesson(
+	parent targetRowInfo,
+	sec effectiveSection,
+	title string,
+	nestedDef LessonNestedDef,
+	cache map[string]*TargetProgress,
+	visiting map[string]bool,
+) (LessonProgress, bool) {
+	children := d.resolveChildrenForParent(parent, nestedDef.ChildType)
+	lessonsEach := d.childWorkflowLessonCount(nestedDef.ChildType, sec.ChildWfID)
+
+	found := len(children)
+	finished := 0
+	leftOut := 0
+	counted := 0
+	var sumRaw float64
+	hasRealProgress := false
+	percents := make([]int, 0, min(found, 40))
+
+	for _, ch := range children {
+		if d.isItemLeftOut(parent.ID, nestedDef.StepKey, ch.ItemKey) {
+			leftOut++
+			continue
+		}
+		counted++
+		var childRaw float64
+		childPct := 0
+		childDone := false
+		if ch.TargetID != "" {
+			if cp := d.computeTarget(ch.TargetID, cache, visiting); cp != nil {
+				childRaw = cp.rawPercent
+				childPct = cp.Percent
+				childDone = cp.allDone && cp.LessonsTotal > 0
+				if childRaw > 0 {
+					hasRealProgress = true
+				}
+			}
+		}
+		if childDone {
+			finished++
+			sumRaw += 100.0
+		} else {
+			sumRaw += childRaw
+		}
+		percents = append(percents, childPct)
+	}
+
+	// Sort percents descending so segmented bar shows finished/started targets on the left.
+	sort.Slice(percents, func(i, j int) bool { return percents[i] > percents[j] })
+	if len(percents) > 40 {
+		percents = nil
+	}
+
+	nested := &NestedProgress{
+		Over:        "targets",
+		ChildType:   nestedDef.ChildType,
+		LessonsEach: lessonsEach,
+		Found:       found,
+		Finished:    finished,
+		LeftOut:     leftOut,
+		WorkflowID:  sec.ChildWfID,
+		Percents:    percents,
+	}
+
+	lp := LessonProgress{
+		Path:   sec.ID,
+		Title:  title,
+		Nested: nested,
+	}
+
+	// Whole-lesson skip mark (when user explicitly skipped the nested workflow lesson).
+	if m, ok := d.getMark(parent.ID, nestedDef.StepKey); ok && m.State == "skipped" && !hasRealProgress {
+		lp.State = "skipped"
+		lp.Percent = 0
+		lp.rawPercent = 0
+		return lp, false
+	}
+
+	if counted == 0 {
+		if leftOut > 0 {
+			lp.State = "skipped"
+		} else {
+			lp.State = "open"
+		}
+		lp.Percent = 0
+		lp.rawPercent = 0
+		return lp, hasRealProgress
+	}
+
+	avg := sumRaw / float64(counted)
+	allDone := finished == counted
+	noneDone := sumRaw == 0
+	lp.rawPercent = avg
+	lp.Percent = RoundProgressPercent(avg, allDone, noneDone)
+	if allDone {
+		lp.State = "done"
+	} else {
+		lp.State = "open"
+	}
+	return lp, hasRealProgress
+}
+
+// ComputeTargetProgress computes the full authoritative progress tree for one target.
+func ComputeTargetProgress(ctx context.Context, targetID string, user *AuthUser) (*TargetProgress, error) {
+	d, err := loadProgressBatch(ctx, []string{targetID}, user)
+	if err != nil {
+		return nil, err
+	}
+	cache := map[string]*TargetProgress{}
+	res := d.computeTarget(targetID, cache, map[string]bool{})
+	if res == nil {
+		return nil, pgx.ErrNoRows
+	}
+	return res, nil
+}
+
+// ComputeChildProgressSummaries computes per-child progress fields (percent, lessons_done,
+// lessons_total, next_lesson, left_out) for GET /scopetarget/{id}/children using the same
+// batched server progress calculation.
+func ComputeChildProgressSummaries(
+	ctx context.Context,
+	parentID, parentType, childType string,
+	items []scopeTargetChildItem,
+	user *AuthUser,
+) (map[string]ChildProgressSummary, error) {
+	d, err := loadProgressBatch(ctx, []string{parentID}, user)
+	if err != nil {
+		return nil, err
+	}
+	stepKey := strings.ToLower(strings.TrimSpace(parentType)) + "/" + strings.ToLower(strings.TrimSpace(childType)) + "-workflow"
+	cache := map[string]*TargetProgress{}
+	out := make(map[string]ChildProgressSummary, len(items))
+
+	defaultLessonsTotal := len(d.sectionsByWf[strings.ToLower(strings.TrimSpace(childType))])
+
+	for _, it := range items {
+		mk := NormalizeNestedItemKey(childType, it.Name)
+		leftOut := d.isItemLeftOut(parentID, stepKey, mk)
+		summary := ChildProgressSummary{
+			LessonsTotal: defaultLessonsTotal,
+			LeftOut:      leftOut,
+		}
+		if it.TargetID != nil && *it.TargetID != "" {
+			if cp := d.computeTarget(*it.TargetID, cache, map[string]bool{}); cp != nil {
+				summary.Percent = cp.Percent
+				summary.LessonsDone = cp.LessonsDone
+				summary.LessonsTotal = cp.LessonsTotal
+				summary.NextLesson = cp.NextLesson
+			}
+		}
+		out[mk] = summary
+	}
+	return out, nil
+}
+
+// RecordServerStepDone writes a server-originated "done" mark (used by consolidate handlers so
+// zero-result consolidations still mark their step complete).
+func RecordServerStepDone(ctx context.Context, scopeTargetID, stepKey string) {
+	if dbPool == nil {
+		return
+	}
+	if _, err := uuid.Parse(strings.TrimSpace(scopeTargetID)); err != nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, err := dbPool.Exec(ctx, `
+		INSERT INTO workflow_step_marks (scope_target_id, step_key, item_hash, item, state, set_by, updated_at)
+		VALUES ($1::uuid, $2, '', '', 'done', NULL, NOW())
+		ON CONFLICT (scope_target_id, step_key, item_hash)
+		DO UPDATE SET state = 'done', updated_at = NOW()`,
+		strings.TrimSpace(scopeTargetID), strings.TrimSpace(stepKey))
+	if err != nil {
+		log.Printf("[PROGRESS] record server step done (%s, %s): %v", scopeTargetID, stepKey, err)
+	}
+}
+
+// HandleGetScopeTargetProgress answers GET /scopetarget/{id}/progress.
+func HandleGetScopeTargetProgress(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	targetID := strings.TrimSpace(mux.Vars(r)["id"])
+	if _, err := uuid.Parse(targetID); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_scope_target_id", "scope_target_id must be a valid UUID")
+		return
+	}
+
+	progress, err := ComputeTargetProgress(ctx, targetID, AuthUserFromContext(ctx))
+	if errors.Is(err, pgx.ErrNoRows) {
+		WriteError(w, http.StatusNotFound, "not_found", "Scope target not found")
+		return
+	}
+	if err != nil {
+		log.Printf("[PROGRESS] compute target %s: %v", targetID, err)
+		WriteError(w, http.StatusInternalServerError, "progress_error", "Failed computing target progress")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(progress)
+}
+
+type putProgressMarkRequest struct {
+	Step  string `json:"step"`
+	Item  string `json:"item"`
+	State string `json:"state"`
+}
+
+// HandlePutScopeTargetProgressMark answers PUT /scopetarget/{id}/progress/marks.
+func HandlePutScopeTargetProgressMark(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	targetID := strings.TrimSpace(mux.Vars(r)["id"])
+	if _, err := uuid.Parse(targetID); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_scope_target_id", "scope_target_id must be a valid UUID")
+		return
+	}
+
+	var req putProgressMarkRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_body", "Request body must be valid JSON")
+		return
+	}
+
+	stepKey := strings.TrimSpace(req.Step)
+	rawItem := strings.TrimSpace(req.Item)
+	state := strings.TrimSpace(req.State)
+
+	if stepKey == "" || len(stepKey) > 160 {
+		WriteError(w, http.StatusBadRequest, "invalid_step", "A valid step key is required")
+		return
+	}
+	if state != "" && state != "done" && state != "skipped" {
+		WriteError(w, http.StatusBadRequest, "invalid_state", "state must be 'done', 'skipped', or empty")
+		return
+	}
+
+	var targetType string
+	err := dbPool.QueryRow(ctx, `SELECT type FROM scope_targets WHERE id = $1::uuid`, targetID).Scan(&targetType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		WriteError(w, http.StatusNotFound, "not_found", "Scope target not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "db_error", "Failed loading scope target")
+		return
+	}
+	targetBase := strings.ToLower(strings.TrimSpace(targetType))
+
+	normItem := ""
+	if nestedDef, isNested := LookupNestedSection(stepKey); isNested {
+		if nestedDef.Workflow != targetBase {
+			WriteError(w, http.StatusBadRequest, "step_target_mismatch", "Step key does not belong to this target workflow")
+			return
+		}
+		if state == "done" {
+			WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Nested workflows cannot be marked done by hand")
+			return
+		}
+		if rawItem != "" {
+			normItem = NormalizeNestedItemKey(nestedDef.ChildType, rawItem)
+			if normItem == "" || len(normItem) > 2048 {
+				WriteError(w, http.StatusBadRequest, "invalid_item", "Item must be between 1 and 2048 characters")
+				return
+			}
+		}
+	} else if stepDef, ok := LookupLessonStep(stepKey); ok {
+		if stepDef.Workflow != targetBase {
+			WriteError(w, http.StatusBadRequest, "step_target_mismatch", "Step key does not belong to this target workflow")
+			return
+		}
+		if rawItem != "" {
+			WriteError(w, http.StatusBadRequest, "unexpected_item", "item is only allowed on nested workflow steps")
+			return
+		}
+		if state == "done" && !stepDef.AllowsUserDone {
+			WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Tool steps are finished by running the tool, not by marking done")
+			return
+		}
+	} else {
+		WriteError(w, http.StatusBadRequest, "unknown_step", "Unknown step key")
+		return
+	}
+
+	itemHash := MarkItemHash(normItem)
+	if state == "" {
+		_, err = dbPool.Exec(ctx, `
+			DELETE FROM workflow_step_marks
+			 WHERE scope_target_id = $1::uuid AND step_key = $2 AND item_hash = $3 AND state <> 'nothing'`,
+			targetID, stepKey, itemHash)
+	} else {
+		var setBy any
+		if user := AuthUserFromContext(ctx); user != nil {
+			if _, uerr := uuid.Parse(strings.TrimSpace(user.ID)); uerr == nil {
+				setBy = strings.TrimSpace(user.ID)
+			}
+		}
+		_, err = dbPool.Exec(ctx, `
+			INSERT INTO workflow_step_marks (scope_target_id, step_key, item_hash, item, state, set_by, updated_at)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6, NOW())
+			ON CONFLICT (scope_target_id, step_key, item_hash)
+			DO UPDATE SET item = EXCLUDED.item, state = EXCLUDED.state, set_by = EXCLUDED.set_by, updated_at = NOW()`,
+			targetID, stepKey, itemHash, normItem, state, setBy)
+	}
+	if err != nil {
+		log.Printf("[PROGRESS] write mark (%s, %s, %q -> %q): %v", targetID, stepKey, normItem, state, err)
+		WriteError(w, http.StatusInternalServerError, "db_error", "Failed saving progress mark")
+		return
+	}
+
+	progress, err := ComputeTargetProgress(ctx, targetID, AuthUserFromContext(ctx))
+	if err != nil {
+		log.Printf("[PROGRESS] recompute target %s after mark: %v", targetID, err)
+		WriteError(w, http.StatusInternalServerError, "progress_error", "Failed computing updated progress")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(progress)
+}

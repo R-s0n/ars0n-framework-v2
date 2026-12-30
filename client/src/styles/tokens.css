@@ -224,6 +224,16 @@
   --modal-xl: min(96rem, calc(100vw - 64px));
   --progress-fill: var(--info-icon);
   --progress-track: var(--surface-raised);
+  --nested-edge: #8a8a8a;
+  --nested-stack-mid-bg: #2b2b2b;
+  --nested-stack-edge: #5a5a5a;
+  --nested-card-fill: rgba(255, 255, 255, 0.045);
+  --ring-track: #5a5a5a;
+  --bar-track-nested: #565656;
+  --text-muted-strong: #d0d0d0;
+  --rail-active-bg: #3a3a3a;
+  --check-ink: #16281e;
+  --duration-progress: 500ms;
   --z-targetbar: 1020;
   --z-toolbar: 1030;
   --z-menu: 1040;

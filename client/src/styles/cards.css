@@ -786,4 +786,148 @@ button.af-tool-repo {
   color: var(--text-tertiary);
 }
 
+/* Lesson step rows (CardGrid + ToolCard + StepList inside a lesson) */
+.af-cards.af-cards--lesson {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+}
+
+.af-cards.af-cards--lesson .af-cards-endrow {
+  border-top: 1px solid var(--border-hairline);
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+}
+
+.af-lesson-step-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+}
+
+.af-lesson-step-row + .af-lesson-step-row,
+.af-lesson-pipeline-block + .af-lesson-step-row,
+.af-lesson-step-row + .af-lesson-pipeline-block {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-lesson-step-mainline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+
+.af-lesson-step-badge {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--border-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-14);
+  color: var(--text);
+}
+
+.af-lesson-step-badge.is-next {
+  border-color: var(--text);
+}
+
+.af-lesson-step-badge.is-muted {
+  border-style: dashed;
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.af-lesson-step-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.af-lesson-step-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-lesson-step-title {
+  margin: 0;
+  font-size: var(--font-size-16);
+  line-height: 1.3;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-lesson-step-row.is-muted .af-lesson-step-title {
+  color: var(--text-secondary);
+}
+
+.af-lesson-step-line {
+  margin: 0;
+  font-size: var(--font-size-14);
+  color: var(--text-secondary);
+}
+
+.af-lesson-step-look {
+  margin: 0;
+  font-size: var(--font-size-14);
+  color: var(--text-muted-strong);
+}
+
+.af-lesson-step-look b {
+  font-weight: var(--font-weight-semibold);
+  color: var(--success-text);
+}
+
+.af-lesson-step-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-lesson-step-extra {
+  padding-left: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-lesson-pipeline-block {
+  display: flex;
+  flex-direction: column;
+}
+
+.af-lesson-pipeline-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--border-hairline);
+}
+
+@media (max-width: 599px) {
+  .af-lesson-step-row {
+    padding: var(--space-3) var(--space-4);
+  }
+  .af-lesson-step-extra {
+    padding-left: 0;
+  }
+}
+
 

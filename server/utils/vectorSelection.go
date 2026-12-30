@@ -278,6 +278,7 @@ func SetVectorSelection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deselected := LoadVectorDeselections(ctx, scopeTargetID, toolKey)
+	RefreshVectorNothingMarks(ctx, scopeTargetID)
 	report := BuildVectorEligibilityFor(tool, vectors,
 		loadVectorSettings(ctx, scopeTargetID, toolKey),
 		loadFoundVectorIDs(ctx, scopeTargetID, findingCategoryFor(tool)),

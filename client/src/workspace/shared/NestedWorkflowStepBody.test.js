@@ -95,8 +95,8 @@ describe('NestedWorkflowStepBody (Board 4)', () => {
     expect(screen.getByText('*.fresh.example')).toBeInTheDocument();
     expect(screen.queryByText('*.northwind.example')).toBeNull();
 
-    // Add single row calls POST /api/scopetarget/c1/children
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    // Start on a not-added row calls POST /api/scopetarget/c1/children then opens it
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/scopetarget/c1/children',
@@ -106,9 +106,12 @@ describe('NestedWorkflowStepBody (Board 4)', () => {
         })
       );
     });
+    await waitFor(() => {
+      expect(selectTarget).toHaveBeenCalledWith(expect.objectContaining({ id: 'w3', scope_target: '*.fresh.example' }));
+    });
   });
 
-  it('hides Finished chip and Auto scan button for URL child targets', async () => {
+  it('shows Finished chip and hides Auto scan button for URL child targets', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -118,7 +121,10 @@ describe('NestedWorkflowStepBody (Board 4)', () => {
             target_id: 'u1',
             linked: true,
             status: 'in_progress',
-            current_step: 'endpoints',
+            percent: 42,
+            lessons_done: 10,
+            lessons_total: 24,
+            next_lesson: { path: 'endpoints', title: 'Consolidate endpoints' },
             counts: { endpoints: 96, attack_vectors: 24, findings: 2 },
           },
         ],
@@ -139,7 +145,7 @@ describe('NestedWorkflowStepBody (Board 4)', () => {
     await waitFor(() => {
       expect(screen.getByText('https://app.northwind.example')).toBeInTheDocument();
     });
-    expect(screen.queryByRole('tab', { name: /Finished/i })).toBeNull();
+    expect(screen.getByRole('tab', { name: /Finished/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Auto scan these targets/i })).toBeNull();
   });
 
@@ -163,7 +169,7 @@ describe('NestedWorkflowStepBody (Board 4)', () => {
       title: 'Added 1 wildcard target',
       message: '2 wildcard targets were already added.',
     })));
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
     await waitFor(() => expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({
       title: '*.fresh.example was already added',
     })));

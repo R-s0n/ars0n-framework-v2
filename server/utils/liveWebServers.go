@@ -1048,6 +1048,7 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 	if err := tx.Commit(context.Background()); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %v", err)
 	}
+	RecordServerStepDone(context.Background(), scopeTargetID, "wildcard/consolidate-round-1/consolidate")
 
 	return consolidatedSubdomains, nil
 }
@@ -1994,6 +1995,7 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	if err = tx.Commit(context.Background()); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %v", err)
 	}
+	RecordServerStepDone(context.Background(), scopeTargetID, "company/consolidate-root-domains/consolidate")
 
 	return consolidatedDomains, nil
 }

@@ -227,14 +227,19 @@ func TestSchemaResilientInsertOmitsMissingNotNullDefaultColumns(t *testing.T) {
 
 func TestBundleInsertLeavesOutInstallLocalUserIDs(t *testing.T) {
 	schema := &bundleSchema{
-		importableTables: map[string]bool{"scope_targets": true, "tool_preferences": true},
-		pk:               map[string][]string{"scope_targets": {"id"}, "tool_preferences": {"id"}},
+		importableTables: map[string]bool{"scope_targets": true, "tool_preferences": true, "workflow_step_marks": true},
+		pk:               map[string][]string{"scope_targets": {"id"}, "tool_preferences": {"id"}, "workflow_step_marks": {"scope_target_id", "step_key", "item_hash"}},
 		columns: map[string][]string{
-			"scope_targets":    {"id", "scope_target", "created_by"},
-			"tool_preferences": {"id", "scope_target_id", "tool_key", "turned_off", "updated_by"},
+			"scope_targets":       {"id", "scope_target", "created_by"},
+			"tool_preferences":    {"id", "scope_target_id", "tool_key", "turned_off", "updated_by"},
+			"workflow_step_marks": {"scope_target_id", "step_key", "item_hash", "item", "state", "set_by", "updated_at"},
 		},
 	}
-	for table, col := range map[string]string{"scope_targets": "created_by", "tool_preferences": "updated_by"} {
+	for table, col := range map[string]string{
+		"scope_targets":       "created_by",
+		"tool_preferences":    "updated_by",
+		"workflow_step_marks": "set_by",
+	} {
 		sqlText, known, err := buildBundleInsertSQL(schema, table)
 		if err != nil || !known {
 			t.Fatalf("buildBundleInsertSQL(%q): known=%v err=%v", table, known, err)

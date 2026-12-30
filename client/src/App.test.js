@@ -397,7 +397,7 @@ describe('App', () => {
       'GET /api/amass/m-1/dns': [],
     });
     const card = document.querySelector('[data-card="wildcard/active-enumeration/amass"]');
-    await waitFor(() => expect(card).toHaveTextContent(/(2Cloud domains|Cloud domains2)/));
+    await waitFor(() => expect(card).toHaveTextContent(/(2\s*Cloud domains|Cloud domains\s*2)/i));
   });
 
   test.each([
@@ -642,7 +642,8 @@ describe('App', () => {
       ],
     });
     const card = within(document.querySelector('[data-card="url/live-crawling/katana-url"]'));
-    await click(await card.findByRole('button', { name: /^History/ }));
+    await click(await card.findByRole('button', { name: /More actions for Katana/i }));
+    await click(await screen.findByRole('menuitem', { name: /^History/ }));
     expect(await within(await screen.findByRole('dialog')).findByText('775')).toBeInTheDocument();
   });
 
@@ -695,7 +696,8 @@ describe('App', () => {
     await waitFor(() => expect(card).toHaveTextContent('Completed'));
 
     start = { status: 400, body: { message: 'No endpoint is in scope.' } };
-    await click(within(card).getByRole('button', { name: 'Detect flows' }));
+    await click(within(card).getByRole('button', { name: /More actions for Request flow replay/i }));
+    await click(await screen.findByRole('menuitem', { name: 'Run again' }));
     expect(await screen.findByText('No endpoint is in scope.')).toBeInTheDocument();
     expect(card).toHaveTextContent('Completed');
   });

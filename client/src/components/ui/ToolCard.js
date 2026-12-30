@@ -9,13 +9,17 @@ import StepList from './StepList';
 import RunStrip from './RunStrip';
 import ActionBar, { busyLabelFor } from './ActionBar';
 import InlineConfirm from './InlineConfirm';
+import OverflowMenu from './OverflowMenu';
+import { ProgressRing } from './ProgressPrimitives';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { WORKFLOW_CARDS } from '../../data/workflowCards';
+import { getStepText } from '../../data/lessonText';
 import { useCardVisibility, useElapsed, useScanActions } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOptionalHelpPanel } from '../../contexts/HelpPanelContext';
-import { formatElapsedClock, normalizeScanStatus } from '../../utils/formatters';
+import { useLessonStepContext } from '../../contexts/LessonStepContext';
+import { formatCount, formatElapsedClock, normalizeScanStatus } from '../../utils/formatters';
 
 const PLACEMENT_BY_ID = new Map(WORKFLOW_CARDS.map((p) => [p.id, p]));
 
@@ -253,6 +257,7 @@ export default function ToolCard({
   const prefs = useToolPreferences();
   const { isAdmin } = useAuth();
   const helpPanel = useOptionalHelpPanel();
+  const lessonCtx = useLessonStepContext();
   const [turnOffOpen, setTurnOffOpen] = useState(false);
 
   const turnedOff =
@@ -541,6 +546,374 @@ export default function ToolCard({
   const staleTitle = stale
     ? (typeof stale === 'string' ? stale : 'Last update failed. Retrying.')
     : undefined;
+
+  if (lessonCtx?.active) {
+    // Pipeline / list cards unwrap their inner steps directly into the lesson step list.
+    if (Array.isArray(steps) && steps.length > 0 && (kind === 'pipeline' || kind === 'list')) {
+      const hasFootActions = Boolean(
+        structuredActions &&
+          ((structuredActions.views && structuredActions.views.length > 0) ||
+            structuredActions.configure ||
+            structuredActions.history ||
+            (structuredActions.more && structuredActions.more.length > 0))
+      );
+      return (
+        <div
+          className="af-lesson-pipeline-block"
+          data-card={cardKey || effectiveToolKey || undefined}
+          data-status={effectiveStatus}
+        >
+          <StepList
+            steps={steps}
+            variant={stepsVariant || (kind === 'list' ? 'branching' : 'linear')}
+            name={displayTitle}
+          />
+          {children && <div className="af-lesson-step-extra">{children}</div>}
+          {hasFootActions && (
+            <div className="af-lesson-pipeline-foot">
+              <ActionBar
+                actions={{
+                  views: structuredActions.views,
+                  history: structuredActions.history,
+                  configure: structuredActions.configure,
+                  more: structuredActions.more,
+                  fixedMore,
+                }}
+                name={displayTitle}
+                meta={actionMeta}
+                size="small"
+              />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const resolvedStepKey = (() => {
+      if (cardKey && lessonCtx.stepsByKey?.has(cardKey)) return cardKey;
+      const prefix = `${lessonCtx.workflowKey}/${lessonCtx.sectionId}/`;
+      if (effectiveToolKey && lessonCtx.stepsByKey?.has(prefix + effectiveToolKey)) {
+        return prefix + effectiveToolKey;
+      }
+      if (effectiveToolKey && lessonCtx.stepsByTool?.has(effectiveToolKey)) {
+        return lessonCtx.stepsByTool.get(effectiveToolKey).key;
+      }
+      return null;
+    })();
+    const stepProg = resolvedStepKey ? lessonCtx.stepsByKey?.get(resolvedStepKey) : null;
+    const stepText = resolvedStepKey ? getStepText(resolvedStepKey) : null;
+
+    const isDone = stepProg
+      ? stepProg.state === 'done'
+      : effectiveStatus === 'completed' || effectiveStatus === 'partial';
+    const isSkipped = Boolean(stepProg?.state === 'skipped' || turnedOff);
+    const isNothing = stepProg?.state === 'nothing';
+    const isHand = stepProg?.type === 'hand' || kind === 'manual';
+    const isNext = Boolean(
+      resolvedStepKey &&
+        lessonCtx.nextStepKey === resolvedStepKey &&
+        !isDone &&
+        !isSkipped &&
+        !isNothing &&
+        !isLive
+    );
+    const isMuted = isSkipped || isNothing;
+
+    // Summarize real metrics for the completed step line & check if >0 found for "Look at:".
+    const numericMetrics = (Array.isArray(metrics) ? metrics : []).filter(
+      (m) => m && typeof m.value === 'number'
+    );
+    const primaryMetric = numericMetrics.find((m) => m.value > 0) || numericMetrics[0] || null;
+    const hasPositiveResult = numericMetrics.some((m) => m.value > 0);
+    const doneResultLine = (() => {
+      if (numericMetrics.length > 0) {
+        const summaryParts = numericMetrics.map(
+          (m) => `${formatCount(m.value)} ${String(m.label || '')}`
+        );
+        if (scan?.durationLabel) summaryParts.push(`in ${scan.durationLabel}`);
+        return summaryParts.join(' \u00b7 ');
+      }
+      if (!isHand) {
+        return scan?.durationLabel ? `Completed in ${scan.durationLabel}` : 'Completed';
+      }
+      return stepText?.line || displayDesc;
+    })();
+
+    const showInlineRunStrip = Boolean(
+      showRunStrip &&
+        (isLive ||
+          effectiveStatus === 'failed' ||
+          effectiveStatus === 'partial' ||
+          scan?.startError ||
+          turnedOff ||
+          disabledReason ||
+          install ||
+          approval ||
+          deprecation)
+    );
+
+    let lineText = '';
+    if (turnedOff) {
+      lineText = '';
+    } else if (isSkipped) {
+      lineText = "Skipped. It doesn't count against you.";
+    } else if (isNothing) {
+      lineText = 'Nothing to test here.';
+    } else if (isDone) {
+      lineText = doneResultLine;
+    } else {
+      lineText = stepText?.line || displayDesc;
+    }
+
+    const firstView =
+      structuredActions?.views && structuredActions.views.length > 0
+        ? structuredActions.views[0]
+        : null;
+    const overflowItems = [];
+    if (isDone && !isHand && structuredActions?.primary) {
+      overflowItems.push({
+        id: 'row-run-again',
+        group: 'actions',
+        label: 'Run again',
+        disabled: Boolean(structuredActions.primary.disabled || structuredActions.primary.busy),
+        onClick: structuredActions.primary.onClick,
+      });
+    }
+    if (isDone && isHand && resolvedStepKey) {
+      overflowItems.push({
+        id: 'row-mark-undone',
+        group: 'actions',
+        label: 'Mark not done',
+        onClick: () => lessonCtx.setMark(resolvedStepKey, ''),
+      });
+    }
+    if (structuredActions?.views && structuredActions.views.length > 1) {
+      for (let vi = 1; vi < structuredActions.views.length; vi += 1) {
+        const v = structuredActions.views[vi];
+        if (!v) continue;
+        overflowItems.push({
+          id: `row-view-${vi}`,
+          group: 'views',
+          label: v.label,
+          disabled: Boolean(v.disabled),
+          onClick: v.onClick,
+        });
+      }
+    }
+    if (structuredActions?.configure) {
+      overflowItems.push({
+        id: 'row-configure',
+        group: 'config',
+        label: 'Configure',
+        disabled: Boolean(structuredActions.configure.disabled),
+        onClick: structuredActions.configure.onClick,
+      });
+    }
+    if (structuredActions?.history) {
+      overflowItems.push({
+        id: 'row-history',
+        group: 'config',
+        label: 'History',
+        disabled: Boolean(structuredActions.history.disabled),
+        onClick: structuredActions.history.onClick,
+      });
+    }
+    for (const m of structuredActions?.more || []) {
+      if (m) overflowItems.push(m);
+    }
+    for (const fm of fixedMore) {
+      if (fm) overflowItems.push(fm);
+    }
+
+    return (
+      <article
+        ref={effectiveToolKey ? visibilityRef : undefined}
+        className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}${isLive ? ' is-live' : ''}`}
+        data-card={cardKey || effectiveToolKey || undefined}
+        data-status={effectiveStatus}
+        aria-labelledby={displayTitle ? headingId : undefined}
+        title={staleTitle}
+      >
+        <div className="af-lesson-step-mainline">
+          {isDone ? (
+            <ProgressRing percent={100} state="done" size={32} label="Done" />
+          ) : isMuted ? (
+            <span
+              className="af-lesson-step-badge is-muted"
+              aria-label={isSkipped ? 'Skipped' : 'Nothing to do'}
+            >
+              -
+            </span>
+          ) : (
+            <span className={`af-lesson-step-badge${isNext || isLive ? ' is-next' : ''}`}>
+              {stepProg?.displayNum || 1}
+            </span>
+          )}
+
+          <div className="af-lesson-step-copy">
+            <div className="af-lesson-step-title-row">
+              <HeadingTag id={headingId} className="af-lesson-step-title">
+                {displayTitle}
+              </HeadingTag>
+              {upstreamUrl && (
+                <a
+                  className="af-tool-repo"
+                  href={upstreamUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={upstreamLinkLabel(displayTitle, upstreamUrl, false)}
+                  title={upstreamLinkLabel(displayTitle, upstreamUrl, false)}
+                >
+                  <i className="bi bi-box-arrow-up-right" aria-hidden="true" />
+                </a>
+              )}
+              {effectiveToolKey && helpPanel && (
+                <button
+                  type="button"
+                  className="af-tool-repo"
+                  aria-label={`Help for ${displayTitle}`}
+                  title={`Help for ${displayTitle}`}
+                  onClick={() => helpPanel.openToolHelp(effectiveToolKey)}
+                >
+                  <i className="bi bi-question-circle" aria-hidden="true" />
+                </button>
+              )}
+              {tags.length > 0 && (
+                <span className="af-tool-tags">
+                  {tags.map((t) => (
+                    <span key={t} className="af-badge">
+                      {t}
+                    </span>
+                  ))}
+                </span>
+              )}
+              {(isLive || effectiveStatus === 'failed' || effectiveStatus === 'partial') && renderPill()}
+            </div>
+
+            {lineText && <p className="af-lesson-step-line">{lineText}</p>}
+
+            {isDone && hasPositiveResult && stepText?.look && (
+              <p className="af-lesson-step-look">
+                <b>Look at:</b> {stepText.look}
+              </p>
+            )}
+
+            {severity && <SeveritySummary counts={severity} hideZero />}
+
+            {showInlineRunStrip && (
+              <RunStrip
+                scan={scan}
+                toolKey={effectiveToolKey}
+                name={displayTitle}
+                disabledReason={disabledReason}
+                turnedOff={turnedOff}
+                canTurnOn={canTurnOn}
+                onTurnOn={handleTurnOn}
+                install={install}
+                approval={approval}
+                deprecation={deprecation}
+                onCancel={handleRunStripCancel}
+                {...(runStrip && typeof runStrip === 'object' ? runStrip : {})}
+              />
+            )}
+          </div>
+
+          <div className="af-lesson-step-actions">
+            {resolvedStepKey && !isDone && !isLive && !turnedOff && !isNothing && (
+              <Button
+                tier="link"
+                size="sm"
+                onClick={() => lessonCtx.setMark(resolvedStepKey, isSkipped ? '' : 'skipped')}
+              >
+                {isSkipped ? 'Bring it back' : 'Skip'}
+              </Button>
+            )}
+
+            {!isSkipped && !turnedOff && structuredActions?.primary && (!isDone || isHand) && (
+              <Button
+                tier={!isHand && isNext ? 'primary' : 'secondary'}
+                size="md"
+                busy={Boolean(structuredActions.primary.busy)}
+                busyLabel={structuredActions.primary.busyLabel}
+                disabled={Boolean(structuredActions.primary.disabled)}
+                title={structuredActions.primary.title}
+                onClick={structuredActions.primary.onClick}
+              >
+                {structuredActions.primary.label}
+              </Button>
+            )}
+
+            {isHand && resolvedStepKey && !isDone && !isSkipped && !turnedOff && (
+              <Button
+                tier={isNext ? 'primary' : 'secondary'}
+                size="md"
+                onClick={() => lessonCtx.setMark(resolvedStepKey, 'done')}
+              >
+                Mark as done
+              </Button>
+            )}
+
+            {!isSkipped && !turnedOff && firstView && (isDone || !firstView.disabled) && (
+              <Button
+                tier="secondary"
+                size="md"
+                disabled={Boolean(firstView.disabled)}
+                title={firstView.title}
+                onClick={firstView.onClick}
+              >
+                {firstView.label}
+              </Button>
+            )}
+
+            {overflowItems.length > 0 && (
+              <OverflowMenu
+                label={`More actions for ${displayTitle}`}
+                items={overflowItems}
+              />
+            )}
+          </div>
+        </div>
+
+        {scanActions.confirmCancelOpen && scanActions.confirmConfig && (
+          <InlineConfirm
+            open
+            tone="danger"
+            title={scanActions.confirmConfig.title}
+            body={scanActions.confirmConfig.body}
+            confirmLabel={`Cancel ${String(scanActions.confirmConfig.confirmLabel || 'scan').replace(/^Cancel\s+/i, '')}`}
+            cancelLabel={scanActions.confirmConfig.cancelLabel || 'Keep running'}
+            pending={scanActions.cancelling}
+            error={scanActions.cancelError}
+            onConfirm={scanActions.confirmCancel}
+            onCancel={scanActions.dismissConfirm}
+          />
+        )}
+
+        {scanActions.acknowledgePrompt && (
+          <InlineConfirm
+            open
+            tone="primary"
+            title={scanActions.acknowledgePrompt.title}
+            body={scanActions.acknowledgePrompt.reason}
+            confirmLabel="Run anyway"
+            cancelLabel="Cancel"
+            onConfirm={scanActions.confirmAcknowledge}
+            onCancel={scanActions.dismissAcknowledge}
+          />
+        )}
+
+        {children && <div className="af-lesson-step-extra">{children}</div>}
+
+        <TurnOffConfirmDialog
+          open={turnOffOpen}
+          toolName={displayTitle}
+          isAdmin={isAdmin}
+          onConfirm={handleTurnOffConfirm}
+          onCancel={() => setTurnOffOpen(false)}
+        />
+      </article>
+    );
+  }
 
   return (
     <article

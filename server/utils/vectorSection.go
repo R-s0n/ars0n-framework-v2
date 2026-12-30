@@ -157,6 +157,7 @@ func SaveVectorSectionSettings(category string) http.HandlerFunc {
 		}
 
 		effective := loadVectorSectionSettings(context.Background(), scopeTargetID, category)
+		RefreshVectorNothingMarks(context.Background(), scopeTargetID)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"saved":      true,
 			"settings":   req.Settings,

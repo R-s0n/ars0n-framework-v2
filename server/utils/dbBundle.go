@@ -613,7 +613,11 @@ func streamBundleExport(ctx context.Context, w io.Writer, prep *preparedBundleEx
 		if err != nil {
 			return err
 		}
-		sqlStr := fmt.Sprintf("SELECT to_jsonb(t)::text FROM %s t", qt)
+		rowExpr := "to_jsonb(t)"
+		if table == "workflow_step_marks" {
+			rowExpr = "(to_jsonb(t) - 'set_by')"
+		}
+		sqlStr := fmt.Sprintf("SELECT %s::text FROM %s t", rowExpr, qt)
 		if where != "" {
 			sqlStr += " WHERE " + where
 		}
@@ -809,7 +813,11 @@ func exportBundleWithOptions(ctx context.Context, scopeTargetIDs []string, redac
 		if err != nil {
 			return nil, err
 		}
-		sql := fmt.Sprintf("SELECT to_jsonb(t)::text FROM %s t", qt)
+		rowExpr := "to_jsonb(t)"
+		if table == "workflow_step_marks" {
+			rowExpr = "(to_jsonb(t) - 'set_by')"
+		}
+		sql := fmt.Sprintf("SELECT %s::text FROM %s t", rowExpr, qt)
 		if where != "" {
 			sql += " WHERE " + where
 		}
@@ -1078,7 +1086,9 @@ func buildBundleInsertSQLForColumns(schema *bundleSchema, table string, cols []s
 	}
 	selected := make([]string, 0, len(cols))
 	for _, c := range schema.columns[table] {
-		if (table == "scope_targets" && (c == "created_by" || c == "workflow_id")) || (table == "tool_preferences" && c == "updated_by") {
+		if (table == "scope_targets" && (c == "created_by" || c == "workflow_id")) ||
+			(table == "tool_preferences" && c == "updated_by") ||
+			(table == "workflow_step_marks" && c == "set_by") {
 			// User UUIDs and custom workflow IDs are install-local; never write foreign IDs on import.
 			continue
 		}

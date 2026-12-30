@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
 import Button from './Button';
 import InlineConfirm from './InlineConfirm';
+import OverflowMenu from './OverflowMenu';
+import { ProgressRing } from './ProgressPrimitives';
 import RunStrip from './RunStrip';
 import { busyLabelFor } from './ActionBar';
 import { toolName } from '../../data/toolNames';
+import { getStepText } from '../../data/lessonText';
+import { useLessonStepContext } from '../../contexts/LessonStepContext';
 
 function deriveStepState(step) {
   if (step.state) return step.state;
@@ -15,11 +19,50 @@ function deriveStepState(step) {
   return 'idle';
 }
 
+const STEP_KEY_ALIAS_TO_SLUG = {
+  'consolidate-network-ranges': 'consolidate',
+  'consolidate-company-domains': 'consolidate',
+  'consolidate-attack-surface': 'consolidate',
+  'consolidate-endpoints': 'consolidate',
+  'consolidate-attack-vectors': 'consolidate',
+  consolidate: 'consolidate',
+};
+
+function resolveLessonStepFor(step, lessonCtx) {
+  if (!lessonCtx?.active || !step) return { stepKey: null, stepProg: null };
+  if (step.optional) return { stepKey: null, stepProg: null };
+  const prefix = `${lessonCtx.workflowKey}/${lessonCtx.sectionId}/`;
+  const candidates = [];
+  if (step.key) {
+    if (String(step.key).includes('/')) candidates.push(step.key);
+    candidates.push(prefix + step.key);
+    if (STEP_KEY_ALIAS_TO_SLUG[step.key]) {
+      candidates.push(prefix + STEP_KEY_ALIAS_TO_SLUG[step.key]);
+    }
+  }
+  if (step.toolKey) {
+    candidates.push(prefix + step.toolKey);
+  }
+  for (const cand of candidates) {
+    if (lessonCtx.stepsByKey?.has(cand)) {
+      return { stepKey: cand, stepProg: lessonCtx.stepsByKey.get(cand) };
+    }
+  }
+  return { stepKey: null, stepProg: null };
+}
+
+function hasPositiveCountInMeta(meta) {
+  if (!meta || typeof meta !== 'string') return false;
+  const match = meta.match(/\b(\d[\d,]*)\b/);
+  if (!match) return false;
+  return Number(match[1].replace(/,/g, '')) > 0;
+}
+
 /**
- * Pipeline & branching step list (BUILD-SPEC 2.7).
- * Linear pipelines render <ol class="af-steps"> with 22px status circles;
- * branching lists render <ul class="af-steps"> without circles.
- * Beyond 4 steps, finished steps collapse into an expandable summary row.
+ * Pipeline & branching step list.
+ * Inside a lesson (LessonStepContext active), renders each inner step directly as a unified
+ * lesson step row with server completion, Skip/Bring back, Mark as done (hand steps), and
+ * preserved Run again / Cancel / error / view controls.
  */
 export default function StepList({
   steps = [],
@@ -28,8 +71,210 @@ export default function StepList({
   className = '',
 }) {
   const [expandedDone, setExpandedDone] = useState(false);
+  const lessonCtx = useLessonStepContext();
 
   if (!Array.isArray(steps) || steps.length === 0) return null;
+
+  if (lessonCtx?.active) {
+    return (
+      <ol
+        className={`af-steps af-steps--lesson ${className}`.trim()}
+        aria-label={name ? `${name} steps` : undefined}
+      >
+        {steps.map((step, idx) => {
+          const { stepKey, stepProg } = resolveLessonStepFor(step, lessonCtx);
+          const stepText = stepKey ? getStepText(stepKey) : null;
+          const isLive = Boolean(step.scan?.isLive);
+          const busy = Boolean(step.action?.busy ?? step.scan?.isBusy);
+          const fallbackState = deriveStepState(step);
+
+          const isDone = stepProg ? stepProg.state === 'done' : fallbackState === 'done';
+          const isSkipped = stepProg?.state === 'skipped';
+          const isNothing = stepProg?.state === 'nothing';
+          const isHand = stepProg?.type === 'hand';
+          const isNext = Boolean(
+            stepKey && lessonCtx.nextStepKey === stepKey && !isDone && !isSkipped && !isNothing && !isLive
+          );
+          const isMuted = isSkipped || isNothing;
+
+          const actionLabel = step.action?.label || '';
+          const actionBusyLabel = step.action?.busyLabel || busyLabelFor(actionLabel);
+          const cancelActions = step.cancelActions || null;
+          const canCancelStep = isLive && Boolean(step.scan?.canCancel) && Boolean(cancelActions);
+          const showRunStrip =
+            isLive ||
+            step.scan?.status === 'failed' ||
+            step.scan?.status === 'partial' ||
+            Boolean(step.scan?.startError) ||
+            (fallbackState === 'disabled' && Boolean(step.disabledReason));
+
+          const displayNum = stepProg?.displayNum || idx + 1;
+          const resultFound = hasPositiveCountInMeta(step.meta);
+
+          let lineText = '';
+          if (isSkipped) {
+            lineText = "Skipped. It doesn't count against you.";
+          } else if (isNothing) {
+            lineText = 'Nothing to test here.';
+          } else if (isDone && step.meta) {
+            lineText = step.meta;
+          } else if (step.optional) {
+            lineText = `Optional. ${step.meta || ''}`.trim();
+          } else {
+            lineText = stepText?.line || step.meta || '';
+          }
+
+          const menuItems = [];
+          if (isDone && !isHand && step.action && !step.action.disabled) {
+            menuItems.push({
+              id: 'run-again',
+              label: 'Run again',
+              onClick: step.action.onClick,
+            });
+          }
+          if (isDone && isHand && stepKey) {
+            menuItems.push({
+              id: 'undo-done',
+              label: 'Mark not done',
+              onClick: () => lessonCtx.setMark(stepKey, ''),
+            });
+          }
+
+          return (
+            <li
+              key={step.key || idx}
+              className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}`}
+              aria-current={isNext || isLive ? 'step' : undefined}
+            >
+              <div className="af-lesson-step-mainline">
+                {isDone ? (
+                  <ProgressRing percent={100} state="done" size={32} label="Done" />
+                ) : isMuted || step.optional ? (
+                  <span
+                    className="af-lesson-step-badge is-muted"
+                    aria-label={isSkipped ? 'Skipped' : isNothing ? 'Nothing to do' : 'Optional'}
+                  >
+                    -
+                  </span>
+                ) : (
+                  <span className={`af-lesson-step-badge${isNext || isLive ? ' is-next' : ''}`}>
+                    {displayNum}
+                  </span>
+                )}
+
+                <div className="af-lesson-step-copy">
+                  <div className="af-lesson-step-title-row">
+                    <span className="af-lesson-step-title">{step.name}</span>
+                  </div>
+                  {showRunStrip ? (
+                    <RunStrip
+                      scan={step.scan}
+                      toolKey={step.toolKey}
+                      variant="step"
+                      name={step.name}
+                      disabledReason={fallbackState === 'disabled' ? step.disabledReason : null}
+                      hideCancel
+                    />
+                  ) : (
+                    lineText && <p className="af-lesson-step-line">{lineText}</p>
+                  )}
+                  {isDone && resultFound && stepText?.look && (
+                    <p className="af-lesson-step-look">
+                      <b>Look at:</b> {stepText.look}
+                    </p>
+                  )}
+                </div>
+
+                <div className="af-lesson-step-actions">
+                  {stepKey && !isDone && !isLive && !isNothing && (
+                    <Button
+                      tier="link"
+                      size="sm"
+                      onClick={() => lessonCtx.setMark(stepKey, isSkipped ? '' : 'skipped')}
+                    >
+                      {isSkipped ? 'Bring it back' : 'Skip'}
+                    </Button>
+                  )}
+
+                  {!isSkipped && step.action && (!isDone || isHand) && (
+                    <Button
+                      tier={!isHand && isNext ? 'primary' : 'secondary'}
+                      size="md"
+                      busy={busy}
+                      busyLabel={actionBusyLabel}
+                      disabled={Boolean(step.action.disabled)}
+                      title={step.action.title}
+                      onClick={step.action.onClick}
+                    >
+                      {actionLabel}
+                    </Button>
+                  )}
+
+                  {isHand && stepKey && !isDone && !isSkipped && (
+                    <Button
+                      tier={isNext ? 'primary' : 'secondary'}
+                      size="md"
+                      onClick={() => lessonCtx.setMark(stepKey, 'done')}
+                    >
+                      Mark as done
+                    </Button>
+                  )}
+
+                  {step.view && (
+                    <Button
+                      tier="secondary"
+                      size="md"
+                      disabled={Boolean(step.view.disabled)}
+                      title={step.view.title}
+                      onClick={step.view.onClick}
+                      {...(step.view.props || {})}
+                    >
+                      {step.view.label}
+                    </Button>
+                  )}
+
+                  {canCancelStep && (
+                    <Button
+                      tier="link"
+                      size="sm"
+                      aria-label={`Cancel ${step.name}`}
+                      disabled={step.scan.status === 'cancelling'}
+                      onClick={() => cancelActions.cancel()}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+
+                  {menuItems.length > 0 && (
+                    <OverflowMenu
+                      label={`More actions for ${step.name}`}
+                      items={menuItems}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {canCancelStep && cancelActions.confirmCancelOpen && cancelActions.confirmConfig && (
+                <InlineConfirm
+                  open
+                  tone="danger"
+                  className="w-100"
+                  title={cancelActions.confirmConfig.title}
+                  body={cancelActions.confirmConfig.body}
+                  confirmLabel={`Cancel ${String(cancelActions.confirmConfig.confirmLabel || 'scan').replace(/^Cancel\s+/i, '')}`}
+                  cancelLabel={cancelActions.confirmConfig.cancelLabel || 'Keep running'}
+                  pending={cancelActions.cancelling}
+                  error={cancelActions.cancelError}
+                  onConfirm={cancelActions.confirmCancel}
+                  onCancel={cancelActions.dismissConfirm}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    );
+  }
 
   const isLinear = variant === 'linear';
   const ListTag = isLinear ? 'ol' : 'ul';
