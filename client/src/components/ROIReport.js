@@ -248,7 +248,12 @@ export const calculateROIScore = (targetURL) => {
   let score = 0;
   const breakdown = [];
 
-  const statusCode = targetURL.status_code;
+  // A hidden server shows its page only when it is asked for the name in its certificate. That page is the
+  // one to judge, not the 404 its address gives.
+  const page = targetURL.by_name_page || targetURL;
+  const clues = Array.isArray(targetURL.clues) ? targetURL.clues : [];
+
+  const statusCode = page.status_code;
   if (statusCode >= 200 && statusCode < 300) {
     score += 15;
     breakdown.push({ label: `HTTP ${statusCode} - fully accessible application`, points: 15, category: 'status' });
@@ -263,8 +268,8 @@ export const calculateROIScore = (targetURL) => {
     breakdown.push({ label: `HTTP ${statusCode} - server error (info disclosure potential)`, points: 5, category: 'status' });
   }
 
-  const headers = parseHeaders(targetURL.http_response_headers);
-  const body = getResponseBody(targetURL);
+  const headers = parseHeaders(page.http_response_headers);
+  const body = getResponseBody(page);
   const bodyLower = body.toLowerCase();
 
   if (body) {
@@ -483,7 +488,7 @@ export const calculateROIScore = (targetURL) => {
     }
   }
 
-  const titleLower = (targetURL.title || '').toLowerCase();
+  const titleLower = (page.title || '').toLowerCase();
   if (DEFAULT_PAGE_TITLES.some(t => titleLower.includes(t))) {
     score += 10;
     breakdown.push({ label: 'Default/unconfigured server page (misconfiguration)', points: 10, category: 'tech' });
@@ -564,7 +569,14 @@ export const calculateROIScore = (targetURL) => {
     breakdown.push({ label: `CNAME to third-party service - subdomain takeover risk (${suspiciousCNAME})`, points: 40, category: 'dns' });
   }
 
-  const titleLowerForSSO = (targetURL.title || '').toLowerCase();
+  // The server found these. A clue that is counted already belongs to one of the rules above.
+  for (const clue of clues) {
+    if (clue.counted === false) {
+      score += clue.points;
+      breakdown.push({ label: `${clue.label}: ${clue.text}`, points: clue.points, category: 'clue' });
+    }
+  }
+
   const urlLower = (targetURL.url || '').toLowerCase();
   let ssoDetected = null;
 
@@ -572,7 +584,7 @@ export const calculateROIScore = (targetURL) => {
   if (bodyIndicator) ssoDetected = bodyIndicator.name;
 
   if (!ssoDetected) {
-    const titleIndicator = SSO_TITLE_PATTERNS.find(ind => ind.test.test(titleLowerForSSO));
+    const titleIndicator = SSO_TITLE_PATTERNS.find(ind => ind.test.test(titleLower));
     if (titleIndicator) ssoDetected = titleIndicator.name;
   }
 
@@ -587,7 +599,8 @@ export const calculateROIScore = (targetURL) => {
     if (headerIndicator) ssoDetected = headerIndicator.name;
   }
 
-  if (ssoDetected) {
+  // A server with a rare clue is worth a look even when a sign-in service stands in front of it.
+  if (ssoDetected && !clues.some((clue) => clue.rare)) {
     const hasCrawlData = parseKatanaURLs(targetURL.katana_results).length > 5;
     const hasFuzzData = parseFfufEndpoints(targetURL.ffuf_results).length > 3;
     const hasRealAppContent = body && (
@@ -621,6 +634,7 @@ const PRIORITY_SEVERITY = {
 export const scoreTargetURL = (row) => ({
   ...row,
   http_response: '',
+  ...(row.by_name_page && { by_name_page: { ...row.by_name_page, http_response: '' } }),
   _roi: calculateROIScore(row),
   _hasBody: Boolean(getResponseBody(row)),
 });

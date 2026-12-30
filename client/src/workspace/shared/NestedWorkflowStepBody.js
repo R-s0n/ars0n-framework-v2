@@ -11,6 +11,8 @@ import { formatCount, matchesQuery } from '../../utils/formatters';
 import { getLessonText } from '../../data/lessonText';
 import { displayIndex } from '../sections/derive';
 import { useOptionalTargetProgress } from '../useTargetProgress';
+import ServerPicker, { ServerPickerTools } from './ServerPicker';
+import { CLUE_CHIPS, hasClue, matchesServer, readView, saveView, sortServers } from './serverPickerHelpers';
 
 function filterItems(items, filter, searchQuery) {
   let out = items;
@@ -23,10 +25,13 @@ function filterItems(items, filter, searchQuery) {
     );
   } else if (filter === 'finished') out = out.filter((it) => !it.left_out && it.status === 'finished');
   else if (filter === 'left_out') out = out.filter((it) => Boolean(it.left_out));
+  else if (filter.startsWith('clue:')) {
+    out = out.filter((it) => !it.left_out && hasClue(it, filter.slice('clue:'.length)));
+  }
 
   if (searchQuery && searchQuery.trim()) {
     out = out.filter((it) =>
-      matchesQuery(`${it.name || ''} ${it.next_lesson?.title || ''} ${it.linked_to || ''}`, searchQuery)
+      it.server ? matchesServer(it, searchQuery) : matchesQuery(`${it.name || ''} ${it.next_lesson?.title || ''} ${it.linked_to || ''}`, searchQuery)
     );
   }
   return out;
@@ -64,10 +69,35 @@ function summarizeRowMeta(row, isWildcard) {
   return parts.join(' \u00b7 ');
 }
 
+// How far a row is, in words, and what its button does.
+function rowStateOf(row) {
+  const isLeftOut = Boolean(row.left_out);
+  const isFinished = !isLeftOut && (row.status === 'finished' || (row.lessons_total > 0 && row.lessons_done === row.lessons_total));
+  const isStarted = !isLeftOut && !isFinished && ((Number(row.percent) || 0) > 0 || row.status === 'running' || row.status === 'in_progress');
+  const pct = Number(row.percent) || 0;
+
+  let nowText = 'Not started';
+  let nowClass = 'af-nested-row-now';
+  if (isLeftOut) {
+    nowText = 'Left out';
+  } else if (isFinished) {
+    nowText = 'Finished';
+    nowClass += ' is-done';
+  } else if (isStarted && row.next_lesson?.title) {
+    nowText = `Next: ${row.next_lesson.title}`;
+    nowClass += ' is-active';
+  } else if (row.status === 'running') {
+    nowText = 'Running';
+    nowClass += ' is-active';
+  }
+  return { isLeftOut, pct, nowText, nowClass, actionLabel: isFinished ? 'Review' : isStarted ? 'Continue' : 'Start' };
+}
+
 /**
  * Shared nested workflow page (BUILD.md section 5):
  * Big stacked header box, segmented target bar, target progress rows with Start/Continue/Review,
  * single and multi-row Leave out / Bring back, plus filters, search, Add, and Auto scan.
+ * Web servers that were looked at get the server picker instead of plain rows.
  */
 export default function NestedWorkflowStepBody({
   ws = {},
@@ -97,6 +127,8 @@ export default function NestedWorkflowStepBody({
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [busyBatch, setBusyBatch] = useState(false);
   const [busyRowKey, setBusyRowKey] = useState(null);
+  const [sort, setSort] = useState('clues');
+  const [view, setView] = useState(readView);
 
   const isWildcard = childType === 'Wildcard';
   const pluralNoun = isWildcard ? 'wildcard targets' : 'URL targets';
@@ -133,6 +165,7 @@ export default function NestedWorkflowStepBody({
 
   useEffect(() => {
     setSelectedKeys(new Set());
+    setItems([]);
     loadChildren();
   }, [loadChildren]);
 
@@ -153,10 +186,21 @@ export default function NestedWorkflowStepBody({
     return { all: items.length, notAdded, inProgress, finished, leftOut };
   }, [items]);
 
-  const visibleItems = useMemo(
-    () => filterItems(items, filter, searchQuery),
-    [items, filter, searchQuery]
+  const picksServers = !isWildcard && items.some((it) => it.server);
+  const clueChips = useMemo(
+    () => (picksServers
+      ? CLUE_CHIPS.map((c) => ({ ...c, filter: `clue:${c.id}`, count: filterItems(items, `clue:${c.id}`, '').length }))
+          .filter((c) => c.count > 0)
+      : []),
+    [items, picksServers]
   );
+  // A chip can go away while it is on, for example when its last server is left out.
+  const activeFilter = filter.startsWith('clue:') && !clueChips.some((c) => c.filter === filter) ? 'all' : filter;
+
+  const visibleItems = useMemo(() => {
+    const found = filterItems(items, activeFilter, searchQuery);
+    return picksServers ? sortServers(found, sort) : found;
+  }, [items, activeFilter, searchQuery, picksServers, sort]);
 
   const addedTargetIds = useMemo(
     () => items.filter((it) => it.target_id && !it.left_out).map((it) => it.target_id),
@@ -197,6 +241,11 @@ export default function NestedWorkflowStepBody({
     }
     return null;
   }, [lessonProgress, items]);
+
+  const changeView = (next, { remember = true } = {}) => {
+    setView(next);
+    if (remember) saveView(next);
+  };
 
   const addChildren = async (values) => {
     if (!parentId || !values.length) return null;
@@ -249,6 +298,7 @@ export default function NestedWorkflowStepBody({
     setBusyRowKey(rk);
     try {
       let targetId = row.target_id || null;
+      let address = row.name;
       if (!targetId || !row.linked) {
         try {
           const data = await addChildren([row.name]);
@@ -259,8 +309,11 @@ export default function NestedWorkflowStepBody({
                 data?.created?.includes(t.id) ||
                 data?.reused?.includes(t.id))
           );
-          if (created?.id) targetId = created.id;
-          else if (Array.isArray(data?.created) && data.created.length > 0) targetId = data.created[0];
+          if (created?.id) {
+            targetId = created.id;
+            // A server that has a name of its own is added under that name, not under its IP address.
+            address = created.scope_target || row.name;
+          } else if (Array.isArray(data?.created) && data.created.length > 0) targetId = data.created[0];
           else if (Array.isArray(data?.reused) && data.reused.length > 0) {
             targetId = data.reused[0];
             showToast({
@@ -280,7 +333,7 @@ export default function NestedWorkflowStepBody({
       const found = freshList.find((t) => t.id === targetId) || {
         id: targetId,
         type: childType,
-        scope_target: row.name,
+        scope_target: address,
         parent_id: parentId,
         workflow_id: row.workflow_id || null,
       };
@@ -348,6 +401,12 @@ export default function NestedWorkflowStepBody({
     typeof ws.hrefForSection === 'function'
       ? ws.hrefForSection('overview')
       : `#/${parentWfKey}/overview`;
+  // Only the port scan of a Company finds servers that have nothing but an IP address.
+  const metadataHref =
+    typeof ws.hrefForSection === 'function'
+      ? ws.hrefForSection('live-web-servers')
+      : '#/company/live-web-servers';
+  const nothingCaptured = !isWildcard && parentWfKey === 'company' && items.length > 0 && !picksServers;
 
   return (
     <div className="af-nested-pane">
@@ -394,23 +453,36 @@ export default function NestedWorkflowStepBody({
         />
       </section>
 
-      <div className="af-nested-toolbar">
+      <div className={`af-nested-toolbar${picksServers ? ' is-servers' : ''}`}>
         <div className="af-nested-chips" role="tablist" aria-label="Filter child targets">
           <button
             type="button"
             role="tab"
-            aria-selected={filter === 'all'}
-            className={`af-chip${filter === 'all' ? ' is-active' : ''}`}
+            aria-selected={activeFilter === 'all'}
+            className={`af-chip${activeFilter === 'all' ? ' is-active' : ''}`}
             onClick={() => setFilter('all')}
           >
             <span>All</span>{' '}
             <span className="af-chip-count">{formatCount(counts.all)}</span>
           </button>
+          {clueChips.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={activeFilter === c.filter}
+              className={`af-chip${activeFilter === c.filter ? ' is-active' : ''}`}
+              onClick={() => setFilter(c.filter)}
+            >
+              <span>{c.label}</span>{' '}
+              <span className="af-chip-count">{formatCount(c.count)}</span>
+            </button>
+          ))}
           <button
             type="button"
             role="tab"
-            aria-selected={filter === 'not_added'}
-            className={`af-chip${filter === 'not_added' ? ' is-active' : ''}`}
+            aria-selected={activeFilter === 'not_added'}
+            className={`af-chip${activeFilter === 'not_added' ? ' is-active' : ''}`}
             onClick={() => setFilter('not_added')}
           >
             <span>Not added</span>{' '}
@@ -419,8 +491,8 @@ export default function NestedWorkflowStepBody({
           <button
             type="button"
             role="tab"
-            aria-selected={filter === 'in_progress'}
-            className={`af-chip${filter === 'in_progress' ? ' is-active' : ''}`}
+            aria-selected={activeFilter === 'in_progress'}
+            className={`af-chip${activeFilter === 'in_progress' ? ' is-active' : ''}`}
             onClick={() => setFilter('in_progress')}
           >
             <span>In progress</span>{' '}
@@ -429,8 +501,8 @@ export default function NestedWorkflowStepBody({
           <button
             type="button"
             role="tab"
-            aria-selected={filter === 'finished'}
-            className={`af-chip${filter === 'finished' ? ' is-active' : ''}`}
+            aria-selected={activeFilter === 'finished'}
+            className={`af-chip${activeFilter === 'finished' ? ' is-active' : ''}`}
             onClick={() => setFilter('finished')}
           >
             <span>Finished</span>{' '}
@@ -440,8 +512,8 @@ export default function NestedWorkflowStepBody({
             <button
               type="button"
               role="tab"
-              aria-selected={filter === 'left_out'}
-              className={`af-chip${filter === 'left_out' ? ' is-active' : ''}`}
+              aria-selected={activeFilter === 'left_out'}
+              className={`af-chip${activeFilter === 'left_out' ? ' is-active' : ''}`}
               onClick={() => setFilter('left_out')}
             >
               <span>Left out</span>{' '}
@@ -475,10 +547,13 @@ export default function NestedWorkflowStepBody({
           type="search"
           className="af-input af-nested-search-input"
           aria-label={`Search ${pluralNoun}`}
-          placeholder={`Filter ${pluralNoun}`}
+          placeholder={picksServers ? 'Name, IP or clue' : `Filter ${pluralNoun}`}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
         />
+        {picksServers && (
+          <ServerPickerTools sort={sort} onSort={setSort} view={view} onView={changeView} />
+        )}
         {selectedRows.length > 0 && (
           <div className="af-nested-bulk-bar">
             <span>{`${selectedRows.length} selected`}</span>
@@ -513,41 +588,44 @@ export default function NestedWorkflowStepBody({
 
       {error && <ErrorBanner error={error} onRetry={loadChildren} />}
 
-      {loading ? (
+      {nothingCaptured && (
+        <p className="af-nested-note">
+          Run <a className="af-inline-link" href={metadataHref}>Capture metadata</a> to see names, pictures and clues here.
+        </p>
+      )}
+
+      {loading && !picksServers ? (
         <LoadingState message={`Loading ${pluralNoun}…`} />
       ) : visibleItems.length === 0 ? (
         <div className="af-nested-empty">
           {items.length === 0
             ? `No ${pluralNoun} found yet.`
-            : 'No targets match this filter.'}
+            : picksServers
+              ? 'No server matches. Try fewer letters or another filter.'
+              : 'No targets match this filter.'}
         </div>
+      ) : picksServers ? (
+        <ServerPicker
+          rows={visibleItems}
+          allRows={items}
+          view={view}
+          onView={changeView}
+          keyOf={itemKeyFor}
+          stateOf={rowStateOf}
+          checkedKeys={selectedKeys}
+          onToggleCheck={toggleSelectRow}
+          busyKey={busyRowKey}
+          disabled={busyBatch}
+          onOpen={handleStartOrOpenRow}
+          onLeaveOut={(row, leaveOut) => applyLeaveOutState([row], leaveOut)}
+        />
       ) : (
         <div className="af-nested-list" role="list" aria-label={pluralNoun}>
           {visibleItems.map((row) => {
             const rk = itemKeyFor(row);
-            const isLeftOut = Boolean(row.left_out);
-            const isFinished = !isLeftOut && (row.status === 'finished' || (row.lessons_total > 0 && row.lessons_done === row.lessons_total));
-            const isStarted = !isLeftOut && !isFinished && ((Number(row.percent) || 0) > 0 || row.status === 'running' || row.status === 'in_progress');
-            const pct = Number(row.percent) || 0;
+            const { isLeftOut, pct, nowText, nowClass, actionLabel } = rowStateOf(row);
             const isFirstHot = rk === firstUnfinishedKey;
             const rowBusy = busyRowKey === rk;
-
-            let nowText = 'Not started';
-            let nowClass = 'af-nested-row-now';
-            if (isLeftOut) {
-              nowText = 'Left out';
-            } else if (isFinished) {
-              nowText = 'Finished';
-              nowClass += ' is-done';
-            } else if (isStarted && row.next_lesson?.title) {
-              nowText = `Next: ${row.next_lesson.title}`;
-              nowClass += ' is-active';
-            } else if (row.status === 'running') {
-              nowText = 'Running';
-              nowClass += ' is-active';
-            }
-
-            const actionLabel = isFinished ? 'Review' : isStarted ? 'Continue' : 'Start';
 
             return (
               <div

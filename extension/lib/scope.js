@@ -54,6 +54,7 @@ export function readTargetScope(hosts, rules) {
   return {
     host: plainHost(boundary.host),
     wwwHost: plainHost(boundary.www_host),
+    others: (boundary.other_hosts || []).map(plainHost), // more addresses of the same server
     domain: plainHost(boundary.domain),
     allowed: names(known.filter((h) => h.state === 'allowed')),
     // Those a rule marks are in the rules.
@@ -74,8 +75,12 @@ export function readTargetScope(hosts, rules) {
 // Wider than what is in scope, on purpose: the whole domain of the target is recorded, so allowing a host
 // later needs no second recording. No tool sends a host anything because it was recorded.
 function isRecordedHost(scope, host) {
-  return host === scope.host || host === scope.wwwHost || isWithin(host, scope.domain) ||
-    scope.allowed.includes(host);
+  return isOwnHost(scope, host) || isWithin(host, scope.domain) || scope.allowed.includes(host);
+}
+
+function isOwnHost(scope, host) {
+  // A recording that was started before an update has no others.
+  return host === scope.host || host === scope.wwwHost || (scope.others || []).includes(host);
 }
 
 // As on the server: a host that was switched off takes what is below it along, but never the target itself.
@@ -141,7 +146,8 @@ export function hookHosts(scope) {
   const named = scope.rules
     .filter((r) => r.effect !== 'deny' && ['host', 'subtree', 'subdomains'].includes(r.kind))
     .map((r) => r.value);
-  const all = [scope.host, scope.wwwHost, scope.domain, ...scope.allowed, ...scope.signIn, ...named].filter(Boolean);
+  const all = [scope.host, scope.wwwHost, ...(scope.others || []), scope.domain, ...scope.allowed, ...scope.signIn, ...named]
+    .filter(Boolean);
   return Array.from(new Set(all.map((h) => (h.includes(':') ? `[${h}]` : h))));
 }
 
@@ -159,7 +165,7 @@ export function describeTargetScope(answer) {
   if (!boundary.rules_decide) {
     const names = boundary.whole_domain
       ? [`every host of ${boundary.domain}`]
-      : [boundary.host, boundary.www_host].filter(Boolean);
+      : [boundary.host, boundary.www_host, ...(boundary.other_hosts || [])].filter(Boolean);
     if (listed.length) names.push(`${listed.length} more host${listed.length === 1 ? '' : 's'}`);
     const last = names.pop();
     covers = names.length ? `${names.join(', ')} and ${last}` : last;
@@ -196,6 +202,42 @@ export function decisionNote(decision, outcome) {
   if (decision === 'signIn' && inScope) return `${host} stays in scope because it is the target itself.`;
   if (inScope || state === 'sign_in') return '';
   return `${host} is still not in scope${reason ? `, because ${reason}` : ''}.`;
+}
+
+/* ------------------------------------------------------------------ the way a tab took */
+
+// The hosts of the URL targets, which the popup writes down each time it reads them.
+export const TARGET_HOSTS_KEY = 'targetHosts';
+export const TRAILS_KEY = 'tabTrails';
+const TRAIL_LIMIT = 8;
+
+// The hosts a tab went through since it was on a target, the newest last. A tab that was on none has no
+// trail, so what else a user opens is not written down.
+export function followTab(trail, host, targetHosts) {
+  const known = trail || [];
+  if (!host || known.at(-1) === host) return known;
+  if (!known.length && !(targetHosts || []).includes(host)) return known;
+  return [...known, host].slice(-TRAIL_LIMIT);
+}
+
+const SIGN_IN_PLACE = /saml|sso|\bidp\b|adfs|oauth|openid|authorize|log-?[io]n|sign-?in|\bauth/i;
+
+// Whether an address looks like a place to sign in on.
+export function isSignInPlace(url) {
+  try {
+    const { hostname, pathname, searchParams } = new URL(url);
+    return SIGN_IN_PLACE.test(hostname + pathname) || searchParams.has('SAMLRequest') || searchParams.has('client_id');
+  } catch (error) {
+    return false;
+  }
+}
+
+// Whether the target just sent the browser to another host to sign in, and nobody decided about that host.
+// A page the user opens puts its host in scope, but nobody chose to open this one.
+export function sentToSignIn(scope, trail, url) {
+  const host = plainHost(new URL(url).hostname);
+  return Boolean(trail.length) && isOwnHost(scope, plainHost(trail.at(-1))) && !isOwnHost(scope, host) &&
+    ![scope.allowed, scope.signIn, scope.off].some((decided) => decided.includes(host)) && isSignInPlace(url);
 }
 
 /* ------------------------------------------------------------------ hosts of older versions */

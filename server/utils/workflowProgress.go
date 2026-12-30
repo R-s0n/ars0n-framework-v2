@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -169,6 +170,11 @@ type progressBatchData struct {
 	// Per-parent child candidates (normalized keys + display names)
 	candidatesByParent map[string][]string // "<parentID>|<childType>" -> normalized values
 
+	// Servers that were found by address and are tested by name: "<parentID>" -> tested key -> found key,
+	// and the other way round. Such a target and the found server are one row.
+	foundAt  map[string]map[string]string
+	testedAt map[string]map[string]string
+
 	// Marks & tool preferences
 	marksByTarget     map[string]map[string]progressMarkRow            // targetID -> stepKey (item=="") -> mark
 	itemMarksByTarget map[string]map[string]map[string]progressMarkRow // targetID -> stepKey -> item -> mark
@@ -198,6 +204,8 @@ func newProgressBatchData(cat *ClientCatalog) *progressBatchData {
 		restrictedKey:      map[string]map[string]bool{"Wildcard": {}, "URL": {}},
 		workflowsByID:      map[string]CustomWorkflow{},
 		candidatesByParent: map[string][]string{},
+		foundAt:            map[string]map[string]string{},
+		testedAt:           map[string]map[string]string{},
 		marksByTarget:      map[string]map[string]progressMarkRow{},
 		itemMarksByTarget:  map[string]map[string]map[string]progressMarkRow{},
 		globalTurnedOff:    map[string]bool{},
@@ -317,6 +325,32 @@ func (d *progressBatchData) addCandidate(parentID, childType, raw string) {
 	d.candidatesByParent[k] = append(d.candidatesByParent[k], norm)
 }
 
+// itemKey is the key of a child in the list of this parent.
+func (d *progressBatchData) itemKey(parentID, childType, value string) string {
+	key := NormalizeNestedItemKey(childType, value)
+	if found, ok := d.foundAt[parentID][key]; ok && childType == "URL" {
+		return found
+	}
+	return key
+}
+
+// loadServerNames reads which found servers of these parents are tested by name.
+func (d *progressBatchData) loadServerNames(ctx context.Context, parentIDs []string) error {
+	observeProgressQuery("server_names")
+	servers, err := loadServerIdentities(ctx, parentIDs, true)
+	if err != nil {
+		return err
+	}
+	for parentID, found := range servers {
+		d.foundAt[parentID] = keysByName(found)
+		d.testedAt[parentID] = map[string]string{}
+		for tested, key := range d.foundAt[parentID] {
+			d.testedAt[parentID][key] = tested
+		}
+	}
+	return nil
+}
+
 type resolvedChildEntry struct {
 	Name     string
 	ItemKey  string
@@ -333,8 +367,8 @@ func (d *progressBatchData) resolveChildrenForParent(parent targetRowInfo, child
 	candKeyToName := map[string]string{}
 	var candKeys []string
 	for _, norm := range d.candidatesByParent[parent.ID+"|"+childType] {
-		mk := NormalizeNestedItemKey(childType, norm)
-		if mk == "" || restricted[mk] {
+		mk := d.itemKey(parent.ID, childType, norm)
+		if tested := d.testedAt[parent.ID][mk]; mk == "" || restricted[mk] || tested != "" && restricted[tested] {
 			continue
 		}
 		if _, exists := candKeyToName[mk]; !exists {
@@ -350,7 +384,7 @@ func (d *progressBatchData) resolveChildrenForParent(parent targetRowInfo, child
 		if !strings.EqualFold(t.Type, childType) {
 			continue
 		}
-		mk := NormalizeNestedItemKey(childType, t.ScopeTarget)
+		mk := d.itemKey(parent.ID, childType, t.ScopeTarget)
 		if t.ParentID == parent.ID {
 			linked = append(linked, t)
 			matchedByKey[mk] = t
@@ -378,7 +412,7 @@ func (d *progressBatchData) resolveChildrenForParent(parent targetRowInfo, child
 		}
 	}
 	for _, t := range elsewhere {
-		mk := NormalizeNestedItemKey(childType, t.ScopeTarget)
+		mk := d.itemKey(parent.ID, childType, t.ScopeTarget)
 		if _, exists := matchedByKey[mk]; !exists {
 			if _, inCand := candKeyToName[mk]; inCand {
 				matchedByKey[mk] = t
@@ -394,7 +428,7 @@ func (d *progressBatchData) resolveChildrenForParent(parent targetRowInfo, child
 		if seenIDs[t.ID] {
 			continue
 		}
-		mk := NormalizeNestedItemKey(childType, t.ScopeTarget)
+		mk := d.itemKey(parent.ID, childType, t.ScopeTarget)
 		seenIDs[t.ID] = true
 		seenKeys[mk] = true
 		out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID})
@@ -497,6 +531,12 @@ func loadProgressBatch(ctx context.Context, rootIDs []string, user *AuthUser) (*
 	for _, rid := range rootIDs {
 		if r, ok := d.targetsByID[rid]; ok {
 			addReachable(r)
+		}
+	}
+
+	if parents := append(slices.Clone(companyIDs), wildcardIDs...); len(parents) > 0 {
+		if err := d.loadServerNames(ctx, parents); err != nil {
+			return nil, err
 		}
 	}
 
@@ -2239,8 +2279,7 @@ func ComputeChildProgressSummaries(
 	defaultLessonsTotal := len(d.sectionsByWf[strings.ToLower(strings.TrimSpace(childType))])
 
 	for _, it := range items {
-		mk := NormalizeNestedItemKey(childType, it.Name)
-		leftOut := d.isItemLeftOut(parentID, stepKey, mk)
+		leftOut := d.isItemLeftOut(parentID, stepKey, d.itemKey(parentID, childType, it.Name))
 		summary := ChildProgressSummary{
 			LessonsTotal: defaultLessonsTotal,
 			LeftOut:      leftOut,
@@ -2253,7 +2292,7 @@ func ComputeChildProgressSummaries(
 				summary.NextLesson = cp.NextLesson
 			}
 		}
-		out[mk] = summary
+		out[it.Name] = summary
 	}
 	return out, nil
 }

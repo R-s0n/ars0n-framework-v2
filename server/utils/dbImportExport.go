@@ -158,7 +158,8 @@ var exportTableQueries = map[string]string{
 		       has_self_signed_ssl, has_untrusted_root_ssl, has_wildcard_tls, findings_json,
 		       http_response, http_response_headers, dns_a_records, dns_aaaa_records,
 		       dns_cname_records, dns_mx_records, dns_txt_records, dns_ns_records,
-		       dns_ptr_records, dns_srv_records, katana_results, ffuf_results, roi_score, ip_address
+		       dns_ptr_records, dns_srv_records, katana_results, ffuf_results, roi_score, ip_address,
+		       identity, clues
 		FROM target_urls 
 		WHERE scope_target_id = ANY($1)`,
 

@@ -45,6 +45,8 @@ function parseArrayField(raw) {
   return [];
 }
 
+const scoreOf = (row) => (Number.isFinite(row?.roi_score) ? row.roi_score : null);
+
 const LiveWebServersResultsModal = ({
   show,
   onHide,
@@ -362,16 +364,18 @@ const LiveWebServersResultsModal = ({
     []
   );
 
+  const scored = metadataResults.some((r) => scoreOf(r) !== null);
   const metadataColumns = useMemo(
     () => [
       { key: 'url', label: 'URL', type: 'url', accessor: (r) => r.url || '' },
+      ...(scored ? [{ key: 'score', label: 'Score', type: 'score', accessor: (r) => scoreOf(r) }] : []),
       { key: 'status', label: 'Status', type: 'status-code', accessor: (r) => (r.status_code ? Number(r.status_code) : null) },
       { key: 'title', label: 'Title', type: 'text', accessor: (r) => getSafeString(r.title) },
       { key: 'webserver', label: 'Server', type: 'text', accessor: (r) => getSafeString(r.webserver || r.web_server) },
       { key: 'technologies', label: 'Technologies', type: 'tags', accessor: (r) => parseArrayField(r.technologies) },
       { key: 'content_length', label: 'Content length', type: 'bytes', accessor: (r) => r.content_length ?? null },
     ],
-    []
+    [scored]
   );
 
   const metadataDetail = useMemo(
@@ -381,6 +385,7 @@ const LiveWebServersResultsModal = ({
         const facts = [
           { label: 'URL', value: item.url || '-', mono: true },
           { label: 'Status', value: <HttpStatusCode code={item.status_code} /> },
+          ...(scoreOf(item) === null ? [] : [{ label: 'Score', value: String(scoreOf(item)), mono: true }]),
           { label: 'Title', value: getSafeString(item.title) || '-' },
           { label: 'Server', value: getSafeString(item.webserver || item.web_server) || '-' },
           { label: 'Content length', value: item.content_length ? formatBytes(item.content_length) : '-' },
@@ -583,7 +588,7 @@ const LiveWebServersResultsModal = ({
           noun={{ one: 'metadata record', many: 'metadata records' }}
           rows={metadataResults}
           columns={metadataColumns}
-          columnCap={6}
+          columnCap={7}
           density="user"
           filter={{ preset: 'simple', placeholder: 'Filter URLs, titles, servers or technologies\u2026 (-term to exclude)' }}
           status={metadataLoading ? 'loading' : (metadataError ? 'error' : 'ready')}

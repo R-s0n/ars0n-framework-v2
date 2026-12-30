@@ -201,7 +201,7 @@ export default function ExtensionInstallModal({ show, onHide, handleClose }) {
             <div className="af-a10-step-body">
               <h3 className="af-a10-step-title">Start capturing traffic</h3>
               <p className="af-a10-step-desc">
-                Select a URL target in Ars0n Framework, open the target in Chrome, sign in if needed, and click Start Capture in the extension popup.
+                Select a URL target in Ars0n Framework, open the target in Chrome, sign in if needed, and click Start recording in the extension popup.
               </p>
             </div>
           </li>

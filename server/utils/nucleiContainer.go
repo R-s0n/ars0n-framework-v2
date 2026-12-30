@@ -137,7 +137,11 @@ func nucleiFailureReason(runErr error, stderr string) string {
 
 // nucleiScreenshotRun is one run's own screenshot folder in the Nuclei container. They used to share
 // /app/screenshots, and the first run to finish read and then deleted the other's images.
-type nucleiScreenshotRun struct{ id string }
+type nucleiScreenshotRun struct {
+	id string
+	// rowOf is the stored address of a page that is opened under another one.
+	rowOf map[string]string
+}
 
 func newNucleiScreenshotRun(scanID string) nucleiScreenshotRun {
 	if !IsSafeIdentifier(scanID) {
@@ -197,6 +201,9 @@ func (s nucleiScreenshotRun) collect(ctx context.Context, scopeTargetID string, 
 		if err != nil || len(image) == 0 {
 			log.Printf("[WARN] Failed to read screenshot %s: %v", file, err)
 			continue
+		}
+		if row, ok := s.rowOf[pageURL]; ok {
+			pageURL = row
 		}
 		pageURL = NormalizeURL(pageURL)
 		encoded := base64.StdEncoding.EncodeToString(image)

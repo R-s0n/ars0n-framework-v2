@@ -110,9 +110,11 @@ type CrawlHost struct {
 
 // targetBoundary is what a URL target covers, in parts a screen can show.
 type targetBoundary struct {
-	Host        string `json:"host"`
-	WWWHost     string `json:"www_host,omitempty"`
-	WholeDomain bool   `json:"whole_domain"`
+	Host    string `json:"host"`
+	WWWHost string `json:"www_host,omitempty"`
+	// OtherHosts are more addresses of the same server.
+	OtherHosts  []string `json:"other_hosts,omitempty"`
+	WholeDomain bool     `json:"whole_domain"`
 	// Domain is what including the whole domain would open. Empty when there is nothing to include.
 	Domain string `json:"domain,omitempty"`
 	// RulesDecide is set when the target has allow rules. They replace the hosts and the domain.
@@ -120,8 +122,8 @@ type targetBoundary struct {
 }
 
 func (s *ScanScope) boundary() targetBoundary {
-	domain := WholeDomainOf(s.primary)
-	return targetBoundary{Host: s.primary, WWWHost: s.twin, WholeDomain: domain != "" && s.domains[domain],
+	domain := s.domain()
+	return targetBoundary{Host: s.primary, WWWHost: s.twin, OtherHosts: s.others, WholeDomain: domain != "" && s.domains[domain],
 		Domain: domain, RulesDecide: s.hasOwnAllowRules()}
 }
 
@@ -282,7 +284,7 @@ func (s *ScanScope) describeHost(h CrawlHost) CrawlHost {
 	h.InScope = s.Allows(h.Host)
 	h.WithinTargetDomain = h.State == hostStateOwn || h.State == hostStateWholeDomain
 	h.AuthHost = s.IsAuthHost(h.Host)
-	domain := WholeDomainOf(s.primary)
+	domain := s.domain()
 	h.SameDomain = s.isOwnHost(h.Host) || domain != "" && hostWithinDomain(h.Host, domain)
 	return h
 }
@@ -354,7 +356,7 @@ func loadCrawlHosts(scopeTargetID string, scope *ScanScope) ([]CrawlHost, error)
 	for i := range out {
 		h := scope.describeHost(out[i])
 		h.AuthReason, h.Decided = decided[h.Host]
-		h.IsDirect = h.IsDirect || h.Host == scope.twin
+		h.IsDirect = h.IsDirect || h.Host == scope.twin || slices.Contains(scope.others, h.Host)
 		out[i] = h
 	}
 
@@ -376,18 +378,24 @@ func visibleURLTargets(ctx context.Context) map[string]string {
 		return out
 	}
 	rows, err := dbPool.Query(ctx,
-		`SELECT id, scope_target FROM scope_targets WHERE type = 'URL'`)
+		`SELECT id, scope_target, other_hosts FROM scope_targets WHERE type = 'URL' ORDER BY created_at DESC`)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id, target string
-		if rows.Scan(&id, &target) != nil || (allowed != nil && !allowed[id]) {
+		var others []string
+		if rows.Scan(&id, &target, &others) != nil || (allowed != nil && !allowed[id]) {
 			continue
 		}
 		if h := hostFromScopeTarget(target); h != "" {
 			out[h] = id
+		}
+		for _, h := range others {
+			if out[h] == "" {
+				out[h] = id
+			}
 		}
 	}
 	return out

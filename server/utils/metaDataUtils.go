@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -377,10 +379,23 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	}
 	var shotNote string
 
+	// Who the servers are comes first: the other steps ask some of them by name.
+	var known map[string]*serverIdentity
+	if runSSL {
+		updateScanProgress(scanID, "names", "", len(urls), 0)
+		known = identifyServers(runCtx, scopeTargetID, urls, scope, func(done int, address string) {
+			updateScanProgress(scanID, "names", address, len(urls), done)
+		})
+		if checkIfCancelled(scanID) {
+			UpdateMetaDataScanStatus(scanID, "cancelled", "", "Scan cancelled by user", "", time.Since(startTime).String())
+			return
+		}
+	}
+
 	// Run screenshots if enabled
 	if runScreenshots {
 		updateScanProgress(scanID, "screenshots", "", len(urls), 0)
-		note, failure := runMetaDataScreenshots(runCtx, "metadata", scanID, scopeTargetID, urls, scope)
+		note, failure := screenshotServers(runCtx, "metadata", scanID, scopeTargetID, urls, scope, known)
 		if failure != "" {
 			stepFailed("screenshots", failure)
 		}
@@ -412,7 +427,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 
 			completedKatana++
 			updateScanProgress(scanID, "katana", url, len(urls), completedKatana)
-			urlCtx, cancel := context.WithTimeout(runCtx, 5*time.Minute)
+			urlCtx, cancel := context.WithTimeout(askByName(runCtx, url, known), 5*time.Minute)
 
 			start, inScope := katanaInScope(urlCtx, url, scope)
 			katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, append([]string{
@@ -664,7 +679,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			}
 
 			updateScanProgress(scanID, "ffuf", url, len(urls), i+1)
-			if err := executeFfufScanWithContext(runCtx, scanID, url, scopeTargetID); err != nil {
+			if err := executeFfufScanWithContext(askByName(runCtx, url, known), scanID, url, scopeTargetID); err != nil {
 				if runCtx.Err() != nil || checkIfCancelled(scanID) {
 					UpdateMetaDataScanStatus(scanID, "cancelled", "", "Scan cancelled by user", "", time.Since(startTime).String())
 					return
@@ -700,11 +715,115 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	log.Printf("[INFO] All enabled scans completed successfully for scan ID: %s", scanID)
 }
 
+// screenshotServers takes the screenshots of a metadata scan. A server that only shows its page by name is
+// opened under that name, at its own address. Two servers with one name take turns, because the browser
+// knows one address for a name at a time.
+func screenshotServers(ctx context.Context, kind, scanID, scopeTargetID string, urls []string, scope *ScanScope, known map[string]*serverIdentity) (note, failure string) {
+	const turns = 5
+	var plain []string
+	inDNS := make([]pagesByName, turns)
+	onlyOnCertificate := make([]pagesByName, turns)
+	for _, address := range urls {
+		id := known[address]
+		if id == nil || id.ByName == nil {
+			plain = append(plain, address)
+			continue
+		}
+		groups := onlyOnCertificate
+		if slices.ContainsFunc(id.Names, func(n serverName) bool { return n.Name == id.ByName.Name && len(n.LeadTo) > 0 }) {
+			groups = inDNS
+		}
+		for turn := range groups {
+			if groups[turn].add(namedAddress(address, id.ByName.Name), address, id) {
+				break
+			}
+		}
+	}
+	for turn := range onlyOnCertificate {
+		onlyOnCertificate[turn].notInDNS = true
+	}
+	var notes, failures []string
+	run := func(pages []string, named pagesByName) {
+		if len(pages) == 0 || ctx.Err() != nil {
+			return
+		}
+		note, failure := runMetaDataScreenshots(ctx, kind, scanID, scopeTargetID, pages, scope, named)
+		if note != "" {
+			notes = append(notes, note)
+		}
+		if failure != "" && !slices.Contains(failures, failure) {
+			failures = append(failures, failure)
+		}
+	}
+	run(plain, pagesByName{})
+	for _, named := range slices.Concat(inDNS, onlyOnCertificate) {
+		run(slices.Sorted(maps.Keys(named.rowOf)), named)
+	}
+	return strings.Join(notes, " "), strings.Join(failures, ". ")
+}
+
+// pagesByName are pages that are opened by name at the address of one server.
+type pagesByName struct {
+	rowOf    map[string]string // the stored address of each page
+	ipOf     map[string]string // where each name is
+	notInDNS bool
+}
+
+// add takes a page, unless one of this group has the same address or the same name on another server.
+func (p *pagesByName) add(page, address string, id *serverIdentity) bool {
+	name := id.ByName.Name
+	if _, taken := p.rowOf[page]; taken || (p.ipOf[name] != "" && p.ipOf[name] != id.IP) {
+		return false
+	}
+	if p.rowOf == nil {
+		p.rowOf, p.ipOf = map[string]string{}, map[string]string{}
+	}
+	p.rowOf[page], p.ipOf[name] = address, id.IP
+	return true
+}
+
+// browserRules tell the browser where the names are.
+func (p pagesByName) browserRules() []string {
+	var rules []string
+	for _, name := range slices.Sorted(maps.Keys(p.ipOf)) {
+		ip := p.ipOf[name]
+		if strings.Contains(ip, ":") {
+			ip = "[" + ip + "]"
+		}
+		rules = append(rules, "MAP "+name+" "+ip)
+	}
+	return rules
+}
+
+// screenshotByNameTemplate opens a page with the client of Nuclei. That one can be told where a name is that
+// DNS does not know. Nuclei refuses such a name to the browser. See docker/nuclei/Dockerfile.
+const screenshotByNameTemplate = "/opt/ars0n-templates/screenshot-by-name.yaml"
+
+// openWithHostsFile changes the screenshot command to that template and gives it the names in a file.
+func (p pagesByName) openWithHostsFile(ctx context.Context, nucleiArgs []string, hostsPath string) ([]string, error) {
+	var hosts strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(p.ipOf)) {
+		hosts.WriteString(p.ipOf[name] + " " + name + "\n")
+	}
+	writeCtx, cancel := scanHousekeepingCtx(ctx)
+	defer cancel()
+	if err := writeContainerFile(writeCtx, nucleiContainer, hostsPath, hosts.String()); err != nil {
+		return nil, err
+	}
+	nucleiArgs[slices.Index(nucleiArgs, "-t")+1] = screenshotByNameTemplate
+	return slices.Insert(nucleiArgs, 1, "-e", "HOSTS_PATH="+hostsPath), nil
+}
+
 // runMetaDataScreenshots takes a screenshot of each page and stores it with the page's target URL. failure
 // says why the step failed, note names the pages of a good run that gave no image. A stopped scan gives
 // neither.
-func runMetaDataScreenshots(runCtx context.Context, kind, scanID, scopeTargetID string, urls []string, scope *ScanScope) (note, failure string) {
+func runMetaDataScreenshots(runCtx context.Context, kind, scanID, scopeTargetID string, urls []string, scope *ScanScope, named pagesByName) (note, failure string) {
 	log.Printf("[INFO] Starting screenshot capture - %d URLs", len(urls))
+	if named.notInDNS && nucleiBrowserScopeArgs(scope) != nil {
+		// Only the browser can keep off the hosts that a rule shuts out.
+		return fmt.Sprintf("No picture of %s: the name is only on a certificate, and such a page cannot be opened with your scope rules in force.",
+			strings.Join(slices.Sorted(maps.Keys(named.ipOf)), ", ")), ""
+	}
 	urlsFileID := scanID
 	if !IsSafeIdentifier(urlsFileID) {
 		urlsFileID = uuid.New().String()
@@ -715,6 +834,7 @@ func runMetaDataScreenshots(runCtx context.Context, kind, scanID, scopeTargetID 
 		return "", err.Error()
 	}
 	shots := newNucleiScreenshotRun(scanID)
+	shots.rowOf = named.rowOf
 	defer shots.cleanup(context.Background())
 
 	writeCtx, writeCancel := scanHousekeepingCtx(runCtx)
@@ -724,11 +844,17 @@ func runMetaDataScreenshots(runCtx context.Context, kind, scanID, scopeTargetID 
 		log.Printf("[WARN] Failed to write screenshot URL list %s for scan ID %s: %v", urlsPath, scanID, err)
 		return "", fmt.Sprintf("could not send the list of URLs to Nuclei: %v", err)
 	}
+	hostsPath := fmt.Sprintf("/tmp/metadata_hosts_%s.txt", urlsFileID)
 	defer func() {
 		rmCtx, rmCancel := scanHousekeepingCtx(runCtx)
 		defer rmCancel()
-		_ = exec.CommandContext(rmCtx, "docker", "exec", nucleiContainer, "rm", "-f", urlsPath).Run()
+		_ = exec.CommandContext(rmCtx, "docker", "exec", nucleiContainer, "rm", "-f", urlsPath, hostsPath).Run()
 	}()
+	if named.notInDNS {
+		if nucleiArgs, err = named.openWithHostsFile(runCtx, nucleiArgs, hostsPath); err != nil {
+			return "", fmt.Sprintf("could not send the names to Nuclei: %v", err)
+		}
+	}
 
 	releaseSlot, ok := takeHeadlessSlot(runCtx, kind, scanID)
 	if !ok {
@@ -738,7 +864,12 @@ func runMetaDataScreenshots(runCtx context.Context, kind, scanID, scopeTargetID 
 
 	shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), screenshotPages()))
 	nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
-	nucleiArgs = append(nucleiArgs, nucleiBrowserScopeArgs(scope)...)
+	if kind == "company_metadata" {
+		// These are the pages a person picks from, and there are few. Their sign-in pages often send the
+		// browser on with a script. For the hosts of a Wildcard the wait would add up to hours.
+		nucleiArgs = append(nucleiArgs, "-V", "settle=4")
+	}
+	nucleiArgs = append(nucleiArgs, nucleiBrowserScopeArgs(scope, named.browserRules()...)...)
 	shotArgv := append([]string{"docker"}, nucleiArgs...)
 	cmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, shotArgv)
 	var stderr bytes.Buffer
@@ -1850,9 +1981,19 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		ReportScanProgress(ctx, "company_metadata", scanID, 0, len(liveWebServers), label, "")
 	}
 
+	// Who the servers are comes first: the other steps ask some of them by name.
+	startStep("Names and certificates")
+	known := identifyServers(ctx, scopeTargetID, liveWebServers, scope, func(done int, address string) {
+		ReportScanProgress(ctx, "company_metadata", scanID, done, len(liveWebServers), "Names and certificates", address)
+	})
+	if ScanStopped(ctx, "company_metadata", scanID) {
+		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
+		return
+	}
+
 	startStep("Screenshots")
 	// Pages without an image need no note here: the results show which servers have one.
-	if _, failure := runMetaDataScreenshots(ctx, "company_metadata", scanID, scopeTargetID, liveWebServers, scope); failure != "" {
+	if _, failure := screenshotServers(ctx, "company_metadata", scanID, scopeTargetID, liveWebServers, scope, known); failure != "" {
 		failedSteps = append(failedSteps, "screenshots: "+failure)
 	}
 	if ScanStopped(ctx, "company_metadata", scanID) {
@@ -1869,7 +2010,7 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		completedKatana++
 		ReportScanProgress(ctx, "company_metadata", scanID, completedKatana-1, len(liveWebServers), "Katana crawl", url)
 		log.Printf("[INFO] Running Katana scan for URL: %s (%d/%d)", url, completedKatana, len(liveWebServers))
-		urlCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		urlCtx, cancel := context.WithTimeout(askByName(ctx, url, known), 5*time.Minute)
 
 		start, inScope := katanaInScope(urlCtx, url, scope)
 		katanaCmd, stopKatana := NewTaggedDockerCommand(urlCtx, scanID, append([]string{
@@ -2036,7 +2177,7 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 		completedFfuf++
 		ReportScanProgress(ctx, "company_metadata", scanID, completedFfuf-1, len(liveWebServers), "ffuf scan", url)
 		log.Printf("[INFO] Running Ffuf scan for URL: %s (%d/%d)", url, completedFfuf, len(liveWebServers))
-		if err := executeFfufScanWithContext(ctx, scanID, url, scopeTargetID); err != nil {
+		if err := executeFfufScanWithContext(askByName(ctx, url, known), scanID, url, scopeTargetID); err != nil {
 			log.Printf("[WARN] Ffuf scan failed for URL %s (%d/%d): %v", url, completedFfuf, len(liveWebServers), err)
 			continue
 		}
@@ -2303,6 +2444,7 @@ func GetCompanyMetaDataResults(w http.ResponseWriter, r *http.Request) {
 	if targetURLs == nil {
 		targetURLs = make([]map[string]interface{}, 0)
 	}
+	addClues(r.Context(), targetURLs)
 	json.NewEncoder(w).Encode(targetURLs)
 }
 

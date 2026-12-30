@@ -32,6 +32,8 @@ type ROITargetInput struct {
 	HasUntrustedRootSSL bool
 	HasWildcardTLS      bool
 	DNSCNAMERecords     []string
+	Identity            *serverIdentity
+	OnOwnNetwork        bool // found by the port scan of the company's own address ranges
 }
 
 type roiPattern struct {
@@ -320,7 +322,21 @@ func roiHasLoginForm(body string) bool {
 // from client/src/components/ROIReport.js so MCP/API queries rank targets accurately without
 // requiring the operator to open the browser ROI modal first.
 func CalculateROIScore(in ROITargetInput) int {
-	score := 0.0
+	score, _ := scoreWithClues(in)
+	return score
+}
+
+// scoreWithClues is the ROI score with the clues that are part of it.
+func scoreWithClues(in ROITargetInput) (int, []serverClue) {
+	in = in.seenByName()
+	clues := serverClues(in)
+	score, standsOut := 0.0, false
+	for _, c := range clues {
+		standsOut = standsOut || c.Rare
+		if !c.Counted {
+			score += float64(c.Points)
+		}
+	}
 
 	switch {
 	case in.StatusCode >= 200 && in.StatusCode < 300:
@@ -595,7 +611,8 @@ func CalculateROIScore(in ROITargetInput) int {
 			ssoDetected = true
 		}
 	}
-	if ssoDetected {
+	// A hidden server or a gateway is worth a look because of its sign-in, not in spite of it.
+	if ssoDetected && !standsOut {
 		hasCrawlData := len(katanaURLs) > 5
 		hasFuzzData := len(ffufEndpoints) > 3
 		hasRealAppContent := body != "" && (len(roiFormTagRe.FindAllStringIndex(body, -1)) > 2 ||
@@ -608,9 +625,9 @@ func CalculateROIScore(in ROITargetInput) int {
 	}
 
 	if score < 0 {
-		return 0
+		return 0, clues
 	}
-	return int(math.Round(score))
+	return int(math.Round(score)), clues
 }
 
 // CalculateAndPersistROIScore loads one target_urls row, computes its server-side ROI score, and
@@ -624,6 +641,7 @@ func CalculateAndPersistROIScore(ctx context.Context, targetURLID string) (int, 
 		statusCode                             sql.NullInt32
 		title, webServer                       sql.NullString
 		httpResp, httpHdrs, katanaRes, ffufRes sql.NullString
+		identity                               []byte
 	)
 	err := dbPool.QueryRow(ctx, `
 		SELECT url, status_code, title, web_server, COALESCE(technologies, '{}'),
@@ -631,14 +649,16 @@ func CalculateAndPersistROIScore(ctx context.Context, targetURLID string) (int, 
 		       COALESCE(has_deprecated_tls, false), COALESCE(has_expired_ssl, false),
 		       COALESCE(has_mismatched_ssl, false), COALESCE(has_revoked_ssl, false),
 		       COALESCE(has_self_signed_ssl, false), COALESCE(has_untrusted_root_ssl, false),
-		       COALESCE(has_wildcard_tls, false), COALESCE(dns_cname_records, '{}')
+		       COALESCE(has_wildcard_tls, false), COALESCE(dns_cname_records, '{}'), identity,
+		       EXISTS (SELECT 1 FROM live_web_servers l JOIN ip_port_scans s ON s.scan_id = l.scan_id
+		                WHERE s.scope_target_id = target_urls.scope_target_id AND l.url = target_urls.url)
 		  FROM target_urls WHERE id = $1`, targetURLID).Scan(
 		&in.URL, &statusCode, &title, &webServer, &in.Technologies,
 		&httpResp, &httpHdrs, &katanaRes, &ffufRes,
 		&in.HasDeprecatedTLS, &in.HasExpiredSSL,
 		&in.HasMismatchedSSL, &in.HasRevokedSSL,
 		&in.HasSelfSignedSSL, &in.HasUntrustedRootSSL,
-		&in.HasWildcardTLS, &in.DNSCNAMERecords,
+		&in.HasWildcardTLS, &in.DNSCNAMERecords, &identity, &in.OnOwnNetwork,
 	)
 	if err != nil {
 		return 0, err
@@ -652,9 +672,15 @@ func CalculateAndPersistROIScore(ctx context.Context, targetURLID string) (int, 
 	in.HTTPResponseHeaders = httpHdrs.String
 	in.KatanaResults = katanaRes.String
 	in.FfufResults = ffufRes.String
+	in.Identity = parseServerIdentity(identity)
 
-	score := CalculateROIScore(in)
-	_, err = dbPool.Exec(ctx, `UPDATE target_urls SET roi_score = $1, updated_at = NOW() WHERE id = $2`, score, targetURLID)
+	score, clues := scoreWithClues(in)
+	raw, err := json.Marshal(clues)
+	if err != nil {
+		return 0, err
+	}
+	_, err = dbPool.Exec(ctx, `UPDATE target_urls SET roi_score = $1, clues = $3::jsonb, updated_at = NOW() WHERE id = $2`,
+		score, targetURLID, string(raw))
 	return score, err
 }
 

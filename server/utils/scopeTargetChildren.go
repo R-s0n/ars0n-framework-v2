@@ -79,6 +79,22 @@ func hostMatchesWildcard(host, wildcardScope string) bool {
 	return host == base || strings.HasSuffix(host, "."+base)
 }
 
+// withHost is the address with another host and the same port.
+func withHost(address, host string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return address
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" {
+		host += ":" + port
+	}
+	u.Host = host
+	return u.String()
+}
+
 // normalizeURLMatchKey is the form two addresses share when they are the same site. httpx writes the
 // default port out and people leave it off. A path keeps its case, because servers tell them apart.
 func normalizeURLMatchKey(raw string) string {
@@ -120,6 +136,8 @@ type scopeTargetChildItem struct {
 	LessonsTotal int            `json:"lessons_total"`
 	NextLesson   *NextLessonRef `json:"next_lesson,omitempty"`
 	LeftOut      bool           `json:"left_out"`
+	// Server is what the scans of the parent found out about a found server. Only for URL targets.
+	Server *foundServerInfo `json:"server,omitempty"`
 }
 
 type existingChildRow struct {
@@ -129,6 +147,7 @@ type existingChildRow struct {
 	ParentID    string
 	ParentName  string
 	WorkflowID  string
+	AskFor      string
 }
 
 // collectParentCandidates extracts candidate child target values from the parent's discovered data.
@@ -373,10 +392,25 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A server that was found by address is tested by its name when it has one, and stays one row.
+	servers, foundAt := map[string]*foundServerInfo{}, map[string]string{}
+	if childType == "URL" {
+		if servers, err = loadFoundServers(ctx, parentID); err != nil {
+			log.Printf("[CHILDREN] what is known about the servers of %s: %v", parentID, err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+		for key, server := range servers {
+			if tested := normalizeURLMatchKey(server.TestURL); tested != key {
+				foundAt[tested] = key
+			}
+		}
+	}
+
 	// Load accessible targets of childType.
 	rows, err := dbPool.Query(ctx, `
 		SELECT st.id::text, st.type, st.scope_target, COALESCE(st.parent_id::text, ''), COALESCE(p.scope_target, ''),
-		       COALESCE(st.workflow_id::text, '')
+		       COALESCE(st.workflow_id::text, ''), st.ask_for_host
 		  FROM scope_targets st
 		  LEFT JOIN scope_targets p ON p.id = st.parent_id
 		 WHERE st.type = $1
@@ -390,7 +424,11 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 
 	matchKey := func(val string) string {
 		if childType == "URL" {
-			return normalizeURLMatchKey(val)
+			key := normalizeURLMatchKey(val)
+			if found, ok := foundAt[key]; ok {
+				return found
+			}
+			return key
 		}
 		norm, ok := normalizeChildValue(childType, val)
 		if ok {
@@ -403,7 +441,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	restrictedKeys := map[string]bool{}
 	for rows.Next() {
 		var row existingChildRow
-		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.ParentName, &row.WorkflowID) != nil {
+		if rows.Scan(&row.ID, &row.Type, &row.ScopeTarget, &row.ParentID, &row.ParentName, &row.WorkflowID, &row.AskFor) != nil {
 			continue
 		}
 		if allowedIDs != nil && !allowedIDs[row.ID] {
@@ -533,6 +571,13 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		if t.ParentID != parentID {
 			linkedTo = t.ParentName
 		}
+		server := servers[matchKey(t.ScopeTarget)]
+		if server != nil && normalizeURLMatchKey(t.ScopeTarget) != normalizeURLMatchKey(server.TestURL) {
+			// The tests of a target go to the address it was made with.
+			own := *server
+			own.TestURL, own.AskFor = t.ScopeTarget, t.AskFor
+			server = &own
+		}
 
 		return scopeTargetChildItem{
 			Name:        t.ScopeTarget,
@@ -544,6 +589,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			CurrentStep: currentStep,
 			Counts:      c,
 			Primary:     primary,
+			Server:      server,
 		}
 	}
 
@@ -568,6 +614,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			Status:      "not_added",
 			CurrentStep: "",
 			Counts:      map[string]int{},
+			Server:      servers[k],
 		})
 	}
 
@@ -576,7 +623,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		for idx := range items {
 			mk := matchKey(items[idx].Name)
 			items[idx].ItemKey = mk
-			if s, ok := progSummaries[mk]; ok {
+			if s, ok := progSummaries[items[idx].Name]; ok {
 				items[idx].Percent = s.Percent
 				items[idx].LessonsDone = s.LessonsDone
 				items[idx].LessonsTotal = s.LessonsTotal
@@ -678,6 +725,29 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 	if len(req.Values) == 0 {
 		http.Error(w, "values must contain at least one target", http.StatusBadRequest)
 		return
+	}
+
+	// A found server is added under the address it is tested at, and keeps the other ones it has.
+	known := map[string]targetAddresses{}
+	if childType == "URL" {
+		servers, err := loadServerIdentities(ctx, []string{parentID}, false)
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "db_error", "Failed reading what is known about these servers")
+			return
+		}
+		byName := keysByName(servers[parentID])
+		for i, value := range req.Values {
+			key := normalizeURLMatchKey(value)
+			if found, ok := byName[key]; ok {
+				key = found
+			}
+			if server, ok := servers[parentID][key]; ok {
+				req.Values[i], _ = server.id.testAddress(server.address)
+				known[normalizeURLMatchKey(req.Values[i])] = targetAddressesOf(server.address, req.Values[i], server.id)
+				// The list may still have a target that was made with the bare address.
+				known[key] = targetAddressesOf(server.address, server.address, server.id)
+			}
+		}
 	}
 	if len(req.Values) > maxChildrenBatchSize {
 		http.Error(w, "At most 500 child targets can be added at once", http.StatusBadRequest)
@@ -806,7 +876,14 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			k = normalizeURLMatchKey(val)
 		}
 
-		if existing, found := existingByKey[k]; found {
+		addresses := known[k]
+		existing, found := existingByKey[k]
+		for _, other := range addresses.OtherHosts {
+			if !found {
+				existing, found = existingByKey[normalizeURLMatchKey(withHost(val, other))]
+			}
+		}
+		if found {
 			linkedParent := existing.ParentID
 			if linkedParent == "" && !wouldCreateTargetCycle(ctx, tx, existing.ID, parentID) {
 				if _, uerr := tx.Exec(ctx, `UPDATE scope_targets SET parent_id = $1 WHERE id = $2 AND parent_id IS NULL`, parentID, existing.ID); uerr != nil {
@@ -850,6 +927,7 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			ParentID:   parentID,
 			WorkflowID: workflowIDStr,
 			AccessFrom: parentID,
+			Addresses:  addresses,
 		}.insert(ctx, tx)
 		if err != nil {
 			log.Printf("[CHILDREN] insert child %s for parent %s: %v", val, parentID, err)

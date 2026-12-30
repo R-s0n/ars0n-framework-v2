@@ -243,6 +243,14 @@ check('the framework hears of both with the next batch', framework.observed.at(-
 
 const allowed = await decide('partner.example.org', 'allow');
 check('allowing a host is stored in the framework', framework.decisions.at(-1), { hosts: ['partner.example.org'], in_scope: true });
+
+await chrome.storage.local.set({ targetHosts: ['app.example.test'] });
+browse([[`${APP}/private`, 'GET', 302], ['https://login.example.test/idp/SSO', 'GET', 200]], null, { tabId: 3 });
+await until(() => framework.decisions.at(-1).auth_host);
+check('the host the target sends you to for signing in is not opened for tools', framework.decisions.at(-1),
+  { hosts: ['login.example.test'], in_scope: false, auth_host: true, auth_reason: 'marked in the browser extension' });
+await chrome.storage.local.set({ targetHosts: [] });
+
 check('and the popup gets the new scope', [allowed.success, allowed.note, allowed.scope.inScope.map((h) => h.host)],
   [true, '', ['api.example.net', 'partner.example.org']]);
 check('the host is no longer offered', (await state()).observedOutOfScope, { 'idp.example.org': 1 });
@@ -360,6 +368,26 @@ await until(async () => !(await authState()).active);
 Date.now = realNow;
 check('a replaced recording stops', (await authState()).active, false);
 check('and says so', /a newer one was started/.test((await authState()).lastError || ''), true);
+
+/* ------------------------------------------------------------------ the way of a tab */
+
+
+const trailOf = async (tabId) => (await popup({ action: 'getTabTrail', tabId })).trail;
+const IP = 'https://203.0.113.123';
+browse([['https://news.example.org/', 'GET', 200]], null, { tabId: 7 });
+browse([[`${IP}/`, 'GET', 200]], null, { tabId: 8 });
+check('nothing is noted before there are targets', [await trailOf(7), await trailOf(8)], [[], []]);
+await chrome.storage.local.set({ targetHosts: ['203.0.113.123', 'portal.northwind.example'] });
+browse([['https://news.example.org/', 'GET', 200]], null, { tabId: 7 });
+browse([[`${IP}/`, 'GET', 302], ['https://login.northwind.example/idp', 'GET', 200]], null, { tabId: 8 });
+browse([['https://cdn.example.org/a.js', 'GET', 200]], null, { tabId: 8, type: 'script' });
+browse([['https://portal.northwind.example/home', 'GET', 200]], null, { tabId: 8 });
+check('each hop of a redirect counts, what a page loads does not', await trailOf(8), ['203.0.113.123', 'login.northwind.example', 'portal.northwind.example']);
+check('a tab that was on no target has no way', await trailOf(7), []);
+check('a page cannot ask', await page({ action: 'getTabTrail', tabId: 8 }, APP), { success: false, error: 'Unauthorized message sender' });
+check('it was only written down, no recording is running', framework.decisions.filter((d) => d.hosts[0] === 'login.northwind.example'), []);
+chrome.tabs.onRemoved.fire(8);
+check('a closed tab is forgotten', await trailOf(8), []);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -10,6 +10,8 @@ import {
   judgeHost,
   undecidedHosts,
   hookHosts,
+  followTab,
+  sentToSignIn,
   describeTargetScope,
   decisionNote,
   unsentExtraHosts,
@@ -638,6 +640,48 @@ section('webRequest bodies: extraction keeps the structure and loses nothing');
     b: ['2', '3'],
   });
   check('an empty form is null rather than an empty object', normalizeFormData({}), null);
+}
+
+/* ------------------------------------------------------------------ several addresses */
+
+section('scope: a server that has a name and an address');
+{
+  const both = { host: 'portal.northwind.example', www_host: '', domain: '', other_hosts: ['203.0.113.123'] };
+  const scope = scopeOf([], [], both);
+  check('by name', recorded(scope, 'https://portal.northwind.example/'), true);
+  check('by address', recorded(scope, 'https://203.0.113.123/logon'), true);
+  check('not its neighbour', recorded(scope, 'https://203.0.113.124/'), false);
+  check('the page hook reads both', hookHosts(scope), ['portal.northwind.example', '203.0.113.123']);
+  check('both are named', describeTargetScope(hostsAnswer([], both)).line, 'In scope: portal.northwind.example and 203.0.113.123');
+  check('a rule can still take one away', recorded(scopeOf([], [ruleRow('!=203.0.113.123')], both), 'https://203.0.113.123/'), false);
+  const { others, ...older } = scope;
+  check('a recording from before the update goes on', recorded(older, 'https://portal.northwind.example/'), true);
+}
+
+section('a host the target sends you to for signing in is not opened for tools');
+{
+  const own = { host: 'portal.northwind.example', www_host: '', domain: 'northwind.example', other_hosts: ['203.0.113.123'] };
+  const sent = (scope, trail, url) => sentToSignIn(scope, trail, url);
+  const idp = 'https://fed.northwind.example/idp/startSSO?x=1';
+  const fresh = scopeOf([], [], own);
+  check('straight from the target', sent(fresh, ['203.0.113.123'], idp), true);
+  check('a login elsewhere', sent(fresh, ['203.0.113.123'], 'https://accounts.example.org/o?client_id=1'), true);
+  check('opened by hand', sent(fresh, [], idp), false);
+  check('from another host', sent(fresh, ['203.0.113.123', 'docs.example.org'], idp), false);
+  check('on the target itself', sent(fresh, ['203.0.113.123'], 'https://portal.northwind.example/login'), false);
+  check('a page that is no login', sent(fresh, ['203.0.113.123'], 'https://docs.northwind.example/start'), false);
+  check('one the user tests too', sent(scopeOf([hostRow('fed.northwind.example', 'allowed')], [], own), ['203.0.113.123'], idp), false);
+}
+
+section('the way of a tab starts on a target');
+{
+  const targets = ['203.0.113.123', 'portal.northwind.example'];
+  check('nothing about other pages', followTab([], 'news.example.org', targets), []);
+  const way = ['203.0.113.123', '203.0.113.123', 'login.northwind.example', 'portal.northwind.example']
+    .reduce((trail, host) => followTab(trail, host, targets), []);
+  check('every host once in a row', way, ['203.0.113.123', 'login.northwind.example', 'portal.northwind.example']);
+  const long = Array.from({ length: 30 }, (_, i) => `h${i}.example`).reduce((trail, host) => followTab(trail, host, targets), way);
+  check('it stays short', [long.length, long.at(-1)], [8, 'h29.example']);
 }
 
 /* ------------------------------------------------------------------ */

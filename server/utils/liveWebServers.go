@@ -1431,6 +1431,7 @@ func getLeanTargetURLsForScopeTarget(ctx context.Context, w http.ResponseWriter,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	addClues(ctx, targetURLs)
 	json.NewEncoder(w).Encode(targetURLs)
 }
 
@@ -1631,6 +1632,7 @@ func GetTargetURLsForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	if targetURLs == nil {
 		targetURLs = make([]map[string]interface{}, 0)
 	}
+	addClues(r.Context(), targetURLs)
 	json.NewEncoder(w).Encode(targetURLs)
 }
 
@@ -1742,6 +1744,7 @@ func GetTargetURLByID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	addClues(r.Context(), []map[string]interface{}{targetURL})
 	json.NewEncoder(w).Encode(targetURL)
 }
 

@@ -678,6 +678,114 @@ section('a scope rule that was not removed says so');
   check('a removed rule shows no problem', shown(), '');
 }
 
+/* ------------------------------------------------------------------ the target and the tab */
+
+// One server that was found by address and has a name, one that has only an address, and a name of its own.
+const PORTAL = { id: 'portal', type: 'URL', scope_target: 'https://portal.northwind.example', other_hosts: ['203.0.113.123'], sign_in_host: 'login.northwind.example' };
+const BARE = { id: 'bare', type: 'URL', scope_target: 'https://203.0.113.27', sign_in_host: 'login.northwind.example' };
+const SHOP = { id: 'shop', type: 'URL', scope_target: 'https://shop.northwind.example' };
+const ADMIN = { id: 'admin', type: 'URL', scope_target: 'https://shop.northwind.example:8443' };
+const quiet = async () => ({ success: true });
+const tabAt = (host, trail = [], port = '') => ({ host, port, trail, signsIn: false });
+
+section('the target of a tab is found by name, by address and by where it signs in');
+{
+  const { chooseTarget } = buildContext(quiet);
+  const pick = (targets, tab, last) => (chooseTarget(targets, tab, last) || { id: '' }).id;
+  const all = [SHOP, ADMIN, BARE, PORTAL];
+  check('by its name', pick(all, tabAt('portal.northwind.example')), 'portal');
+  check('by its IP address', pick(all, tabAt('203.0.113.123')), 'portal');
+  check('with www', pick(all, tabAt('www.shop.northwind.example')), 'shop');
+  check('by its port', pick(all, tabAt('shop.northwind.example', [], '8443')), 'admin');
+  check('where the tab came from', pick(all, tabAt('login.northwind.example', ['203.0.113.123', 'login.northwind.example'])), 'portal');
+  check('two sign in there: the one that is open in the framework',
+    pick([SHOP, BARE, { ...PORTAL, active: true }], tabAt('login.northwind.example')), 'portal');
+  check('two sign in there: the last one that was used', pick(all, tabAt('login.northwind.example'), 'portal'), 'portal');
+  check('any other page: the one that is open in the framework', pick([SHOP, { ...BARE, active: true }], tabAt('news.example.org')), 'bare');
+  check('no page and nothing open', pick(all, tabAt('')), '');
+  check('no targets', pick([], tabAt('news.example.org')), '');
+}
+
+section('the popup says where the tab is');
+{
+  const { describeTab } = buildContext(quiet);
+  const view = { signIn: [{ host: 'login.northwind.example' }], inScope: [{ host: 'api.northwind.example' }] };
+  const line = (target, tab) => describeTab(target, tab, view).line;
+  check('opened by address', line(PORTAL, tabAt('203.0.113.123')), 'This tab is your target, opened by its IP address.');
+  check('opened by name', line(PORTAL, tabAt('portal.northwind.example')), 'This tab is your target, opened by its name.');
+  check('a target with one address', line(SHOP, tabAt('shop.northwind.example')), 'This tab is your target.');
+  check('a host that is tested too', line(PORTAL, tabAt('api.northwind.example')), 'Another host that you test too.');
+  check('another page', line(PORTAL, tabAt('news.example.org')), 'This tab is not your target.');
+  check('a page that is no web page', line(PORTAL, tabAt('')), 'Open your target in this tab.');
+  check('no target', describeTab(null, tabAt('news.example.org'), null).line, '');
+
+  const signIn = describeTab(PORTAL, tabAt('login.northwind.example', ['203.0.113.123', 'login.northwind.example']), view);
+  check('on the way to sign in', signIn, {
+    line: 'Another host, but your target sent you here to sign in.',
+    trail: [{ host: '203.0.113.123', note: 'Your target, by IP', here: false }, { host: 'login.northwind.example', note: 'Sign-in only', here: true }],
+    ask: 'login.northwind.example',
+    choice: 'signIn',
+    decided: true,
+  });
+  const live = { ...tabAt('sso.partner.example', ['203.0.113.123', 'sso.partner.example']), signsIn: true };
+  const about = describeTab(PORTAL, live, view);
+  check('a sign-in host nobody knew before', [about.line, about.trail[1].note, about.choice, about.decided],
+    ['Another host, but your target sent you here to sign in.', 'Sign-in only', 'signIn', false]);
+  check('a page to sign in on that the target did not lead to', describeTab(PORTAL, { ...live, trail: [] }, view).line, 'This tab is not your target.');
+  const link = describeTab(PORTAL, tabAt('docs.partner.example', ['203.0.113.123', 'docs.partner.example']), view);
+  check('any other host the target leads to', [link.line, link.ask, link.choice], ['Another host. You came here from your target.', 'docs.partner.example', '']);
+  check('the same without a noted way', describeTab(PORTAL, tabAt('login.northwind.example'), view).trail.map((s) => s.host),
+    ['portal.northwind.example', 'login.northwind.example']);
+  const back = describeTab(PORTAL, tabAt('portal.northwind.example', ['203.0.113.123', 'login.northwind.example', 'portal.northwind.example']), view);
+  check('back again', [back.line, back.trail.map((s) => s.note), back.ask],
+    ['Back on your target, opened by its name.', ['Your target, by IP', 'Sign-in only', 'Your target, by name'], '']);
+}
+
+section('the target block and the choice about the sign-in host');
+{
+  const sent = [];
+  let context;
+  context = buildContext(async (msg) => {
+    if (msg.action === 'getSessionState' && context.__state) return { success: true, state: context.__state };
+    if (msg.action === 'getTabTrail') return { success: true, trail: ['203.0.113.123', 'login.northwind.example'] };
+    if (msg.action === 'getTargetScope') return { success: true, scope: viewOf({ signIn: [{ host: 'login.northwind.example', undo: true }] }) };
+    if (msg.action === 'decideHost') {
+      sent.push([msg.scopeTargetId, msg.host, msg.decision]);
+      return { success: true, note: '', scope: viewOf({ inScope: [{ host: 'login.northwind.example', undo: true }] }) };
+    }
+    return { success: true };
+  });
+  context.chrome.tabs.query = async () => [{ id: 4, url: 'https://login.northwind.example/idp/SSO' }];
+  context.fetch = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/scopetarget/read') ? [SHOP, PORTAL] : {}) });
+  const el = (id) => context.document.getElementById(id);
+  const hidden = (id) => el(id).classList.contains('d-none');
+  context.initializeEventListeners();
+  await context.checkFrameworkConnection();
+  await context.loadScope();
+
+  check('the target is preselected', el('targetSelect').value, 'portal');
+  check('its name and its address are shown', [el('targetName').textContent, el('targetAddress').textContent], ['portal.northwind.example', '203.0.113.123']);
+  check('the list of targets is closed', [hidden('targetPicker'), hidden('switchTargetBtn')], [true, false]);
+  check('its hosts are noted for the worker', context.storage.targetHosts,
+    ['shop.northwind.example', 'portal.northwind.example', '203.0.113.123', 'login.northwind.example']);
+  check('the way of the tab', el('tabTrail').children.map((li) => li.children.map((c) => c.textContent)),
+    [['203.0.113.123', 'Your target, by IP'], ['login.northwind.example', 'Sign-in only. You are here.']]);
+  check('sign-in only is chosen', [hidden('hostChoice'), el('hostChoiceSignIn').checked, el('hostChoiceAllow').checked], [false, true, false]);
+
+  el('hostChoiceAllow').value = 'allow';
+  el('hostChoiceAllow').listeners.change.forEach((fn) => fn());
+  await tick();
+  await tick();
+  check('the other choice goes to the framework', sent, [['portal', 'login.northwind.example', 'allow']]);
+  check('and holds', [el('hostChoiceSignIn').checked, el('hostChoiceAllow').checked, el('hostChoiceAllow').disabled], [false, true, false]);
+
+  el('switchTargetBtn').click();
+  check('Switch target opens the list', hidden('targetPicker'), false);
+  await withState(context, { ...baseState({}), scopeTargetId: 'portal' });
+  check('while recording the target stays', [hidden('targetPicker'), hidden('switchTargetBtn'), el('recordNote').textContent],
+    [true, true, 'Recording the pages of your target. Go click around.']);
+}
+
 /* ------------------------------------------------------------------ */
 
 console.log(`\n${pass} passed, ${fail} failed`);

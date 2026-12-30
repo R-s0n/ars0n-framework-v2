@@ -133,6 +133,27 @@ describe('Live web servers, tab Metadata', () => {
   });
 });
 
+test('the Company metadata shows the score the server gave, when it gave one', async () => {
+  const answers = (rows) => ({ '/metadata-results': json(rows), '/status/p1': json({ status: 'success' }) });
+  const open = async () => {
+    const view = render(<LiveWebServersResultsModal show onHide={() => {}} activeTarget={TARGET} mostRecentIPPortScan={{ scan_id: 'p1', status: 'success' }} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Metadata/ }));
+    await screen.findByText('https://203.0.113.27');
+    return view;
+  };
+  const rows = [{ id: 'a', url: 'https://203.0.113.27', status_code: 200, roi_score: 97 }, { id: 'b', url: 'https://203.0.113.26', status_code: 200, roi_score: 16 }];
+  stubFetch(answers(rows));
+  const { unmount } = await open();
+  expect(screen.getByRole('columnheader', { name: /Score/ })).toBeInTheDocument();
+  expect(screen.getByRole('columnheader', { name: /Content length/ })).toBeInTheDocument();
+  expect(screen.getByText('97')).toBeInTheDocument();
+  unmount();
+
+  stubFetch(answers(rows.map(({ roi_score, ...rest }) => rest)));
+  await open();
+  expect(screen.queryByRole('columnheader', { name: /Score/ })).toBeNull();
+});
+
 test('Metadata and ROI say that they are loading or failed, not that there is nothing', () => {
   const { rerender } = render(<MetaDataModal showMetaDataModal targetURLs={[]} loading />);
   expect(screen.getByText('Loading URLs\u2026')).toBeInTheDocument();

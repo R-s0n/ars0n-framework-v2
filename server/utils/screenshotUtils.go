@@ -162,7 +162,7 @@ func (s nucleiScreenshotRun) tryAgain(ctx context.Context, scanID, scopeTargetID
 	if len(missing) == 0 || ctx.Err() != nil {
 		return nil, missing
 	}
-	again := nucleiScreenshotRun{id: s.id + "-again"}
+	again := nucleiScreenshotRun{id: s.id + "-again", rowOf: s.rowOf}
 	defer again.cleanup(ctx)
 	writeCtx, writeCancel := scanHousekeepingCtx(ctx)
 	err := writeContainerFile(writeCtx, nucleiContainer, listPath, strings.Join(missing, "\n")+"\n")

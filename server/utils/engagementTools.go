@@ -29,6 +29,10 @@ type TargetHTTP struct {
 	// Tag is the part that has to follow a User-Agent a request already has, in append mode.
 	Tag    string
 	MaxRPS float64
+	// AskFor is the name to ask the server at AskAt for. That server has several sites and shows none of them
+	// to a request that only names its address. See serverIdentity.go.
+	AskFor string
+	AskAt  string
 }
 
 func (t TargetHTTP) headerLine() string {
@@ -71,6 +75,17 @@ func LoadTargetHTTP(scopeTargetID string) (TargetHTTP, error) {
 	if cfg.IsFromTarget("max_rps") {
 		out.MaxRPS = cfg.MaxRPS
 	}
+	if scopeTargetID != "" {
+		var address string
+		err := dbPool.QueryRow(context.Background(),
+			`SELECT ask_for_host, scope_target FROM scope_targets WHERE id = $1`, scopeTargetID).Scan(&out.AskFor, &address)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return TargetHTTP{}, targetHTTPError(err)
+		}
+		if out.AskFor != "" {
+			out.AskAt = hostFromScopeTarget(address)
+		}
+	}
 	return out, nil
 }
 
@@ -83,6 +98,25 @@ func targetHTTPError(err error) error {
 // ---------------------------------------------------------------------------
 
 type targetHTTPKey struct{}
+
+type askForKey struct{}
+
+// withAskFor makes everything started from the context ask the server at address for this name.
+func withAskFor(ctx context.Context, address, name string) context.Context {
+	if name == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, askForKey{}, [2]string{hostFromURL(address), name})
+}
+
+// targetHTTPFor is what the traffic of this context carries.
+func targetHTTPFor(ctx context.Context) (TargetHTTP, error) {
+	target, err := targetHTTPOf(ctx).get()
+	if ask, ok := ctx.Value(askForKey{}).([2]string); ok {
+		target.AskAt, target.AskFor = ask[0], ask[1]
+	}
+	return target, err
+}
 
 // targetHTTPSource reads the values once. A failed read is tried again at the next request.
 type targetHTTPSource struct {
@@ -176,12 +210,15 @@ func (t TargetHTTP) addToRequest(req *http.Request) {
 	if t.UserAgent != "" {
 		req.Header.Set("User-Agent", t.UserAgent)
 	}
+	if t.AskFor != "" && (req.Host == "" || req.Host == req.URL.Host) && strings.EqualFold(req.URL.Hostname(), t.AskAt) {
+		req.Host = t.AskFor
+	}
 }
 
 // labelRequest is for the framework's own clients that have only the context. It also keeps the rate.
 func labelRequest(ctx context.Context, req *http.Request) error {
 	source := targetHTTPOf(ctx)
-	target, err := source.get()
+	target, err := targetHTTPFor(ctx)
 	if err != nil {
 		return err
 	}
@@ -234,6 +271,15 @@ func (t TargetHTTP) addToTemplate(template *RequestTemplate) {
 	if t.HeaderName != "" {
 		if _, ok := template.HeaderValue(t.HeaderName); !ok {
 			template.SetHeader(t.HeaderName, t.HeaderValue)
+		}
+	}
+	if t.AskFor != "" {
+		host, ok := template.HeaderValue("Host")
+		if !ok {
+			host = template.URL
+		}
+		if strings.EqualFold(hostOf(host), t.AskAt) {
+			template.SetHeader("Host", t.AskFor)
 		}
 	}
 	current, _ := template.HeaderValue("User-Agent")
@@ -301,7 +347,7 @@ var httpTools = []httpTool{
 		rate: []string{"-rl", "-rate-limit", "-rlm", "-rate-limit-minute"}, limit: limitHttpx, slider: "httpx"},
 	{container: "nuclei", program: "nuclei", headers: []string{"-H", "-header"}, also: nameScreenshotAgent,
 		rate: []string{"-rl", "-rate-limit"}, limit: limitNuclei, slider: "nuclei"},
-	{container: "gospider", program: "gospider", headers: []string{"-H", "--header"}, agents: []string{"-u", "--user-agent"}},
+	{container: "gospider", program: "gospider", headers: []string{"-H", "--header"}, agents: []string{"-u", "--user-agent"}, refuses: gospiderRefuses},
 	{container: "cewl", program: "cewl.rb", headers: []string{"--header", "-H"}, agents: []string{"--ua", "-u"}, refuses: cewlRefuses},
 	{container: "ffuf", program: "ffuf", headers: []string{"-H"},
 		rate: []string{"-rate"}, limit: limitFfuf, slider: "ffuf"},
@@ -315,6 +361,14 @@ var httpTools = []httpTool{
 	}},
 }
 
+// GoSpider asks for the address on its command line, whatever Host header it is given (measured).
+func gospiderRefuses(line string) string {
+	if strings.HasPrefix(line, "Host:") {
+		return "it always asks for the address itself. A server that only shows its page by name looks empty to it"
+	}
+	return ""
+}
+
 // CeWL splits a header at every colon and drops one that has more than one.
 func cewlRefuses(line string) string {
 	if strings.Count(line, ":") > 1 {
@@ -323,16 +377,16 @@ func cewlRefuses(line string) string {
 	return ""
 }
 
-// The screenshot template sets a User-Agent of its own on every request. Our image lets a variable replace it.
+// The template for pages by name sets a User-Agent of its own on every request. A variable replaces it.
 func nameScreenshotAgent(a *toolArgs, userAgent string) {
-	if a.takesScreenshots() && !slices.Contains(*a, "agent="+userAgent) {
+	if _, template, _ := a.find("-t"); template == screenshotByNameTemplate && !slices.Contains(*a, "agent="+userAgent) {
 		a.add("-V", "agent="+userAgent)
 	}
 }
 
 func (a toolArgs) takesScreenshots() bool {
 	_, template, _ := a.find("-t")
-	return path.Base(template) == "screenshot.yaml"
+	return path.Base(template) == "screenshot.yaml" || template == screenshotByNameTemplate
 }
 
 // toolArgs is what follows the program name on a command line.
@@ -354,6 +408,15 @@ func (a toolArgs) find(flags ...string) (at int, value string, ok bool) {
 		}
 	}
 	return -1, "", false
+}
+
+// names reports whether the command line is about this host. One that reads its addresses from a file is
+// taken to be: the file holds what is in scope, and for a target that is asked for a name that is its address.
+func (a toolArgs) names(host string) bool {
+	if host == "" || slices.ContainsFunc(a, func(arg string) bool { return strings.Contains(arg, host) }) {
+		return true
+	}
+	return !slices.ContainsFunc(a, func(arg string) bool { return strings.Contains(arg, "://") })
 }
 
 func (a toolArgs) number(fallback float64, flags ...string) float64 {
@@ -580,14 +643,27 @@ func (tool httpTool) apply(args toolArgs, target TargetHTTP, ownRate float64) (t
 	if target.HeaderName != "" && !names[strings.ToLower(target.HeaderName)] {
 		send(target.headerLine())
 	}
-	if target.UserAgent != "" && !names["user-agent"] {
+	if target.AskFor != "" && !names["host"] && args.names(target.AskAt) {
+		if _, _, browser := args.find("-headless", "-hl", "-hybrid", "-hh"); browser {
+			// Chromium opens no page at all with a Host header of its own (measured with Katana and Nuclei).
+			notes = append(notes, "A browser cannot ask for "+target.AskFor+", so this run saw what the address itself shows.")
+		} else {
+			send("Host: " + target.AskFor)
+		}
+	}
+	userAgent := target.UserAgent
+	if userAgent == "" && args.takesScreenshots() {
+		// Nuclei picks an old browser at random, and some sites then only say that they do not support it.
+		userAgent = browserUserAgent
+	}
+	if userAgent != "" && !names["user-agent"] {
 		if len(tool.agents) == 0 {
-			send("User-Agent: " + target.UserAgent)
+			send("User-Agent: " + userAgent)
 		} else if _, _, set := args.find(tool.agents...); !set {
-			args.add(tool.agents[0], target.UserAgent)
+			args.add(tool.agents[0], userAgent)
 		}
 		if tool.also != nil {
-			tool.also(&args, target.UserAgent)
+			tool.also(&args, userAgent)
 		}
 	}
 	if note := tool.rateNote(args, target.MaxRPS); note != "" && tool.limit != nil {
@@ -627,7 +703,7 @@ func targetHTTPCommand(ctx context.Context, argv []string) ([]string, []string, 
 	if !ok {
 		return argv, nil, nil
 	}
-	target, err := targetHTTPOf(ctx).get()
+	target, err := targetHTTPFor(ctx)
 	if err != nil {
 		return argv, nil, err
 	}

@@ -298,9 +298,42 @@ func TestCeWLSaysWhatItCannotSend(t *testing.T) {
 
 func TestAScreenshotTakesTheUserAgentAsAVariable(t *testing.T) {
 	i := slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.container == "nuclei" })
-	args, _ := httpTools[i].apply(toolArgs{"-t", "/root/nuclei-templates/headless/screenshot.yaml"}, testTargetHTTP, 0)
+	args, _ := httpTools[i].apply(toolArgs{"-t", screenshotByNameTemplate}, testTargetHTTP, 0)
 	if argvValue(args, "-V") != "agent=Tester/1 (a; b)" {
 		t.Errorf("the template would send its own User-Agent: %v", args)
+	}
+	args, _ = httpTools[i].apply(toolArgs{"-t", "/root/nuclei-templates/headless/screenshot.yaml"}, testTargetHTTP, 0)
+	if slices.Contains(args, "-V") || !slices.Contains(args, "User-Agent: Tester/1 (a; b)") {
+		t.Errorf("the browser takes the User-Agent as a header: %v", args)
+	}
+}
+
+func TestAScreenshotHasAUserAgentWithoutOneInTheSettings(t *testing.T) {
+	i := slices.IndexFunc(httpTools, func(tool httpTool) bool { return tool.container == "nuclei" })
+	for _, template := range []string{"/root/nuclei-templates/headless/screenshot.yaml", screenshotByNameTemplate} {
+		args, _ := httpTools[i].apply(toolArgs{"-t", template}, TargetHTTP{}, 0)
+		if !slices.Contains(args, "User-Agent: "+browserUserAgent) {
+			t.Errorf("Nuclei would pick one at random: %v", args)
+		}
+	}
+	if args, _ := httpTools[i].apply(toolArgs{"-t", "/root/nuclei-templates/http/"}, TargetHTTP{}, 0); slices.Contains(args, "User-Agent: "+browserUserAgent) {
+		t.Errorf("a normal scan keeps the User-Agent of Nuclei: %v", args)
+	}
+}
+
+func TestABrowserIsNotGivenAHostHeader(t *testing.T) {
+	target := TargetHTTP{AskFor: "vpn.northwind.example", AskAt: "203.0.113.27"}
+	for _, tool := range httpTools {
+		if tool.container != "nuclei" && tool.container != "katana" {
+			continue
+		}
+		args, notes := tool.apply(toolArgs{"-u", "https://203.0.113.27", "-headless"}, target, 0)
+		if slices.Contains(args, "Host: vpn.northwind.example") || len(notes) != 1 || !strings.Contains(notes[0], target.AskFor) {
+			t.Errorf("%s: the browser would open nothing: %v, %v", tool.container, args, notes)
+		}
+		if args, _ = tool.apply(toolArgs{"-u", "https://203.0.113.27"}, target, 0); !slices.Contains(args, "Host: vpn.northwind.example") {
+			t.Errorf("%s does not ask for the name: %v", tool.container, args)
+		}
 	}
 }
 

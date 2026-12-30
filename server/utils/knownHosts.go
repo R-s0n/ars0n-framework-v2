@@ -11,6 +11,7 @@ import (
 
 type knownHosts struct {
 	wholeDomain bool
+	others      []string // more addresses of the target's own server
 	allowed     []string
 	opened      []string
 	off         map[string]bool // true when what is below the host is off too
@@ -23,7 +24,7 @@ func loadKnownHosts(scopeTargetID string) (known knownHosts, err error) {
 	if err != nil {
 		return knownHosts{}, err
 	}
-	known.wholeDomain = target.wholeDomain
+	known.wholeDomain, known.others = target.wholeDomain, target.others
 	known.off = hostsSwitchedOff(target.host, rows)
 	for _, r := range rows {
 		if r.inScope {
@@ -49,7 +50,20 @@ func loadKnownHosts(scopeTargetID string) (known knownHosts, err error) {
 
 type decidedTarget struct {
 	host        string
+	others      []string
 	wholeDomain bool
+}
+
+// domain is the domain the target's own server belongs to, by its host or by the name that leads to it.
+func (t decidedTarget) domain() string { return ownDomain(t.host, t.others) }
+
+func ownDomain(host string, others []string) string {
+	for _, h := range append([]string{host}, others...) {
+		if domain := WholeDomainOf(h); h != "" && domain != "" {
+			return domain
+		}
+	}
+	return ""
 }
 
 type hostDecision struct {
@@ -60,7 +74,7 @@ type hostDecision struct {
 
 func hostDecisions(scopeTargetID string) (target decidedTarget, decisions []hostDecision, err error) {
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT t.scope_target, t.whole_domain, lower(COALESCE(h.host, '')), COALESCE(h.in_scope, FALSE),
+		SELECT t.scope_target, t.other_hosts, t.whole_domain, lower(COALESCE(h.host, '')), COALESCE(h.in_scope, FALSE),
 		       COALESCE(h.auth_host, FALSE)
 		  FROM scope_targets t LEFT JOIN scope_target_scope_hosts h ON h.scope_target_id = t.id
 		 WHERE t.id = $1`, scopeTargetID)
@@ -71,7 +85,7 @@ func hostDecisions(scopeTargetID string) (target decidedTarget, decisions []host
 	for rows.Next() {
 		var d hostDecision
 		var address string
-		if err := rows.Scan(&address, &target.wholeDomain, &d.host, &d.inScope, &d.authHost); err != nil {
+		if err := rows.Scan(&address, &target.others, &target.wholeDomain, &d.host, &d.inScope, &d.authHost); err != nil {
 			return target, nil, err
 		}
 		target.host = hostFromScopeTarget(address)
@@ -132,7 +146,7 @@ func AuthHosts(scopeTargetID string) (map[string]bool, error) {
 		return nil, err
 	}
 	out, off := map[string]bool{}, hostsSwitchedOff(target.host, decisions)
-	domain := WholeDomainOf(target.host)
+	domain := target.domain()
 	for _, d := range decisions {
 		if d.authHost {
 			// On the target's own domain a mark opens that one host and not the sister hosts next to it.

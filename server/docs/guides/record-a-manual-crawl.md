@@ -11,20 +11,21 @@ summary: Use the app yourself while the requests are saved.
 
 ## Steps
 
-1. Click the Ars0n extension icon in Chrome and confirm the right URL target is selected.
+1. Open the target in Chrome and click the Ars0n extension icon. Under **Testing** the popup shows the target it found for this tab, by its name or its IP address. If it is another one, click **Switch target**.
 2. Optional: if you want full response bodies captured (HTML, JSON API payloads, JavaScript responses), toggle **Deep Capture** on in the popup. Chrome will prompt once to grant the optional `debugger` permission. Leave it off if you only want request/response metadata and headers.
-3. Click **Start Capture**. A small recording indicator appears inside an isolated Shadow DOM badge so it does not interfere with the target page's CSS or DOM.
+3. Click **Start recording**. A small recording indicator appears inside an isolated Shadow DOM badge so it does not interfere with the target page's CSS or DOM.
 4. Browse the target application like a real user:
    - Open navigation menus, dashboards, settings pages, search forms, and modals.
    - Submit forms, trigger client-side API calls, edit records, and visit error states.
 5. Watch the captured request counter in the popup. Requests flush in batches to your Ars0n Framework instance automatically.
-6. When you finish exploring, click **Stop Capture** in the popup. When capturing is stopped, the extension closes its capture hooks and holds zero idle keepalive ports.
+6. When you finish exploring, click **Stop recording** in the popup. When it is stopped, the extension closes its capture hooks and holds zero idle keepalive ports.
 7. In Ars0n Framework, click **Results** on the **Manual crawling** card, choose **Hosts**, and allow the hosts under **Found, not in scope yet** that your program covers.
 
 ### What a recording puts in scope
 
 - The whole domain of the target is recorded, but tools request only the hosts in scope.
 - **A page that you open** puts its host in scope, when the host belongs to the domain of the target. So open only pages that your program covers.
+- **A host that your target sends you to for signing in** is recorded, but never scanned. The popup asks **What about** this host: keep **Only record the sign-in**, or choose **Test it too** if your program covers it.
 - **A host that only the scripts of a page call** waits until you allow it. That is often the API, so look at **Hosts** before you start the tools.
 - **Hosts of other sites**, such as a payment page or a font service, are not recorded. They are listed, and you can allow one if your program names it. Record again after that to get its requests.
 
