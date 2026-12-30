@@ -392,7 +392,9 @@ describe('Version 3 workflow sharing and import preview modal', () => {
       ],
     };
 
-    const exported = buildWorkflowExportPayload(wf, [wf], [TLSX_TOOL]);
+    const exported = buildWorkflowExportPayload(wf, [wf], [
+      { ...TLSX_TOOL, spec: { ...TLSX_TOOL.spec, program: '/bin/tlsx-wrapper' } },
+    ]);
     expect(exported.version).toBe(3);
     expect(exported.tools).toHaveLength(1);
     expect(exported.tools[0].spec.image).toBe(TLSX_TOOL.spec.image);
@@ -429,7 +431,8 @@ describe('Version 3 workflow sharing and import preview modal', () => {
     // Preview dialog MUST appear with image, command, and gives BEFORE any fetch occurs!
     const preview = await screen.findByTestId('v3-import-tool-preview');
     expect(preview.textContent).toContain(TLSX_TOOL.spec.image);
-    expect(preview.textContent).toContain('-l {targets} -san -silent -p {port}');
+    expect(preview.textContent).toContain('/bin/tlsx-wrapper -l {targets} -san -silent -p {port}');
+    expect(preview.textContent).toContain('port = 443');
     expect(preview.textContent).toContain('Subdomains');
     expect(fetchMock).not.toHaveBeenCalled();
 

@@ -781,7 +781,12 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
         id: String(item.id || ''),
         name: cleanText(item.spec.name, 40) || String(item.id || 'tool'),
         image: String(item.spec.image || ''),
+        program: String(item.spec.program || ''),
         command: String(item.spec.command || ''),
+        // What the settings put into the command. It runs like the rest, so it has to be seen too.
+        settingsText: (Array.isArray(item.spec.settings) ? item.spec.settings : [])
+          .map((s) => (s?.kind === 'switch' ? `${s?.key} adds ${s?.adds}` : `${s?.key} = ${s?.default}`))
+          .join(', '),
         takes: String(item.spec.takes || ''),
         gives: String(item.spec.gives || ''),
         spec: item.spec,

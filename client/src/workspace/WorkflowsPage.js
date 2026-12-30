@@ -455,7 +455,8 @@ export default function WorkflowsPage({ onOpenEditor }) {
                     <span className="af-ct-yours">{`Gives: ${givesLabel(tool.gives)}`}</span>
                   </div>
                   <div className="af-v3-tool-kv">{`Image: ${tool.image || '(missing)'}`}</div>
-                  <div className="af-v3-tool-kv">{`Command: ${tool.command || '(missing)'}`}</div>
+                  <div className="af-v3-tool-kv">{`Command: ${[tool.program, tool.command].filter(Boolean).join(' ') || '(missing)'}`}</div>
+                  {tool.settingsText && <div className="af-v3-tool-kv">{`Settings: ${tool.settingsText}`}</div>}
                 </div>
               ))}
             </div>
