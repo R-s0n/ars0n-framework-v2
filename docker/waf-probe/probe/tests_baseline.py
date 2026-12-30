@@ -94,6 +94,7 @@ def preflight_baseline(ctx):
     # safe because ctx.state is in-memory scratch that is never serialised into the results or the
     # checkpoint (only ctx.results/notes/budget are).
     ctx.state["baseline_headers"] = dict(first.headers)
+    ctx.state["baseline_body"] = first.body or ""
     final_host = urlparse(first.final_url or url).hostname
     origin_host = urlparse(url).hostname
     host_changed = bool(final_host and origin_host and final_host.lower() != origin_host.lower())
@@ -241,7 +242,7 @@ def notfound_fingerprint(ctx):
 
     # And is it distinguishable from a real page? Without this comparison a target whose real
     # content happens to resemble its 404 would produce a filter that hides genuine findings.
-    baseline_body = ctx.state.get("baseline_body_normalised", "")
+    baseline_body = normalise_body(ctx.state.get("baseline_body"), ctx.rec.volatile_patterns)
     vs_baseline = similarity(bodies[0], baseline_body) if baseline_body else None
 
     soft_404 = dominant == 200 and dominant_share >= 0.6

@@ -6,7 +6,7 @@ const { limitResults, clampLimit } = require('../utils/truncate');
 //
 // The probe is the measurement every other request-issuing scan depends on. Validate and
 // Investigate pace themselves against its safe_rps, inherit its not-found fingerprint, and refuse
-// to start when it reports the saved credentials are dead. Running it is therefore the first thing
+// to start when it was blocked even with harmless requests. Running it is therefore the first thing
 // to do on a target, and it was the one part of that workflow MCP could not reach.
 //
 // Two things shape the tools below.

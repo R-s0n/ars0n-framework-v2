@@ -7,6 +7,7 @@ incomparable. There is exactly one of each here.
 
 import difflib
 import hashlib
+import ipaddress
 import random
 import re
 import statistics
@@ -86,8 +87,8 @@ def similarity(a, b):
     thresholds inconsistent between tests, so it is never used."""
     if a is None or b is None:
         return 0.0
-    if not a and not b:
-        return 1.0
+    if a == b:
+        return 1.0   # what the comparison below needs seconds for on a large page
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
@@ -202,6 +203,14 @@ def safe_host(url):
         return ""
 
 
+def is_ip(hostname):
+    try:
+        ipaddress.ip_address(hostname or "")
+        return True
+    except ValueError:
+        return False
+
+
 def base_domain(hostname):
     """Registrable-domain approximation, matching the extension's rule so scope reasoning agrees
     across the framework."""
@@ -210,6 +219,8 @@ def base_domain(hostname):
         "co.za", "com.br", "co.jp", "or.jp", "co.kr", "com.mx", "com.ar", "com.sg",
         "com.hk", "com.tw", "co.in", "com.cn",
     }
+    if is_ip(hostname):
+        return hostname   # 192.0.2.10 does not belong to a domain called 2.10
     labels = [l for l in (hostname or "").split(".") if l]
     if len(labels) <= 2:
         return hostname or ""

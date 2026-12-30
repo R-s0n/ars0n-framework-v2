@@ -224,8 +224,8 @@ function terminate(s) {
 // touched: they are the two parts a caller acts on, and they are short.
 //
 // Two stages, in this order, because they degrade differently. A colon or semicolon in these entries
-// almost always separates the claim from its worked example ("both mean every verdict would be wrong
-// in the same direction: the saved credentials are not honoured, so..."), so cutting there keeps a
+// almost always separates the claim from its worked example ("it refuses when the probe rated the
+// target inconclusive: every verdict would then..."), so cutting there keeps a
 // whole thought. Only when even the claim is too long does it hard cut, at a word boundary, with an
 // ellipsis that says so.
 //

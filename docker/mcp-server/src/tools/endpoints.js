@@ -61,11 +61,9 @@ const runEndpointScanSchema = z.object({
     'corpus because it is paced to the rate the Routing & WAF Probe measured.'),
   timeout_seconds: z.number().optional().describe('How long to wait (default 3600)'),
   acknowledge: z.boolean().optional().describe(
-    'Proceed despite a probe refusal. Only two things are refused this way: the probe found the ' +
-    'saved credentials are not honoured (the run would fingerprint the login wall and call it the ' +
-    'application), or the probe rated the target INCONCLUSIVE because its own control requests ' +
-    'were blocked. Both mean every verdict would be wrong in the same direction. Fix the cause ' +
-    'rather than setting this.'),
+    'Proceed although the probe rated the target INCONCLUSIVE because its own control requests ' +
+    'were blocked. Every verdict would then describe the block. Fix the cause rather than setting ' +
+    'this.'),
 });
 
 async function runEndpointScan(params) {

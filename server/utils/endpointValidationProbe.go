@@ -254,12 +254,12 @@ func LoadProbeContext(scopeTargetID string) ProbeContext {
 	}
 	if raw, ok := doc.Results["auth_wall"]; ok && json.Unmarshal(raw, &aw) == nil {
 		pc.AuthWallVerdict = aw.Verdict
-		if aw.Verdict == "credentials_not_honoured" {
-			// Running now would fingerprint the login wall and call it the application. Every
-			// verdict would be wrong in the same direction, which is worse than no verdicts.
-			pc.Refuse = "The WAF probe found that this target no longer accepts the saved session. This step " +
-				"would then test the sign-in page and not the application. Refresh the session or record " +
-				"the login again, and then run the probe again."
+		if aw.Verdict == "same_without_credentials" {
+			// No reason to stop: a page that is the same for everyone looks like this too, and this run
+			// tests the session itself, on an address that needs one.
+			pc.Assumptions = append(pc.Assumptions,
+				"The page that the probe tested is the same with and without the saved session, so the "+
+					"probe could not tell whether the session is accepted.")
 		}
 	}
 

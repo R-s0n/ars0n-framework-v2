@@ -186,6 +186,9 @@ func plantRows(t *testing.T, ctx context.Context, schema *bundleSchema, id strin
 			row["failed_steps"] = map[string]string{"nuclei": text}
 		case "session_tokens":
 			row["token_value"] = plantedToken
+		case "custom_tool_items":
+			// The import numbers its rows itself, from 1 in a new database, and would meet this one.
+			row["id"] = 1000000
 		case "vector_scan_vectors":
 			// The start of the server rewrites every row whose status is not one of its own words, and
 			// other packages test that on the same database at the same time.
