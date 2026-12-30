@@ -8,7 +8,7 @@ import {
 } from '../../components/ui';
 import Pager from '../../shell/Pager';
 import AssetHistoryChart from './AssetHistoryChart';
-import { cluesOf, titleOf } from '../shared/serverPickerHelpers';
+import { cluesOf, titleWithPort } from '../shared/serverPickerHelpers';
 import { formatFreshDate } from '../../utils/freshDates';
 import { useScanStoreContext } from '../../scan/ScanStateProvider';
 import { useScanActions, useScanActivity } from '../../scan/useScanState';
@@ -541,7 +541,7 @@ export default function OverviewPane({
                       {row.tag === 'back' ? 'Back' : 'New'}
                     </span>
                     <div className="af-overview-new-info">
-                      <span className="af-asset-mono">{isWildcardGroup ? row.name : titleOf(row)}</span>
+                      <span className="af-asset-mono">{isWildcardGroup ? row.name : titleWithPort(row)}</span>
                       {metaParts.length > 0 && (
                         <span className="af-fresh-banner-why">{metaParts.join(' \u00b7 ')}</span>
                       )}

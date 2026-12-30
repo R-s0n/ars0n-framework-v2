@@ -96,6 +96,7 @@ describe('AssetListModal', () => {
                 gone_since: '2026-12-30T14:00:00Z',
                 found_by: ['httpx'],
                 in_scans: [true, true, false],
+                target_id: 'u-legacy',
                 last_answer: { status: 200, title: 'Legacy Portal', ip: '203.0.113.10' },
               },
               {
