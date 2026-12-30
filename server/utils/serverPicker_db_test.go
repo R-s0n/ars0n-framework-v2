@@ -216,7 +216,7 @@ func TestCompanyMetadataLooksAtAHiddenServerByName(t *testing.T) {
 	log := dockerCommands(t, func() { ExecuteAndParseCompanyMetaDataScan(scan, target, portScan) })
 
 	// The name is only on the certificate, so the picture needs the template that reads a hosts file.
-	for _, want := range []string{screenshotByNameTemplate, "HOSTS_PATH=/tmp/metadata_hosts_" + scan + ".txt", "\n127.0.0.1 " + name + "\n", "Host: " + name} {
+	for _, want := range []string{"settle=4", screenshotByNameTemplate, "HOSTS_PATH=/tmp/metadata_hosts_" + scan + ".txt", "\n127.0.0.1 " + name + "\n", "Host: " + name} {
 		if !strings.Contains(log, want) {
 			t.Errorf("no command has %q:\n%s", want, log)
 		}

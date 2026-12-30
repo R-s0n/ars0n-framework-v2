@@ -63,8 +63,13 @@ RUN git init -q /root/nuclei-templates \
 # The first way is still needed for a name that is only on a certificate: Nuclei keeps the browser off a name
 # that DNS does not know, but its own client reads HOSTS_PATH. That template is kept outside the collection, so
 # that no scan picks it up. There the User-Agent is a variable, set with -V agent=...
+#
+# Many sign-in pages send the browser on with a script, a second or two after the first page has loaded. The
+# image was taken before that and was white. -V settle=... waits that many seconds.
 RUN mkdir /root/ars0n-templates && cd /root/nuclei-templates/headless \
-    && sed -i '/^# digest:/d' screenshot.yaml \
+    && sed -i -e '/^# digest:/d' -e 's#^  dir: "screenshots"$#&\n  settle: "0"#' \
+           -e 's#^      - action: waitload$#&\n\n      - action: sleep\n        args:\n          duration: "{{settle}}"#' screenshot.yaml \
+    && grep -q '^  settle: "0"$' screenshot.yaml && grep -q '^          duration: "{{settle}}"$' screenshot.yaml \
     && sed -e 's/^id: screenshot$/id: screenshot-by-name/' \
            -e 's#^          value: "Mozilla/5.0 .*"$#          value: "{{agent}}"#' \
            -e 's#^  dir: "screenshots"$#&\n  agent: "Mozilla/5.0"#' screenshot.yaml > /root/ars0n-templates/screenshot-by-name.yaml \

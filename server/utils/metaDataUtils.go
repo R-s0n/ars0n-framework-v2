@@ -864,6 +864,11 @@ func runMetaDataScreenshots(runCtx context.Context, kind, scanID, scopeTargetID 
 
 	shotCtx, shotCancel := RunWithTimeLimit(runCtx, screenshotTimeLimit(len(urls), screenshotPages()))
 	nucleiArgs = append(nucleiArgs, shots.templateArgs()...)
+	if kind == "company_metadata" {
+		// These are the pages a person picks from, and there are few. Their sign-in pages often send the
+		// browser on with a script. For the hosts of a Wildcard the wait would add up to hours.
+		nucleiArgs = append(nucleiArgs, "-V", "settle=4")
+	}
 	nucleiArgs = append(nucleiArgs, nucleiBrowserScopeArgs(scope, named.browserRules()...)...)
 	shotArgv := append([]string{"docker"}, nucleiArgs...)
 	cmd, stopShot := NewTaggedDockerCommand(shotCtx, scanID, shotArgv)
