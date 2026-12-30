@@ -759,8 +759,7 @@ type lessonAssetMapping struct {
 	consolidateSK string // e.g. "wildcard/consolidate-round-1/consolidate" when consolidate lesson tracks both subdomains & web_servers
 }
 
-func resolveLessonAssetMapping(ctx context.Context, targetID, targetType, section string) (*lessonAssetMapping, error) {
-	wf := strings.ToLower(strings.TrimSpace(targetType))
+func builtinLessonAssetMapping(wf, section string) *lessonAssetMapping {
 	m := &lessonAssetMapping{
 		stepKeyByTool: map[string]string{},
 	}
@@ -771,7 +770,7 @@ func resolveLessonAssetMapping(ctx context.Context, targetID, targetType, sectio
 		m.tools = []string{"amass_intel", "metabigor"}
 		m.stepKeyByTool = map[string]string{
 			"amass_intel": "company/network-ranges/amass-intel",
-			"metabigor":   "company/network-ranges/metabigor",
+			"metabigor":   "company/network-ranges/metabigor-company",
 		}
 	case "company/live-web-servers":
 		m.kind = AssetKindWebServers
@@ -821,7 +820,7 @@ func resolveLessonAssetMapping(ctx context.Context, targetID, targetType, sectio
 		m.tools = []string{"shuffledns", "shuffledns_custom"}
 		m.stepKeyByTool = map[string]string{
 			"shuffledns":        "wildcard/brute-force/shuffledns",
-			"shuffledns_custom": "wildcard/brute-force/shuffledns-custom",
+			"shuffledns_custom": "wildcard/brute-force/cewl",
 		}
 	case "wildcard/javascript-discovery":
 		m.kind = AssetKindSubdomains
@@ -839,6 +838,12 @@ func resolveLessonAssetMapping(ctx context.Context, targetID, targetType, sectio
 		}
 		m.consolidateSK = wf + "/" + section + "/consolidate"
 	}
+	return m
+}
+
+func resolveLessonAssetMapping(ctx context.Context, targetID, targetType, section string) (*lessonAssetMapping, error) {
+	wf := strings.ToLower(strings.TrimSpace(targetType))
+	m := builtinLessonAssetMapping(wf, section)
 
 	// Augment with custom tools on this built-in section OR resolve a custom workflow step.
 	var wfID *string

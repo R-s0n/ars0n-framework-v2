@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppModal, Button, Callout, ProgressRing } from '../../components/ui';
 import { showToast } from '../../components/ui/ToastProvider';
 import { formatCount, formatTimestamp } from '../../utils/formatters';
@@ -100,6 +100,14 @@ export default function CustomToolStepRows({
     }, 2000);
     return () => clearInterval(timer);
   }, [hasLiveRun, fetchRuns, progressCtx]);
+
+  // An own tool just ended: the lesson asks again what is new.
+  const wasLiveRef = useRef(false);
+  const refreshAssets = ws.refreshAssets;
+  useEffect(() => {
+    if (wasLiveRef.current && !hasLiveRun) refreshAssets?.();
+    wasLiveRef.current = hasLiveRun;
+  }, [hasLiveRun, refreshAssets]);
 
   const stepProgByKey = useMemo(() => {
     const m = new Map();

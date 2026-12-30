@@ -1382,6 +1382,7 @@ function App() {
       return { ...prev, [sectionId]: nextVal };
     });
   }, []);
+  const refreshAssets = useCallback(() => setAssetRefreshKey((k) => k + 1), []);
   const handleFreshFinds = useCallback((evt) => {
     if (!evt) return;
     recordFreshFindsRef.current?.(evt);
@@ -7999,6 +8000,7 @@ function App() {
     handleOpenUniqueSubdomainsModal,
     handleOpenAssetListModal,
     assetRefreshKey,
+    refreshAssets,
     lessonNewCounts,
     setLessonNewCount,
     handleOpenWAFProbeResultsModal,
