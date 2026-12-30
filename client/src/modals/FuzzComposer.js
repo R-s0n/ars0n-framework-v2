@@ -777,7 +777,7 @@ export const FuzzComposer = forwardRef(function FuzzComposer(
                       tier="primary"
                       size="sm"
                       busy={wordlistBusy && !wordlistToDelete}
-                      busyLabel="Uploading\u2026"
+                      busyLabel="Uploading…"
                       onClick={() => wordlistFileRef.current?.click()}
                     >
                       Upload wordlist

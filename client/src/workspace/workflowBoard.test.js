@@ -445,4 +445,67 @@ describe('Version 3 workflow sharing and import preview modal', () => {
       );
     });
   });
+
+  it('starts a workflow without steps and opens it', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ id: 'wf-new' }) }));
+    global.fetch = fetchMock;
+    const onOpenEditor = vi.fn();
+    render(
+      <WorkspaceContext.Provider
+        value={{
+          activeTarget: { type: 'Wildcard' },
+          customWorkflows: [],
+          customTools: [],
+          fetchCustomWorkflows: vi.fn(),
+          fetchCustomTools: vi.fn(),
+        }}
+      >
+        <WorkflowsPage onOpenEditor={onOpenEditor} />
+      </WorkspaceContext.Provider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+    const create = await screen.findByRole('button', { name: 'Create workflow' });
+    expect(create.disabled).toBe(true);
+    expect(screen.getByRole('radio', { name: /^Wildcard/ }).checked).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  Cert recon ' } });
+    fireEvent.click(screen.getByRole('radio', { name: /^URL/ }));
+    fireEvent.click(create);
+    await waitFor(() => expect(onOpenEditor).toHaveBeenCalledWith('wf-new'));
+    const [path, init] = fetchMock.mock.calls[0];
+    expect(path).toBe('/api/workflows');
+    expect(JSON.parse(init.body)).toEqual({ name: 'Cert recon', base: 'url', steps: [] });
+  });
+
+  it('says how to begin on an empty board', async () => {
+    render(
+      <WorkspaceContext.Provider
+        value={{ customWorkflows: [{ id: 'wf-new', name: 'Cert recon', base: 'url', steps: [], can_edit: true }], customTools: [], customSteps: [] }}
+      >
+        <WorkflowEditorPage workflowId="wf-new" onBack={vi.fn()} onOpenEditor={vi.fn()} />
+      </WorkspaceContext.Provider>
+    );
+    expect(await screen.findByText('This workflow has no steps yet')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Empty step/ }));
+    await waitFor(() => expect(screen.queryByText('This workflow has no steps yet')).toBeNull());
+
+    // A step without its input can be saved, and the missing step is one click away.
+    const step = [...document.querySelectorAll('.af-board-lib-item')].find((b) => b.textContent.startsWith('Cross-site scripting'));
+    fireEvent.click(step);
+    expect(screen.getByRole('button', { name: 'Save workflow' }).disabled).toBe(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Consolidate attack vectors' }));
+    expect(screen.queryByRole('button', { name: 'Add Consolidate attack vectors' })).toBeNull();
+  });
+
+  it('opens the Library from the Workflows page', () => {
+    render(
+      <WorkspaceContext.Provider
+        value={{ customWorkflows: [], customTools: [], fetchCustomWorkflows: vi.fn(), fetchCustomTools: vi.fn() }}
+      >
+        <WorkflowsPage onOpenEditor={vi.fn()} />
+      </WorkspaceContext.Provider>
+    );
+    expect(screen.getByRole('link', { name: 'Library' }).getAttribute('href')).toBe('#/library');
+  });
 });

@@ -38,9 +38,9 @@
   --red-pressed: #a30000;
   --red-fg: #ffffff;
   --red-tint: #ff5c5c;
-  --done: #cd0000;
+  --done: #a30000;
   --done-line: #ff5c5c;
-  --done-fg: #ffffff;
+  --done-fg: #f2f2f2;
 
   /* Focus: neutral, never red, so a focused field never looks invalid. */
   --focus-ring: #f2f2f2;

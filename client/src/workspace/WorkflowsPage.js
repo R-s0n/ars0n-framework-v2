@@ -11,6 +11,7 @@ import {
   buildWorkflowExportPayload,
   parseImportedWorkflowJson,
 } from './sections/customWorkflow';
+import NewWorkflowModal from './NewWorkflowModal';
 import { useWorkspace } from './WorkspaceContext';
 
 const BASE_PREVIEWS = {
@@ -75,6 +76,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
   );
 
   const fileInputRef = useRef(null);
+  const [creating, setCreating] = useState(false);
   const [cloningBase, setCloningBase] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importNotice, setImportNotice] = useState('');
@@ -236,10 +238,10 @@ export default function WorkflowsPage({ onOpenEditor }) {
             Workflows
           </h1>
           <p className="af-wf-lead">
-            Each workflow is one bug bounty methodology. Use it as it is, clone it and make it yours, or place it inside another one.
+            Each workflow is one bug bounty methodology. Use it as it is, clone it and make it yours, start an empty one, or place it inside another one.
           </p>
         </div>
-        <div>
+        <div className="af-wf-editor-actions">
           <input
             ref={fileInputRef}
             type="file"
@@ -248,23 +250,22 @@ export default function WorkflowsPage({ onOpenEditor }) {
             aria-label="Choose workflow JSON file to import"
             onChange={handleImportFile}
           />
+          <Button tier="primary" size="lg" onClick={() => setCreating(true)}>
+            New workflow
+          </Button>
           <Button
             tier="secondary"
             size="lg"
             busy={importing}
-            busyLabel="Importing\u2026"
+            busyLabel="Importing…"
             onClick={() => fileInputRef.current?.click()}
           >
             Import a workflow
           </Button>
           {customToolsEnabled && (
-            <Button
-              tier="secondary"
-              size="lg"
-              href="#/library"
-            >
+            <a className="af-ui-btn af-ui-btn--secondary af-ui-btn--lg" href="#/library">
               Library
-            </Button>
+            </a>
           )}
         </div>
       </header>
@@ -323,7 +324,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                     tier="secondary"
                     size="sm"
                     busy={cloningBase === wfKey}
-                    busyLabel="Cloning\u2026"
+                    busyLabel="Cloning…"
                     onClick={() => handleClone(wfKey, rec.label)}
                   >
                     Clone
@@ -339,7 +340,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
         <h2>Yours</h2>
         {customWorkflows.length === 0 ? (
           <div className="af-wf-empty">
-            No custom workflows yet. Clone one above or import a workflow JSON file.
+            No custom workflows yet. Start a new one, clone one above, or import a workflow JSON file.
           </div>
         ) : (
           <div className="af-wf-yours">
@@ -347,7 +348,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
               const totalBaseSteps = WORKFLOWS[wf.base]?.sections?.length || 0;
               const onCount = Array.isArray(wf.steps) ? wf.steps.length : 0;
               // Steps by hand and nested workflows are not part of the original's step count.
-              const stepsText = wf.steps?.some((s) => s.kind)
+              const stepsText = onCount === 0 || wf.steps.some((s) => s.kind)
                 ? countOf(onCount, 'steps')
                 : `${onCount} of ${totalBaseSteps} steps`;
               const usedText =
@@ -359,7 +360,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                   <div className="af-wf-row-main">
                     <div className="af-wf-row-name">{wf.name}</div>
                     <div className="af-wf-row-sub">
-                      {`Cloned from ${baseLabelOf(wf.base)} · ${stepsText} · ${usedText}`}
+                      {`For ${baseLabelOf(wf.base)} targets · ${stepsText} · ${usedText}`}
                       {Array.isArray(wf.used_in) && wf.used_in.length > 0
                         ? ` · inside ${wf.used_in.join(', ')}`
                         : ''}
@@ -411,6 +412,15 @@ export default function WorkflowsPage({ onOpenEditor }) {
           ))}
         </div>
       </section>
+
+      <NewWorkflowModal
+        show={creating}
+        onHide={() => setCreating(false)}
+        onCreated={(id) => {
+          setCreating(false);
+          onOpenEditor?.(id);
+        }}
+      />
 
       <AppModal
         show={Boolean(pendingV3Import)}

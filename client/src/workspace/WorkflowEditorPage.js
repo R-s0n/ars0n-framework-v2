@@ -19,6 +19,8 @@ import {
   validateCustomWorkflowDraft,
 } from './sections/customWorkflow';
 import { useWorkspace } from './WorkspaceContext';
+import { countOf } from '../utils/formatters';
+import { BOARD_COL_STEP } from './board/boardLayout';
 
 const WorkflowBoardEditor = lazy(() => import('./WorkflowBoardEditor'));
 const MAX_BOARD_HISTORY = 60;
@@ -649,6 +651,19 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
 
   const turnOnMissingProvider = (providerId, beforeStepId) => {
     if (readOnly || !providerId) return;
+    if (effectiveView === 'board') {
+      // Left of everything, so it covers no other step.
+      const placed = rows.filter((r) => r.enabled && typeof r.x === 'number' && typeof r.y === 'number');
+      const step = placed.find((r) => r.id === beforeStepId);
+      const spot = step
+        ? { x: Math.max(-20000, Math.min(...placed.map((r) => r.x)) - BOARD_COL_STEP), y: step.y }
+        : {};
+      const provider = { ...rows.find((r) => r.id === providerId), enabled: true, parent: null, after: [], ...spot };
+      const others = rows.filter((r) => r.id !== providerId);
+      others.splice(others.findIndex((r) => r.id === beforeStepId), 0, provider);
+      commitRows(others);
+      return;
+    }
     setRows((prev) => {
       const next = prev.map((r) => (r.id === providerId ? { ...r, enabled: true } : r));
       const pIdx = next.findIndex((r) => r.id === providerId);
@@ -807,6 +822,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
   }, [selectedBaseSec]);
 
   const selectedWarning = selectedRow ? warningByStepId.get(selectedRow.id) : null;
+  const boardWarning = validation.warnings[0] || null;
   const selectedNeedsMeta = selectedBaseSec?.needs ? dataKeyMeta(selectedBaseSec.needs) : null;
   const selectedNeedsProviders = selectedBaseSec?.needs
     ? providersForDataKey(selectedBaseSec.needs, baseWf.sections)
@@ -860,7 +876,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
           <p className="af-wf-lead">
             {isBaseView
               ? `Standard ${baseLabel} workflow. ${rows.length} steps.`
-              : `Cloned from ${baseLabel}. ${enabledSteps.length} steps on. The original never changes.`}
+              : `For ${baseLabel} targets. ${countOf(enabledSteps.length, 'steps')} on. The ready-made workflow never changes.`}
             {' \u00b7 '}
             <span className="af-wf-level-badge" data-testid="workflow-levels-badge">
               {`${graphMetrics.totalLevels} of ${MAX_WORKFLOW_LEVELS} levels`}
@@ -909,7 +925,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
               tier="primary"
               size="lg"
               busy={saving}
-              busyLabel="Cloning\u2026"
+              busyLabel="Cloning…"
               onClick={handleCloneFromBaseView}
             >
               Clone
@@ -919,7 +935,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
               tier="primary"
               size="lg"
               busy={saving}
-              busyLabel="Saving\u2026"
+              busyLabel="Saving…"
               disabled={readOnly || !validation.valid}
               onClick={handleSave}
             >
@@ -939,6 +955,21 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
       {validation.errors.length > 0 && (
         <Callout tone="danger" compact>
           {validation.errors[0]}
+        </Callout>
+      )}
+
+      {effectiveView === 'board' && !readOnly && boardWarning && (
+        <Callout tone="warning" compact>
+          <span>{`${rows.find((r) => r.id === boardWarning.stepId)?.title}: ${boardWarning.message}`}</span>{' '}
+          {boardWarning.missingProviderId && (
+            <Button
+              tier="link"
+              size="sm"
+              onClick={() => turnOnMissingProvider(boardWarning.missingProviderId, boardWarning.stepId)}
+            >
+              {`Add ${boardWarning.missingProviderTitle}`}
+            </Button>
+          )}
         </Callout>
       )}
 

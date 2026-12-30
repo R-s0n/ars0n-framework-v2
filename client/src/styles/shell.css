@@ -1730,6 +1730,12 @@
   background: var(--surface-raised);
 }
 
+.af-typecard:has(input:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-typecard:has(input:checked),
 .af-typecard[aria-checked="true"] {
   border-color: var(--red-tint);
   box-shadow: inset 0 0 0 1px var(--red-tint);
@@ -1829,6 +1835,31 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+.af-wf-kind {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.af-wf-kind legend {
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-14);
+  color: var(--text-secondary);
+}
+
+.af-wf-kind-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.af-wf-kind-cards .af-typecard {
+  position: relative;
+  width: auto;
+  min-height: 104px;
 }
 
 .af-wf-section {
