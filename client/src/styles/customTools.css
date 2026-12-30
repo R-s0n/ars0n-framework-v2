@@ -234,7 +234,7 @@
   align-items: center;
   font-family: var(--font-mono);
   font-size: var(--font-size-13);
-  color: var(--text);
+  color: var(--done-line);
   overflow-wrap: anywhere;
 }
 
@@ -315,7 +315,7 @@
 .af-ct-yours {
   font-size: var(--font-size-12);
   font-weight: var(--font-weight-medium);
-  color: var(--text-secondary);
+  color: var(--done-line);
   flex-shrink: 0;
 }
 

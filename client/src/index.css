@@ -210,7 +210,7 @@
 
 .threat-validated .accordion-button:not(.collapsed) {
   box-shadow: none !important;
-  color: var(--text) !important;
+  color: var(--done-line) !important;
 }
 
 .threat-validated .accordion-button:focus {

@@ -476,6 +476,10 @@
   color: var(--text);
 }
 
+.af-overview-cat-box-pct.is-done {
+  color: var(--done-line);
+}
+
 .af-overview-cat-box-list {
   display: flex;
   flex-direction: column;

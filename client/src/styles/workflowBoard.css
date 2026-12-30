@@ -347,7 +347,7 @@
 
 .af-board-node.is-drop-fit .af-board-drop-slot {
   border-color: var(--done-line);
-  color: var(--text);
+  color: var(--done-line);
 }
 
 /* React Flow handles styled with design tokens */
@@ -439,7 +439,7 @@
 }
 
 .af-board-link-btn:hover {
-  color: var(--link-hover);
+  color: var(--done-line);
 }
 
 /* ---- Mode Switcher Pill in Editor Header ---- */
