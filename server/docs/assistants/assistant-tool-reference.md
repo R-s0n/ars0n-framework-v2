@@ -52,7 +52,7 @@ Total MCP tools registered by `createServer()`: **164**.
 | `get_discovered_endpoints` | `target_id`, `tool`, `scan_id`, `reach`, `pattern`, `include_parameters`, `max_results` | The endpoints one crawler scan found, which is what the Results screen for that tool shows. |
 | `get_endpoint_scan_results` | `target_id`, `section`, `status`, `reason_code`, `pattern`, `min_severity`, `detail`, `max_results` | Results of the latest endpoint scan. |
 | `get_endpoint_scan_status` | `target_id`, `run_id` | Progress of an endpoint scan: which phase is running and how far through it is. |
-| `get_flow_metrics` | `target_id` | The four numbers above the Request Flow Replay buttons: sendable endpoints of everything discovered, detected flows, built flows, saved repeater versions. |
+| `get_flow_metrics` | `target_id` | The numbers on the flow cards and on the Replay requests card: sendable endpoints of everything discovered, detected flows, built flows, saved repeater versions. |
 | `get_methodology` | `step` | The bug bounty methodology this framework implements, as an ordered workflow with the reasoning for each step, the opening moves, and the mistakes that have actually been made on real engagements. |
 | `get_nuclei_finding_summary` | `target_id` | Get a severity-grouped summary of all Nuclei findings for a target. |
 | `get_scan_history` | `target_id`, `tool` | Get scan history for a specific tool and target |

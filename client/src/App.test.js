@@ -703,6 +703,46 @@ describe('App', () => {
   });
 });
 
+describe('Testing by hand has its own cards', () => {
+  const metric = (value, parts) => ({ value, available: true, parts });
+  const step = (key) => ({ key, type: 'hand', state: 'done', at: '2026-01-05T10:00:00Z' });
+  const answers = {
+    'GET /api/flow-metrics/t-a': {
+      endpoints: metric(12, { total: 59 }),
+      flows: metric(4, {}),
+      built_flows: metric(2, { steps: 9, runs: 3 }),
+      versions: metric(5, { total: 11, sent: 7, recorded: 164 }),
+    },
+    'GET /api/scopetarget/t-a/progress': {
+      target_id: 't-a',
+      percent: 10,
+      lessons: [
+        { path: 'starting-point', state: 'open', steps: [step('url/starting-point/replay-requests')] },
+        { path: 'request-flows', state: 'open', steps: [step('url/request-flows/flow-builder')] },
+      ],
+    },
+  };
+  const cardKeys = () => [...document.querySelectorAll('[data-card]')].map((el) => el.getAttribute('data-card'));
+
+  test('Replay requests is between Manual crawling and the probe, and opens the requests', async () => {
+    await renderApp([A], '#/url/starting-point', answers);
+    expect(await screen.findByText(/164 Recorded . 5 Edits . 7 Sent/, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(cardKeys()).toEqual([
+      'url/starting-point/manual-crawl', 'url/starting-point/replay-requests', 'url/starting-point/waf-probe',
+    ]);
+    await click(screen.getByRole('button', { name: 'Open requests' }));
+    expect(await screen.findByRole('dialog', { name: /Replay requests/ }, { timeout: 8000 })).toBeInTheDocument();
+  });
+
+  test('Flow builder is the second card of HTTP request flows, and opens the builder', async () => {
+    await renderApp([A], '#/url/request-flows', answers);
+    expect(await screen.findByText(/2 Built flows . 9 Steps . 3 Runs/, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(cardKeys()).toEqual(['url/request-flows/flow-detection', 'url/request-flows/flow-builder']);
+    await click(screen.getByRole('button', { name: 'Open builder' }));
+    expect(await screen.findByRole('dialog', { name: /flow builder/i }, { timeout: 8000 })).toBeInTheDocument();
+  });
+});
+
 describe('Hosts that no tool requests yet', () => {
   const target = url('t-w', 'https://app.example.com', true);
   const waiting = (count) => ({

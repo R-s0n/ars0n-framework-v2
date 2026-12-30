@@ -1,12 +1,12 @@
 ---
 title: HTTP request flows
 type: step
-summary: Group, replay and edit the recorded requests.
+summary: Detect flows, then build and test your own.
 ---
 
 ## What this step is for
 
-Turn the recorded requests into flows you can replay, edit and build on.
+Find the requests that belong together, then build your own flows to test the logic of the app.
 
 ## What it needs
 
@@ -16,7 +16,8 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 
 1. Review the requirements and configure any needed options on the cards in **HTTP request flows**.
 2. Start the tools (**Request flow replay**) and watch progress on the cards or in **Activity**.
-3. Open **Request flows** when the run finishes to see what was found, or **Replay requests** to change and send a single request.
+3. Open **Request flows** when the run finishes to see what was found.
+4. Click **Open builder** on the **Flow builder** card to put requests in your own order, or copy a detected flow with **Edit as flow**. To change and send a single request, use [Replay requests](../../guides/replay-and-change-a-request.md).
 
 ## What good looks like
 
@@ -25,6 +26,7 @@ Scans finish cleanly without rate-limit or credential errors, and the findings o
 ## The tools
 
 - [Request flow replay](../../workflows/url/request-flows.md): Group captured requests into flows, replay and edit them.
+- [Flow builder](../../lessons/urlRequestFlowsBuilder.md): Send requests in your own order and test the logic of the app.
 
 ## What comes next
 
@@ -51,16 +53,6 @@ Active detection sends real requests to the endpoints already discovered on this
 A flow found by both carries both labels, and the agreement is information: the route is real and reachable without a browser session driving it. A flow marked active only is the more interesting kind, because nobody browsed it, which frequently means nobody hardened it either.
 
 [Go deeper](../../lessons/urlRequestFlowsDetection.md)
-
-### I have never used a repeater. What is Replay Requests for, and what do request versions give me?
-
-A repeater is not a scanner and knows nothing about vulnerabilities. It is a text editor for one HTTP request with a send button next to it: pick a recorded request, its exact bytes appear, change something, press replay, and the raw response comes back beside it. The discipline is to change one thing at a time, because that is what produces evidence with a single stateable cause.
-
-Byte exactness is the other half. Nothing reformats the request, re-orders headers, pretty-prints the body or trims whitespace, since a tool that tidies your payload changes what the target receives.
-
-In most repeaters an edit destroys the previous text. Here the original the target answered is kept immutably and every edit is saved as a version that records what it was edited from, so you can hold the clean baseline, the one with the identifier swapped, and the one carrying the payload all at once, and come back to any of them tomorrow. Versions are written when the bytes differ and at the moments an edit would otherwise be lost: on replay, on switching away, after an idle pause, and on close.
-
-[Go deeper](../../lessons/urlRequestFlowsRepeater.md)
 
 ### Why replay a whole flow, and why does editing one request inside it matter?
 

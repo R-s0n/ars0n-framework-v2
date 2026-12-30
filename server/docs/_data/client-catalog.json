@@ -233,6 +233,18 @@
       "docPath": "tools/ffuf"
     },
     {
+      "id": "flow-builder",
+      "name": "Flow builder",
+      "oneLine": "Send requests in your own order and test the logic of the app.",
+      "upstream": null,
+      "verb": "Open",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "workflows/url/request-flows"
+    },
+    {
       "id": "flow-detection",
       "name": "Request flow replay",
       "oneLine": "Group captured requests into flows, replay and edit them.",
@@ -623,6 +635,18 @@
       "stage": "stable",
       "invocation": "internal",
       "docPath": "tools/reflection-probe"
+    },
+    {
+      "id": "replay-requests",
+      "name": "Replay requests",
+      "oneLine": "Every recorded request: change it, send it and read the answer.",
+      "upstream": null,
+      "verb": "Open",
+      "requires": [],
+      "enhancedBy": [],
+      "stage": "stable",
+      "invocation": "internal",
+      "docPath": "guides/replay-and-change-a-request"
     },
     {
       "id": "reverse-whois",
@@ -1845,6 +1869,17 @@
       "docPath": "guides/record-a-manual-crawl"
     },
     {
+      "id": "url/starting-point/replay-requests",
+      "tool": "replay-requests",
+      "workflow": "url",
+      "section": "starting-point",
+      "kind": "manual",
+      "consumes": "endpoints",
+      "produces": null,
+      "autoScan": null,
+      "docPath": "guides/replay-and-change-a-request"
+    },
+    {
       "id": "url/starting-point/waf-probe",
       "tool": "waf-probe",
       "workflow": "url",
@@ -1869,6 +1904,17 @@
         "kind": "flows",
         "noun": "flows"
       },
+      "autoScan": null,
+      "docPath": "workflows/url/request-flows"
+    },
+    {
+      "id": "url/request-flows/flow-builder",
+      "tool": "flow-builder",
+      "workflow": "url",
+      "section": "request-flows",
+      "kind": "workspace",
+      "consumes": "flows",
+      "produces": null,
       "autoScan": null,
       "docPath": "workflows/url/request-flows"
     },
@@ -2851,7 +2897,7 @@
           "needs": null,
           "gives": null,
           "kind": "tools",
-          "summary": "Crawl the app by hand with the extension recording, then probe its routing and WAF.",
+          "summary": "Record the app while you use it, replay and change its requests, then probe its routing and WAF.",
           "inputs": [],
           "helpKey": "urlManualCrawling"
         },
@@ -2863,7 +2909,7 @@
           "needs": null,
           "gives": null,
           "kind": "analysis",
-          "summary": "Turn the recorded requests into flows you can replay, edit and build on.",
+          "summary": "Find the requests that belong together, then build your own flows to test the logic of the app.",
           "inputs": [],
           "helpKey": "urlHttpRequestFlows"
         },

@@ -1,12 +1,12 @@
 ---
 title: Starting point
 type: step
-summary: Crawl by hand, then probe routing and WAF.
+summary: Crawl by hand, replay requests, then probe.
 ---
 
 ## What this step is for
 
-Crawl the app by hand with the extension recording, then probe its routing and WAF.
+Record the app while you use it, replay and change its requests, then probe its routing and WAF.
 
 ## What it needs
 
@@ -15,10 +15,12 @@ A URL scope target (for example `https://app.northwind.example`). No prior step 
 ## Do this
 
 1. Review the requirements and configure any needed options on the cards in **Starting point**.
-2. Start the tools (**Manual crawling**, **Routing and WAF probe**) and watch progress on the cards or in **Activity**.
+2. Start the tools (**Manual crawling**, **Replay requests**, **Routing and WAF probe**) and watch progress on the cards or in **Activity**.
 3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
 
 After the crawl, open **Results** on **Manual crawling** and choose **Hosts**. A page that you opened put its host in scope. A host that only the scripts called, often the API, waits until you allow it.
+
+Then click **Open requests** on **Replay requests**. Every recorded request is there: pick one, change one thing, send it and compare the answers.
 
 ## What good looks like
 
@@ -27,11 +29,12 @@ Scans finish cleanly without rate-limit or credential errors, and the findings o
 ## The tools
 
 - [Manual crawling](../../guides/record-a-manual-crawl.md): Browse the target yourself while the extension records requests.
+- [Replay requests](../../guides/replay-and-change-a-request.md): Every recorded request: change it, send it and read the answer.
 - [Routing and WAF probe](../../tools/routing-and-waf-probe.md): Measures blocking and safe request rates before any tool runs.
 
 ## What comes next
 
-- [HTTP request flows](./request-flows.md): Turn the recorded requests into flows you can replay, edit and build on.
+- [HTTP request flows](./request-flows.md): Find the requests that belong together, then build your own flows to test the logic of the app.
 - [Target URL endpoints](./endpoints.md): Merge every endpoint found so far and check which ones are real.
 
 ## Questions
@@ -69,3 +72,13 @@ Watch the proxy history for the 'plumbing': API base paths (like /api/v1/...), a
 Keep short notes as you go - a running list of interesting endpoints, parameters, and 'that felt weird' moments. This document is the bridge from recon to actual hunting; every later step (endpoint discovery, brute forcing, parameter enumeration, threat modeling) builds on the understanding you capture here.
 
 [Go deeper](../../lessons/urlManualCrawlingMapping.md)
+
+### I have never used a repeater. What is Replay Requests for, and what do request versions give me?
+
+A repeater is not a scanner and knows nothing about vulnerabilities. It is a text editor for one HTTP request with a send button next to it: pick a recorded request, its exact bytes appear, change something, press replay, and the raw response comes back beside it. The discipline is to change one thing at a time, because that is what produces evidence with a single stateable cause.
+
+Byte exactness is the other half. Nothing reformats the request, re-orders headers, pretty-prints the body or trims whitespace, since a tool that tidies your payload changes what the target receives.
+
+In most repeaters an edit destroys the previous text. Here the original the target answered is kept immutably and every edit is saved as a version that records what it was edited from, so you can hold the clean baseline, the one with the identifier swapped, and the one carrying the payload all at once, and come back to any of them tomorrow. Versions are written when the bytes differ and at the moments an edit would otherwise be lost: on replay, on switching away, after an idle pause, and on close.
+
+[Go deeper](../../lessons/urlRequestFlowsRepeater.md)

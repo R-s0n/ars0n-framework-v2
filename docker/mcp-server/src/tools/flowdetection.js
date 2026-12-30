@@ -761,7 +761,7 @@ const getFlowMetricsSchema = z.object({
   target_id: z.string().uuid().describe('The scope target UUID'),
 });
 
-// The four numbers above the Request Flow Replay buttons. Small and fixed, so nothing here is
+// The numbers on the flow cards and on the Replay requests card. Small and fixed, so nothing here is
 // truncated; what it must not do is flatten a missing number to zero.
 async function getFlowMetrics(params) {
   if (!params.target_id) return { error: 'get_flow_metrics needs target_id' };

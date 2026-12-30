@@ -21,7 +21,7 @@ You will record two distinct test identities on `https://app.northwind.example` 
 3. Open **Authorization** in the left rail.
    - Review **Client identity patterns** to identify every token, UUID, numeric ID, or tenant header that binds requests to an account or object.
    - Map your roles and object ownership rules in **Role-based access controls**, **Discretionary access controls**, and **Policy-based access controls** so you have a clear matrix of what Account B must **not** be allowed to read or modify.
-4. Open **HTTP request flows**, click **Replay requests**, and select a captured request that belonged to Account A (for example `GET /api/invoices/1042` or `PATCH /api/projects/77`).
+4. Open **Starting point**, click **Open requests** on the **Replay requests** card, and select a captured request that belonged to Account A (for example `GET /api/invoices/1042` or `PATCH /api/projects/77`).
 5. Send it twice with **Replay**.
    - First, send the original request as Account A and note the `200 OK` response status, body size, and returned fields.
    - Swap the session cookie or `Authorization: Bearer` header to Account B's live token (keeping Account A's resource ID `1042` unchanged).
@@ -34,7 +34,7 @@ You will record two distinct test identities on `https://app.northwind.example` 
 
 ## Check your result
 
-- Every tested request and modified replay is saved in version history inside **HTTP request flows** with its last response, so you have exact raw HTTP request and response proof.
+- Every tested request and modified replay is saved in version history inside **Replay requests** with its last response, so you have exact raw HTTP request and response proof.
 - Any endpoint that returns Account A's private data or accepts a state change under Account B's token is a confirmed access control bug ready for notes and responsible disclosure.
 
 ## What to try next

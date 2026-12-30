@@ -29,14 +29,14 @@ summary: Identities, roles, and who may do what.
 
 ### 3. Replay requests across accounts
 
-1. Open **HTTP request flows**, click **Replay requests**, and select an authenticated request captured from Account A.
+1. Open **Starting point**, click **Open requests** on the **Replay requests** card, and select an authenticated request captured from Account A.
 2. Swap the session cookie or `Authorization: Bearer` header to Account B's token while keeping Account A's object IDs intact, and click **Replay**.
 3. Compare the response status, headers, and JSON fields with the response Account A got. Each version keeps its last response, so you can switch between the two.
 
 ## Check that it worked
 
 - Both accounts appear as distinct recorded auth flows under **Authentication** with active, verifiable tokens.
-- Your **Authorization** step lists clear role, object, and policy boundaries, and every cross-account replay is saved in **HTTP request flows** version history.
+- Your **Authorization** step lists clear role, object, and policy boundaries, and every cross-account replay is saved in **Replay requests** version history.
 
 ## If something goes wrong
 

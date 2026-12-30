@@ -12,7 +12,7 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// The four numbers above the Request Flow Replay card's buttons.
+// The numbers on the Request Flow Replay, Flow builder and Replay requests cards.
 //
 // Every other card in the URL workflow carries a metrics row and this one did not, so the operator
 // had five buttons and no way to tell which of them had work behind it. The four here are chosen to
@@ -111,10 +111,12 @@ type FlowCardMetrics struct {
 	// Flows: Value is how many flows are detected, Parts is the passive/active/both split plus the
 	// number of captures they were reconstructed from.
 	Flows FlowCardMetric `json:"flows"`
-	// BuiltFlows: Value is how many flows exist in the builder, Parts carries the step total. A built
-	// flow with no steps replays nothing, so the two numbers together say whether the work is done.
+	// BuiltFlows: Value is how many flows exist in the builder, Parts carries the step total and the
+	// runs. A built flow with no steps replays nothing, so the numbers together say whether the work is
+	// done. The Flow builder card shows them.
 	BuiltFlows FlowCardMetric `json:"built_flows"`
-	// Versions: Value is every saved version, Parts splits the materialised originals from the edits.
+	// Versions: Value is the edits, Parts adds the materialised originals, how many versions were sent,
+	// and how many recorded requests there are to replay. The Replay requests card shows them.
 	Versions FlowCardMetric `json:"versions"`
 	// TookMs is the wall time of the whole handler, which is the slowest of the four and not the sum.
 	TookMs int64 `json:"took_ms"`
@@ -310,16 +312,18 @@ func flowCardFlowsMetric(scopeTargetID string) FlowCardMetric {
 func flowCardBuiltFlowsMetric(scopeTargetID string) FlowCardMetric {
 	started := time.Now()
 
-	var flows, steps int
+	var flows, steps, runs int
 	err := dbPool.QueryRow(context.Background(), `
-		SELECT COUNT(DISTINCT f.id), COUNT(s.id)
+		SELECT COUNT(DISTINCT f.id), COUNT(s.id),
+		       (SELECT COUNT(*) FROM request_flow_runs r JOIN request_flows rf ON rf.id = r.request_flow_id
+		         WHERE rf.scope_target_id = $1 AND r.requests_sent > 0)
 		  FROM request_flows f
 		  LEFT JOIN request_flow_steps s ON s.request_flow_id = f.id
-		 WHERE f.scope_target_id = $1`, scopeTargetID).Scan(&flows, &steps)
+		 WHERE f.scope_target_id = $1`, scopeTargetID).Scan(&flows, &steps, &runs)
 	if err != nil {
 		return unavailableMetric(err, started)
 	}
-	return availableMetric(flows, map[string]int{"steps": steps}, started)
+	return availableMetric(flows, map[string]int{"steps": steps, "runs": runs}, started)
 }
 
 // ---------------------------------------------------------------------------
@@ -341,13 +345,15 @@ func flowCardVersionsMetric(scopeTargetID string) FlowCardMetric {
 	started := time.Now()
 	EnsureReplayRequestVersionsSchema()
 
-	var total, originals, edited int
+	var total, originals, edited, sent, recorded int
 	err := dbPool.QueryRow(context.Background(), `
 		SELECT COUNT(*),
 		       COUNT(*) FILTER (WHERE is_original),
-		       COUNT(*) FILTER (WHERE NOT is_original)
+		       COUNT(*) FILTER (WHERE NOT is_original),
+		       COUNT(*) FILTER (WHERE response_at IS NOT NULL),
+		       (SELECT COUNT(*) FROM manual_crawl_captures WHERE scope_target_id = $1)
 		  FROM replay_request_versions
-		 WHERE scope_target_id = $1`, scopeTargetID).Scan(&total, &originals, &edited)
+		 WHERE scope_target_id = $1`, scopeTargetID).Scan(&total, &originals, &edited, &sent, &recorded)
 	if err != nil {
 		return unavailableMetric(err, started)
 	}
@@ -358,6 +364,8 @@ func flowCardVersionsMetric(scopeTargetID string) FlowCardMetric {
 		"originals": originals,
 		"edited":    edited,
 		"total":     total,
+		"sent":      sent,
+		"recorded":  recorded,
 	}, started)
 }
 

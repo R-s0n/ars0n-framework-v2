@@ -220,6 +220,8 @@ type progressBatchData struct {
 	customToolsByID  map[string]CustomToolRecord             // toolID -> tool metadata
 	vectorDone       map[string]map[string]time.Time         // targetID -> "<category>|<tool>" -> latest finish
 	manualCrawlDone  map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
+	replayDone       map[string]time.Time                    // targetID -> latest request sent from the repeater
+	builtFlowDone    map[string]time.Time                    // targetID -> latest built flow run that sent a request
 	consolidateSubAt map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
 	dataPresent      map[string]map[string]bool              // targetID -> dataKey -> exists
 
@@ -251,6 +253,8 @@ func newProgressBatchData(cat *ClientCatalog) *progressBatchData {
 		customToolsByID:    map[string]CustomToolRecord{},
 		vectorDone:         map[string]map[string]time.Time{},
 		manualCrawlDone:    map[string]time.Time{},
+		replayDone:         map[string]time.Time{},
+		builtFlowDone:      map[string]time.Time{},
 		consolidateSubAt:   map[string]time.Time{},
 		dataPresent:        map[string]map[string]bool{},
 	}
@@ -1233,6 +1237,34 @@ func (d *progressBatchData) loadURLBatch(ctx context.Context, urlIDs []string) e
 	}
 	mcRows.Close()
 
+	// Requests sent by hand: from the repeater, which saves the answer with the version, and by a run
+	// of a built flow.
+	observeProgressQuery("url_replay")
+	rpRows, err := dbPool.Query(ctx, `
+		SELECT 'replay', scope_target_id::text, MAX(response_at)
+		  FROM replay_request_versions
+		 WHERE scope_target_id = ANY($1::uuid[]) AND response_at IS NOT NULL GROUP BY 2
+		UNION ALL
+		SELECT 'built_flow', f.scope_target_id::text, MAX(r.started_at)::timestamptz
+		  FROM request_flow_runs r JOIN request_flows f ON f.id = r.request_flow_id
+		 WHERE f.scope_target_id = ANY($1::uuid[]) AND r.requests_sent > 0 GROUP BY 2`, urlIDs)
+	if err != nil {
+		return err
+	}
+	for rpRows.Next() {
+		var kind, tid string
+		var ts *time.Time
+		if rpRows.Scan(&kind, &tid, &ts) != nil || ts == nil {
+			continue
+		}
+		if kind == "replay" {
+			d.replayDone[tid] = *ts
+		} else {
+			d.builtFlowDone[tid] = *ts
+		}
+	}
+	rpRows.Close()
+
 	// URL data existence + attack vector consolidation proof from existing rows.
 	batchParamElig := strings.Replace(ParamEnumEligibility, "scope_target_id = $1", "scope_target_id = ANY($1::uuid[])", 1)
 	observeProgressQuery("url_data")
@@ -1280,8 +1312,14 @@ func earliestFinishAcross(scans map[string]scanFinishSummary, kinds ...string) t
 func (d *progressBatchData) evaluateStepProof(targetID string, step LessonStepDef) (bool, *time.Time) {
 	scans := d.scanDone[targetID]
 	switch {
-	case step.ManualCrawl:
-		if ts, ok := d.manualCrawlDone[targetID]; ok {
+	case step.ManualCrawl, step.RequestReplay, step.BuiltFlowRun:
+		done := d.manualCrawlDone
+		if step.RequestReplay {
+			done = d.replayDone
+		} else if step.BuiltFlowRun {
+			done = d.builtFlowDone
+		}
+		if ts, ok := done[targetID]; ok {
 			t := ts
 			return true, &t
 		}

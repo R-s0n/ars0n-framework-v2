@@ -48,8 +48,10 @@ const EXPECTED_BUILTIN_STEPS = [
   'wildcard/nuclei/nuclei',
   // URL
   'url/starting-point/manual-crawl',
+  'url/starting-point/replay-requests',
   'url/starting-point/waf-probe',
   'url/request-flows/flow-detection',
+  'url/request-flows/flow-builder',
   'url/authentication/authentication',
   'url/authorization/client-identity-patterns',
   'url/authorization/policy-access',

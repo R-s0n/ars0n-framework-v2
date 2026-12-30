@@ -306,13 +306,13 @@
               "path": "workflows/url/starting-point",
               "title": "Starting point",
               "type": "step",
-              "summary": "Crawl by hand, then probe routing and WAF."
+              "summary": "Crawl by hand, replay requests, then probe."
             },
             {
               "path": "workflows/url/request-flows",
               "title": "HTTP request flows",
               "type": "step",
-              "summary": "Group, replay and edit the recorded requests."
+              "summary": "Detect flows, then build and test your own."
             },
             {
               "path": "workflows/url/authentication",

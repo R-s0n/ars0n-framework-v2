@@ -24,6 +24,7 @@ export function URLStartingPointBody({ ws }) {
   const nowMs = useNow('second', isRecording && Boolean(startedAtMs));
   const recClock = isRecording && startedAtMs ? formatElapsedClock(Math.max(0, nowMs - startedAtMs)) : undefined;
   const reqCaptured = liveSession?.request_count ?? 0;
+  const replay = ws.flowCardMetrics?.versions;
 
   return (
     <SectionRegistryCardGrid
@@ -72,11 +73,45 @@ export function URLStartingPointBody({ ws }) {
             </ToolCard>
           ),
         },
+        {
+          cardKey: 'url/starting-point/replay-requests',
+          toolKey: 'replay-requests',
+          turnedOff: isTurnedOff('replay-requests'),
+          element: (
+            <ToolCard
+              cardKey="url/starting-point/replay-requests"
+              toolKey="replay-requests"
+              kind="manual"
+              pill={false}
+              runStrip={false}
+              metrics={[
+                flowMetricCell('Recorded', metricPart(replay, 'recorded'), {
+                  title: 'Requests from your recordings and from Detect flows.',
+                }),
+                flowMetricCell('Edits', replay, { title: 'Saved edits of recorded requests.' }),
+                flowMetricCell('Sent', metricPart(replay, 'sent'), {
+                  title: 'Requests and edits that were sent from here. Each one counts once.',
+                }),
+              ]}
+              actions={{
+                primary: {
+                  label: 'Open requests',
+                  keepLabel: true,
+                  onClick: ws.handleOpenReplayRequestsModal,
+                  disabled: !ws.activeTarget,
+                },
+              }}
+            />
+          ),
+        },
         'url/starting-point/waf-probe',
       ]}
     />
   );
 }
+
+/** One of the counts inside a flow metric, shown like a metric of its own. */
+const metricPart = (metric, part) => (metric ? { ...metric, value: metric.parts?.[part] ?? null } : metric);
 
 function flowMetricCell(label, metric, { sub = undefined, title = undefined } = {}) {
   const available = Boolean(metric && metric.available !== false && metric.value !== null && metric.value !== undefined);
@@ -97,8 +132,6 @@ export function URLRequestFlowsBody({ ws }) {
   const fm = ws.flowCardMetrics || {};
   const epParts = fm.endpoints?.parts;
   const flParts = fm.flows?.parts;
-  const bfParts = fm.built_flows?.parts;
-  const verParts = fm.versions?.parts;
 
   const epSub = epParts ? `of ${formatCount(epParts.total || 0)} discovered` : undefined;
   const flSub =
@@ -110,8 +143,6 @@ export function URLRequestFlowsBody({ ws }) {
           .filter(Boolean)
           .join(', ')
       : undefined;
-  const bfSub = bfParts ? countOf(bfParts.steps || 0, 'steps') : undefined;
-  const verSub = verParts ? `of ${formatCount(verParts.total || 0)} saved` : undefined;
 
   return (
     <SectionRegistryCardGrid
@@ -138,14 +169,6 @@ export function URLRequestFlowsBody({ ws }) {
                   sub: flSub,
                   title: 'Reconstructed from recorded captures.',
                 }),
-                flowMetricCell('Built flows', fm.built_flows, {
-                  sub: bfSub,
-                  title: 'Assembled in the Flow builder.',
-                }),
-                flowMetricCell('Edits', fm.versions, {
-                  sub: verSub,
-                  title: 'Saved edits of recorded requests.',
-                }),
               ]}
               actions={{
                 primary: {
@@ -159,24 +182,42 @@ export function URLRequestFlowsBody({ ws }) {
                     onClick: ws.handleOpenRequestFlowsModal,
                     disabled: !ws.activeTarget,
                   },
-                  {
-                    label: 'Replay requests',
-                    onClick: ws.handleOpenReplayRequestsModal,
-                    disabled: !ws.activeTarget,
-                  },
                 ],
                 configure: {
                   onClick: ws.handleOpenFlowConfigureModal,
                   disabled: !ws.activeTarget,
                 },
-                more: [
-                  {
-                    group: 'views',
-                    label: 'Flow builder',
-                    onClick: ws.handleOpenRequestFlowBuilderModal,
-                    disabled: !ws.activeTarget,
-                  },
-                ],
+              }}
+            />
+          ),
+        },
+        {
+          cardKey: 'url/request-flows/flow-builder',
+          toolKey: 'flow-builder',
+          turnedOff: isTurnedOff('flow-builder'),
+          element: (
+            <ToolCard
+              cardKey="url/request-flows/flow-builder"
+              toolKey="flow-builder"
+              kind="workspace"
+              metrics={[
+                flowMetricCell('Built flows', fm.built_flows, {
+                  title: 'Flows that you copied from a detected one or started yourself.',
+                }),
+                flowMetricCell('Steps', metricPart(fm.built_flows, 'steps'), {
+                  title: 'Requests in all built flows together.',
+                }),
+                flowMetricCell('Runs', metricPart(fm.built_flows, 'runs'), {
+                  title: 'Runs of built flows that sent at least one request.',
+                }),
+              ]}
+              actions={{
+                primary: {
+                  label: 'Open builder',
+                  keepLabel: true,
+                  onClick: ws.handleOpenRequestFlowBuilderModal,
+                  disabled: !ws.activeTarget,
+                },
               }}
             />
           ),
