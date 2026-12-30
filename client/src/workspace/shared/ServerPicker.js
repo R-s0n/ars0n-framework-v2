@@ -110,7 +110,8 @@ function ServerPanel({ row, state, busy, disabled, onOpen, onLeaveOut, panelRef 
         </h2>
         <p className="af-pick-panel-sub">
           <Address row={row} />
-          {s?.status ? `, answers ${s.status}` : ', no answer recorded'}
+          {ipOf(row) ? ', ' : ''}
+          {s?.status ? `${ipOf(row) ? 'answers' : 'Answers'} ${s.status}` : `${ipOf(row) ? 'no' : 'No'} answer recorded`}
           {s?.by_name?.status ? `, ${s.by_name.status} when asked for ${s.by_name.name}` : ''}
         </p>
         {(s?.by_name?.title || s?.title) && <p className="af-pick-panel-page">{s.by_name?.title || s.title}</p>}

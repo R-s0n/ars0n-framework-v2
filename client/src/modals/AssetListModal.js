@@ -347,7 +347,7 @@ export default function AssetListModal({
     const foundBySummary = formatFoundBySummary(item.found_by);
     const foundByFull = formatFoundByList(item.found_by);
     const lastAnswerLine = formatLastAnswer(kind, item.last_answer);
-    const showKeptNote = kind === 'web_servers' && tag === 'gone';
+    const showKeptNote = kind === 'web_servers' && tag === 'gone' && Boolean(item.target_id);
 
     return (
       <div key={key} className={rowCls} role="listitem">
