@@ -236,6 +236,7 @@ describe('ScanStateProvider fresh finds pop-up & Activity unread count', () => {
   afterEach(() => vi.restoreAllMocks());
 
   test('shows persistent coalescing pop-up even when card is visible and clears Activity unread on drawer open', async () => {
+    let merged = false;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const s = String(url);
       if (s.includes('/asset-changes')) {
@@ -247,6 +248,7 @@ describe('ScanStateProvider fresh finds pop-up & Activity unread count', () => {
             back: 0,
             gone: 0,
             all_ran: false,
+            merged,
             items: [
               { item: 'pay-beta.northwind.example', label: 'pay-beta.northwind.example', tag: 'new', found_by: ['subfinder'] },
               { item: 'sso-stage.northwind.example', label: 'sso-stage.northwind.example', tag: 'new', found_by: ['subfinder', 'assetfinder'] },
@@ -264,10 +266,12 @@ describe('ScanStateProvider fresh finds pop-up & Activity unread count', () => {
     const store = createScanStore({ persist: false });
     const recordRef = { current: null };
     const onOpenAssetList = vi.fn();
+    const onNavigateSection = vi.fn();
 
     render(
       <ToastProvider>
         <ScanStateProvider
+          onNavigateSection={onNavigateSection}
           store={store}
           targetId="w-1"
           targetLabel="*.northwind.example"
@@ -321,10 +325,29 @@ describe('ScanStateProvider fresh finds pop-up & Activity unread count', () => {
       expect(screen.queryByRole('button', { name: /Activity.*2 new/i })).not.toBeInTheDocument();
     });
 
-    // Clicking "Show in the list" dismisses pop-up and opens AssetListModal on view=new.
-    fireEvent.click(within(popup).getByRole('button', { name: 'Show in the list' }));
-    expect(onOpenAssetList).toHaveBeenCalledWith({ kind: 'subdomains', view: 'new' });
+    // Not consolidated yet, so the list doesn't have them. The link goes to the lesson that shows them.
+    fireEvent.click(within(popup).getByRole('button', { name: 'Show in the lesson' }));
+    expect(onNavigateSection).toHaveBeenCalledWith('wildcard/subdomain-scraping');
+    expect(onOpenAssetList).not.toHaveBeenCalled();
     expect(screen.queryByTestId('fresh-finds-popup')).not.toBeInTheDocument();
+
+    // Consolidated: the list has them.
+    merged = true;
+    for (const status of ['running', 'completed']) {
+      act(() => {
+        store.publish('subfinder', {
+          toolKey: 'subfinder',
+          targetId: 'w-1',
+          sectionKey: 'wildcard/subdomain-scraping',
+          status,
+          runId: 'r-2',
+        });
+      });
+    }
+    fireEvent.click(
+      within(await screen.findByTestId('fresh-finds-popup')).getByRole('button', { name: 'Show in the list' })
+    );
+    expect(onOpenAssetList).toHaveBeenCalledWith({ kind: 'subdomains', view: 'new' });
   });
 });
 

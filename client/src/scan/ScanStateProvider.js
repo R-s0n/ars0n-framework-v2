@@ -90,6 +90,8 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity, onOpenAssetLi
   const freshAnnouncedRef = useRef(false);
   const onOpenAssetListRef = useRef(onOpenAssetList);
   onOpenAssetListRef.current = onOpenAssetList;
+  const onNavigateSectionRef = useRef(onNavigateSection);
+  onNavigateSectionRef.current = onNavigateSection;
   const onFreshFindsRef = useRef(onFreshFinds);
   onFreshFindsRef.current = onFreshFinds;
 
@@ -280,6 +282,8 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity, onOpenAssetLi
                   itemsByKey,
                   newCount,
                   backCount,
+                  merged: data.merged !== false,
+                  sectionKey: scan.sectionKey || '',
                 };
 
                 if (!freshAnnouncedRef.current) {
@@ -408,6 +412,10 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity, onOpenAssetLi
   const popupShown = popupList.slice(0, 3);
   const popupTotal = freshPopup ? freshPopup.newCount + freshPopup.backCount : 0;
   const popupMore = Math.max(0, popupTotal - popupShown.length);
+  // What isn't consolidated yet isn't in the list yet. The lesson shows it.
+  const popupToLesson = Boolean(
+    freshPopup && !freshPopup.merged && freshPopup.sectionKey && onNavigateSection
+  );
   const popupTitle = freshPopup
     ? formatFreshCountTitle(freshPopup.kind, freshPopup.newCount, freshPopup.backCount)
     : '';
@@ -448,12 +456,13 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity, onOpenAssetLi
             type="button"
             className="af-fresh-popup-link"
             onClick={() => {
-              const k = freshPopup.kind;
+              const { kind: k, sectionKey } = freshPopup;
               dismissFreshPopup();
-              onOpenAssetListRef.current?.({ kind: k, view: 'new' });
+              if (popupToLesson) onNavigateSectionRef.current?.(sectionKey);
+              else onOpenAssetListRef.current?.({ kind: k, view: 'new' });
             }}
           >
-            Show in the list
+            {popupToLesson ? 'Show in the lesson' : 'Show in the list'}
           </button>
         </aside>
       )}

@@ -66,6 +66,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const progress = progressCtx?.progress || ws?.targetProgress || null;
   const [overriddenKey, setOverriddenKey] = useState(null);
   const [assetChanges, setAssetChanges] = useState(null);
+  const [showAllFresh, setShowAllFresh] = useState(false);
 
   const rawSectionId = ws.route?.sectionId || 'overview';
   const targetId = ws.activeTarget?.id || '';
@@ -85,6 +86,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   useEffect(() => {
     setOverriddenKey(null);
     setAssetChanges(null);
+    setShowAllFresh(false);
   }, [visitKey]);
 
   const setLessonNewCount = ws.setLessonNewCount;
@@ -670,6 +672,10 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   })();
 
   const freshBannerItems = Array.isArray(assetChanges?.items) ? assetChanges.items : [];
+  // Until the finds are consolidated the list and its history don't have them, so nothing links there.
+  const freshInList =
+    assetChanges?.merged !== false && typeof ws.handleOpenAssetListModal === 'function';
+  const freshShown = freshInList || !showAllFresh ? freshBannerItems.slice(0, 10) : freshBannerItems;
   const showFreshBanner = !isNested && Boolean(assetChanges?.kind) && freshTotal > 0;
   const nextFreshSec =
     assetChanges?.kind && freshTotal > 0
@@ -754,7 +760,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                         {`Compared with ${formatFreshDate(assetChanges.compared_with, { now })}`}
                       </span>
                     )}
-                    {typeof ws.handleOpenAssetListModal === 'function' && (
+                    {freshInList && (
                       <button
                         type="button"
                         className="af-fresh-inline-link"
@@ -769,7 +775,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                 </div>
                 {freshBannerItems.length > 0 && (
                   <ul className="af-fresh-banner-list">
-                    {freshBannerItems.slice(0, 10).map((it) => (
+                    {freshShown.map((it) => (
                       <li key={it.item} className="af-fresh-banner-row">
                         <span className={`af-fresh-tag af-fresh-tag--${it.tag === 'back' ? 'back' : 'new'}`}>
                           {it.tag === 'back' ? 'Back' : 'New'}
@@ -783,11 +789,21 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                         </span>
                       </li>
                     ))}
-                    {freshTotal > Math.min(10, freshBannerItems.length) && (
+                    {freshTotal > freshShown.length && (
                       <li className="af-fresh-banner-row">
-                        <span className="af-fresh-banner-why">
-                          {`and ${formatCount(freshTotal - Math.min(10, freshBannerItems.length))} more`}
-                        </span>
+                        {!freshInList && !showAllFresh && freshBannerItems.length > freshShown.length ? (
+                          <button
+                            type="button"
+                            className="af-fresh-inline-link"
+                            onClick={() => setShowAllFresh(true)}
+                          >
+                            {`Show ${formatCount(freshTotal - freshShown.length)} more`}
+                          </button>
+                        ) : (
+                          <span className="af-fresh-banner-why">
+                            {`and ${formatCount(freshTotal - freshShown.length)} more`}
+                          </span>
+                        )}
                       </li>
                     )}
                   </ul>
@@ -835,7 +851,9 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                       : `All tools ran again`}
                   </strong>
                   <span className="af-fresh-gone-sub">
-                    {freshGone > 0 ? (
+                    {freshGone > 0 && assetChanges.merged === false ? (
+                      'Nothing was thrown away. They move to the history when you consolidate.'
+                    ) : freshGone > 0 ? (
                       <>
                         {'Nothing was thrown away. '}
                         {typeof ws.handleOpenAssetListModal === 'function' ? (
@@ -856,7 +874,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                     ) : (
                       <>
                         {'Nothing left since last time. '}
-                        {typeof ws.handleOpenAssetListModal === 'function' && (
+                        {freshInList && (
                           <button
                             type="button"
                             className="af-fresh-inline-link"
