@@ -78,6 +78,7 @@ import {
 } from './lib/scope.js';
 
 import {
+  attachToTab,
   configureDeepCapture,
   syncAttachments,
   detachAll,
@@ -104,6 +105,7 @@ import {
   isTrustedExtensionSender,
   requiresTrustedSender,
   isFrameworkPageSender,
+  NOT_PAIRED,
   uploadRefusal,
   buildBearerHeaders,
 } from './lib/auth.js';
@@ -665,6 +667,8 @@ async function postJSON(url, payload, timeoutMs) {
   const timer = setTimeout(() => controller.abort(), timeoutMs || 20000);
   try {
     const token = await getExtensionAuthToken();
+    // Chrome would send the sign-in of the framework page instead, and the framework refuses that.
+    if (!token) return { ok: false, status: 401, body: { message: NOT_PAIRED } };
     const response = await fetch(url, {
       method: 'POST',
       headers: buildBearerHeaders(token, { 'Content-Type': 'application/json' }),
@@ -791,6 +795,7 @@ async function applyBadge() {
 }
 
 async function startCaptureSession(settings, frameworkUrl) {
+  if (!(await getExtensionAuthToken())) return { success: false, error: NOT_PAIRED };
   try {
     // One recording per browser PROFILE. Chrome runs the extension as a single shared (spanning)
     // service worker across a profile's normal and incognito windows, so a second Start here is not an
@@ -1202,6 +1207,19 @@ async function refreshDeepCapture() {
   return deepRefreshInFlight;
 }
 
+function wantsDeepCapture(state, host) {
+  const verdict = judgeHost(state.scope, host);
+  return verdict.capture && !verdict.authHost;
+}
+
+// An empty tab first: Chrome reports the content of a page only if the extension was attached before the
+// page was requested. This way the first page and every redirect before it are complete.
+async function openRecordedTab(url, opener) {
+  const tab = await chrome.tabs.create({ url: 'about:blank', windowId: opener.windowId, index: opener.index + 1, openerTabId: opener.id });
+  await attachToTab(tab.id);
+  await chrome.tabs.update(tab.id, { url });
+}
+
 async function runDeepCaptureSync() {
   const state = await getState();
   if (!state.active || !state.deepCapture.enabled) {
@@ -1210,10 +1228,12 @@ async function runDeepCaptureSync() {
     return;
   }
 
-  const result = await syncAttachments((host) => {
-    const verdict = judgeHost(state.scope, host);
-    return verdict.capture && !verdict.authHost;
-  });
+  const result = await syncAttachments(
+    (host) => wantsDeepCapture(state, host),
+    // A tab that is only away, for example to sign in, stays attached. Otherwise the page it comes back to
+    // would be incomplete. Nothing of the other host is recorded.
+    (host) => !judgeHost(state.scope, host).refused
+  );
   await updateState({
     deepCapture: { ...state.deepCapture, attachedTabs: result.attached, errors: result.errors },
   });
@@ -2370,6 +2390,7 @@ async function sendAuthHeartbeat(force) {
 /* --------------------------------------------------------------- auth session control */
 
 async function startAuthRecordingSession(recording, frameworkUrl) {
+  if (!(await getExtensionAuthToken())) return { success: false, error: NOT_PAIRED };
   try {
     const existing = await getAuthState();
     if (existing.active) throw new Error('A recording is already running');
@@ -2776,6 +2797,85 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
+/* ------------------------------------------------------------------ pairing */
+
+async function pairWithCode(request) {
+  const check = validateFrameworkUrl(
+    request.frameworkUrl || DEFAULT_FRAMEWORK_URL,
+    Boolean(request.allowInsecureHttp)
+  );
+  if (!check.ok) {
+    return { success: false, error: check.error };
+  }
+  const pairCode = String(request.pairCode || '').trim();
+  if (!pairCode) {
+    return { success: false, error: 'Pairing code is required' };
+  }
+  const baseUrl = check.url;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  let res;
+  let body = {};
+  try {
+    res = await fetch(`${baseUrl}/api/auth/extension/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pair_code: pairCode,
+        name: String(request.name || 'Chrome Extension').trim() || 'Chrome Extension',
+      }),
+      signal: controller.signal,
+    });
+    body = await res.json().catch(() => ({}));
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok || !body.token) {
+    return { success: false, error: body.message || `Pairing failed (HTTP ${res.status})` };
+  }
+  const userInfo = {
+    email: (body.user && body.user.email) || '',
+    displayName: (body.user && body.user.display_name) || '',
+    role: (body.user && body.user.role) || 'member',
+    tokenPrefix: body.token_prefix || '',
+    scopes: body.scopes || [],
+  };
+  setCachedExtensionAuthToken(body.token);
+  await chrome.storage.local.remove(['pairingOff']);
+  await Promise.all([
+    chrome.storage.local.set({
+      frameworkUrl: baseUrl,
+      [ALLOW_INSECURE_HTTP_KEY]: Boolean(request.allowInsecureHttp),
+      [EXTENSION_TOKEN_KEY]: body.token,
+      [EXTENSION_USER_KEY]: userInfo,
+    }),
+    updateState({ apiBase: baseUrl + '/api' }),
+    updateAuthState({ apiBase: baseUrl + '/api' }),
+  ]);
+  return { success: true, user: userInfo, frameworkUrl: baseUrl };
+}
+
+// Pairs without a code to copy: a framework tab where the user is signed in hands it over.
+async function pairFromPage(request) {
+  const check = validateFrameworkUrl(request.frameworkUrl || DEFAULT_FRAMEWORK_URL, Boolean(request.allowInsecureHttp));
+  if (!check.ok) return { success: false, error: check.error };
+  const { origin } = new URL(check.url);
+  const tabs = (await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] }))
+    .filter((tab) => tab.url && new URL(tab.url).origin === origin)
+    .sort((x, y) => Number(y.active) - Number(x.active));
+
+  let error = tabs.length ? 'Reload the Ars0n Framework page once, then try again.' : NOT_PAIRED;
+  for (const tab of tabs) {
+    // A tab that was open before the extension was loaded has no page script yet and does not answer.
+    const answer = await chrome.tabs
+      .sendMessage(tab.id, { action: 'createPairCode', apiBase: check.url + '/api' }, { frameId: 0 })
+      .catch(() => null);
+    if (answer && answer.pairCode) return pairWithCode({ ...request, pairCode: answer.pairCode });
+    if (answer && answer.error) error = answer.error;
+  }
+  return { success: false, error };
+}
+
 /* ------------------------------------------------------------------ messaging */
 
 function publicState(state) {
@@ -2825,6 +2925,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const { frameworkUrl } = await loadStoredSettings();
       if (!isFrameworkPageSender(sender, chrome.runtime.id, frameworkUrl)) return { success: false };
       if (!/^[0-9a-f-]{36}$/i.test(String(message.scopeTargetId || ''))) return { success: false };
+      if (!(await getExtensionAuthToken())) {
+        const { [ALLOW_INSECURE_HTTP_KEY]: allowInsecureHttp } = await chrome.storage.local.get([ALLOW_INSECURE_HTTP_KEY]);
+        await pairFromPage({ frameworkUrl, allowInsecureHttp });
+      }
       return { success: true, ...(await discoverAuthRecording(message.scopeTargetId)) };
     })()
       .then(sendResponse)
@@ -2832,61 +2936,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.action === 'pairExtension') {
+  if (message.action === 'openTarget') {
     (async () => {
-      const check = validateFrameworkUrl(
-        message.frameworkUrl || DEFAULT_FRAMEWORK_URL,
-        Boolean(message.allowInsecureHttp)
-      );
-      if (!check.ok) {
-        return { success: false, error: check.error };
-      }
-      const pairCode = String(message.pairCode || '').trim();
-      if (!pairCode) {
-        return { success: false, error: 'Pairing code is required' };
-      }
-      const baseUrl = check.url;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      let res;
-      let body = {};
-      try {
-        res = await fetch(`${baseUrl}/api/auth/extension/exchange`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            pair_code: pairCode,
-            name: String(message.name || 'Chrome Extension').trim() || 'Chrome Extension',
-          }),
-          signal: controller.signal,
-        });
-        body = await res.json().catch(() => ({}));
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!res.ok || !body.token) {
-        return { success: false, error: body.message || `Pairing failed (HTTP ${res.status})` };
-      }
-      const userInfo = {
-        email: (body.user && body.user.email) || '',
-        displayName: (body.user && body.user.display_name) || '',
-        role: (body.user && body.user.role) || 'member',
-        tokenPrefix: body.token_prefix || '',
-        scopes: body.scopes || [],
-      };
-      setCachedExtensionAuthToken(body.token);
-      await Promise.all([
-        chrome.storage.local.set({
-          frameworkUrl: baseUrl,
-          [ALLOW_INSECURE_HTTP_KEY]: Boolean(message.allowInsecureHttp),
-          [EXTENSION_TOKEN_KEY]: body.token,
-          [EXTENSION_USER_KEY]: userInfo,
-        }),
-        updateState({ apiBase: baseUrl + '/api' }),
-        updateAuthState({ apiBase: baseUrl + '/api' }),
-      ]);
-      return { success: true, user: userInfo, frameworkUrl: baseUrl };
+      const { frameworkUrl } = await loadStoredSettings();
+      if (!isFrameworkPageSender(sender, chrome.runtime.id, frameworkUrl)) return { success: false };
+      const state = await getState();
+      const opened = state.active && state.deepCapture.enabled && state.scopeTargetId === message.scopeTargetId
+        && /^https?:/i.test(message.url) && wantsDeepCapture(state, new URL(message.url).hostname)
+        && Date.now() < Number(message.until);
+      if (opened) void openRecordedTab(message.url, sender.tab);
+      return { success: true, opened };
     })()
+      .then(sendResponse)
+      .catch(() => sendResponse({ success: false }));
+    return true;
+  }
+
+  if (message.action === 'pairExtension' || message.action === 'pairFromPage') {
+    const pair = message.action === 'pairFromPage' ? pairFromPage : pairWithCode;
+    pair(message)
       .then(sendResponse)
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;
@@ -2894,8 +2962,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.action === 'unpairExtension') {
     setCachedExtensionAuthToken('');
-    chrome.storage.local
-      .remove([EXTENSION_TOKEN_KEY, EXTENSION_USER_KEY])
+    // Stays disconnected until the user starts to record or pairs again.
+    Promise.all([
+      chrome.storage.local.set({ pairingOff: true }),
+      chrome.storage.local.remove([EXTENSION_TOKEN_KEY, EXTENSION_USER_KEY]),
+    ])
       .then(() => sendResponse({ success: true }))
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;

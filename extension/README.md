@@ -6,7 +6,7 @@ Built by **Ars0n Security** (`rs0n`) for **Ars0n Framework v2**. Captures author
 - **Scoped Manual Crawling:** Records endpoints, parameters, headers, cookies, and response bodies of your active target's domain and of the hosts you allowed, and leaves out what a scope rule denies. Recording a host does not put it in scope: tools request it only after you opened a page there or allowed it.
 - **Authentication Flow Recording:** Records step-by-step login and session-refresh sequences for authenticated scanning and the durable `session-keeper`.
 - **Opt-In Deep Capture:** Captures full navigation and subresource response bodies with Chrome's `debugger` permission. It is off until you switch it on in the popup, and Chrome shows a banner while it runs.
-- **1-Click Scoped Pairing:** Connects with a revocable `ars0n_ext_...` Bearer token generated in **Account security** inside the Ars0n Framework web UI. Non-loopback endpoints enforce `https://` by default.
+- **Scoped Pairing Without a Code:** Connects itself through the framework page you are signed in to, with a revocable `ars0n_ext_...` Bearer token that is listed in **Account security**. Non-loopback endpoints enforce `https://` by default.
 - **Zero Idle Overhead:** Keepalive ports stay closed whenever no capture or auth recording session is active.
 
 ## What Is Recorded and What Is in Scope
@@ -25,10 +25,11 @@ The framework decides both, and the extension reads it when you choose a target 
 5. Pin the extension icon to your toolbar.
 
 ## Pairing With Ars0n Framework v2
-1. Sign in to Ars0n Framework v2 and click the **Account security** shield icon in the header.
-2. Open the **Tokens** tab and click **Generate pairing code** (valid for 5 minutes).
-3. Open the extension popup, confirm your framework URL (`http://localhost` or `https://your-vps.example`), paste the pairing code, and click **Pair**.
-4. Open your target in Chrome. The popup finds it by its name or its IP address. Click **Start recording** (or open **Record Auth Flow**).
+1. Sign in to Ars0n Framework v2 in the same browser. Reload the page once if it was open before you loaded the extension.
+2. Open the extension popup. It connects itself. For a server, enter its address (`https://your-vps.example`) under **Connection Settings** first.
+3. Click **Start recording**, then **Open target** on the **Manual crawling** card of your URL target. You can also start on a tab of the target: the popup finds it by its name or its IP address.
+
+To pair with a code instead, open **Account security > Tokens**, click **Generate pairing code** (valid for 5 minutes) and paste it under **Connection Settings**.
 
 ## Packaging for Chrome Web Store
 ```bash

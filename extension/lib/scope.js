@@ -102,7 +102,8 @@ function judge(scope, rules, subject, host) {
   if (verdict.auth || (verdict.reason !== 'rule_deny' && isSignInHost(scope, host))) {
     return { capture: true, authHost: true };
   }
-  return { capture: false };
+  // The user excluded this host, which is more than not having said anything about it.
+  return { capture: false, refused: verdict.reason === 'rule_deny' || isSwitchedOff(scope, host) };
 }
 
 // Whether anything on a host is recorded. A rule about a path says nothing against the rest of the host.

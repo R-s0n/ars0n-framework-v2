@@ -59,6 +59,8 @@ globalThis.chrome = {
 const {
   configureDeepCapture,
   attachToTab,
+  getAttachedTabs,
+  syncAttachments,
 } = await import('./deepcapture.js');
 const { isTextualMime, buildMediaBlob, base64ToBytes, MEDIA_BODY_MAX_BYTES } = await import('./scope.js');
 
@@ -205,6 +207,69 @@ section('deep capture: a page in the tab is told from a page in a frame');
   check('a redirect', (await runRequest({ ...page, status: 302 })).pageOpened, false);
   check('a preload', (await runRequest({ ...page, headers: { 'Sec-Purpose': 'prefetch' } })).pageOpened, false);
   check('an image', (await runRequest({ ...page, type: 'Image' })).pageOpened, false);
+}
+
+const fireAt = async (tabId, method, params) => {
+  for (const listener of eventListeners) listener({ tabId }, method, params);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
+const document = (url, more) => ({ requestId: 'd1', request: { url, method: 'GET', headers: {} }, type: 'Document', frameId: 'top', ...more });
+const html = { requestId: 'd1', response: { status: 200, headers: {}, mimeType: 'text/html' }, type: 'Document' };
+
+section('a redirect that leaves the scope does not get the page of the other host');
+{
+  config = baseConfig({ inScope: (url) => new URL(url).hostname === 'app.example.com' });
+  captured.length = 0;
+  responseBodyReply = { body: '<form>sign in</form>', base64Encoded: false };
+  await fireAt(1, 'Network.requestWillBeSent', document('https://app.example.com/account'));
+  await fireAt(1, 'Network.requestWillBeSent', document('https://login.example.org/', { redirectResponse: { status: 302, url: 'https://app.example.com/account' } }));
+  await fireAt(1, 'Network.responseReceived', html);
+  await fireAt(1, 'Network.loadingFinished', { requestId: 'd1' });
+  check('nothing is recorded here', captured, []);
+}
+
+section('a page that Chrome reports while the connection is still being made');
+{
+  config = baseConfig();
+  captured.length = 0;
+  responseBodyReply = { body: '<p>first</p>', base64Encoded: false };
+  const send = chrome.debugger.sendCommand;
+  let connected;
+  chrome.debugger.sendCommand = (target, method) => (method === 'Network.enable' ? new Promise((resolve) => { connected = resolve; }) : send(target, method));
+  const attaching = attachToTab(2);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await fireAt(2, 'Network.requestWillBeSent', document('https://app.example.com/'));
+  connected({});
+  await attaching;
+  await fireAt(2, 'Network.responseReceived', html);
+  await fireAt(2, 'Network.loadingFinished', { requestId: 'd1' });
+  check('is complete', captured.map((c) => [c.url, c.responseBody]), [['https://app.example.com/', '<p>first</p>']]);
+  chrome.debugger.sendCommand = async () => { throw new Error('refused'); };
+  check('a tab that refuses is not counted', [(await attachToTab(3)).ok, getAttachedTabs()], [false, [1, 2]]);
+  chrome.debugger.sendCommand = send;
+}
+
+section('which tabs stay connected');
+{
+  const open = new Map();
+  chrome.tabs = {
+    query: async () => [...open].filter(([, url]) => url.startsWith('http')).map(([id, url]) => ({ id, url })),
+    get: async (id) => { if (!open.has(id)) throw new Error('No tab'); return { id, url: open.get(id) }; },
+  };
+  const sync = async () => { await syncAttachments((h) => h === 'app.example.com', (h) => h !== 'off.example.net'); return getAttachedTabs().sort(); };
+  open.set(1, 'https://app.example.com/').set(2, 'about:blank').set(4, 'https://news.example.org/');
+  check('the target, and an empty tab on its way to it', await sync(), [1, 2]);
+  open.set(1, 'https://login.example.org/');
+  open.set(2, 'https://app.example.com/');
+  check('a tab that is away to sign in', await sync(), [1, 2]);
+  open.set(1, 'https://off.example.net/');
+  check('not on a host that the user excluded', await sync(), [2]);
+  open.set(2, 'chrome://extensions/');
+  check('not on a page of Chrome', await sync(), []);
+  open.set(1, 'https://app.example.com/');
+  await sync();
+  open.delete(1);
+  check('not after it was closed', await sync(), []);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -55,6 +55,8 @@ The app only accepts changes from the address you opened it with. If you put you
 ARS0N_ALLOWED_ORIGINS=https://ars0n.example.com
 ```
 
+If the browser extension shows this message, it is not connected to your account. Update it, reload it on `chrome://extensions`, and see [The extension is not connected to your account](./sessions-and-the-extension.md#the-extension-is-not-connected-to-your-account).
+
 ### Scans fail with `permission denied` on the Docker socket
 
 `docker-broker` starts the scanners and needs the Docker socket. It finds the right group by itself. Look for the reason in its log:

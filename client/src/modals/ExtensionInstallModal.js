@@ -142,9 +142,9 @@ export default function ExtensionInstallModal({ show, onHide, handleClose }) {
           <li className="af-a10-step">
             <span className="af-a10-step-num" aria-hidden="true">2</span>
             <div className="af-a10-step-body">
-              <h3 className="af-a10-step-title">Set the framework URL</h3>
+              <h3 className="af-a10-step-title">Check the framework URL</h3>
               <p className="af-a10-step-desc">
-                Click the Ars0n Framework icon in your Chrome toolbar, open settings, and paste this server address.
+                Click the Ars0n Framework icon in your Chrome toolbar. If Connection Settings shows another address, paste this one.
               </p>
               <div className="af-a10-code-row">
                 <code>{serverUrl}</code>
@@ -158,9 +158,9 @@ export default function ExtensionInstallModal({ show, onHide, handleClose }) {
           <li className="af-a10-step">
             <span className="af-a10-step-num" aria-hidden="true">3</span>
             <div className="af-a10-step-body">
-              <h3 className="af-a10-step-title">Pair with a one-time code</h3>
+              <h3 className="af-a10-step-title">Reload this page once</h3>
               <p className="af-a10-step-desc">
-                Paste this 5-minute pairing code into the extension popup to mint a scoped extension token.
+                The extension then connects itself to the account you are signed in with. You need this code only if you use the extension in another browser.
               </p>
               {pairError ? (
                 <Callout tone="warning" compact>
@@ -201,7 +201,7 @@ export default function ExtensionInstallModal({ show, onHide, handleClose }) {
             <div className="af-a10-step-body">
               <h3 className="af-a10-step-title">Start capturing traffic</h3>
               <p className="af-a10-step-desc">
-                Select a URL target in Ars0n Framework, open the target in Chrome, sign in if needed, and click Start recording in the extension popup.
+                Click Start recording in the extension popup, then Open target on the Manual crawling card of your URL target.
               </p>
             </div>
           </li>

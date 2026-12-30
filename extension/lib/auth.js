@@ -3,6 +3,7 @@
 export const EXTENSION_TOKEN_KEY = 'extensionAuthToken';
 export const EXTENSION_USER_KEY = 'extensionAuthUser';
 export const ALLOW_INSECURE_HTTP_KEY = 'allowInsecureHttp';
+export const NOT_PAIRED = 'The extension is not connected to your account yet. Open Ars0n Framework in this browser, sign in, and try again.';
 
 export const TRUSTED_CONTROL_ACTIONS = new Set([
   'startCapture',
@@ -17,6 +18,7 @@ export const TRUSTED_CONTROL_ACTIONS = new Set([
   'stopAuthRecording',
   'getAuthRecordingState',
   'pairExtension',
+  'pairFromPage',
   'unpairExtension',
   'getPairingStatus',
 ]);
