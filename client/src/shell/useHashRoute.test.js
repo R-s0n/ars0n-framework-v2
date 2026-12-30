@@ -138,7 +138,7 @@ describe('Hash routing, SectionHeader, SectionHelp, CopyText, and Pager (BUILD-S
 
     expect(screen.getByRole('heading', { level: 1, name: /Subdomain scraping/i })).toBeInTheDocument();
     expect(screen.getByText(/5 tools/i)).toBeInTheDocument();
-    expect(screen.getByText('Card order is the Auto scan order.')).toBeInTheDocument();
+    expect(screen.getByText('Step order is the Auto scan order.')).toBeInTheDocument();
 
     const toggle = screen.getByRole('button', { name: /^Help$/i });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');

@@ -1,31 +1,28 @@
 import React, { useMemo, useState, useSyncExternalStore } from 'react';
-import { Button, Callout, DataTable, InlineConfirm, StatusPill } from '../../components/ui';
-import CopyText from '../../shell/CopyText';
+import {
+  Button,
+  Callout,
+  InlineConfirm,
+  SegmentedBar,
+} from '../../components/ui';
 import Pager from '../../shell/Pager';
-import SectionHeader from '../../shell/SectionHeader';
 import { useScanStoreContext } from '../../scan/ScanStateProvider';
 import { useScanActions, useScanActivity } from '../../scan/useScanState';
 import { useNow } from '../../scan/useNow';
 import { partialTitle } from '../../scan/unprovenRun';
-import { TARGET_TYPES } from '../../data/targetTypes';
 import { TOOL_NAMES } from '../../data/toolNames';
-import { AUTO_SCAN_STEP_SECTION } from '../../utils/autoScanConstants';
-import {
-  countOf,
-  formatCount,
-  formatElapsedClock,
-  formatExactTime,
-  formatTimestamp,
-} from '../../utils/formatters';
+import { getLessonText } from '../../data/lessonText';
+import { countOf, formatCount, formatElapsedClock } from '../../utils/formatters';
 import { useWorkspace } from '../WorkspaceContext';
+import { useOptionalTargetProgress } from '../useTargetProgress';
+import { dataKeyMeta } from '../sections/dataKeys';
 import {
   displayIndex,
-  getSection,
+  getWorkflow,
   headlineOf,
   isChosen,
   orderSections,
   toolPlacements,
-  toolsCellText,
 } from '../sections';
 
 const noopSubscribe = () => () => {};
@@ -38,145 +35,25 @@ function useStoreVersion(store) {
   );
 }
 
-function buildOverviewLead(workflow, activeTarget, sectionCount) {
-  const typeRec = TARGET_TYPES.find((t) => t.id === workflow.type);
-  const typeLabel = typeRec ? typeRec.label : workflow.type;
-  const targetName = activeTarget?.scope_target || '';
-  const base = `${targetName ? `${targetName} \u00b7 ` : ''}${typeLabel} target \u00b7 ${sectionCount} ${sectionCount === 1 ? 'section' : 'sections'}`;
-  if (workflow.workflow === 'company') {
-    return `${base}. Every number here comes from the section cards; select a row to open its section.`;
+function workflowSubtitle(wfKey, count) {
+  const n = `${count} ${count === 1 ? 'lesson' : 'lessons'}`;
+  const verb = count === 1 ? 'takes' : 'take';
+  if (wfKey === 'company') {
+    return `Company workflow. ${n} that ${verb} you from a company name to findings.`;
   }
-  return base;
+  if (wfKey === 'wildcard') {
+    return `Wildcard workflow. ${n} that ${verb} you from a wildcard domain to live apps and findings.`;
+  }
+  if (wfKey === 'url') {
+    return `URL workflow. ${n} that ${verb} you from one web application to tested findings.`;
+  }
+  return `${n} in this workflow.`;
 }
 
-function formatTableTime(tsMs, nowMs) {
-  if (!tsMs) return '-';
-  return formatTimestamp(tsMs, nowMs, { empty: '-' });
-}
-
-function isAutoScanLiveStatus(st) {
-  return st === 'running' || st === 'pausing' || st === 'paused' || st === 'resuming' || st === 'cancelling';
-}
-
-function evaluateSectionRow(section, workflow, ws, store, { needsSetupTools, isTurnedOff }) {
-  const wfKey = workflow.workflow;
-  const sectionKey = `${wfKey}/${section.id}`;
-  const offCheck = (k) => typeof isTurnedOff === 'function' && Boolean(isTurnedOff(k));
-
-  const routedJobs = [];
-  for (const s of workflow.sections || []) {
-    for (const job of s.jobs || []) {
-      const targetSecId = typeof job.sectionFor === 'function' ? job.sectionFor(ws || {}) : s.id;
-      if (targetSecId === section.id) {
-        routedJobs.push(job);
-      }
-    }
-  }
-
-  const placements = toolPlacements(section);
-  const hasJobs = routedJobs.length > 0 || (wfKey === 'wildcard' && placements.length > 0);
-  const activePlacements = placements.filter((p) => !p.tool || !offCheck(p.tool));
-
-  let running = 0;
-  let cancelling = 0;
-  let paused = 0;
-  let failed = 0;
-  let partial = 0;
-  let completed = 0;
-  let earliestLiveStartedAt = null;
-  let newestStartedAt = null;
-  let needsSetupChosen = 0;
-
-  for (const job of routedJobs) {
-    if (offCheck(job.key)) continue;
-    if (section.offTools?.has(job.key) && !store?.get(job.key)?.isLive) continue;
-    if (typeof job.busy === 'function') {
-      if (job.busy(ws || {})) running += 1;
-      continue;
-    }
-    if (!store) continue;
-    const snap = store.get(job.key);
-    if (!snap) continue;
-    if (snap.sectionKey && snap.sectionKey !== sectionKey && job.sectionFor) continue;
-
-    if (snap.startedAt && (!newestStartedAt || snap.startedAt > newestStartedAt)) {
-      newestStartedAt = snap.startedAt;
-    }
-
-    if (snap.status === 'running') {
-      running += 1;
-      if (snap.startedAt && (!earliestLiveStartedAt || snap.startedAt < earliestLiveStartedAt)) {
-        earliestLiveStartedAt = snap.startedAt;
-      }
-    } else if (snap.status === 'cancelling') {
-      cancelling += 1;
-    } else if (snap.status === 'paused') {
-      paused += 1;
-    } else if (snap.status === 'failed') {
-      failed += 1;
-    } else if (snap.status === 'partial') {
-      partial += 1;
-    } else if (snap.status === 'completed' || snap.status === 'cancelled' || snap.status === 'interrupted') {
-      completed += 1;
-    }
-  }
-
-  // Wildcard Auto scan active step lights running; later enabled sections read Queued
-  let autoScanQueued = false;
-  if (wfKey === 'wildcard' && ws?.autoScan && isAutoScanLiveStatus(ws.autoScan.status)) {
-    const activeSec = AUTO_SCAN_STEP_SECTION[ws.autoScan.currentStep];
-    if (activeSec === section.id) {
-      running += 1;
-      if (ws.autoScan.startedAt && (!earliestLiveStartedAt || ws.autoScan.startedAt < earliestLiveStartedAt)) {
-        earliestLiveStartedAt = ws.autoScan.startedAt;
-      }
-    } else if (Array.isArray(ws.autoScan.sections)) {
-      const secEntry = ws.autoScan.sections.find((s) => s.sectionId === section.id);
-      if (secEntry && secEntry.state === 'next' && secEntry.stepsEnabled > 0) {
-        autoScanQueued = true;
-      }
-    }
-  }
-
-  const setupSet = needsSetupTools || ws?.needsSetupTools || null;
-  if (setupSet && setupSet.size > 0) {
-    for (const p of activePlacements) {
-      if (!p.tool || !setupSet.has(p.tool)) continue;
-      const snap = store ? store.get(p.tool) : null;
-      if (isChosen(p, ws || {}, snap)) {
-        needsSetupChosen += 1;
-      }
-    }
-  }
-
-  let stateKey = null;
-  if (!hasJobs || (placements.length > 0 && activePlacements.length === 0)) {
-    stateKey = null;
-  } else if (running > 0) {
-    stateKey = 'running';
-  } else if (cancelling > 0) {
-    stateKey = 'cancelling';
-  } else if (paused > 0) {
-    stateKey = 'paused';
-  } else if (failed > 0) {
-    stateKey = 'failed';
-  } else if (partial > 0) {
-    stateKey = 'partial';
-  } else if (autoScanQueued) {
-    stateKey = 'queued';
-  } else if (completed > 0) {
-    stateKey = 'completed';
-  } else {
-    stateKey = 'not_run';
-  }
-
-  return {
-    hasJobs,
-    stateKey,
-    earliestLiveStartedAt,
-    newestStartedAt,
-    summary: { running, failed, partial, needsSetupChosen },
-  };
+function childNounFor(childType, count) {
+  const isWildcard = String(childType || '').toLowerCase() === 'wildcard';
+  if (isWildcard) return count === 1 ? 'root domain' : 'root domains';
+  return count === 1 ? 'web server' : 'web servers';
 }
 
 function RunningJobStrip({ job, nowMs }) {
@@ -258,8 +135,11 @@ function RunningJobStrip({ job, nowMs }) {
 }
 
 /**
- * Read-only workflow Overview pane: KPI band, optional AutoScanPanel, Pipeline DataTable,
- * Running now, and Needs attention (BUILD-SPEC 1.11).
+ * Learning-first workflow Overview pane (BUILD.md section 5):
+ * - Left progress card with total percent, segmented lesson bar, and found KPIs (with result links)
+ * - Right "Up next" card with Continue button and quiet fallback link when Up next is nested
+ * - Running now & Needs attention (only when active), plus Wildcard AutoScanPanel
+ * - Lessons list replacing the old pipeline table, with stacked nested boxes
  */
 export default function OverviewPane({
   workflow,
@@ -271,6 +151,8 @@ export default function OverviewPane({
 }) {
   const ctxWs = useWorkspace();
   const ws = wsProp || ctxWs || {};
+  const progressCtx = useOptionalTargetProgress();
+  const progress = progressCtx?.progress || ws?.targetProgress || null;
   const store = useScanStoreContext();
   const storeVersion = useStoreVersion(store);
   const { running: activeRunningList } = useScanActivity();
@@ -284,26 +166,15 @@ export default function OverviewPane({
 
   const wfKey = workflow?.workflow || '';
   const targetId = ws.activeTarget?.id || null;
+  const targetName = ws.activeTarget?.scope_target || 'Overview';
 
-  const rowStates = useMemo(() => {
-    void storeVersion;
+  const lessonByPath = useMemo(() => {
     const map = new Map();
-    if (!workflow) return map;
-    for (const sec of orderedSections) {
-      map.set(
-        sec.id,
-        evaluateSectionRow(sec, workflow, ws, store, { needsSetupTools, isTurnedOff })
-      );
+    for (const lp of progress?.lessons || []) {
+      map.set(lp.path, lp);
     }
     return map;
-  }, [workflow, orderedSections, ws, store, storeVersion, needsSetupTools, isTurnedOff]);
-
-  const anyRowRunning = useMemo(() => {
-    for (const st of rowStates.values()) {
-      if (st.stateKey === 'running') return true;
-    }
-    return false;
-  }, [rowStates]);
+  }, [progress]);
 
   const targetRunningJobs = useMemo(
     () =>
@@ -316,9 +187,8 @@ export default function OverviewPane({
     [activeRunningList, wfKey, targetId]
   );
 
-  const nowMs = useNow('second', anyRowRunning || targetRunningJobs.length > 0);
+  const nowMs = useNow('second', targetRunningJobs.length > 0);
 
-  // Needs attention items: failed -> partial -> chosen needs setup (1.11.3)
   const problems = useMemo(() => {
     void storeVersion;
     if (!workflow) return [];
@@ -389,144 +259,82 @@ export default function OverviewPane({
   if (!workflow) return null;
 
   const sectionById = new Map(orderedSections.map((s) => [s.id, s]));
+  const builtinWorkflow = getWorkflow(wfKey);
+  const builtinSectionById = new Map((builtinWorkflow?.sections || []).map((s) => [s.id, s]));
+  const hrefFor = (secId) =>
+    typeof ws.hrefForSection === 'function' ? ws.hrefForSection(secId) : `#/${wfKey}/${secId}`;
+  const titleForFromId = (secId) =>
+    sectionById.get(secId)?.title || builtinSectionById.get(secId)?.title || secId;
+
+  const totalPct = progress ? progress.percent : 0;
+  const lessonsDone = progress ? progress.lessons_done : 0;
+  const lessonsTotal = progress ? progress.lessons_total : orderedSections.length;
+  const progressLine = `${lessonsDone} of ${lessonsTotal} lessons done`;
+
+  // Segments for overall progress bar (one per lesson from server).
+  const overviewSegments = orderedSections.map((sec) => {
+    const lp = lessonByPath.get(sec.id);
+    return { w: lp ? lp.percent : 0 };
+  });
+
+  // Determine "Up next" lesson from server progress.next_lesson (fallback to first open lesson).
+  const nextSection = (() => {
+    if (progress?.next_lesson?.path && sectionById.has(progress.next_lesson.path)) {
+      return sectionById.get(progress.next_lesson.path);
+    }
+    return (
+      orderedSections.find((s) => {
+        const lp = lessonByPath.get(s.id);
+        return !lp || (lp.state === 'open' && !lp.locked);
+      }) || orderedSections[0]
+    );
+  })();
+  const nextLessonProgress = nextSection ? lessonByPath.get(nextSection.id) : null;
+  const nextIsNested = Boolean(nextSection?.kind === 'workflow' || nextLessonProgress?.nested);
+
+  // Quiet second link when Up next is a nested workflow: next open non-nested lesson.
+  const quietAlternativeSection = nextIsNested
+    ? orderedSections.find((s) => {
+        if (s.id === nextSection?.id || s.kind === 'workflow') return false;
+        const lp = lessonByPath.get(s.id);
+        return !lp || (lp.state === 'open' && !lp.locked);
+      }) || null
+    : null;
+
+  const nextIdx = nextSection ? displayIndex(nextSection, workflow) : '';
+  const nextLead = (() => {
+    if (!nextSection) return '';
+    if (nextIsNested && nextLessonProgress?.nested) {
+      const n = nextLessonProgress.nested;
+      const noun = childNounFor(n.child_type, n.found);
+      return `${formatCount(n.found)} ${noun} are waiting, each with its own ${n.lessons_each} lessons.`;
+    }
+    const lt = getLessonText(wfKey, nextSection.id);
+    return lt?.why || nextSection.summary || '';
+  })();
 
   const resolveFromIds = (tile) => {
     const raw = typeof tile.from === 'function' ? tile.from(ws) : tile.from;
     return Array.isArray(raw) ? raw : [];
   };
 
-  const renderFromFooter = (tile) => {
-    if (typeof tile.footer === 'function') {
-      const custom = tile.footer(ws);
-      if (custom) {
-        return (
-          <CopyText
-            text={custom}
-            workflow={wfKey}
-            workflowDef={workflow}
-            target={ws.activeTarget?.scope_target || ''}
-          />
-        );
-      }
-    }
+  const kpiItems = (workflow.kpis || []).map((tile) => {
+    const val = typeof tile.value === 'function' ? tile.value(ws) : null;
     const fromIds = resolveFromIds(tile);
-    if (fromIds.length === 0) return null;
-    // A custom workflow can leave out the step a number comes from.
-    const first = sectionById.get(fromIds[0]) || getSection(wfKey, fromIds[0]);
-    const firstTitle = first?.title || fromIds[0];
-    const impactful = typeof tile.impactful === 'function' ? tile.impactful(ws) : 0;
-    const fromText =
-      fromIds.length === 1
-        ? `from ${firstTitle}`
-        : `from ${firstTitle} and ${fromIds.length - 1} more`;
-
-    if (impactful > 0) {
-      return (
-        <>
-          <span className="af-kpi-impactful">{formatCount(impactful)} impactful</span>
-          {' \u00b7 '}
-          {fromText}
-        </>
-      );
-    }
-    return fromText;
-  };
+    const linkSecId = fromIds.find((id) => sectionById.has(id)) || 'overview';
+    const fromNames = fromIds.map(titleForFromId).filter(Boolean);
+    return {
+      key: tile.kind,
+      label: tile.label,
+      value: val,
+      href: hrefFor(linkSecId),
+      fromLabel: fromNames.length > 0 ? `from ${fromNames.join(', ')}` : '',
+    };
+  });
 
   const moreResults = Array.isArray(workflow.moreResults) ? workflow.moreResults : [];
-  const moreSummaryNames = (() => {
-    if (moreResults.length === 0) return '';
-    const labels = moreResults.map((r) => r.label);
-    if (labels.length <= 3) return labels.join(', ');
-    return `${labels.slice(0, 3).join(', ')} +${labels.length - 3} more`;
-  })();
+  const moreResultsKindList = moreResults.map((m) => m.label).join(', ');
 
-  const pipelineColumns = [
-    {
-      key: 'section',
-      label: 'Section',
-      sortable: false,
-      render: (sec) => {
-        const idx = displayIndex(sec, workflow);
-        return (
-          <a className="af-overview-sec-link" href={`#/${wfKey}/${sec.id}`}>
-            <span className="af-rail-idx">{idx}</span>
-            <span className="af-overview-sec-title">{sec.title}</span>
-          </a>
-        );
-      },
-    },
-    {
-      key: 'tools',
-      label: 'Tools',
-      sortable: false,
-      render: (sec) => {
-        const st = rowStates.get(sec.id);
-        if (!st?.hasJobs) return <span className="af-overview-muted">-</span>;
-        return (
-          <span className="af-overview-muted">
-            {toolsCellText(sec, st.summary, isTurnedOff)}
-          </span>
-        );
-      },
-    },
-    {
-      key: 'state',
-      label: 'State',
-      sortable: false,
-      render: (sec) => {
-        const st = rowStates.get(sec.id);
-        if (!st?.stateKey) return <span className="af-overview-muted">-</span>;
-        const suffix =
-          st.stateKey === 'running' && st.earliestLiveStartedAt
-            ? formatElapsedClock(Math.max(0, nowMs - st.earliestLiveStartedAt))
-            : undefined;
-        return <StatusPill status={st.stateKey} suffix={suffix} />;
-      },
-    },
-    {
-      key: 'result',
-      label: 'Result',
-      align: 'end',
-      sortable: false,
-      render: (sec) => {
-        const st = rowStates.get(sec.id);
-        const hl = headlineOf(sec, ws);
-        if (hl.value === null || hl.value === undefined) {
-          return <span className="af-overview-muted">-</span>;
-        }
-        const impactful = typeof sec.impactfulValue === 'function' ? sec.impactfulValue(ws) : 0;
-        const parts = [countOf(hl.value, hl.unit).trim()];
-        if (impactful > 0) parts.push(`(${formatCount(impactful)} impactful)`);
-        if (st?.stateKey === 'running') parts.push('so far');
-        return <span className="af-tabular">{parts.join(' ')}</span>;
-      },
-    },
-    {
-      key: 'lastRun',
-      label: 'Last run',
-      align: 'end',
-      sortable: false,
-      render: (sec) => {
-        const st = rowStates.get(sec.id);
-        if (st?.stateKey === 'running') {
-          return <span className="af-overview-quiet">now</span>;
-        }
-        if (!st?.newestStartedAt) {
-          return <span className="af-overview-quiet">-</span>;
-        }
-        return (
-          <span
-            className="af-overview-quiet"
-            title={formatExactTime(st.newestStartedAt)}
-          >
-            {formatTableTime(st.newestStartedAt, nowMs)}
-          </span>
-        );
-      },
-    },
-  ];
-
-  // Group running jobs by section for Running now panel
   const runningBySection = new Map();
   for (const job of targetRunningJobs) {
     const secId = job.sectionKey.split('/')[1] || 'overview';
@@ -544,13 +352,14 @@ export default function OverviewPane({
 
   return (
     <div className="af-section-pane af-overview-pane" data-section="overview">
-      <SectionHeader
-        isOverview
-        title="Overview"
-        lead={buildOverviewLead(workflow, ws.activeTarget, orderedSections.length)}
-        workflow={workflow}
-        ws={ws}
-      />
+      <div className="af-sec-head-wrap">
+        <header className="af-sec-head">
+          <div className="af-sec-title">
+            <h1 id="af-section-title" tabIndex={-1}>{targetName}</h1>
+            <p className="af-sec-lead">{workflowSubtitle(wfKey, orderedSections.length)}</p>
+          </div>
+        </header>
+      </div>
 
       {matchingCustomWorkflows.length > 0 && ws.activeTarget && typeof ws.assignTargetWorkflow === 'function' && (
         <div className="af-overview-wf-bar">
@@ -576,63 +385,69 @@ export default function OverviewPane({
         </div>
       )}
 
-      <div className="af-kpis" role="region" aria-label="Key metrics">
-        {(workflow.kpis || []).map((tile) => {
-          const val = typeof tile.value === 'function' ? tile.value(ws) : null;
-          const missing = val === null || val === undefined;
-          const fromIds = resolveFromIds(tile);
-          const linkSecId = fromIds[0] || 'overview';
-          const href = `#/${wfKey}/${linkSecId}`;
-          const customFooter = typeof tile.footer === 'function' ? tile.footer(ws) : null;
-          const hasNestedLink = Boolean(customFooter && customFooter.includes('{{section:'));
-
-          if (hasNestedLink) {
-            return (
-              <div key={tile.kind} className="af-kpi">
-                <span className="af-kpi-l">{tile.label}</span>
-                <a
-                  className={`af-kpi-v af-kpi-v-link${missing ? ' is-empty' : val === 0 ? ' is-zero' : ''}`}
-                  href={href}
-                  title={missing ? 'Not recorded yet' : undefined}
-                >
-                  {missing ? '-' : formatCount(val)}
+      <div className="af-overview-hero-grid">
+        <section className="af-overview-progress-card" aria-label="Workflow progress">
+          <div className="af-overview-progress-head">
+            <span className="af-overview-big-pct">{`${totalPct}%`}</span>
+            <span className="af-overview-muted">{progressLine}</span>
+          </div>
+          <SegmentedBar segments={overviewSegments} percent={totalPct} label={progressLine} />
+          <div className="af-overview-found-row" role="region" aria-label="Key metrics">
+            {kpiItems.map((item) => {
+              const hasVal = item.value !== null && item.value !== undefined;
+              return (
+                <a key={item.key} href={item.href} className="af-overview-found-chip" title={item.fromLabel || item.label}>
+                  <b>{hasVal ? formatCount(item.value) : '-'}</b>
+                  <span>{item.label}</span>
+                  {item.fromLabel && <span className="visually-hidden">{item.fromLabel}</span>}
                 </a>
-                <span className="af-kpi-foot">{renderFromFooter(tile)}</span>
-              </div>
-            );
-          }
-
-          return (
-            <a key={tile.kind} className="af-kpi" href={href}>
-              <span className="af-kpi-l">{tile.label}</span>
-              <span
-                className={`af-kpi-v${missing ? ' is-empty' : val === 0 ? ' is-zero' : ''}`}
-                title={missing ? 'Not recorded yet' : undefined}
+              );
+            })}
+            {moreResults.length > 0 && (
+              <button
+                type="button"
+                className="af-overview-found-chip"
+                aria-expanded={moreOpen}
+                aria-controls="af-more-results"
+                onClick={() => setMoreOpen((v) => !v)}
               >
-                {missing ? '-' : formatCount(val)}
-              </span>
-              <span className="af-kpi-foot">{renderFromFooter(tile)}</span>
-            </a>
-          );
-        })}
+                <span>
+                  {moreOpen
+                    ? 'Hide more results'
+                    : `More results (${moreResults.length} ${moreResults.length === 1 ? 'kind' : 'kinds'})`}
+                </span>
+                {!moreOpen && moreResultsKindList && (
+                  <span className="visually-hidden">{`: ${moreResultsKindList}`}</span>
+                )}
+              </button>
+            )}
+          </div>
+        </section>
 
-        {moreResults.length > 0 && (
-          <button
-            type="button"
-            className="af-kpi af-kpi-more"
-            aria-expanded={moreOpen}
-            aria-controls="af-more-results"
-            onClick={() => setMoreOpen((prev) => !prev)}
-          >
-            <span className="af-kpi-l">More results</span>
-            <span className="af-kpi-v">
-              {moreResults.length} {moreResults.length === 1 ? 'kind' : 'kinds'}
-            </span>
-            <span className="af-kpi-foot">{moreSummaryNames}</span>
-            <span className="af-kpi-more-cta">
-              {moreOpen ? 'Close the list' : 'Open the list'}
-            </span>
-          </button>
+        {nextSection && (
+          <section className="af-overview-next-card" aria-label="Up next">
+            <span className="af-overview-next-kicker">Up next</span>
+            <h2 className="af-overview-next-title">
+              {nextIdx ? `${nextIdx} ${nextSection.title}` : nextSection.title}
+            </h2>
+            {nextLead && <p className="af-overview-next-lead">{nextLead}</p>}
+            <div className="af-overview-next-actions">
+              <a
+                href={hrefFor(nextSection.id)}
+                className="af-ui-btn af-ui-btn--primary af-ui-btn--lg"
+              >
+                Continue
+              </a>
+              {quietAlternativeSection && (
+                <a
+                  href={hrefFor(quietAlternativeSection.id)}
+                  className="af-inline-link"
+                >
+                  {`Or keep looking for targets: ${quietAlternativeSection.title}`}
+                </a>
+              )}
+            </div>
+          </section>
         )}
       </div>
 
@@ -653,7 +468,7 @@ export default function OverviewPane({
                 {firstSec && (
                   <span className="af-more-results-from">
                     from{' '}
-                    <a className="af-inline-link" href={`#/${wfKey}/${firstSec.id}`}>
+                    <a className="af-inline-link" href={hrefFor(firstSec.id)}>
                       {firstSec.title}
                     </a>
                   </span>
@@ -663,18 +478,6 @@ export default function OverviewPane({
           })}
         </div>
       )}
-
-      {overviewExtra}
-
-      <section className="af-overview-pipeline" aria-label="Pipeline">
-        <h2>Pipeline</h2>
-        <DataTable
-          columns={pipelineColumns}
-          rows={orderedSections}
-          rowKey={(sec) => sec.id}
-          maxHeight={null}
-        />
-      </section>
 
       {(targetRunningJobs.length > 0 || problems.length > 0) && (
         <div className="af-overview-split">
@@ -690,7 +493,7 @@ export default function OverviewPane({
                   const secTitle = sec?.title || (secId === 'overview' ? 'Overview' : secId);
                   return (
                     <div key={secId} className="af-overview-run-group">
-                      <a className="af-inline-link af-overview-group-link" href={`#/${wfKey}/${secId}`}>
+                      <a className="af-inline-link af-overview-group-link" href={hrefFor(secId)}>
                         {secTitle}
                       </a>
                       {jobs.map((job) => (
@@ -715,30 +518,18 @@ export default function OverviewPane({
                     <a className="af-inline-link af-overview-group-link" href={prob.sectionHref}>
                       {prob.sectionTitle}
                     </a>
-                    <Callout
-                      tone={prob.tone}
-                      compact
-                      action={prob.action}
-                    >
+                    <Callout tone={prob.tone} compact action={prob.action}>
                       {prob.text}
                     </Callout>
                   </div>
                 ))}
                 {hiddenProblemsCount > 0 && (
-                  <Button
-                    tier="link"
-                    size="sm"
-                    onClick={() => setShowAllProblems(true)}
-                  >
-                    {hiddenProblemsCount} more
+                  <Button tier="link" size="sm" onClick={() => setShowAllProblems(true)}>
+                    {`${hiddenProblemsCount} more`}
                   </Button>
                 )}
                 {showAllProblems && problems.length > 3 && (
-                  <Button
-                    tier="link"
-                    size="sm"
-                    onClick={() => setShowAllProblems(false)}
-                  >
+                  <Button tier="link" size="sm" onClick={() => setShowAllProblems(false)}>
                     Show fewer
                   </Button>
                 )}
@@ -748,7 +539,93 @@ export default function OverviewPane({
         </div>
       )}
 
-      <Pager workflow={workflow} sectionId="overview" />
+      {overviewExtra}
+
+      <section className="af-overview-pipeline" aria-label="Lessons">
+        <h2>Lessons</h2>
+        <div className="af-overview-lessons">
+          {orderedSections.map((sec) => {
+            const idx = displayIndex(sec, workflow);
+            const lp = lessonByPath.get(sec.id) || null;
+            const isNested = sec.kind === 'workflow' || Boolean(lp?.nested);
+            const isLocked = Boolean(
+              lp?.locked ||
+                (!lp && sec.needs && ws?.sectionLocks?.[sec.id]?.locked)
+            );
+            const hl = headlineOf(sec, ws);
+            const hasFoundVal = hl.value !== null && hl.value !== undefined && hl.value > 0;
+            const needsMeta = sec.needs ? dataKeyMeta(sec.needs) : null;
+
+            let infoText = '';
+            if (isLocked && needsMeta) {
+              infoText = needsMeta.railHint;
+            } else if (isNested && lp?.nested) {
+              const n = lp.nested;
+              infoText = `A whole workflow: ${n.lessons_each} lessons for each of ${formatCount(n.found)} ${childNounFor(n.child_type, n.found)}`;
+            } else if (isNested) {
+              infoText = 'A whole workflow inside this one';
+            } else if (lp?.state === 'skipped') {
+              infoText = "Every step skipped, so it doesn't count";
+            } else if (lp?.state === 'nothing') {
+              infoText = 'Nothing to do here';
+            } else if (lp) {
+              infoText = `${lp.steps_done} of ${lp.steps_total} steps`;
+              if (hasFoundVal && hl.unit) {
+                const foundPiece = countOf(hl.value, hl.unit).trim();
+                infoText += /\bfound$/i.test(foundPiece) ? `, ${foundPiece}` : `, ${foundPiece} found`;
+              }
+            } else {
+              const lt = getLessonText(wfKey, sec.id);
+              infoText = lt?.why || '';
+            }
+
+            let barSegments = null;
+            if (isNested && lp?.nested && Array.isArray(lp.nested.percents) && lp.nested.percents.length > 0) {
+              barSegments = lp.nested.percents.map((p) => ({ w: p }));
+            } else if (!isNested && lp?.steps) {
+              const counted = lp.steps.filter((st) => st.state !== 'skipped' && st.state !== 'nothing');
+              barSegments = counted.map((st) => ({ w: st.state === 'done' ? 100 : 0 }));
+            }
+
+            const rightText = isLocked
+              ? 'Locked'
+              : lp?.state === 'skipped'
+                ? 'Skipped'
+                : lp?.state === 'nothing'
+                  ? 'Nothing to do'
+                  : `${lp ? lp.percent : 0}%`;
+            const rightClass = [
+              'af-overview-lesson-right',
+              lp?.state === 'done' ? 'is-done' : '',
+              isLocked || lp?.state === 'skipped' || lp?.state === 'nothing' ? 'is-muted' : '',
+            ].filter(Boolean).join(' ');
+
+            return (
+              <a
+                key={sec.id}
+                href={hrefFor(sec.id)}
+                className={`af-overview-lesson-row${isNested ? ' is-nested' : ''}${isLocked ? ' is-locked' : ''}`}
+              >
+                <span className="af-overview-lesson-idx">{idx}</span>
+                <span className="af-overview-lesson-copy">
+                  <span className="af-overview-lesson-title">{sec.title}</span>
+                  <span className="af-overview-lesson-info">{infoText}</span>
+                </span>
+                <span className="af-overview-lesson-bar">
+                  <SegmentedBar
+                    size="sm"
+                    segments={barSegments}
+                    percent={lp ? lp.percent : 0}
+                  />
+                </span>
+                <span className={rightClass}>{rightText}</span>
+              </a>
+            );
+          })}
+        </div>
+      </section>
+
+      <Pager workflow={workflow} sectionId="overview" hrefForSection={ws.hrefForSection} />
     </div>
   );
 }

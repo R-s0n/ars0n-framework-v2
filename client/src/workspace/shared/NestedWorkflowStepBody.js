@@ -1,110 +1,106 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, DataTable, ErrorBanner, LoadingState, StatusPill } from '../../components/ui';
+import {
+  Button,
+  ErrorBanner,
+  LoadingState,
+  NestedLayersIcon,
+  SegmentedBar,
+} from '../../components/ui';
 import { showToast } from '../../components/ui/ToastProvider';
-import { formatCount } from '../../utils/formatters';
+import { formatCount, matchesQuery } from '../../utils/formatters';
+import { getLessonText } from '../../data/lessonText';
+import { displayIndex } from '../sections/derive';
+import { useOptionalTargetProgress } from '../useTargetProgress';
 
-const STEP_TITLES = {
-  // Wildcard workflow
-  'active-enumeration': 'Active enumeration',
-  'subdomain-scraping': 'Subdomain scraping',
-  'consolidate-round-1': 'Consolidate and probe, round 1',
-  'brute-force': 'Brute force',
-  'consolidate-round-2': 'Consolidate and probe, round 2',
-  'javascript-discovery': 'JavaScript discovery',
-  'consolidate-round-3': 'Consolidate and probe, round 3',
-  'decision-point': 'Decision point',
-  'url-workflow': 'URL workflow',
-  nuclei: 'Nuclei',
-  // URL workflow
-  'starting-point': 'Starting point',
-  'request-flows': 'Request flows',
-  authentication: 'Authentication',
-  authorization: 'Authorization',
-  'archive-js-mining': 'Archive and JavaScript mining',
-  'live-crawling': 'Live crawling',
-  endpoints: 'Endpoints',
-  'hidden-vectors-chunking': 'Hidden vectors, parameter enumeration',
-  'hidden-vectors-brute-force': 'Hidden vectors, brute force',
-  'access-bypass': '403 and access bypass',
-  graphql: 'GraphQL',
-  'sensitive-leak': 'Secrets and data leaks',
-  'exposed-git': 'Exposed Git directories',
-  'attack-vectors': 'Attack vectors',
-  xss: 'Cross-site scripting',
-  sqli: 'SQL and NoSQL injection',
-  cmdi: 'Command injection and SSTI',
-  lfi: 'Local file inclusion',
-  'redirect-ssrf': 'Server-side request forgery',
-  cache: 'Web cache poisoning',
-  smuggling: 'Request smuggling',
-  misc: 'Miscellaneous',
-  'threat-modeling': 'Threat modeling',
-  'threat-model-results': 'Threat model results',
-};
+function filterItems(items, filter, searchQuery) {
+  let out = items;
+  if (filter === 'not_added') out = out.filter((it) => !it.left_out && it.status === 'not_added');
+  else if (filter === 'in_progress') {
+    out = out.filter(
+      (it) =>
+        !it.left_out &&
+        (it.status === 'running' || it.status === 'in_progress' || it.status === 'not_started')
+    );
+  } else if (filter === 'finished') out = out.filter((it) => !it.left_out && it.status === 'finished');
+  else if (filter === 'left_out') out = out.filter((it) => Boolean(it.left_out));
 
-function statusMeta(status) {
-  switch (status) {
-    case 'running':
-      return { pill: 'running', label: 'Running' };
-    case 'finished':
-      return { pill: 'completed', label: 'Finished' };
-    case 'in_progress':
-      return { pill: 'partial', label: 'In progress' };
-    case 'not_started':
-      return { pill: 'not_run', label: 'Not started' };
-    default:
-      return { pill: 'not_run', label: 'Not added' };
-  }
-}
-
-function stepLabelFor(childType, slug, status) {
-  if (status === 'not_added') return '-';
-  if (status === 'finished') return 'All steps';
-  if (status === 'not_started') {
-    return childType === 'Wildcard' ? 'Active enumeration' : 'Starting point';
-  }
-  if (!slug) return '-';
-  return STEP_TITLES[slug] || slug.replace(/-/g, ' ');
-}
-
-function filterItems(items, filter) {
-  if (filter === 'not_added') return items.filter((it) => it.status === 'not_added');
-  if (filter === 'in_progress') {
-    return items.filter(
-      (it) => it.status === 'running' || it.status === 'in_progress' || it.status === 'not_started'
+  if (searchQuery && searchQuery.trim()) {
+    out = out.filter((it) =>
+      matchesQuery(`${it.name || ''} ${it.next_lesson?.title || ''} ${it.linked_to || ''}`, searchQuery)
     );
   }
-  if (filter === 'finished') return items.filter((it) => it.status === 'finished');
-  return items;
+  return out;
+}
+
+function summarizeRowMeta(row, isWildcard) {
+  const parts = [];
+  if (isWildcard) {
+    if (typeof row.counts?.subdomains === 'number') {
+      parts.push(`${formatCount(row.counts.subdomains)} subdomains`);
+    }
+    if (typeof row.counts?.live_servers === 'number') {
+      parts.push(`${formatCount(row.counts.live_servers)} live servers`);
+    }
+    if (typeof row.counts?.findings === 'number' && row.counts.findings > 0) {
+      parts.push(`${formatCount(row.counts.findings)} findings`);
+    }
+  } else {
+    if (typeof row.counts?.endpoints === 'number') {
+      parts.push(`${formatCount(row.counts.endpoints)} endpoints`);
+    }
+    if (typeof row.counts?.attack_vectors === 'number') {
+      parts.push(`${formatCount(row.counts.attack_vectors)} vectors`);
+    }
+    if (typeof row.counts?.findings === 'number' && row.counts.findings > 0) {
+      parts.push(`${formatCount(row.counts.findings)} findings`);
+    }
+  }
+  if (row.linked_to) {
+    parts.push(`Linked to ${row.linked_to}`);
+  }
+  if (parts.length === 0) {
+    return isWildcard ? 'Root domain' : 'Live web server';
+  }
+  return parts.join(' \u00b7 ');
 }
 
 /**
- * Board 4: Shared body for nested workflow steps:
- * - Company 1.1.1 URL workflow (on-prem live web servers)
- * - Company 4.1 Wildcard workflow (consolidated root domains)
- * - Wildcard 4.1 URL workflow (live web servers)
+ * Shared nested workflow page (BUILD.md section 5):
+ * Big stacked header box, segmented target bar, target progress rows with Start/Continue/Review,
+ * single and multi-row Leave out / Bring back, plus filters, search, Add, and Auto scan.
  */
 export default function NestedWorkflowStepBody({
   ws = {},
+  section = null,
   childType = 'Wildcard',
   sectionId = '',
   workflowId = null,
 }) {
+  const progressCtx = useOptionalTargetProgress();
+  const parentProgress = progressCtx?.progress || ws?.targetProgress || null;
+
   const parentId = ws?.activeTarget?.id || null;
   const parentType = ws?.activeTarget?.type || '';
   const parentWfKey = parentType ? parentType.toLowerCase() : '';
-  const resolvedSectionId = sectionId || ws?.route?.sectionId || (childType === 'Wildcard' ? 'wildcard-workflow' : 'url-workflow');
+  const resolvedSectionId =
+    sectionId ||
+    section?.id ||
+    ws?.route?.sectionId ||
+    (childType === 'Wildcard' ? 'wildcard-workflow' : 'url-workflow');
+  const stepKey = parentWfKey ? `${parentWfKey}/${resolvedSectionId}` : '';
 
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [busyBatch, setBusyBatch] = useState(false);
-  const [busyRowName, setBusyRowName] = useState(null);
+  const [busyRowKey, setBusyRowKey] = useState(null);
 
   const isWildcard = childType === 'Wildcard';
   const pluralNoun = isWildcard ? 'wildcard targets' : 'URL targets';
-  const colPrimaryLabel = isWildcard ? 'Root domain' : 'Live web server';
+  const itemKeyFor = (row) => row.item_key || row.name;
 
   const loadChildren = useCallback(async () => {
     if (!parentId) {
@@ -115,7 +111,9 @@ export default function NestedWorkflowStepBody({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/scopetarget/${parentId}/children?type=${encodeURIComponent(childType)}`);
+      const res = await fetch(
+        `/api/scopetarget/${encodeURIComponent(parentId)}/children?type=${encodeURIComponent(childType)}`
+      );
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         throw new Error(text || `Failed to load ${pluralNoun} (${res.status})`);
@@ -134,6 +132,7 @@ export default function NestedWorkflowStepBody({
   }, [parentId, childType, pluralNoun, ws.setSectionChildTargets, parentWfKey, resolvedSectionId]);
 
   useEffect(() => {
+    setSelectedKeys(new Set());
     loadChildren();
   }, [loadChildren]);
 
@@ -141,29 +140,69 @@ export default function NestedWorkflowStepBody({
     let notAdded = 0;
     let inProgress = 0;
     let finished = 0;
+    let leftOut = 0;
     for (const it of items) {
+      if (it.left_out) {
+        leftOut += 1;
+        continue;
+      }
       if (it.status === 'not_added') notAdded += 1;
       else if (it.status === 'finished') finished += 1;
       else inProgress += 1;
     }
-    return { all: items.length, notAdded, inProgress, finished };
+    return { all: items.length, notAdded, inProgress, finished, leftOut };
   }, [items]);
 
-  const visibleItems = useMemo(() => filterItems(items, filter), [items, filter]);
+  const visibleItems = useMemo(
+    () => filterItems(items, filter, searchQuery),
+    [items, filter, searchQuery]
+  );
+
   const addedTargetIds = useMemo(
-    () => items.filter((it) => it.target_id).map((it) => it.target_id),
+    () => items.filter((it) => it.target_id && !it.left_out).map((it) => it.target_id),
     [items]
   );
   const notAddedNames = useMemo(
-    () => items.filter((it) => it.status === 'not_added').map((it) => it.name),
+    () => items.filter((it) => it.status === 'not_added' && !it.left_out).map((it) => it.name),
     [items]
   );
+
+  const lessonProgress = useMemo(
+    () => (parentProgress?.lessons || []).find((l) => l.path === resolvedSectionId) || null,
+    [parentProgress, resolvedSectionId]
+  );
+
+  const activeWorkflow = ws?.activeWorkflowDef || null;
+  const secIdx = section && activeWorkflow ? displayIndex(section, activeWorkflow) : '';
+  const parentWfTitle =
+    parentWfKey === 'company'
+      ? 'Company workflow'
+      : parentWfKey === 'wildcard'
+        ? 'Wildcard workflow'
+        : 'Workflow';
+  const lessonTitle = section?.title || (isWildcard ? 'Wildcard workflow' : 'URL workflow');
+  const lessonCopy = getLessonText(parentWfKey, resolvedSectionId);
+  const heroPct = lessonProgress ? lessonProgress.percent : 0;
+  const heroFound = lessonProgress?.nested?.found ?? items.length;
+  const heroLeftOut = lessonProgress?.nested?.left_out ?? counts.leftOut;
+  const heroFinished = lessonProgress?.nested?.finished ?? counts.finished;
+  const heroCounted = Math.max(0, heroFound - heroLeftOut);
+  const heroSegments = useMemo(() => {
+    if (Array.isArray(lessonProgress?.nested?.percents) && lessonProgress.nested.percents.length > 0) {
+      return lessonProgress.nested.percents.map((p) => ({ w: p }));
+    }
+    const active = items.filter((it) => !it.left_out);
+    if (active.length > 0 && active.length <= 40) {
+      return active.map((it) => ({ w: Number(it.percent) || 0 }));
+    }
+    return null;
+  }, [lessonProgress, items]);
 
   const addChildren = async (values) => {
     if (!parentId || !values.length) return null;
     const payload = { type: childType, values };
     if (workflowId) payload.workflow_id = workflowId;
-    const res = await fetch(`/api/scopetarget/${parentId}/children`, {
+    const res = await fetch(`/api/scopetarget/${encodeURIComponent(parentId)}/children`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -174,8 +213,10 @@ export default function NestedWorkflowStepBody({
     }
     const data = await res.json();
     await ws.fetchScopeTargets?.();
+    progressCtx?.invalidateSectionChildren?.(parentId, childType);
     await loadChildren();
     ws.refreshTargetData?.();
+    await progressCtx?.reload?.();
     return data;
   };
 
@@ -187,12 +228,12 @@ export default function NestedWorkflowStepBody({
       const data = await addChildren(slice);
       const createdCount = data?.created?.length || 0;
       const reusedCount = data?.reused?.length || 0;
-      const count = (n) => `${formatCount(n)} ${n === 1 ? (isWildcard ? 'wildcard target' : 'URL target') : pluralNoun}`;
-      const already = `${count(reusedCount)} ${reusedCount === 1 ? 'was' : 'were'} already added`;
+      const countLabel = (n) =>
+        `${formatCount(n)} ${n === 1 ? (isWildcard ? 'wildcard target' : 'URL target') : pluralNoun}`;
       showToast({
         variant: 'success',
-        title: createdCount > 0 || reusedCount === 0 ? `Added ${count(createdCount)}` : already,
-        ...(createdCount > 0 && reusedCount > 0 ? { message: `${already}.` } : {}),
+        title: createdCount > 0 || reusedCount === 0 ? `Added ${countLabel(createdCount)}` : `${countLabel(reusedCount)} already added`,
+        message: createdCount > 0 && reusedCount > 0 ? `${countLabel(reusedCount)} were already added.` : undefined,
       });
     } catch (err) {
       showToast({ variant: 'danger', title: err?.message || `Failed to add ${pluralNoun}` });
@@ -201,36 +242,43 @@ export default function NestedWorkflowStepBody({
     }
   };
 
-  const handleAddOne = async (row) => {
-    if (!row?.name || busyRowName) return;
-    setBusyRowName(row.name);
+  // Start adds the target if it isn't one yet, then opens it directly.
+  const handleStartOrOpenRow = async (row) => {
+    if (!row?.name || busyRowKey) return;
+    const rk = itemKeyFor(row);
+    setBusyRowKey(rk);
     try {
-      const data = await addChildren([row.name]);
-      showToast(data?.reused?.length > 0
-        ? { variant: 'info', title: `${row.name} was already added` }
-        : { variant: 'success', title: `Added ${row.name}` });
-    } catch (err) {
-      showToast({ variant: 'danger', title: err?.message || `Failed to add ${row.name}` });
-    } finally {
-      setBusyRowName(null);
-    }
-  };
-
-  const handleOpenRow = async (row) => {
-    if (!row?.target_id || busyRowName) return;
-    setBusyRowName(row.name);
-    try {
-      // Store the parent link if this existing target was matched by name without one.
-      if (!row.linked && parentId) {
+      let targetId = row.target_id || null;
+      if (!targetId || !row.linked) {
         try {
-          await addChildren([row.name]);
-        } catch {
-          // Opening the target still works even if linking fails (e.g. viewer role).
+          const data = await addChildren([row.name]);
+          const created = (data?.items || data?.targets || []).find(
+            (t) =>
+              t?.id &&
+              (String(t.scope_target || '').toLowerCase() === String(row.name).toLowerCase() ||
+                data?.created?.includes(t.id) ||
+                data?.reused?.includes(t.id))
+          );
+          if (created?.id) targetId = created.id;
+          else if (Array.isArray(data?.created) && data.created.length > 0) targetId = data.created[0];
+          else if (Array.isArray(data?.reused) && data.reused.length > 0) {
+            targetId = data.reused[0];
+            showToast({
+              variant: 'info',
+              title: `${row.name} was already added`,
+            });
+          }
+        } catch (err) {
+          if (!targetId) {
+            showToast({ variant: 'danger', title: err?.message || `Failed to add ${row.name}` });
+            return;
+          }
         }
       }
+      if (!targetId) return;
       const freshList = Array.isArray(ws.scopeTargets) ? ws.scopeTargets : [];
-      const found = freshList.find((t) => t.id === row.target_id) || {
-        id: row.target_id,
+      const found = freshList.find((t) => t.id === targetId) || {
+        id: targetId,
         type: childType,
         scope_target: row.name,
         parent_id: parentId,
@@ -238,9 +286,54 @@ export default function NestedWorkflowStepBody({
       };
       ws.selectTarget?.(found);
     } finally {
-      setBusyRowName(null);
+      setBusyRowKey(null);
     }
   };
+
+  const applyLeaveOutState = async (rowsToUpdate, leaveOut) => {
+    if (!parentId || !stepKey || rowsToUpdate.length === 0) return;
+    const setMark = progressCtx?.setMark || ws?.setProgressMark;
+    if (typeof setMark !== 'function') return;
+    setBusyBatch(true);
+    try {
+      for (const row of rowsToUpdate) {
+        await setMark({
+          step: stepKey,
+          item: itemKeyFor(row),
+          state: leaveOut ? 'skipped' : '',
+        });
+      }
+      setSelectedKeys(new Set());
+      progressCtx?.invalidateSectionChildren?.(parentId, childType);
+      await loadChildren();
+    } catch (err) {
+      showToast({
+        variant: 'danger',
+        title: err?.message || 'Could not update target state',
+      });
+    } finally {
+      setBusyBatch(false);
+    }
+  };
+
+  const toggleSelectRow = (rk) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(rk)) next.delete(rk);
+      else next.add(rk);
+      return next;
+    });
+  };
+
+  const selectedRows = useMemo(
+    () => items.filter((it) => selectedKeys.has(itemKeyFor(it))),
+    [items, selectedKeys]
+  );
+
+  const firstUnfinishedKey = useMemo(() => {
+    const first = visibleItems.find((it) => !it.left_out && it.status !== 'finished');
+    return first ? itemKeyFor(first) : null;
+  }, [visibleItems]);
 
   const handleAutoScanTargets = () => {
     if (!isWildcard || addedTargetIds.length === 0) return;
@@ -251,13 +344,56 @@ export default function NestedWorkflowStepBody({
     }
   };
 
-  const footerNote =
-    isWildcard && parentWfKey === 'company'
-      ? 'Subdomains and live web servers found in these workflows flow back into Full attack surface when you consolidate it.'
-      : 'Each row opens its own URL target workspace. Use the rail path or browser Back button to return here.';
+  const overviewHref =
+    typeof ws.hrefForSection === 'function'
+      ? ws.hrefForSection('overview')
+      : `#/${parentWfKey}/overview`;
 
   return (
     <div className="af-nested-pane">
+      <section className="af-nested-hero" aria-label={lessonTitle}>
+        <div className="af-nested-hero-crumb">
+          <a href={overviewHref} className="af-inline-link">
+            {parentWfTitle}
+          </a>
+          {secIdx && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span>{secIdx}</span>
+            </>
+          )}
+        </div>
+
+        <div className="af-nested-hero-top">
+          <div className="af-nested-hero-copy">
+            <span className="af-nested-hero-kicker">
+              <NestedLayersIcon size={18} />
+              <span>A whole workflow inside this one</span>
+            </span>
+            <h1 id="af-section-title" className="af-nested-hero-title" tabIndex={-1}>
+              {lessonTitle}
+            </h1>
+            <p className="af-nested-hero-why">
+              {lessonCopy?.why || section?.summary || ''}
+            </p>
+          </div>
+          <div className="af-nested-hero-stat">
+            <b className="af-nested-hero-pct">{`${heroPct}%`}</b>
+            <span className="af-nested-hero-count">
+              {`${formatCount(heroFinished)} of ${formatCount(heroCounted)} finished`}
+              {heroLeftOut > 0 ? ` (${formatCount(heroLeftOut)} left out)` : ''}
+            </span>
+          </div>
+        </div>
+
+        <SegmentedBar
+          tone="nested"
+          segments={heroSegments}
+          percent={heroPct}
+          label={`${heroFinished} of ${heroCounted} finished`}
+        />
+      </section>
+
       <div className="af-nested-toolbar">
         <div className="af-nested-chips" role="tablist" aria-label="Filter child targets">
           <button
@@ -267,8 +403,7 @@ export default function NestedWorkflowStepBody({
             className={`af-chip${filter === 'all' ? ' is-active' : ''}`}
             onClick={() => setFilter('all')}
           >
-            <span>All</span>
-            {' '}
+            <span>All</span>{' '}
             <span className="af-chip-count">{formatCount(counts.all)}</span>
           </button>
           <button
@@ -278,8 +413,7 @@ export default function NestedWorkflowStepBody({
             className={`af-chip${filter === 'not_added' ? ' is-active' : ''}`}
             onClick={() => setFilter('not_added')}
           >
-            <span>Not added</span>
-            {' '}
+            <span>Not added</span>{' '}
             <span className="af-chip-count">{formatCount(counts.notAdded)}</span>
           </button>
           <button
@@ -289,21 +423,29 @@ export default function NestedWorkflowStepBody({
             className={`af-chip${filter === 'in_progress' ? ' is-active' : ''}`}
             onClick={() => setFilter('in_progress')}
           >
-            <span>In progress</span>
-            {' '}
+            <span>In progress</span>{' '}
             <span className="af-chip-count">{formatCount(counts.inProgress)}</span>
           </button>
-          {isWildcard && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === 'finished'}
+            className={`af-chip${filter === 'finished' ? ' is-active' : ''}`}
+            onClick={() => setFilter('finished')}
+          >
+            <span>Finished</span>{' '}
+            <span className="af-chip-count">{formatCount(counts.finished)}</span>
+          </button>
+          {counts.leftOut > 0 && (
             <button
               type="button"
               role="tab"
-              aria-selected={filter === 'finished'}
-              className={`af-chip${filter === 'finished' ? ' is-active' : ''}`}
-              onClick={() => setFilter('finished')}
+              aria-selected={filter === 'left_out'}
+              className={`af-chip${filter === 'left_out' ? ' is-active' : ''}`}
+              onClick={() => setFilter('left_out')}
             >
-              <span>Finished</span>
-              {' '}
-              <span className="af-chip-count">{formatCount(counts.finished)}</span>
+              <span>Left out</span>{' '}
+              <span className="af-chip-count">{formatCount(counts.leftOut)}</span>
             </button>
           )}
         </div>
@@ -316,10 +458,10 @@ export default function NestedWorkflowStepBody({
           )}
           {counts.notAdded > 0 && (
             <Button
-              tier="primary"
+              tier="secondary"
               size="lg"
               busy={busyBatch}
-              busyLabel="Adding\u2026"
+              busyLabel="Adding…"
               onClick={handleBatchAdd}
             >
               {`Add ${formatCount(Math.min(counts.notAdded, 500))} ${counts.notAdded === 1 ? (isWildcard ? 'wildcard target' : 'URL target') : pluralNoun}`}
@@ -328,10 +470,51 @@ export default function NestedWorkflowStepBody({
         </div>
       </div>
 
+      <div className="af-nested-search-bar">
+        <input
+          type="search"
+          className="af-input af-nested-search-input"
+          aria-label={`Search ${pluralNoun}`}
+          placeholder={`Filter ${pluralNoun}`}
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+        />
+        {selectedRows.length > 0 && (
+          <div className="af-nested-bulk-bar">
+            <span>{`${selectedRows.length} selected`}</span>
+            <div className="af-nested-row-actions">
+              {selectedRows.some((r) => !r.left_out) && (
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  disabled={busyBatch}
+                  onClick={() => applyLeaveOutState(selectedRows.filter((r) => !r.left_out), true)}
+                >
+                  Leave out
+                </Button>
+              )}
+              {selectedRows.some((r) => r.left_out) && (
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  disabled={busyBatch}
+                  onClick={() => applyLeaveOutState(selectedRows.filter((r) => r.left_out), false)}
+                >
+                  Bring back
+                </Button>
+              )}
+              <Button tier="link" size="sm" onClick={() => setSelectedKeys(new Set())}>
+                Clear
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
       {error && <ErrorBanner error={error} onRetry={loadChildren} />}
 
       {loading ? (
-        <LoadingState message={`Loading ${pluralNoun}\u2026`} />
+        <LoadingState message={`Loading ${pluralNoun}…`} />
       ) : visibleItems.length === 0 ? (
         <div className="af-nested-empty">
           {items.length === 0
@@ -339,150 +522,81 @@ export default function NestedWorkflowStepBody({
             : 'No targets match this filter.'}
         </div>
       ) : (
-        <DataTable
-          columnCap={7}
-          columnsMenu={false}
-          persist={false}
-          noun={
-            isWildcard
-              ? { one: 'wildcard target', many: 'wildcard targets' }
-              : { one: 'URL target', many: 'URL targets' }
-          }
-          columns={[
-            {
-              key: 'name',
-              label: colPrimaryLabel,
-              sortable: false,
-              render: (row) => (
-                <>
-                  <span className="af-nested-name">{row.name}</span>
-                  {row.linked_to && <span className="af-nested-step"> Linked to {row.linked_to}</span>}
-                </>
-              ),
-            },
-            {
-              key: 'status',
-              label: 'Status',
-              sortable: false,
-              render: (row) => {
-                const st = statusMeta(row.status);
-                return <StatusPill status={st.pill} label={st.label} />;
-              },
-            },
-            {
-              key: 'step',
-              label: 'Current step',
-              sortable: false,
-              render: (row) => (
-                <span className="af-nested-step">
-                  {stepLabelFor(childType, row.current_step, row.status)}
-                </span>
-              ),
-            },
-            ...(isWildcard
-              ? [
-                  {
-                    key: 'subdomains',
-                    label: 'Subdomains',
-                    align: 'end',
-                    sortable: false,
-                    render: (row) =>
-                      typeof row.counts?.subdomains === 'number'
-                        ? formatCount(row.counts.subdomains)
-                        : '-',
-                  },
-                  {
-                    key: 'live_servers',
-                    label: 'Live web servers',
-                    align: 'end',
-                    sortable: false,
-                    render: (row) =>
-                      typeof row.counts?.live_servers === 'number'
-                        ? formatCount(row.counts.live_servers)
-                        : '-',
-                  },
-                  {
-                    key: 'findings',
-                    label: 'Findings',
-                    align: 'end',
-                    sortable: false,
-                    render: (row) =>
-                      typeof row.counts?.findings === 'number'
-                        ? formatCount(row.counts.findings)
-                        : '-',
-                  },
-                ]
-              : [
-                  {
-                    key: 'endpoints',
-                    label: 'Endpoints',
-                    align: 'end',
-                    sortable: false,
-                    render: (row) =>
-                      typeof row.counts?.endpoints === 'number'
-                        ? formatCount(row.counts.endpoints)
-                        : '-',
-                  },
-                  {
-                    key: 'attack_vectors',
-                    label: 'Attack vectors',
-                    align: 'end',
-                    sortable: false,
-                    render: (row) =>
-                      typeof row.counts?.attack_vectors === 'number'
-                        ? formatCount(row.counts.attack_vectors)
-                        : '-',
-                  },
-                  {
-                    key: 'findings',
-                    label: 'Findings',
-                    align: 'end',
-                    sortable: false,
-                    render: (row) =>
-                      typeof row.counts?.findings === 'number'
-                        ? formatCount(row.counts.findings)
-                        : '-',
-                  },
-                ]),
-            {
-              key: 'action',
-              label: '',
-              align: 'end',
-              sortable: false,
-              hideable: false,
-              render: (row) => {
-                const isBusy = busyRowName === row.name;
-                return row.target_id ? (
-                  <Button
-                    tier="secondary"
-                    size="sm"
-                    busy={isBusy}
-                    busyLabel="Opening\u2026"
-                    onClick={() => handleOpenRow(row)}
-                  >
-                    Open
-                  </Button>
-                ) : (
-                  <Button
-                    tier="secondary"
-                    size="sm"
-                    busy={isBusy}
-                    busyLabel="Adding\u2026"
-                    onClick={() => handleAddOne(row)}
-                  >
-                    Add
-                  </Button>
-                );
-              },
-            },
-          ]}
-          rows={visibleItems}
-          rowKey={(row) => row.target_id || row.name}
-          maxHeight={null}
-        />
-      )}
+        <div className="af-nested-list" role="list" aria-label={pluralNoun}>
+          {visibleItems.map((row) => {
+            const rk = itemKeyFor(row);
+            const isLeftOut = Boolean(row.left_out);
+            const isFinished = !isLeftOut && (row.status === 'finished' || (row.lessons_total > 0 && row.lessons_done === row.lessons_total));
+            const isStarted = !isLeftOut && !isFinished && ((Number(row.percent) || 0) > 0 || row.status === 'running' || row.status === 'in_progress');
+            const pct = Number(row.percent) || 0;
+            const isFirstHot = rk === firstUnfinishedKey;
+            const rowBusy = busyRowKey === rk;
 
-      <p className="af-nested-note">{footerNote}</p>
+            let nowText = 'Not started';
+            let nowClass = 'af-nested-row-now';
+            if (isLeftOut) {
+              nowText = 'Left out';
+            } else if (isFinished) {
+              nowText = 'Finished';
+              nowClass += ' is-done';
+            } else if (isStarted && row.next_lesson?.title) {
+              nowText = `Next: ${row.next_lesson.title}`;
+              nowClass += ' is-active';
+            } else if (row.status === 'running') {
+              nowText = 'Running';
+              nowClass += ' is-active';
+            }
+
+            const actionLabel = isFinished ? 'Review' : isStarted ? 'Continue' : 'Start';
+
+            return (
+              <div
+                key={rk}
+                role="listitem"
+                className={`af-nested-row${isLeftOut ? ' is-left-out' : ''}`}
+              >
+                <input
+                  type="checkbox"
+                  className="af-nested-row-check"
+                  aria-label={`Select ${row.name}`}
+                  checked={selectedKeys.has(rk)}
+                  onChange={() => toggleSelectRow(rk)}
+                />
+                <div className="af-nested-row-id">
+                  <span className="af-nested-row-name">{row.name}</span>
+                  <span className="af-nested-row-meta">{summarizeRowMeta(row, isWildcard)}</span>
+                </div>
+                <span className={nowClass}>{nowText}</span>
+                <div className="af-nested-row-prog">
+                  <SegmentedBar size="sm" percent={isLeftOut ? 0 : pct} />
+                  <span className="af-nested-row-pct">{isLeftOut ? '-' : `${pct}%`}</span>
+                </div>
+                <div className="af-nested-row-actions">
+                  <Button
+                    tier="link"
+                    size="sm"
+                    disabled={busyBatch || rowBusy}
+                    onClick={() => applyLeaveOutState([row], !isLeftOut)}
+                  >
+                    {isLeftOut ? 'Bring back' : 'Leave out'}
+                  </Button>
+                  {!isLeftOut && (
+                    <Button
+                      tier={isFirstHot ? 'primary' : 'secondary'}
+                      size="md"
+                      busy={rowBusy}
+                      busyLabel="Opening…"
+                      onClick={() => handleStartOrOpenRow(row)}
+                    >
+                      {actionLabel}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

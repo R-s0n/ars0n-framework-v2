@@ -3692,6 +3692,18 @@
     },
     {
       "method": "GET",
+      "path": "/api/scopetarget/{id}/progress",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/scopetarget/{id}/progress/marks",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
       "path": "/api/scopetarget/{id}/scans",
       "policy": "target_param",
       "access": "Target viewer, editor, owner, or admin (api:read)"
@@ -4885,5 +4897,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 814
+  "total_routes": 816
 }

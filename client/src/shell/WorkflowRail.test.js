@@ -81,15 +81,13 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8 + Nested Workflows)', () => {
     );
 
     const subLink = screen.getByRole('link', {
-      name: /2 Subdomain scraping Running\. 1 tool failed\. 1,292/i,
+      name: /2 Subdomain scraping Running\. 1 tool failed\./i,
     });
     expect(subLink).toHaveAttribute('aria-current', 'page');
     expect(subLink.querySelector('.af-rail-spin')).toBeTruthy();
     expect(subLink.querySelector('.af-rail-fail')).toBeTruthy();
     expect(subLink.querySelector('.af-rail-dot')).toBeNull();
-    expect(subLink.textContent).toContain('1,292');
-    const activeLink = screen.getByRole('link', { name: /1 Active enumeration/i });
-    expect(activeLink.textContent).toContain('-');
+    expect(screen.getByRole('link', { name: /1 Active enumeration/i })).toBeInTheDocument();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 
     rerender(
@@ -103,10 +101,9 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8 + Nested Workflows)', () => {
       </ScanStateProvider>
     );
     const updatedLink = screen.getByRole('link', {
-      name: /2 Subdomain scraping Running\. 1 tool failed\. 1 tool needs setup\. 1,292/i,
+      name: /2 Subdomain scraping Running\. 1 tool failed\. 1 tool needs setup\./i,
     });
     expect(updatedLink.querySelector('.af-rail-dot')).toBeTruthy();
-    expect(updatedLink.textContent).toContain('1,292');
   });
 
   it('lights Wildcard round 2 spinner at 3.1.1 when Auto scan is on httpx_round2', () => {
@@ -129,10 +126,10 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8 + Nested Workflows)', () => {
     expect(round2.querySelector('.af-rail-spin')).toBeTruthy();
     const round1 = screen.getByRole('link', { name: /3 Consolidate and probe, round 1/i });
     expect(round1.querySelector('.af-rail-spin')).toBeNull();
-    expect(screen.queryByRole('searchbox', { name: 'Find a section' })).toBeNull();
+    expect(screen.queryByRole('searchbox', { name: 'Find a lesson' })).toBeNull();
   });
 
-  it('folds URL step 6 attack children, keeps step 5 open, auto-expands on navigation, and filters with Find a section', () => {
+  it('folds URL step 6 attack children, keeps step 5 open, auto-expands on navigation, and filters with Find a lesson', () => {
     const store = createScanStore({ persist: false });
     store.publish('dalfox', {
       toolKey: 'dalfox',
@@ -165,17 +162,17 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8 + Nested Workflows)', () => {
     );
     expect(screen.getByRole('link', { name: /6\.1 Cross-site scripting/i })).toBeInTheDocument();
 
-    // "Find a section" filters by word start preserving dotted tree numbers
-    const search = screen.getByRole('searchbox', { name: 'Find a section' });
+    // "Find a lesson" filters by word start preserving dotted tree numbers
+    const search = screen.getByRole('searchbox', { name: 'Find a lesson' });
     fireEvent.change(search, { target: { value: 'inj' } });
     expect(screen.getByRole('link', { name: /6\.2 SQL and NoSQL injection/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /6\.3 Command injection and SSTI/i })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Overview/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /URL workflow/i })).toBeNull();
 
     // Escape clears filter
     fireEvent.keyDown(search, { key: 'Escape' });
     expect(search).toHaveValue('');
-    expect(screen.getByRole('link', { name: /Overview/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /URL workflow/i })).toBeInTheDocument();
   });
 
   it('renders locked steps as links with lock reason and screen-reader text', () => {
@@ -209,8 +206,8 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8 + Nested Workflows)', () => {
         <WorkflowRail workflow={WORKFLOWS.url} sectionId="xss" ws={{}} />
       </ScanStateProvider>
     );
-    expect(screen.getByRole('navigation', { name: 'Workflow sections' })).toHaveAttribute('data-mode', 'collapsed');
-    expect(screen.queryByRole('searchbox', { name: 'Find a section' })).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Workflow lessons' })).toHaveAttribute('data-mode', 'collapsed');
+    expect(screen.queryByRole('searchbox', { name: 'Find a lesson' })).toBeNull();
     expect(screen.getByRole('link', { name: /6\.1 Cross-site scripting/i })).toBeInTheDocument();
     unmount();
 
@@ -220,7 +217,7 @@ describe('WorkflowRail (BUILD-SPEC 1.17 A8 + Nested Workflows)', () => {
         <WorkflowRail workflow={WORKFLOWS.url} sectionId="xss" ws={{}} />
       </ScanStateProvider>
     );
-    expect(screen.getByRole('navigation', { name: 'Workflow sections' })).toHaveAttribute('data-mode', 'strip');
-    expect(screen.queryByRole('searchbox', { name: 'Find a section' })).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Workflow lessons' })).toHaveAttribute('data-mode', 'strip');
+    expect(screen.queryByRole('searchbox', { name: 'Find a lesson' })).toBeNull();
   });
 });

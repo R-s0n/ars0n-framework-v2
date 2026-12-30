@@ -1,16 +1,21 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, TreeGuides } from '../components/ui';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Button,
+  NestedLayersIcon,
+  ProgressRing,
+  TreeGuides,
+} from '../components/ui';
 import ResizeHandle from './ResizeHandle';
 import { useScanStoreContext } from '../scan/ScanStateProvider';
+import { useOptionalTargetProgress } from '../workspace/useTargetProgress';
 import { AUTO_SCAN_STEP_SECTION } from '../utils/autoScanConstants';
-import { formatCount } from '../utils/formatters';
 import { dataKeyMeta } from '../workspace/sections/dataKeys';
+import { getWorkflow } from '../workspace/sections';
 import {
   computeDisplayIndexMap,
   computeTreeGuides,
   descendantIdsOf,
   directChildrenOf,
-  headlineOf,
   isChosen,
   orderSections,
   toolPlacements,
@@ -18,6 +23,8 @@ import {
 
 const noopSubscribe = () => () => {};
 const FOLD_THRESHOLD = 4;
+const RAIL_TARGET_PREVIEW_CAP = 5;
+const MAX_RAIL_NEST_DEPTH = 5;
 
 function useStoreVersion(store) {
   return useSyncExternalStore(
@@ -169,20 +176,60 @@ function computeSectionMarkers(section, workflow, ws, store, { needsSetupTools =
   return { running, failed, needsSetupChosen };
 }
 
-function WorkflowBranchIcon() {
+function ChevronSvg() {
   return (
-    <svg className="af-rail-wf-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="4" cy="3.5" r="1.75" />
-      <circle cx="4" cy="12.5" r="1.75" />
-      <circle cx="12" cy="8" r="1.75" />
-      <path d="M4 5.25v5.5M5.75 3.5h2.5a2 2 0 0 1 2 2v.75" />
+    <svg
+      aria-hidden="true"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M6 9l6 6 6-6" />
     </svg>
   );
 }
 
+function childNounFor(childType, count) {
+  const isWildcard = String(childType || '').toLowerCase() === 'wildcard';
+  if (isWildcard) return count === 1 ? 'root domain' : 'root domains';
+  return count === 1 ? 'web server' : 'web servers';
+}
+
+function stripProto(name) {
+  return String(name || '').replace(/^https?:\/\//i, '');
+}
+
+function workflowLabelFor(workflow, ws) {
+  if (workflow?.customName) return workflow.customName;
+  const wf = String(workflow?.workflow || '').toLowerCase();
+  if (wf === 'company') return 'Company workflow';
+  if (wf === 'wildcard') return 'Wildcard workflow';
+  if (wf === 'url') return 'URL workflow';
+  return ws?.activeTarget?.type ? `${ws.activeTarget.type} workflow` : 'Workflow';
+}
+
+function sortChildrenStartedFirst(items) {
+  return [...items].sort((a, b) => {
+    if (Boolean(a.left_out) !== Boolean(b.left_out)) return a.left_out ? 1 : -1;
+    const pa = Number(a.percent) || 0;
+    const pb = Number(b.percent) || 0;
+    if (pa !== pb) return pb - pa;
+    const addedA = a.target_id ? 1 : 0;
+    const addedB = b.target_id ? 1 : 0;
+    if (addedA !== addedB) return addedB - addedA;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+}
+
 /**
- * Sticky, independently scrolling tree section rail with guide lines, locks,
- * long-branch folding, "Find a section", and 3 responsive modes.
+ * Sticky, independently scrolling learning sidebar with workflow progress card,
+ * lesson progress rings, stacked nested workflow boxes (up to 5 levels deep),
+ * lazy-loaded child target trees, long-branch folding, and 3 responsive modes.
  */
 export default function WorkflowRail({
   workflow,
@@ -193,14 +240,14 @@ export default function WorkflowRail({
   isTurnedOff = null,
   lockedSections = null,
   freshlyUnlocked = null,
-  railPath = null,
-  childTargetsBySection = null,
-  onSelectChildTarget = null,
+  progress: progressProp = null,
   hrefForSection = null,
   resizeHandleProps = null,
 }) {
   const store = useScanStoreContext();
   const storeVersion = useStoreVersion(store);
+  const progressCtx = useOptionalTargetProgress();
+  const progress = progressProp || progressCtx?.progress || ws?.targetProgress || null;
   const mode = useRailMode();
   const [query, setQuery] = useState('');
   const [storedFolds, setStoredFolds] = useState(() => readStoredFolds(workflow?.workflow));
@@ -209,6 +256,7 @@ export default function WorkflowRail({
   const lastWorkflowRef = useRef(workflow?.workflow);
 
   const wfKey = workflow?.workflow || '';
+  const activeTargetId = ws?.activeTarget?.id || progress?.target_id || null;
   const orderedSections = useMemo(
     () => (workflow ? orderSections(workflow.sections || []) : []),
     [workflow]
@@ -218,6 +266,14 @@ export default function WorkflowRail({
   const trimmedQuery = query.trim();
   const isFiltering = showFind && trimmedQuery.length > 0;
 
+  const lessonProgressByPath = useMemo(() => {
+    const map = new Map();
+    for (const lp of progress?.lessons || []) {
+      map.set(lp.path, lp);
+    }
+    return map;
+  }, [progress]);
+
   useEffect(() => {
     if (lastWorkflowRef.current !== wfKey) {
       lastWorkflowRef.current = wfKey;
@@ -226,7 +282,6 @@ export default function WorkflowRail({
     }
   }, [wfKey]);
 
-  // Identify foldable parent sections (> 4 direct children unless keepChildrenOpen)
   const foldableParents = useMemo(() => {
     const map = new Map();
     for (const sec of orderedSections) {
@@ -239,7 +294,6 @@ export default function WorkflowRail({
     return map;
   }, [orderedSections]);
 
-  // Auto-open a folded branch when navigating into any of its descendants
   useEffect(() => {
     if (!sectionId || sectionId === 'overview' || foldableParents.size === 0) return;
     for (const parentId of foldableParents.keys()) {
@@ -265,14 +319,21 @@ export default function WorkflowRail({
   const effectiveIsTurnedOff = isTurnedOff || ws?.isTurnedOff || null;
   const effectiveLocks = lockedSections || ws?.sectionLocks || null;
   const effectiveUnlocked = freshlyUnlocked || ws?.freshlyUnlockedSections || null;
-  const effectiveChildren = childTargetsBySection || ws?.childTargetsBySection || null;
 
-  const isSectionLocked = (sec) => {
-    if (!sec?.needs || !effectiveLocks) return false;
-    if (effectiveLocks instanceof Map) return Boolean(effectiveLocks.get(sec.id));
-    if (effectiveLocks instanceof Set) return effectiveLocks.has(sec.id);
-    return Boolean(effectiveLocks[sec.id]);
-  };
+  const isSectionLocked = useCallback(
+    (sec) => {
+      const lp = lessonProgressByPath.get(sec?.id);
+      if (lp && (lp.state === 'done' || lp.state === 'skipped' || lp.state === 'nothing')) {
+        return false;
+      }
+      if (lp && lp.locked) return true;
+      if (!sec?.needs || !effectiveLocks) return false;
+      if (effectiveLocks instanceof Map) return Boolean(effectiveLocks.get(sec.id));
+      if (effectiveLocks instanceof Set) return effectiveLocks.has(sec.id);
+      return Boolean(effectiveLocks[sec.id]);
+    },
+    [lessonProgressByPath, effectiveLocks]
+  );
 
   const isSectionFreshlyUnlocked = (sec) => {
     if (!effectiveUnlocked) return false;
@@ -293,19 +354,6 @@ export default function WorkflowRail({
     return map;
   }, [workflow, orderedSections, ws, store, storeVersion, needsSetupTools, effectiveIsTurnedOff]);
 
-  const overviewRunning = useMemo(() => {
-    void storeVersion;
-    if (!workflow) return false;
-    if (wfKey === 'wildcard' && ws?.autoScan && isAutoScanLive(ws.autoScan)) {
-      return true;
-    }
-    for (const job of workflow.overviewJobs || []) {
-      const snap = store ? store.get(job.key) : null;
-      if (snap?.isLive) return true;
-    }
-    return false;
-  }, [workflow, wfKey, ws, store, storeVersion]);
-
   const isBranchOpen = (parentId) => {
     if (mode !== 'expanded') return true;
     if (isFiltering) return true;
@@ -316,21 +364,42 @@ export default function WorkflowRail({
     return desc.has(sectionId);
   };
 
-  const toggleBranch = (parentId) => {
-    const currentlyOpen = isBranchOpen(parentId);
-    setStoredFolds((prev) => {
-      const next = { ...prev, [parentId]: !currentlyOpen };
-      writeStoredFolds(wfKey, next);
-      return next;
-    });
-  };
+  const toggleFoldKey = useCallback(
+    (key, onOpen) => {
+      setStoredFolds((prev) => {
+        const nextOpen = !prev[key];
+        const next = { ...prev, [key]: nextOpen };
+        writeStoredFolds(wfKey, next);
+        if (nextOpen && typeof onOpen === 'function') {
+          onOpen();
+        }
+        return next;
+      });
+    },
+    [wfKey]
+  );
 
   const hrefFor = (secId) => {
     if (typeof hrefForSection === 'function') return hrefForSection(secId);
     return `#/${wfKey}/${secId}`;
   };
 
-  // Build visible flat list of rows (sections, fold placeholders, and child target previews)
+  const openChildTarget = useCallback(
+    (child, childType, targetHash = null) => {
+      const cid = child?.target_id || child?.id;
+      if (!cid) return;
+      const found = (ws?.scopeTargets || []).find((t) => t.id === cid) || {
+        id: cid,
+        type: childType || child.type || 'URL',
+        scope_target: child.name || child.scope_target,
+        parent_id: activeTargetId,
+        workflow_id: child.workflow_id || null,
+      };
+      ws?.selectTarget?.(found, targetHash || undefined);
+    },
+    [ws, activeTargetId]
+  );
+
   const { visibleRows, guideMap } = useMemo(() => {
     if (isFiltering) {
       const matched = orderedSections.filter((s) => matchesWordStart(s.title, trimmedQuery));
@@ -352,7 +421,6 @@ export default function WorkflowRail({
       if (hiddenByFold.has(sec.id)) continue;
       rows.push({ kind: 'section', id: sec.id, parent: sec.parent || null, sec });
 
-      // Folded long branch placeholder sits directly under its parent
       if (mode === 'expanded' && foldableParents.has(sec.id) && !isBranchOpen(sec.id)) {
         const kids = foldableParents.get(sec.id);
         rows.push({
@@ -363,50 +431,26 @@ export default function WorkflowRail({
           kids,
         });
       }
-
-      // Expanded child target rows under an active workflow step (up to 4 + "N more")
-      if (mode === 'expanded' && sec.kind === 'workflow' && sectionId === sec.id && effectiveChildren) {
-        const key = `${wfKey}/${sec.id}`;
-        const children = Array.isArray(effectiveChildren[key])
-          ? effectiveChildren[key].filter((c) => c.target_id || c.id)
-          : [];
-        if (children.length > 0) {
-          const shown = children.slice(0, 4);
-          for (const ch of shown) {
-            rows.push({
-              kind: 'child-target',
-              id: `__child__:${sec.id}:${ch.target_id || ch.id}`,
-              parent: sec.id,
-              parentSec: sec,
-              child: ch,
-            });
-          }
-          if (children.length > 4) {
-            rows.push({
-              kind: 'child-more',
-              id: `__child_more__:${sec.id}`,
-              parent: sec.id,
-              parentSec: sec,
-              remaining: children.length - 4,
-            });
-          }
-        }
-      }
     }
 
     const gMap = computeTreeGuides(rows);
     return { visibleRows: rows, guideMap: gMap };
-  }, [
-    isFiltering,
-    orderedSections,
-    trimmedQuery,
-    foldableParents,
-    storedFolds,
-    sectionId,
-    mode,
-    effectiveChildren,
-    wfKey,
-  ]);
+  }, [isFiltering, orderedSections, trimmedQuery, foldableParents, storedFolds, sectionId, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-load children for any nested workflow box already remembered open in localStorage.
+  useEffect(() => {
+    if (mode !== 'expanded' || !activeTargetId || !progressCtx?.loadSectionChildren) return;
+    for (const sec of orderedSections) {
+      if (sec.kind !== 'workflow') continue;
+      const lp = lessonProgressByPath.get(sec.id);
+      const childType = lp?.nested?.child_type || (sec.id === 'wildcard-workflow' ? 'Wildcard' : 'URL');
+      const openKey = `nest:${activeTargetId}:${sec.id}`;
+      const cacheKey = `${activeTargetId}:${childType}`;
+      if (storedFolds[openKey] && !progressCtx.sectionChildrenMap?.[cacheKey]) {
+        progressCtx.loadSectionChildren(activeTargetId, childType);
+      }
+    }
+  }, [mode, activeTargetId, orderedSections, lessonProgressByPath, storedFolds, progressCtx]);
 
   const handleFindKeyDown = (e) => {
     if (e.key === 'Escape') {
@@ -431,24 +475,375 @@ export default function WorkflowRail({
 
   if (!workflow) return null;
 
-  const renderSectionRow = (row) => {
+  // Recursive renderer for a lazy-loaded child target's lessons inside an expanded nested box.
+  const renderChildTargetLessons = (childTarget, childType, depth) => {
+    if (depth > MAX_RAIL_NEST_DEPTH || !childTarget?.target_id) return null;
+    const childProg = progressCtx?.childProgressMap?.[childTarget.target_id] || null;
+    if (!childProg) {
+      return <div className="af-rail-more-row">Loading lessons…</div>;
+    }
+    const childWfKey = String(childProg.type || childType || '').toLowerCase();
+    const childWfDef = getWorkflow(childWfKey);
+    const childSections = childWfDef ? orderSections(childWfDef.sections || []) : [];
+    const childIdxMap = computeDisplayIndexMap(childSections);
+    const lessons = Array.isArray(childProg.lessons) ? childProg.lessons : [];
+
+    return (
+      <div className="af-rail-target-lessons">
+        {lessons.map((lp, i) => {
+          const sec = childSections.find((s) => s.id === lp.path);
+          const idx = childIdxMap.get(lp.path) || String(i + 1);
+          const title = lp.title || sec?.title || lp.path;
+          const isNested = Boolean(lp.nested);
+          const ringState = lp.locked ? 'locked' : lp.state;
+          const rightText = lp.locked
+            ? ''
+            : lp.state === 'skipped'
+              ? 'Skipped'
+              : lp.state === 'nothing'
+                ? ''
+                : `${lp.percent}%`;
+
+          if (isNested && lp.nested?.over === 'targets' && depth < MAX_RAIL_NEST_DEPTH) {
+            const subChildType = lp.nested.child_type || 'URL';
+            const subKey = `nest:${childTarget.target_id}:${lp.path}`;
+            const subOpen = Boolean(storedFolds[subKey]) && !lp.locked;
+            const subCacheKey = `${childTarget.target_id}:${subChildType}`;
+            const subChildren = progressCtx?.sectionChildrenMap?.[subCacheKey] || null;
+            const subFound = lp.nested.found || 0;
+            const subText = lp.locked
+              ? `Workflow, ${lp.nested.lessons_each || 24} lessons`
+              : `Workflow, ${subFound} ${childNounFor(subChildType, subFound)}`;
+
+            return (
+              <div key={lp.path} className={`af-rail-wf-box${subOpen ? ' is-open' : ''}`}>
+                {!subOpen && (
+                  <>
+                    <span className="af-rail-wf-stack-back" aria-hidden="true" />
+                    <span className="af-rail-wf-stack-mid" aria-hidden="true" />
+                  </>
+                )}
+                <div className={`af-rail-wf-box-card${lp.locked ? ' is-locked' : ''}`}>
+                  <button
+                    type="button"
+                    className={`af-rail-row-main${lp.locked ? ' is-muted' : ''}`}
+                    onClick={() => openChildTarget(childTarget, childType, `#/${childWfKey}/${lp.path}`)}
+                  >
+                    <ProgressRing percent={lp.percent} state={ringState} size={20} />
+                    <span className="af-rail-row-copy">
+                      <span className="af-rail-row-head is-strong">
+                        <span className="af-rail-row-idx">{idx}</span>{' '}
+                        <span className="af-rail-title af-rail-title--wrap">{title}</span>
+                      </span>{' '}
+                      <span className="af-rail-row-sub is-wf">
+                        <NestedLayersIcon size={12} />
+                        <span>{subText}</span>
+                      </span>
+                    </span>
+                    {rightText && (
+                      <>
+                        {' '}
+                        <span className={`af-rail-row-pct${lp.state === 'done' ? ' is-done' : ''}`}>
+                          {rightText}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                  {!lp.locked && subFound > 0 && (
+                    <button
+                      type="button"
+                      className="af-rail-row-chev"
+                      aria-expanded={subOpen}
+                      aria-label={`${subOpen ? 'Close' : 'Open'} ${title}`}
+                      onClick={() =>
+                        toggleFoldKey(subKey, () =>
+                          progressCtx?.loadSectionChildren?.(childTarget.target_id, subChildType)
+                        )
+                      }
+                    >
+                      <ChevronSvg />
+                    </button>
+                  )}
+                </div>
+                {subOpen && (
+                  <div className="af-rail-wf-body">
+                    {renderNestedTargetsList(
+                      subChildren,
+                      subChildType,
+                      () => openChildTarget(childTarget, childType, `#/${childWfKey}/${lp.path}`),
+                      depth + 1
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          return (
+            <button
+              key={lp.path}
+              type="button"
+              className={`af-rail-row-main${lp.locked || lp.state === 'skipped' || lp.state === 'nothing' ? ' is-muted' : ''}`}
+              onClick={() => openChildTarget(childTarget, childType, `#/${childWfKey}/${lp.path}`)}
+            >
+              <ProgressRing percent={lp.percent} state={ringState} size={18} />
+              <span className="af-rail-row-copy">
+                <span className="af-rail-row-head">
+                  <span className="af-rail-row-idx">{idx}</span>{' '}
+                  <span className="af-rail-title af-rail-title--wrap">{title}</span>
+                </span>
+              </span>
+              {rightText && (
+                <>
+                  {' '}
+                  <span className={`af-rail-row-pct${lp.state === 'done' ? ' is-done' : ''}`}>
+                    {rightText}
+                  </span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderNestedTargetsList = (rawItems, childType, onOpenFullList, depth) => {
+    if (!Array.isArray(rawItems)) {
+      return <div className="af-rail-more-row">Loading targets…</div>;
+    }
+    const activeItems = rawItems.filter((it) => !it.left_out);
+    if (activeItems.length === 0) {
+      return (
+        <button type="button" className="af-rail-more-row" onClick={onOpenFullList}>
+          <span>No targets found yet</span>
+        </button>
+      );
+    }
+    const sorted = sortChildrenStartedFirst(activeItems);
+    const shown = sorted.slice(0, RAIL_TARGET_PREVIEW_CAP);
+    const rest = sorted.slice(RAIL_TARGET_PREVIEW_CAP);
+
+    return (
+      <>
+        {shown.map((ch) => {
+          const canExpand = Boolean(ch.target_id) && depth <= MAX_RAIL_NEST_DEPTH;
+          const targetOpenKey = `tgt:${ch.target_id || ch.name}`;
+          const isOpen = canExpand && Boolean(storedFolds[targetOpenKey]);
+          const pct = Number(ch.percent) || 0;
+          const doneLessons = Number(ch.lessons_done) || 0;
+          const totalLessons = Number(ch.lessons_total) || (childType === 'Wildcard' ? 10 : 24);
+          const ringState = totalLessons > 0 && doneLessons === totalLessons ? 'done' : 'open';
+          const isCurrentTarget = Boolean(ch.target_id && ch.target_id === activeTargetId);
+
+          return (
+            <div key={ch.target_id || ch.name} className="af-rail-target-wrap">
+              <div className={`af-rail-row-split${isCurrentTarget ? ' is-current' : ''}`}>
+                <button
+                  type="button"
+                  className="af-rail-row-main"
+                  title={ch.name}
+                  onClick={() => {
+                    if (ch.target_id) openChildTarget(ch, childType);
+                    else onOpenFullList();
+                  }}
+                >
+                  <ProgressRing percent={pct} state={ringState} size={18} />
+                  <span className="af-rail-row-copy">
+                    <span className="af-rail-target-name">{stripProto(ch.name)}</span>{' '}
+                    <span className="af-rail-row-sub">
+                      {ch.target_id ? `${doneLessons} of ${totalLessons} lessons` : 'Not started'}
+                    </span>
+                  </span>{' '}
+                  <span className={`af-rail-row-pct${ringState === 'done' ? ' is-done' : ''}`}>
+                    {`${pct}%`}
+                  </span>
+                </button>
+                {canExpand && (
+                  <button
+                    type="button"
+                    className="af-rail-row-chev"
+                    aria-expanded={isOpen}
+                    aria-label={`${isOpen ? 'Close' : 'Open'} ${stripProto(ch.name)}`}
+                    onClick={() =>
+                      toggleFoldKey(targetOpenKey, () =>
+                        progressCtx?.loadChildProgress?.(ch.target_id)
+                      )
+                    }
+                  >
+                    <ChevronSvg />
+                  </button>
+                )}
+              </div>
+              {isOpen && renderChildTargetLessons(ch, childType, depth)}
+            </div>
+          );
+        })}
+
+        {rest.length > 0 && (
+          <button type="button" className="af-rail-more-row" onClick={onOpenFullList}>
+            <span>{`${rest.length} more ${childNounFor(childType, rest.length)}`}</span>
+          </button>
+        )}
+      </>
+    );
+  };
+
+  const renderNestedSectionRow = (row) => {
     const sec = row.sec;
     const idx = indexMap.get(sec.id) || '';
     const isCurrent = sectionId === sec.id;
+    const lp = lessonProgressByPath.get(sec.id) || null;
+    const locked = isSectionLocked(sec);
+    const pct = lp ? lp.percent : 0;
+    const ringState = locked ? 'locked' : (lp?.state || 'open');
+    const childType = lp?.nested?.child_type || (sec.id === 'wildcard-workflow' ? 'Wildcard' : 'URL');
+    const lessonsEach = lp?.nested?.lessons_each || (childType === 'Wildcard' ? 10 : 24);
+    const foundCount = lp?.nested?.found ?? null;
+    const subLabel = locked || foundCount === null
+      ? `Workflow, ${lessonsEach} lessons`
+      : `Workflow, ${foundCount} ${childNounFor(childType, foundCount)}`;
+
+    if (mode === 'collapsed') {
+      const label = `${idx} ${sec.title}${locked ? ', locked' : `, ${pct}%`}`;
+      return (
+        <a
+          key={row.id}
+          ref={isCurrent ? currentItemRef : null}
+          className={`af-rail-item${locked ? ' af-rail-item--lock' : ''}`}
+          href={hrefFor(sec.id)}
+          aria-current={isCurrent ? 'page' : undefined}
+          title={label}
+          aria-label={label}
+        >
+          <ProgressRing percent={pct} state={ringState} size={22} />
+        </a>
+      );
+    }
+
+    const openKey = `nest:${activeTargetId || wfKey}:${sec.id}`;
+    const canExpand = !locked && mode === 'expanded' && !isFiltering && (foundCount === null || foundCount > 0);
+    const isOpen = canExpand && Boolean(storedFolds[openKey]);
+    const cacheKey = `${activeTargetId}:${childType}`;
+    const sectionChildren = progressCtx?.sectionChildrenMap?.[cacheKey] || ws?.childTargetsBySection?.[`${wfKey}/${sec.id}`] || null;
+    const rightText = locked ? '' : lp?.state === 'skipped' ? 'Skipped' : lp?.state === 'nothing' ? '' : `${pct}%`;
+
+    const navigateToNested = () => {
+      const targetHash = hrefFor(sec.id);
+      if (typeof onNavigate === 'function') onNavigate(targetHash);
+      else if (typeof ws?.navigate === 'function') ws.navigate(targetHash);
+      else window.location.hash = targetHash;
+    };
+
+    return (
+      <div
+        key={row.id}
+        className={`af-rail-wf-box${isOpen ? ' is-open' : ''}`}
+        data-rail-nested={sec.id}
+      >
+        {!isOpen && (
+          <>
+            <span className="af-rail-wf-stack-back" aria-hidden="true" />
+            <span className="af-rail-wf-stack-mid" aria-hidden="true" />
+          </>
+        )}
+        <div
+          className={`af-rail-wf-box-card${isCurrent ? ' is-current' : ''}${locked ? ' is-locked' : ''}`}
+        >
+          <a
+            ref={isCurrent ? currentItemRef : null}
+            className={`af-rail-row-main${locked ? ' is-muted' : ''}`}
+            href={hrefFor(sec.id)}
+            aria-current={isCurrent ? 'page' : undefined}
+            title={`${sec.title}: ${subLabel}`}
+          >
+            <ProgressRing percent={pct} state={ringState} size={24} />
+            <span className="af-rail-row-copy">
+              <span className="af-rail-row-head is-strong">
+                {idx && <span className="af-rail-row-idx">{idx}</span>}
+                {idx ? ' ' : null}
+                <span className="af-rail-title af-rail-title--wrap">{sec.title}</span>
+              </span>{' '}
+              <span className="af-rail-row-sub is-wf">
+                <NestedLayersIcon size={13} />
+                <span>{subLabel}</span>
+              </span>
+            </span>
+            {rightText && (
+              <>
+                {' '}
+                <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>
+                  {rightText}
+                </span>
+              </>
+            )}
+          </a>
+          {canExpand && (
+            <button
+              type="button"
+              className="af-rail-row-chev"
+              aria-expanded={isOpen}
+              aria-label={`${isOpen ? 'Close' : 'Open'} ${sec.title}`}
+              onClick={() =>
+                toggleFoldKey(openKey, () => {
+                  if (activeTargetId) {
+                    progressCtx?.loadSectionChildren?.(activeTargetId, childType);
+                  }
+                })
+              }
+            >
+              <ChevronSvg />
+            </button>
+          )}
+        </div>
+        {isOpen && (
+          <div className="af-rail-wf-body">
+            {renderNestedTargetsList(sectionChildren, childType, navigateToNested, 2)}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderSectionRow = (row) => {
+    const sec = row.sec;
+    if (sec.kind === 'workflow') {
+      return renderNestedSectionRow(row);
+    }
+
+    const idx = indexMap.get(sec.id) || '';
+    const isCurrent = sectionId === sec.id;
     const stats = sectionStats.get(sec.id) || { running: false, failed: 0, needsSetupChosen: 0 };
-    const hl = headlineOf(sec, ws);
-    const hasHeadline = Boolean(sec.headlineMetric);
-    const countText = hl.value !== null && hl.value !== undefined ? formatCount(hl.value) : '-';
+    const lp = lessonProgressByPath.get(sec.id) || null;
     const locked = isSectionLocked(sec);
     const freshly = isSectionFreshlyUnlocked(sec);
     const needsMeta = sec.needs ? dataKeyMeta(sec.needs) : null;
-    const whyText = locked && needsMeta ? needsMeta.railHint : null;
+    const whyText = locked && needsMeta
+      ? needsMeta.railHint
+      : lp?.state === 'nothing'
+        ? 'Nothing to do'
+        : null;
     const showTree = mode === 'expanded' && !isFiltering;
     const guides = showTree ? (guideMap.get(row.id)?.guides || []) : [];
     const stem = showTree && Boolean(guideMap.get(row.id)?.hasChildren);
 
+    const pct = lp ? lp.percent : 0;
+    const ringState = locked ? 'locked' : (lp?.state || 'open');
+    const rightText = locked
+      ? ''
+      : lp?.state === 'skipped'
+        ? 'Skipped'
+        : lp?.state === 'nothing'
+          ? ''
+          : lp
+            ? `${pct}%`
+            : '';
+
     const collapsedAccessibleParts = [idx, sec.title];
     if (locked && needsMeta) collapsedAccessibleParts.push(`locked, ${needsMeta.railHint.toLowerCase()}.`);
+    else if (lp?.state === 'skipped') collapsedAccessibleParts.push('Skipped.');
+    else if (lp?.state === 'nothing') collapsedAccessibleParts.push('Nothing to do.');
+    else if (lp) collapsedAccessibleParts.push(`${pct}%.`);
     if (stats.running) collapsedAccessibleParts.push('Running.');
     if (stats.failed > 0) {
       collapsedAccessibleParts.push(stats.failed === 1 ? '1 tool failed.' : `${stats.failed} tools failed.`);
@@ -457,9 +852,6 @@ export default function WorkflowRail({
       collapsedAccessibleParts.push(
         stats.needsSetupChosen === 1 ? '1 tool needs setup.' : `${stats.needsSetupChosen} tools need setup.`
       );
-    }
-    if (!locked && hasHeadline) {
-      collapsedAccessibleParts.push(hl.value !== null && hl.value !== undefined ? countText : 'Nothing recorded yet.');
     }
     const collapsedLabel = collapsedAccessibleParts.join(' ');
 
@@ -477,36 +869,40 @@ export default function WorkflowRail({
         className={itemClasses}
         href={hrefFor(sec.id)}
         aria-current={isCurrent ? 'page' : undefined}
-        title={mode === 'collapsed' ? sec.title : (whyText ? `${sec.title}: ${whyText}` : sec.title)}
+        title={mode === 'collapsed' ? collapsedLabel : (whyText ? `${sec.title}: ${whyText}` : sec.title)}
         aria-label={mode === 'collapsed' ? collapsedLabel : undefined}
       >
         <TreeGuides guides={guides} stem={stem} />
-        <span className="af-rail-idx">{idx}</span>
-        {' '}
+        <ProgressRing percent={pct} state={ringState} size={20} />
         {mode !== 'collapsed' && (
           <>
             <span className="af-rail-tx">
-              <span className="af-rail-title af-rail-title--wrap">{sec.title}</span>
+              <span className="af-rail-row-head">
+                {idx && <span className="af-rail-row-idx">{idx}</span>}
+                {idx ? ' ' : null}
+                <span className="af-rail-title af-rail-title--wrap">{sec.title}</span>
+              </span>
               {whyText && (
                 <>
                   {' '}
                   <span className="af-rail-why">
-                    <span className="visually-hidden">locked, </span>
-                    {' '}
+                    {locked && (
+                      <>
+                        <span className="visually-hidden">locked,</span>{' '}
+                      </>
+                    )}
                     {whyText}
                   </span>
                 </>
               )}
-            </span>
-            {' '}
+            </span>{' '}
           </>
         )}
         <span className="af-rail-end">
           {stats.running && (
             <>
               <span className="af-rail-spin" aria-hidden="true" />
-              <span className="visually-hidden">Running.</span>
-              {' '}
+              <span className="visually-hidden">Running.</span>{' '}
             </>
           )}
           {stats.failed > 0 && (
@@ -514,8 +910,7 @@ export default function WorkflowRail({
               <i className="bi bi-exclamation-circle af-rail-fail" aria-hidden="true" />
               <span className="visually-hidden">
                 {stats.failed === 1 ? '1 tool failed.' : `${stats.failed} tools failed.`}
-              </span>
-              {' '}
+              </span>{' '}
             </>
           )}
           {stats.needsSetupChosen > 0 && (
@@ -523,26 +918,13 @@ export default function WorkflowRail({
               <span className="af-rail-dot" aria-hidden="true" />
               <span className="visually-hidden">
                 {stats.needsSetupChosen === 1 ? '1 tool needs setup.' : `${stats.needsSetupChosen} tools need setup.`}
-              </span>
-              {' '}
+              </span>{' '}
             </>
           )}
-          {locked ? (
-            <i className="bi bi-lock af-rail-lock-ico" aria-hidden="true" />
-          ) : (
-            <>
-              {sec.kind === 'workflow' && <WorkflowBranchIcon />}
-              {hasHeadline && (
-                hl.value !== null && hl.value !== undefined ? (
-                  <span className="af-rail-count">{countText}</span>
-                ) : (
-                  <span className="af-rail-count">
-                    <span aria-hidden="true">-</span>
-                    <span className="visually-hidden">Nothing recorded yet.</span>
-                  </span>
-                )
-              )}
-            </>
+          {mode !== 'collapsed' && rightText && (
+            <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>
+              {rightText}
+            </span>
           )}
         </span>
       </a>
@@ -579,7 +961,7 @@ export default function WorkflowRail({
         type="button"
         className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-fold"
         aria-expanded="false"
-        onClick={() => toggleBranch(parentSec.id)}
+        onClick={() => toggleFoldKey(parentSec.id)}
       >
         <TreeGuides guides={guides} />
         <span className="af-rail-tx">
@@ -595,113 +977,46 @@ export default function WorkflowRail({
     );
   };
 
-  const renderChildTargetRow = (row) => {
-    const { child } = row;
-    const guides = guideMap.get(row.id)?.guides || [];
-    const countVal = child.primary_count ?? child.subdomains ?? child.endpoints ?? null;
-    const isRunning = child.status === 'running';
-    return (
-      <button
-        key={row.id}
-        type="button"
-        className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-child"
-        title={child.name || child.scope_target}
-        onClick={() => onSelectChildTarget?.(child)}
-      >
-        <TreeGuides guides={guides} />
-        <span className="af-rail-tx">
-          <span className="af-rail-title af-rail-mono">{child.name || child.scope_target}</span>
-        </span>
-        <span className="af-rail-end">
-          {isRunning && <span className="af-rail-spin" aria-hidden="true" />}
-          {typeof countVal === 'number' && countVal > 0 ? (
-            <span className="af-rail-count">{formatCount(countVal)}</span>
-          ) : null}
-        </span>
-      </button>
-    );
-  };
-
-  const renderChildMoreRow = (row) => {
-    const guides = guideMap.get(row.id)?.guides || [];
-    return (
-      <a
-        key={row.id}
-        className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-child-more"
-        href={hrefFor(row.parentSec.id)}
-      >
-        <TreeGuides guides={guides} />
-        <span className="af-rail-tx">
-          <span className="af-rail-title">{`${row.remaining} more`}</span>
-        </span>
-      </a>
-    );
-  };
-
-  const renderOverviewLink = () => {
+  const renderHomeCard = () => {
     const isCurrent = sectionId === 'overview';
+    const totalPct = progress ? progress.percent : 0;
+    const doneLessons = progress ? progress.lessons_done : 0;
+    const totalLessons = progress ? progress.lessons_total : orderedSections.length;
+    const wfTitle = workflowLabelFor(workflow, ws);
+    const subText = `${doneLessons} of ${totalLessons} lessons done`;
+
+    if (mode === 'collapsed') {
+      const label = `${wfTitle} overview, ${totalPct}%, ${subText}`;
+      return (
+        <a
+          ref={isCurrent ? currentItemRef : null}
+          className="af-rail-item af-rail-overview"
+          href={hrefFor('overview')}
+          aria-current={isCurrent ? 'page' : undefined}
+          title={label}
+          aria-label={label}
+        >
+          <ProgressRing percent={totalPct} state={totalPct >= 100 && totalLessons > 0 ? 'done' : 'open'} size={22} />
+        </a>
+      );
+    }
+
     return (
       <a
         ref={isCurrent ? currentItemRef : null}
-        className="af-rail-item af-rail-overview"
+        className="af-rail-home"
         href={hrefFor('overview')}
         aria-current={isCurrent ? 'page' : undefined}
-        title={mode === 'collapsed' ? 'Overview' : undefined}
-        aria-label={mode === 'collapsed' ? (overviewRunning ? 'Overview Running.' : 'Overview') : undefined}
       >
-        {mode !== 'collapsed' && <span className="af-rail-title">Overview</span>}
-        {mode === 'collapsed' && <span className="af-rail-idx" aria-hidden="true">OV</span>}
-        {overviewRunning && (
-          <span className="af-rail-end">
-            <span className="af-rail-spin" aria-hidden="true" />
-            <span className="visually-hidden">Running. </span>
-          </span>
-        )}
+        <span className="af-rail-home-top">
+          <span className="af-rail-home-title">{wfTitle}</span>{' '}
+          <span className="af-rail-home-pct">{`${totalPct}%`}</span>
+        </span>{' '}
+        <span className="af-rail-home-bar" aria-hidden="true">
+          <span style={{ width: `${totalPct}%` }} />
+        </span>{' '}
+        <span className="af-rail-home-sub">{subText}</span>
       </a>
-    );
-  };
-
-  const renderRailPath = () => {
-    if (mode !== 'expanded' || !Array.isArray(railPath) || railPath.length === 0) return null;
-    const guides = computeTreeGuides(railPath.map((n, i) => ({
-      id: n.id || `p-${i}`,
-      parent: i > 0 ? (railPath[i - 1].id || `p-${i - 1}`) : null,
-    })));
-    return (
-      <div className="af-rail-path" aria-label="Target hierarchy">
-        {railPath.map((node, i) => {
-          const nodeId = node.id || `p-${i}`;
-          const g = guides.get(nodeId)?.guides || [];
-          const stem = Boolean(guides.get(nodeId)?.hasChildren);
-          const isLast = i === railPath.length - 1;
-          if (isLast) {
-            return (
-              <div key={nodeId} className="af-rail-path-node af-rail-path-node--here" title={node.name}>
-                <TreeGuides guides={g} />
-                <span className="af-rail-tx">
-                  <span className="af-rail-title af-rail-mono">{node.name}</span>
-                  {node.sublabel && <span className="af-rail-why">{node.sublabel}</span>}
-                </span>
-              </div>
-            );
-          }
-          return (
-            <button
-              key={nodeId}
-              type="button"
-              className="af-rail-item af-rail-item--tree af-rail-item--plain af-rail-path-btn"
-              title={node.sublabel ? `${node.name} (${node.sublabel})` : node.name}
-              onClick={node.onClick}
-            >
-              <TreeGuides guides={g} stem={stem} />
-              <span className="af-rail-tx">
-                <span className="af-rail-title">{node.name}</span>
-                {node.sublabel && <span className="af-rail-why">{node.sublabel}</span>}
-              </span>
-            </button>
-          );
-        })}
-      </div>
     );
   };
 
@@ -710,7 +1025,7 @@ export default function WorkflowRail({
       id="af-workflow-rail"
       className={`af-rail af-rail--${mode}`}
       data-mode={mode}
-      aria-label="Workflow sections"
+      aria-label="Workflow lessons"
     >
       {showFind && (
         <div className="af-rail-find">
@@ -720,8 +1035,8 @@ export default function WorkflowRail({
               ref={findInputRef}
               type="search"
               className="af-input af-rail-find-input"
-              aria-label="Find a section"
-              placeholder="Find a section"
+              aria-label="Find a lesson"
+              placeholder="Find a lesson"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleFindKeyDown}
@@ -731,23 +1046,22 @@ export default function WorkflowRail({
       )}
 
       <div className="af-rail-list">
-        {renderRailPath()}
-        {!isFiltering && renderOverviewLink()}
+        {!isFiltering && renderHomeCard()}
 
         {isFiltering && visibleRows.length === 0 ? (
           <div className="af-rail-empty">
-            <p>{`No section matches "${trimmedQuery}".`}</p>
+            <p>{`No lesson matches "${trimmedQuery}".`}</p>
             <Button tier="link" size="sm" onClick={() => setQuery('')}>
               Clear
             </Button>
           </div>
         ) : (
-          visibleRows.map((row) => {
-            if (row.kind === 'fold') return renderFoldRow(row);
-            if (row.kind === 'child-target') return renderChildTargetRow(row);
-            if (row.kind === 'child-more') return renderChildMoreRow(row);
-            return renderSectionRow(row);
-          })
+          <div className="af-rail-tree-list">
+            {visibleRows.map((row) => {
+              if (row.kind === 'fold') return renderFoldRow(row);
+              return renderSectionRow(row);
+            })}
+          </div>
         )}
       </div>
       {mode === 'expanded' && resizeHandleProps && (

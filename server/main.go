@@ -49,9 +49,9 @@ var (
 //go:embed knowledge-base
 var knowledgeBaseFiles embed.FS
 
-// Embedded in-app documentation (225+ pages, contents.json, _data/errors.json, images/).
+// Embedded in-app documentation (225+ pages, contents.json, _data/errors.json, _data/client-catalog.json, images/).
 //
-//go:embed docs docs/_data/errors.json
+//go:embed docs docs/_data/errors.json docs/_data/client-catalog.json
 var docsFiles embed.FS
 
 func min(a, b int) int {
@@ -169,6 +169,9 @@ func main() {
 	// terminal endpoint_validation_queue rows, and aged discovery tool stdout/stderr).
 	utils.StartDatabaseRetentionLoop(appCtx, 10*time.Minute, 24*time.Hour)
 
+	// One-time startup backfill for URL attack tool "nothing to test" marks on existing targets.
+	go utils.BackfillVectorNothingMarks(appCtx)
+
 	// Hand the embedded knowledge base to the handlers, rooted so their paths start at methodology/
 	// rather than at knowledge-base/. Logged with a count because a zero means the embed stopped
 	// matching and every /knowledge-base route is about to answer 503, which is worth one line here
@@ -276,6 +279,8 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/data", utils.HandleGetScopeTargetData).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/children", utils.HandleGetScopeTargetChildren).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/children", utils.HandleCreateScopeTargetChildren).Methods("POST", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/progress", utils.HandleGetScopeTargetProgress).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/progress/marks", utils.HandlePutScopeTargetProgressMark).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/workflow", utils.HandleSetScopeTargetWorkflow).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/workflows", utils.HandleListCustomWorkflows).Methods("GET", "OPTIONS")
 	r.HandleFunc("/workflows", utils.HandleCreateCustomWorkflow).Methods("POST", "OPTIONS")

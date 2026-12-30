@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Button from './Button';
 import { useSectionOffTools } from '../../contexts/SectionOffToolsContext';
+import { useLessonStepContext } from '../../contexts/LessonStepContext';
 
 function LoadErrorItem({ err }) {
   const [devOpen, setDevOpen] = useState(false);
@@ -26,8 +27,8 @@ function LoadErrorItem({ err }) {
 }
 
 /**
- * Section card grid with the end-row overflow rule for turned-off tools, tools the
- * target's custom workflow leaves out, and failed-to-load records (BUILD-SPEC 2.4.8, R9).
+ * Section card grid / unified lesson step list with the end-row overflow rule for turned-off
+ * tools, tools left out by a custom workflow, and failed-to-load records.
  */
 export default function CardGrid({
   sectionKey = '',
@@ -37,14 +38,17 @@ export default function CardGrid({
   children = null,
 }) {
   const offInWorkflow = useSectionOffTools();
+  const lessonCtx = useLessonStepContext();
+  const isLessonMode = Boolean(lessonCtx?.active);
   const [showTurnedOff, setShowTurnedOff] = useState(false);
   const [showLeftOut, setShowLeftOut] = useState(false);
   const [showLoadErrors, setShowLoadErrors] = useState(false);
 
-  // Back-compat / direct children mode when cards prop is omitted
+  const rootClass = `af-cards${isLessonMode ? ' af-cards--lesson' : ''} ${className}`.trim();
+
   if (!Array.isArray(cards) || (cards.length === 0 && children)) {
     return (
-      <div className={`af-cards ${className}`.trim()} data-section-grid={sectionKey || undefined}>
+      <div className={rootClass} data-section-grid={sectionKey || undefined}>
         {children}
       </div>
     );
@@ -70,7 +74,7 @@ export default function CardGrid({
   const errCount = Array.isArray(loadErrors) ? loadErrors.length : 0;
 
   return (
-    <div className={`af-cards ${className}`.trim()} data-section-grid={sectionKey || undefined}>
+    <div className={rootClass} data-section-grid={sectionKey || undefined}>
       {activeCards.map((entry) => (
         <React.Fragment key={entry.cardKey || entry.toolKey}>
           {entry.element}

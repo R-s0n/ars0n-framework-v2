@@ -3,6 +3,7 @@ import { TARGET_TYPES, targetTypeById } from '../data/targetTypes';
 import { formatCount, matchesQuery } from '../utils/formatters';
 import { TreeGuides } from '../components/ui';
 import { computeTreeGuides } from '../workspace/sections/derive';
+import { useOptionalTargetProgress } from '../workspace/useTargetProgress';
 
 const CHILD_PREVIEW_CAP = 2;
 
@@ -160,6 +161,7 @@ export function buildTargetTreeRows(targets, query = '', expandedParents = {}, a
 export default function TargetSwitcher({
   activeTarget,
   scopeTargets = [],
+  targetProgress = null,
   onSelect,
   disabledReason = '',
   manageHref = '#/targets',
@@ -174,6 +176,29 @@ export default function TargetSwitcher({
   const listRef = useRef(null);
   const baseId = useId();
   const optionId = (id) => `${baseId}-opt-${id}`;
+  const progressCtx = useOptionalTargetProgress();
+
+  const knownPercentById = useMemo(() => {
+    const map = new Map();
+    if (targetProgress?.target_id && typeof targetProgress.percent === 'number') {
+      map.set(targetProgress.target_id, targetProgress.percent);
+    }
+    if (progressCtx?.progress?.target_id && typeof progressCtx.progress.percent === 'number') {
+      map.set(progressCtx.progress.target_id, progressCtx.progress.percent);
+    }
+    for (const [tid, prog] of Object.entries(progressCtx?.childProgressMap || {})) {
+      if (prog && typeof prog.percent === 'number') map.set(tid, prog.percent);
+    }
+    for (const list of Object.values(progressCtx?.sectionChildrenMap || {})) {
+      if (!Array.isArray(list)) continue;
+      for (const ch of list) {
+        if (ch?.target_id && typeof ch.percent === 'number' && !map.has(ch.target_id)) {
+          map.set(ch.target_id, ch.percent);
+        }
+      }
+    }
+    return map;
+  }, [targetProgress, progressCtx]);
 
   const hasHierarchy = useMemo(() => {
     const idSet = new Set((scopeTargets || []).map((t) => t.id));
@@ -284,6 +309,9 @@ export default function TargetSwitcher({
       >
         <span className="af-type-tag">{typeTag}</span>
         <span className="af-target-switch-name">{activeTarget.scope_target}</span>
+        {targetProgress && targetProgress.target_id === activeTarget.id && typeof targetProgress.percent === 'number' && (
+          <span className="af-target-pct">{`${targetProgress.percent}%`}</span>
+        )}
         <i
           className={`bi ${open ? 'bi-chevron-up' : 'bi-chevron-down'} af-target-switch-chev`}
           aria-hidden="true"
@@ -367,6 +395,9 @@ export default function TargetSwitcher({
                       <span className="af-target-option-name">{t.scope_target}</span>
                       <span className="af-target-option-sub">{typeLabel}</span>
                     </span>
+                    {knownPercentById.has(t.id) && (
+                      <span className="af-target-pct">{`${knownPercentById.get(t.id)}%`}</span>
+                    )}
                     {current && <i className="bi bi-check2" aria-hidden="true" />}
                   </div>
                 );
@@ -391,6 +422,9 @@ export default function TargetSwitcher({
                         onClick={() => choose(t)}
                       >
                         <span className="af-target-option-name">{t.scope_target}</span>
+                        {knownPercentById.has(t.id) && (
+                          <span className="af-target-pct">{`${knownPercentById.get(t.id)}%`}</span>
+                        )}
                         {current && <i className="bi bi-check2" aria-hidden="true" />}
                       </div>
                     );

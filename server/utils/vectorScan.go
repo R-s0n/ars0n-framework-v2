@@ -587,6 +587,7 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		WHERE id = $1`, scanID); err != nil {
 		log.Printf("[VECTOR] completing scan %s: %v", scanID, err)
 	}
+	RefreshVectorNothingMarks(ctx, scopeTargetID)
 	pruneVectorTraces(ctx, scopeTargetID, tool.Key)
 }
 

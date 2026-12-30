@@ -37,6 +37,7 @@ export default function TargetBar({
   view = 'workspace',
   autoScan = null,
   isWildfireRunning = false,
+  targetProgress = null,
   onSelectTarget,
   onAddTarget,
   showAutoScanHistoryAndConfigure = true,
@@ -132,6 +133,7 @@ export default function TargetBar({
         <TargetSwitcher
           activeTarget={activeTarget}
           scopeTargets={scopeTargets}
+          targetProgress={targetProgress}
           onSelect={onSelectTarget}
           disabledReason={switchDisabledReason}
         />

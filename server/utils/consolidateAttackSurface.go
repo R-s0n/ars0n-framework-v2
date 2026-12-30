@@ -244,6 +244,7 @@ func ConsolidateAttackSurface(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to commit consolidated attack surface", http.StatusInternalServerError)
 		return
 	}
+	RecordServerStepDone(ctx, scopeTargetID, "company/attack-surface/consolidate")
 
 	// Fetch all consolidated assets
 	log.Printf("[ATTACK SURFACE] Fetching consolidated assets...")

@@ -7,7 +7,7 @@ summary: Accounts, invites and tokens.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **85** (from 814 registered API bindings).
+Total endpoints in this group: **85** (from 816 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

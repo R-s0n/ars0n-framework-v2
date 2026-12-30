@@ -7,7 +7,7 @@ summary: Auth flows, tokens and session keepers.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **26** (from 814 registered API bindings).
+Total endpoints in this group: **26** (from 816 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

@@ -436,6 +436,7 @@ func SaveOOBWebhookSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updated := loadGlobalOOBWebhook(r.Context())
+	go BackfillVectorNothingMarks(context.Background())
 	json.NewEncoder(w).Encode(map[string]any{
 		"saved":    true,
 		"message":  message,

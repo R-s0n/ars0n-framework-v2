@@ -1,14 +1,23 @@
 import React, { useMemo } from 'react';
-import { Button } from '../components/ui';
+import { Button, ProgressRing } from '../components/ui';
 import { useOptionalHelpPanel } from '../contexts/HelpPanelContext';
 import { useSectionScanSummary } from '../scan/useScanState';
+import { getLessonText } from '../data/lessonText';
 import { formatCount } from '../utils/formatters';
 import { displayIndex, parentSection, sectionSummaryParts } from '../workspace/sections/derive';
 import CopyText from './CopyText';
 
+function workflowTitleLabel(wfKey) {
+  if (wfKey === 'company') return 'Company workflow';
+  if (wfKey === 'wildcard') return 'Wildcard workflow';
+  if (wfKey === 'url') return 'URL workflow';
+  return 'Workflow';
+}
+
 /**
- * House pane head for Overview and section panes (BUILD-SPEC 1.9).
- * The Help button opens the persistent right-hand Help panel (Board 8).
+ * House pane head for Overview and lesson panes (BUILD.md section 5).
+ * Shows workflow/lesson breadcrumb, title, plain "why it matters" copy,
+ * right-hand 64px progress ring + step count, and the Help toggle button.
  */
 export default function SectionHeader({
   section = null,
@@ -18,9 +27,11 @@ export default function SectionHeader({
   lead = '',
   actions = null,
   isOverview = false,
+  lessonProgress = null,
   needsSetupKeys = null,
   chosenSetupKeys = null,
   isTurnedOff = null,
+  hrefForSection = null,
 }) {
   const wfKey = workflow?.workflow || section?.workflow || '';
   const targetLabel = ws?.activeTarget?.scope_target || '';
@@ -53,7 +64,8 @@ export default function SectionHeader({
   const idx = !isOverview && section && workflow ? displayIndex(section, workflow) : '';
   const parent = !isOverview && section && workflow ? parentSection(section, workflow) : null;
   const headingText = isOverview ? (title || 'Overview') : (section?.title || title);
-  const summaryText = isOverview ? lead : (section?.summary || lead);
+  const lessonCopy = !isOverview && section ? getLessonText(wfKey, section.id) : null;
+  const summaryText = isOverview ? lead : (lessonCopy?.why || section?.summary || lead);
   const summaryCountText = !isOverview && typeof section?.summaryCount === 'function'
     ? section.summaryCount(ws)
     : null;
@@ -80,25 +92,51 @@ export default function SectionHeader({
   const attackVectorsSection = workflow?.sections?.find((s) => s.id === 'attack-vectors');
 
   const showHelpButton = !isOverview && Boolean(section) && Boolean(helpPanel);
+  const showLessonRing = !isOverview && Boolean(lessonProgress);
+
+  const hrefFor = (secId) =>
+    typeof hrefForSection === 'function' ? hrefForSection(secId) : `#/${wfKey}/${secId}`;
+
+  const ringCountLabel = (() => {
+    if (!lessonProgress) return '';
+    if (lessonProgress.state === 'skipped') return 'Skipped';
+    if (lessonProgress.state === 'nothing') return 'Nothing to do here';
+    if (lessonProgress.nested) {
+      const n = lessonProgress.nested;
+      const counted = Math.max(0, (n.found || 0) - (n.left_out || 0));
+      return `${formatCount(n.finished || 0)} of ${formatCount(counted)} finished`;
+    }
+    return `${lessonProgress.steps_done} of ${lessonProgress.steps_total} ${lessonProgress.steps_total === 1 ? 'step' : 'steps'}`;
+  })();
 
   return (
     <div className="af-sec-head-wrap">
       <header className="af-sec-head">
         <div className="af-sec-title">
-          {parent && (
+          {!isOverview && section && (
             <div className="af-sec-parent-crumb">
-              <span>Part of </span>
-              <a className="af-inline-link" href={`#/${wfKey}/${parent.id}`}>
-                {parent.title}
+              <a className="af-inline-link" href={hrefFor('overview')}>
+                {workflow?.customName || workflowTitleLabel(wfKey)}
               </a>
+              {idx && (
+                <>
+                  <span aria-hidden="true"> / </span>
+                  <span>{`Lesson ${idx}`}</span>
+                </>
+              )}
+              {parent && (
+                <>
+                  <span aria-hidden="true"> {'\u00b7'} </span>
+                  <span>Part of </span>
+                  <a className="af-inline-link" href={hrefFor(parent.id)}>
+                    {parent.title}
+                  </a>
+                </>
+              )}
             </div>
           )}
+
           <h1 id="af-section-title" tabIndex={-1}>
-            {idx && (
-              <span className="af-rail-idx af-sec-idx" aria-hidden="true">
-                {idx}
-              </span>
-            )}
             <span>{headingText}</span>
           </h1>
 
@@ -122,21 +160,41 @@ export default function SectionHeader({
                   <>
                     {' \u00b7 '}
                     {formatCount(eligibleVectors)} eligible attack vectors from{' '}
-                    <a className="af-inline-link" href="#/url/attack-vectors">
+                    <a className="af-inline-link" href={hrefFor('attack-vectors')}>
                       {attackVectorsSection?.title || 'Consolidate attack vectors'}
                     </a>
                   </>
                 )}
               </span>
               {wfKey === 'wildcard' && (
-                <span className="af-sec-order-hint">Card order is the Auto scan order.</span>
+                <span className="af-sec-order-hint">Step order is the Auto scan order.</span>
               )}
             </p>
           )}
         </div>
 
-        {(resolvedActions.length > 0 || showHelpButton) && (
+        {(showLessonRing || resolvedActions.length > 0 || showHelpButton) && (
           <div className="af-sec-actions">
+            {showLessonRing && (
+              <div className="af-lesson-head-ring">
+                <ProgressRing
+                  percent={lessonProgress.percent}
+                  state={lessonProgress.locked ? 'locked' : lessonProgress.state}
+                  size={64}
+                  label={ringCountLabel}
+                />
+                <span className="af-lesson-head-ring-text">
+                  <b className="af-lesson-head-ring-pct">
+                    {lessonProgress.state === 'skipped'
+                      ? 'Skipped'
+                      : lessonProgress.state === 'nothing'
+                        ? 'Done'
+                        : `${lessonProgress.percent}%`}
+                  </b>
+                  <span className="af-lesson-head-ring-count">{ringCountLabel}</span>
+                </span>
+              </div>
+            )}
             {resolvedActions.map((act, idxAct) => (
               <Button
                 key={act.key || act.label || idxAct}

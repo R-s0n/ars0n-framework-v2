@@ -453,6 +453,12 @@ func finishReflectionRun(ctx context.Context, runID, status string, completed in
 		WHERE id = $1`, runID, status, completed, runErr); err != nil {
 		log.Printf("[REFLECT] finalising run %s: %v", runID, err)
 	}
+	if dbPool != nil {
+		var scopeTargetID string
+		if err := dbPool.QueryRow(ctx, `SELECT scope_target_id::text FROM vector_reflection_runs WHERE id = $1`, runID).Scan(&scopeTargetID); err == nil && scopeTargetID != "" {
+			RefreshVectorNothingMarks(ctx, scopeTargetID)
+		}
+	}
 }
 
 // reflectionRunCancelled reads the cooperative cancel flag.

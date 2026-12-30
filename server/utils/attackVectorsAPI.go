@@ -470,6 +470,7 @@ func CreateAttackVector(w http.ResponseWriter, r *http.Request) {
 		summary += fmt.Sprintf(" No scan sends anything to %s yet, because %s. %s", leftOutHost(address),
 			strings.TrimSuffix(why, "."), scope.HowToAllow(address))
 	}
+	RefreshVectorNothingMarks(ctx, scopeTargetID)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"added": added, "updated": updated, "already_present": existing, "vectors": len(candidates),
 		"total": total, "hosts": hosts, "manual": manual, "with_notes": withNotes,
@@ -976,6 +977,10 @@ func UpdateAttackVector(w http.ResponseWriter, r *http.Request) {
 			"Those changes make this the same vector as one already in the list.")
 		return
 	}
+	var updatedTargetID string
+	if dbPool.QueryRow(ctx, `SELECT scope_target_id::text FROM attack_vectors WHERE id = $1`, id).Scan(&updatedTargetID) == nil && updatedTargetID != "" {
+		RefreshVectorNothingMarks(ctx, updatedTargetID)
+	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"updated": true, "id": id})
 }
 
@@ -1004,6 +1009,10 @@ func DeleteAttackVector(w http.ResponseWriter, r *http.Request) {
 	if tag.RowsAffected() == 0 {
 		writeJSONError(w, http.StatusNotFound, "unknown_vector", "There is no attack vector with this id.")
 		return
+	}
+	var targetID string
+	if dbPool.QueryRow(context.Background(), `SELECT scope_target_id::text FROM attack_vectors WHERE id = $1`, id).Scan(&targetID) == nil && targetID != "" {
+		RefreshVectorNothingMarks(context.Background(), targetID)
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"deleted": !restore, "restored": restore})
 }

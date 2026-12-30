@@ -44,7 +44,8 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
       </ScanStateProvider>
     );
 
-    expect(screen.getByText(/Northwind Group · Company target · 11 sections/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Northwind Group' })).toBeInTheDocument();
+    expect(screen.getByText(/Company workflow\. 11 lessons/i)).toBeInTheDocument();
     const kpiRegion = screen.getByRole('region', { name: 'Key metrics' });
     expect(within(kpiRegion).getByText('Network ranges')).toBeInTheDocument();
     expect(within(kpiRegion).getByText('from ASN and network ranges')).toBeInTheDocument();
@@ -95,7 +96,7 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     expect(screen.getByText(endMessage).closest(`[role="${role}"]`)).toBeInTheDocument();
   });
 
-  it('names a step the custom workflow leaves out by its title, and says "1 section"', () => {
+  it('names a step the custom workflow leaves out by its title, and says "1 lesson"', () => {
     const workflow = resolveEffectiveWorkflow('wildcard', {
       id: 'cw-1', name: 'Nuclei only', base: 'wildcard', steps: [{ id: 'nuclei', parent: null }],
     });
@@ -106,7 +107,7 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
         </WorkspaceContext.Provider>
       </ScanStateProvider>
     );
-    expect(document.body.textContent).toMatch(/Wildcard target · 1 section(?!s)/);
+    expect(document.body.textContent).toMatch(/Wildcard workflow\. 1 lesson(?!s)/);
     expect(document.body.textContent).toContain('from Consolidate and probe, round 1');
     expect(document.body.textContent).not.toContain('consolidate-round-1');
   });

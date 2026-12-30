@@ -344,6 +344,9 @@ func ConsolidateAttackVectors(w http.ResponseWriter, r *http.Request) {
 		summary += " " + note
 	}
 
+	RecordServerStepDone(ctx, scopeTargetID, "url/attack-vectors/consolidate")
+	RefreshVectorNothingMarks(ctx, scopeTargetID)
+
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"total": total, "hosts": hosts, "manual": manual, "with_notes": withNotes,
 		"added":              added,
