@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,14 +62,15 @@ type StepProgress struct {
 }
 
 type NestedProgress struct {
-	Over        string  `json:"over"` // "targets" | "lessons"
-	ChildType   string  `json:"child_type,omitempty"`
-	LessonsEach int     `json:"lessons_each,omitempty"`
-	Found       int     `json:"found"`
-	Finished    int     `json:"finished"`
-	LeftOut     int     `json:"left_out"`
-	WorkflowID  *string `json:"workflow_id,omitempty"`
-	Percents    []int   `json:"percents,omitempty"`
+	Over        string           `json:"over"` // "targets" | "lessons"
+	ChildType   string           `json:"child_type,omitempty"`
+	LessonsEach int              `json:"lessons_each,omitempty"`
+	Found       int              `json:"found"`
+	Finished    int              `json:"finished"`
+	LeftOut     int              `json:"left_out"`
+	WorkflowID  *string          `json:"workflow_id,omitempty"`
+	Percents    []int            `json:"percents,omitempty"`
+	Lessons     []LessonProgress `json:"lessons,omitempty"`
 }
 
 // ChildProgressSummary holds per-child fields merged into GET /scopetarget/{id}/children.
@@ -168,17 +170,21 @@ type progressBatchData struct {
 	candidatesByParent map[string][]string // "<parentID>|<childType>" -> normalized values
 
 	// Marks & tool preferences
-	marksByTarget      map[string]map[string]progressMarkRow            // targetID -> stepKey (item=="") -> mark
-	itemMarksByTarget  map[string]map[string]map[string]progressMarkRow // targetID -> stepKey -> item -> mark
-	globalTurnedOff    map[string]bool
-	turnedOffByTarget  map[string]map[string]bool
+	marksByTarget     map[string]map[string]progressMarkRow            // targetID -> stepKey (item=="") -> mark
+	itemMarksByTarget map[string]map[string]map[string]progressMarkRow // targetID -> stepKey -> item -> mark
+	globalTurnedOff   map[string]bool
+	turnedOffByTarget map[string]map[string]bool
 
 	// Per-target scan & proof summaries
-	scanDone           map[string]map[string]scanFinishSummary // targetID -> kind -> summary
-	vectorDone         map[string]map[string]time.Time         // targetID -> "<category>|<tool>" -> latest finish
-	manualCrawlDone    map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
-	consolidateSubAt   map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
-	dataPresent        map[string]map[string]bool              // targetID -> dataKey -> exists
+	scanDone         map[string]map[string]scanFinishSummary // targetID -> kind -> summary
+	vectorDone       map[string]map[string]time.Time         // targetID -> "<category>|<tool>" -> latest finish
+	manualCrawlDone  map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
+	consolidateSubAt map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
+	dataPresent      map[string]map[string]bool              // targetID -> dataKey -> exists
+
+	// Lessons that nested workflows may still unfold on the target being computed. Saving refuses a
+	// workflow past the limit, but an imported database was not saved through that check.
+	unfoldLeft int
 }
 
 func newProgressBatchData(cat *ClientCatalog) *progressBatchData {
@@ -1295,22 +1301,25 @@ func (d *progressBatchData) evaluateStepProof(targetID string, step LessonStepDe
 
 type effectiveSection struct {
 	CatalogSection
+	StepKind      string // "" (built-in) | "manual" | "workflow"
 	TitleOverride string
+	Note          string
+	SourceWfID    string
 	OffTools      map[string]bool
 	ChildWfID     *string
 }
 
-func (d *progressBatchData) effectiveSectionsFor(target targetRowInfo) ([]effectiveSection, *string) {
-	base := strings.ToLower(strings.TrimSpace(target.Type))
+func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID string) ([]effectiveSection, *string) {
+	base = strings.ToLower(strings.TrimSpace(base))
 	baseSections := d.sectionsByWf[base]
-	if target.WorkflowID == "" {
+	if workflowID == "" {
 		out := make([]effectiveSection, 0, len(baseSections))
 		for _, sec := range baseSections {
 			out = append(out, effectiveSection{CatalogSection: sec})
 		}
 		return out, nil
 	}
-	wf, ok := d.workflowsByID[target.WorkflowID]
+	wf, ok := d.workflowsByID[workflowID]
 	if !ok || !strings.EqualFold(wf.Base, base) {
 		out := make([]effectiveSection, 0, len(baseSections))
 		for _, sec := range baseSections {
@@ -1324,27 +1333,72 @@ func (d *progressBatchData) effectiveSectionsFor(target targetRowInfo) ([]effect
 	}
 	out := make([]effectiveSection, 0, len(wf.Steps))
 	for _, st := range wf.Steps {
-		sec, ok := byID[st.ID]
-		if !ok {
-			continue
+		kind := strings.ToLower(strings.TrimSpace(st.Kind))
+		switch kind {
+		case "manual":
+			title := strings.TrimSpace(st.Title)
+			if title == "" {
+				title = st.ID
+			}
+			out = append(out, effectiveSection{
+				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "manual"},
+				StepKind:       "manual",
+				TitleOverride:  title,
+				Note:           st.Note,
+				SourceWfID:     wf.ID,
+			})
+
+		case "workflow":
+			if st.WorkflowID == nil || strings.TrimSpace(*st.WorkflowID) == "" {
+				continue
+			}
+			refID := strings.TrimSpace(*st.WorkflowID)
+			refWf, exists := d.workflowsByID[refID]
+			if !exists || !strings.EqualFold(refWf.Base, base) {
+				continue
+			}
+			title := strings.TrimSpace(st.Title)
+			if title == "" {
+				title = refWf.Name
+			}
+			refCopy := refID
+			out = append(out, effectiveSection{
+				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "workflow"},
+				StepKind:       "workflow",
+				TitleOverride:  title,
+				SourceWfID:     wf.ID,
+				ChildWfID:      &refCopy,
+			})
+
+		default:
+			sec, ok := byID[st.ID]
+			if !ok {
+				continue
+			}
+			off := map[string]bool{}
+			for _, tk := range st.OffTools {
+				off[tk] = true
+			}
+			title := sec.Title
+			if strings.TrimSpace(st.Title) != "" {
+				title = strings.TrimSpace(st.Title)
+			}
+			out = append(out, effectiveSection{
+				CatalogSection: sec,
+				StepKind:       "",
+				TitleOverride:  title,
+				SourceWfID:     wf.ID,
+				OffTools:       off,
+				ChildWfID:      st.WorkflowID,
+			})
 		}
-		off := map[string]bool{}
-		for _, tk := range st.OffTools {
-			off[tk] = true
-		}
-		title := sec.Title
-		if strings.TrimSpace(st.Title) != "" {
-			title = strings.TrimSpace(st.Title)
-		}
-		out = append(out, effectiveSection{
-			CatalogSection: sec,
-			TitleOverride:  title,
-			OffTools:       off,
-			ChildWfID:      st.WorkflowID,
-		})
 	}
 	wfID := wf.ID
 	return out, &wfID
+}
+
+func (d *progressBatchData) effectiveSectionsFor(target targetRowInfo) ([]effectiveSection, *string) {
+	return d.effectiveSectionsForWorkflow(target.Type, target.WorkflowID)
 }
 
 func (d *progressBatchData) childWorkflowLessonCount(childType string, wfID *string) int {
@@ -1360,21 +1414,51 @@ func (d *progressBatchData) childWorkflowLessonCount(childType string, wfID *str
 }
 
 func (d *progressBatchData) computeTarget(targetID string, cache map[string]*TargetProgress, visiting map[string]bool) *TargetProgress {
-	if cached, ok := cache[targetID]; ok {
+	return d.computeTargetAtDepth(targetID, 1, cache, visiting)
+}
+
+func (d *progressBatchData) computeTargetAtDepth(targetID string, depth int, cache map[string]*TargetProgress, visiting map[string]bool) *TargetProgress {
+	cacheKey := targetID
+	if depth > 1 {
+		cacheKey = targetID + "@" + strconv.Itoa(depth) // a deeper start cuts nested workflows off sooner
+	}
+	if cached, ok := cache[cacheKey]; ok {
 		return cached
 	}
 	target, ok := d.targetsByID[targetID]
 	if !ok {
 		return nil
 	}
-	if visiting[targetID] {
+	if depth > maxWorkflowNestingLevels || visiting[targetID] {
 		return &TargetProgress{TargetID: targetID, Type: target.Type}
 	}
 	visiting[targetID] = true
 	defer delete(visiting, targetID)
 
-	base := strings.ToLower(strings.TrimSpace(target.Type))
+	visitedWf := map[string]bool{}
+	if target.WorkflowID != "" {
+		visitedWf[target.WorkflowID] = true
+	}
+	outerLeft := d.unfoldLeft
+	d.unfoldLeft = maxWorkflowUnfoldedLessons
+	defer func() { d.unfoldLeft = outerLeft }()
+
 	sections, activeWfID := d.effectiveSectionsFor(target)
+	res := d.evaluateWorkflowOnTarget(target, sections, activeWfID, depth, cache, visiting, visitedWf)
+	cache[cacheKey] = res
+	return res
+}
+
+func (d *progressBatchData) evaluateWorkflowOnTarget(
+	target targetRowInfo,
+	sections []effectiveSection,
+	activeWfID *string,
+	depth int,
+	cache map[string]*TargetProgress,
+	visitingTargets map[string]bool,
+	visitedWf map[string]bool,
+) *TargetProgress {
+	base := strings.ToLower(strings.TrimSpace(target.Type))
 
 	// Map each data key to the sections in THIS workflow that give it.
 	givers := map[string][]string{}
@@ -1389,15 +1473,68 @@ func (d *progressBatchData) computeTarget(targetID string, cache map[string]*Tar
 	lessons := make([]LessonProgress, len(sections))
 	lessonHasRealRun := make([]bool, len(sections))
 
-	// First pass: evaluate each lesson's own steps or nested targets.
+	// First pass: evaluate each lesson's own steps, manual step, nested targets, or nested workflow.
 	for i, sec := range sections {
 		title := sec.Title
 		if sec.TitleOverride != "" {
 			title = sec.TitleOverride
 		}
+
+		// Custom step by hand (kind: "manual"): one hand step keyed custom/<wf_id>/<step_id>.
+		if sec.StepKind == "manual" {
+			stepKey := "custom/" + sec.SourceWfID + "/" + sec.ID
+			mark, hasMark := d.getMark(target.ID, stepKey)
+			switch {
+			case hasMark && mark.State == "done":
+				at := mark.UpdatedAt
+				lessons[i] = LessonProgress{
+					Path:       sec.ID,
+					Title:      title,
+					State:      "done",
+					Percent:    100,
+					StepsDone:  1,
+					StepsTotal: 1,
+					Steps:      []StepProgress{{Key: stepKey, Type: "hand", State: "done", At: &at}},
+					rawPercent: 100,
+				}
+				lessonHasRealRun[i] = true
+			case hasMark && mark.State == "skipped":
+				lessons[i] = LessonProgress{
+					Path:       sec.ID,
+					Title:      title,
+					State:      "skipped",
+					Percent:    0,
+					StepsDone:  0,
+					StepsTotal: 0,
+					Steps:      []StepProgress{{Key: stepKey, Type: "hand", State: "skipped"}},
+					rawPercent: 0,
+				}
+			default:
+				lessons[i] = LessonProgress{
+					Path:       sec.ID,
+					Title:      title,
+					State:      "open",
+					Percent:    0,
+					StepsDone:  0,
+					StepsTotal: 1,
+					Steps:      []StepProgress{{Key: stepKey, Type: "hand", State: "todo"}},
+					rawPercent: 0,
+				}
+			}
+			continue
+		}
+
+		// Nested custom workflow on the SAME target (kind: "workflow", over: "lessons").
+		if sec.StepKind == "workflow" && sec.ChildWfID != nil && *sec.ChildWfID != "" {
+			lessons[i], lessonHasRealRun[i] = d.evaluateNestedCustomWorkflow(
+				target, sec, title, depth, cache, visitingTargets, visitedWf,
+			)
+			continue
+		}
+
 		secKey := base + "/" + sec.ID
 		if nestedDef, isNested := LookupNestedSection(secKey); isNested {
-			lessons[i], lessonHasRealRun[i] = d.evaluateNestedLesson(target, sec, title, nestedDef, cache, visiting)
+			lessons[i], lessonHasRealRun[i] = d.evaluateNestedLesson(target, sec, title, nestedDef, depth, cache, visitingTargets)
 			continue
 		}
 
@@ -1617,8 +1754,88 @@ func (d *progressBatchData) computeTarget(targetID string, cache map[string]*Tar
 		allDone:      allDone,
 		noneDone:     noneDone,
 	}
-	cache[targetID] = res
 	return res
+}
+
+func (d *progressBatchData) evaluateNestedCustomWorkflow(
+	target targetRowInfo,
+	sec effectiveSection,
+	title string,
+	depth int,
+	cache map[string]*TargetProgress,
+	visitingTargets map[string]bool,
+	visitedWf map[string]bool,
+) (LessonProgress, bool) {
+	refID := strings.TrimSpace(*sec.ChildWfID)
+	nested := &NestedProgress{
+		Over:       "lessons",
+		WorkflowID: sec.ChildWfID,
+	}
+	lp := LessonProgress{
+		Path:   sec.ID,
+		Title:  title,
+		State:  "open",
+		Nested: nested,
+	}
+
+	// Never trust saved data: stop strictly at level 5 or on any repeat.
+	if depth >= maxWorkflowNestingLevels || visitedWf[refID] {
+		return lp, false
+	}
+	childSections, childWfID := d.effectiveSectionsForWorkflow(target.Type, refID)
+	if childWfID == nil || len(childSections) > d.unfoldLeft {
+		return lp, false
+	}
+	d.unfoldLeft -= len(childSections)
+
+	nextVisited := make(map[string]bool, len(visitedWf)+1)
+	for k, v := range visitedWf {
+		nextVisited[k] = v
+	}
+	nextVisited[refID] = true
+
+	sub := d.evaluateWorkflowOnTarget(target, childSections, childWfID, depth+1, cache, visitingTargets, nextVisited)
+	nested.Found = sub.LessonsTotal
+	nested.Finished = sub.LessonsDone
+	nested.LessonsEach = sub.LessonsTotal
+	nested.Lessons = sub.Lessons
+	if len(sub.Lessons) <= 40 {
+		percents := make([]int, 0, len(sub.Lessons))
+		for _, sl := range sub.Lessons {
+			if sl.State == "skipped" || sl.State == "nothing" {
+				continue
+			}
+			percents = append(percents, sl.Percent)
+		}
+		nested.Percents = percents
+	}
+
+	hasRealProgress := sub.rawPercent > 0 || sub.LessonsDone > 0
+	stepKey := "custom/" + sec.SourceWfID + "/" + sec.ID
+	if m, ok := d.getMark(target.ID, stepKey); ok && m.State == "skipped" && !hasRealProgress {
+		lp.State = "skipped"
+		lp.Percent = 0
+		lp.rawPercent = 0
+		return lp, false
+	}
+
+	if sub.LessonsTotal == 0 {
+		lp.State = "skipped"
+		lp.Percent = 0
+		lp.rawPercent = 0
+		return lp, false
+	}
+
+	lp.rawPercent = sub.rawPercent
+	lp.Percent = sub.Percent
+	lp.StepsDone = sub.LessonsDone
+	lp.StepsTotal = sub.LessonsTotal
+	if sub.allDone {
+		lp.State = "done"
+	} else {
+		lp.State = "open"
+	}
+	return lp, hasRealProgress
 }
 
 func (d *progressBatchData) evaluateNestedLesson(
@@ -1626,6 +1843,7 @@ func (d *progressBatchData) evaluateNestedLesson(
 	sec effectiveSection,
 	title string,
 	nestedDef LessonNestedDef,
+	depth int,
 	cache map[string]*TargetProgress,
 	visiting map[string]bool,
 ) (LessonProgress, bool) {
@@ -1649,8 +1867,8 @@ func (d *progressBatchData) evaluateNestedLesson(
 		var childRaw float64
 		childPct := 0
 		childDone := false
-		if ch.TargetID != "" {
-			if cp := d.computeTarget(ch.TargetID, cache, visiting); cp != nil {
+		if ch.TargetID != "" && depth < maxWorkflowNestingLevels {
+			if cp := d.computeTargetAtDepth(ch.TargetID, depth+1, cache, visiting); cp != nil {
 				childRaw = cp.rawPercent
 				childPct = cp.Percent
 				childDone = cp.allDone && cp.LessonsTotal > 0
@@ -1897,6 +2115,54 @@ func HandlePutScopeTargetProgressMark(w http.ResponseWriter, r *http.Request) {
 		}
 		if state == "done" && !stepDef.AllowsUserDone {
 			WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Tool steps are finished by running the tool, not by marking done")
+			return
+		}
+	} else if strings.HasPrefix(stepKey, "custom/") {
+		if rawItem != "" {
+			WriteError(w, http.StatusBadRequest, "unexpected_item", "item is only allowed on nested workflow target steps")
+			return
+		}
+		parts := strings.Split(stepKey, "/")
+		if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+			WriteError(w, http.StatusBadRequest, "unknown_step", "Invalid custom step key")
+			return
+		}
+		wfID, stepID := parts[1], parts[2]
+		if _, uerr := uuid.Parse(wfID); uerr != nil {
+			WriteError(w, http.StatusBadRequest, "unknown_step", "Invalid workflow ID in custom step key")
+			return
+		}
+		var wfBase string
+		var stepsRaw []byte
+		if qerr := dbPool.QueryRow(ctx, `SELECT base, steps FROM custom_workflows WHERE id = $1::uuid`, wfID).Scan(&wfBase, &stepsRaw); qerr != nil {
+			WriteError(w, http.StatusBadRequest, "unknown_step", "Custom workflow not found")
+			return
+		}
+		if !strings.EqualFold(wfBase, targetBase) {
+			WriteError(w, http.StatusBadRequest, "step_target_mismatch", "Custom step key does not belong to this target workflow")
+			return
+		}
+		var wfSteps []CustomWorkflowStep
+		_ = json.Unmarshal(stepsRaw, &wfSteps)
+		var matched *CustomWorkflowStep
+		for i := range wfSteps {
+			if wfSteps[i].ID == stepID {
+				matched = &wfSteps[i]
+				break
+			}
+		}
+		if matched == nil {
+			WriteError(w, http.StatusBadRequest, "unknown_step", "Unknown custom step key")
+			return
+		}
+		kind := strings.ToLower(strings.TrimSpace(matched.Kind))
+		if kind == "workflow" {
+			if state == "done" {
+				WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Nested workflows cannot be marked done by hand")
+				return
+			}
+		} else if kind != "manual" {
+			WriteError(w, http.StatusBadRequest, "unknown_step", "Custom step key must refer to a manual or nested workflow step")
 			return
 		}
 	} else {

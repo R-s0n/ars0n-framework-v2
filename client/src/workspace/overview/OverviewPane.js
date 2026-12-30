@@ -290,12 +290,16 @@ export default function OverviewPane({
     );
   })();
   const nextLessonProgress = nextSection ? lessonByPath.get(nextSection.id) : null;
-  const nextIsNested = Boolean(nextSection?.kind === 'workflow' || nextLessonProgress?.nested);
+  const nextIsNested = Boolean(
+    nextSection?.kind === 'workflow' ||
+      nextSection?.kind === 'custom-workflow' ||
+      nextLessonProgress?.nested
+  );
 
   // Quiet second link when Up next is a nested workflow: next open non-nested lesson.
   const quietAlternativeSection = nextIsNested
     ? orderedSections.find((s) => {
-        if (s.id === nextSection?.id || s.kind === 'workflow') return false;
+        if (s.id === nextSection?.id || s.kind === 'workflow' || s.kind === 'custom-workflow') return false;
         const lp = lessonByPath.get(s.id);
         return !lp || (lp.state === 'open' && !lp.locked);
       }) || null
@@ -306,8 +310,15 @@ export default function OverviewPane({
     if (!nextSection) return '';
     if (nextIsNested && nextLessonProgress?.nested) {
       const n = nextLessonProgress.nested;
+      if (n.over === 'lessons') {
+        const count = n.found || 0;
+        return `A nested workflow with ${formatCount(count)} ${count === 1 ? 'lesson' : 'lessons'} on this target.`;
+      }
       const noun = childNounFor(n.child_type, n.found);
       return `${formatCount(n.found)} ${noun} are waiting, each with its own ${n.lessons_each} lessons.`;
+    }
+    if (nextSection.kind === 'manual') {
+      return 'A step you do by hand, then mark as done.';
     }
     const lt = getLessonText(wfKey, nextSection.id);
     return lt?.why || nextSection.summary || '';
@@ -547,7 +558,7 @@ export default function OverviewPane({
           {orderedSections.map((sec) => {
             const idx = displayIndex(sec, workflow);
             const lp = lessonByPath.get(sec.id) || null;
-            const isNested = sec.kind === 'workflow' || Boolean(lp?.nested);
+            const isNested = sec.kind === 'workflow' || sec.kind === 'custom-workflow' || Boolean(lp?.nested);
             const isLocked = Boolean(
               lp?.locked ||
                 (!lp && sec.needs && ws?.sectionLocks?.[sec.id]?.locked)
@@ -559,6 +570,9 @@ export default function OverviewPane({
             let infoText = '';
             if (isLocked && needsMeta) {
               infoText = needsMeta.railHint;
+            } else if (isNested && lp?.nested?.over === 'lessons') {
+              const cnt = lp.nested.found || sec.nestedWorkflow?.sections?.length || 0;
+              infoText = `A whole workflow: ${formatCount(cnt)} ${cnt === 1 ? 'lesson' : 'lessons'} on this target`;
             } else if (isNested && lp?.nested) {
               const n = lp.nested;
               infoText = `A whole workflow: ${n.lessons_each} lessons for each of ${formatCount(n.found)} ${childNounFor(n.child_type, n.found)}`;
@@ -568,6 +582,8 @@ export default function OverviewPane({
               infoText = "Every step skipped, so it doesn't count";
             } else if (lp?.state === 'nothing') {
               infoText = 'Nothing to do here';
+            } else if (sec.kind === 'manual') {
+              infoText = lp ? `${lp.steps_done} of ${lp.steps_total} steps · Step by hand` : 'Step by hand';
             } else if (lp) {
               infoText = `${lp.steps_done} of ${lp.steps_total} steps`;
               if (hasFoundVal && hl.unit) {

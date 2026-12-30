@@ -5,19 +5,36 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5"
 )
 
-const maxCustomWorkflowBodyBytes = 64 * 1024
+const (
+	maxCustomWorkflowBodyBytes = 64 * 1024
+	maxWorkflowImportBodyBytes = 256 * 1024
+	maxWorkflowImportCount     = 20
+	maxWorkflowNestingLevels   = 5
+	maxManualStepNoteRunes     = 2000
+
+	// Lessons in one workflow, counting every workflow inside it. Five levels of 100 steps that all
+	// name the next workflow fit in a 23 KB file and unfold to 10^10 lessons.
+	maxWorkflowUnfoldedLessons = 500
+
+	// Single advisory lock key ("ars0n_wf") serializing every workflow graph mutation,
+	// import, delete, and target/child workflow depth check inside its transaction.
+	customWorkflowGraphLockKey int64 = 0x617273306e5f7766
+)
 
 var (
 	workflowSlugRe     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
@@ -25,10 +42,13 @@ var (
 )
 
 // CustomWorkflowStep is one entry in custom_workflows.steps JSONB.
+// Old saved workflows have empty Kind and keep working without data migration.
 type CustomWorkflowStep struct {
 	ID         string   `json:"id"`
+	Kind       string   `json:"kind,omitempty"` // "" (built-in) | "manual" | "workflow"
 	Parent     *string  `json:"parent"`
 	Title      string   `json:"title,omitempty"`
+	Note       string   `json:"note,omitempty"`
 	OffTools   []string `json:"off_tools,omitempty"`
 	WorkflowID *string  `json:"workflow_id,omitempty"`
 }
@@ -43,6 +63,7 @@ type CustomWorkflow struct {
 	CreatedAt  time.Time            `json:"created_at"`
 	UpdatedAt  time.Time            `json:"updated_at"`
 	UsageCount int                  `json:"usage_count"`
+	UsedIn     []string             `json:"used_in,omitempty"`
 	CanEdit    bool                 `json:"can_edit"`
 }
 
@@ -52,8 +73,53 @@ type customWorkflowUpsertReq struct {
 	Steps []CustomWorkflowStep `json:"steps"`
 }
 
+func cleanPlainText(raw string, keepNewlines bool) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if r == '\r' {
+			continue
+		}
+		if r == '\n' || r == '\t' {
+			if keepNewlines {
+				b.WriteRune(r)
+			} else {
+				b.WriteRune(' ')
+			}
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func builtInNestedChildBase(parentBase, stepID string) string {
+	switch strings.ToLower(strings.TrimSpace(parentBase)) + "/" + strings.TrimSpace(stepID) {
+	case "company/wildcard-workflow":
+		return "wildcard"
+	case "company/url-workflow", "wildcard/url-workflow":
+		return "url"
+	default:
+		return ""
+	}
+}
+
+func defaultWorkflowHeight(base string) int {
+	switch strings.ToLower(strings.TrimSpace(base)) {
+	case "company":
+		return 3 // Company -> Wildcard -> URL
+	case "wildcard":
+		return 2 // Wildcard -> URL
+	default:
+		return 1 // URL
+	}
+}
+
 func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string, []CustomWorkflowStep, string) {
-	name := strings.TrimSpace(req.Name)
+	name := cleanPlainText(req.Name, false)
 	if len([]rune(name)) < 1 || len([]rune(name)) > 60 {
 		return "", "", nil, "Workflow name must be between 1 and 60 characters"
 	}
@@ -82,6 +148,11 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			return "", "", nil, "Duplicate step id in workflow: " + id
 		}
 
+		kind := strings.ToLower(strings.TrimSpace(raw.Kind))
+		if kind != "" && kind != "manual" && kind != "workflow" {
+			return "", "", nil, "Invalid step kind on step " + id + ": " + raw.Kind
+		}
+
 		var parentPtr *string
 		depth := 1
 		if raw.Parent != nil {
@@ -100,52 +171,473 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			}
 		}
 
-		title := strings.TrimSpace(raw.Title)
+		title := cleanPlainText(raw.Title, false)
 		if len([]rune(title)) > 36 {
 			return "", "", nil, "Step title cannot exceed 36 characters: " + id
 		}
 
+		var note string
 		var offTools []string
-		if len(raw.OffTools) > 0 {
-			seenTools := make(map[string]bool, len(raw.OffTools))
-			for _, tk := range raw.OffTools {
-				tClean := strings.TrimSpace(tk)
-				if tClean == "" {
-					continue
-				}
-				if !workflowToolSlugRe.MatchString(tClean) {
-					return "", "", nil, "Invalid tool key in off_tools: " + tClean
-				}
-				if !seenTools[tClean] {
-					seenTools[tClean] = true
-					offTools = append(offTools, tClean)
+		var wfIDPtr *string
+
+		switch kind {
+		case "manual":
+			if len([]rune(title)) < 1 {
+				return "", "", nil, "Manual step requires a title: " + id
+			}
+			note = cleanPlainText(raw.Note, true)
+			if len([]rune(note)) > maxManualStepNoteRunes {
+				return "", "", nil, fmt.Sprintf("Step note cannot exceed %d characters: %s", maxManualStepNoteRunes, id)
+			}
+			if raw.WorkflowID != nil && strings.TrimSpace(*raw.WorkflowID) != "" {
+				return "", "", nil, "Manual step cannot reference a workflow: " + id
+			}
+
+		case "workflow":
+			if raw.WorkflowID == nil || strings.TrimSpace(*raw.WorkflowID) == "" {
+				return "", "", nil, "Nested workflow step requires workflow_id: " + id
+			}
+			w := strings.TrimSpace(*raw.WorkflowID)
+			if _, err := uuid.Parse(w); err != nil {
+				return "", "", nil, "Invalid workflow_id on step " + id
+			}
+			wCopy := w
+			wfIDPtr = &wCopy
+
+		default:
+			if len(raw.OffTools) > 0 {
+				seenTools := make(map[string]bool, len(raw.OffTools))
+				for _, tk := range raw.OffTools {
+					tClean := strings.TrimSpace(tk)
+					if tClean == "" {
+						continue
+					}
+					if !workflowToolSlugRe.MatchString(tClean) {
+						return "", "", nil, "Invalid tool key in off_tools: " + tClean
+					}
+					if !seenTools[tClean] {
+						seenTools[tClean] = true
+						offTools = append(offTools, tClean)
+					}
 				}
 			}
-		}
 
-		var wfIDPtr *string
-		if raw.WorkflowID != nil {
-			w := strings.TrimSpace(*raw.WorkflowID)
-			if w != "" {
-				if _, err := uuid.Parse(w); err != nil {
-					return "", "", nil, "Invalid child workflow_id on step " + id
+			if raw.WorkflowID != nil {
+				w := strings.TrimSpace(*raw.WorkflowID)
+				if w != "" {
+					if _, err := uuid.Parse(w); err != nil {
+						return "", "", nil, "Invalid child workflow_id on step " + id
+					}
+					if builtInNestedChildBase(base, id) == "" {
+						return "", "", nil, "Only nested workflow steps can set a child workflow_id: " + id
+					}
+					wCopy := w
+					wfIDPtr = &wCopy
 				}
-				wCopy := w
-				wfIDPtr = &wCopy
 			}
 		}
 
 		seen[id] = depth
 		cleaned = append(cleaned, CustomWorkflowStep{
 			ID:         id,
+			Kind:       kind,
 			Parent:     parentPtr,
 			Title:      title,
+			Note:       note,
 			OffTools:   offTools,
 			WorkflowID: wfIDPtr,
 		})
 	}
 
 	return name, base, cleaned, ""
+}
+
+func lockWorkflowGraphTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, customWorkflowGraphLockKey)
+	return err
+}
+
+func loadAllWorkflowsTx(ctx context.Context, tx pgx.Tx) (map[string]CustomWorkflow, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text, name, base, steps FROM custom_workflows`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[string]CustomWorkflow{}
+	for rows.Next() {
+		var wf CustomWorkflow
+		var rawSteps []byte
+		if err := rows.Scan(&wf.ID, &wf.Name, &wf.Base, &rawSteps); err != nil {
+			return nil, err
+		}
+		wf.Base = strings.ToLower(strings.TrimSpace(wf.Base))
+		wf.Steps = []CustomWorkflowStep{}
+		_ = json.Unmarshal(rawSteps, &wf.Steps)
+		out[wf.ID] = wf
+	}
+	return out, rows.Err()
+}
+
+type wfGraphEdge struct {
+	targetID      string
+	defaultHeight int  // > 0 when referencing a built-in default workflow instead of a custom UUID
+	sameTarget    bool // its lessons are worked on the same target, so they count toward the parent
+}
+
+func workflowOutgoingEdges(wf CustomWorkflow) []wfGraphEdge {
+	var edges []wfGraphEdge
+	for _, st := range wf.Steps {
+		kind := strings.ToLower(strings.TrimSpace(st.Kind))
+		if kind == "workflow" {
+			if st.WorkflowID != nil && strings.TrimSpace(*st.WorkflowID) != "" {
+				edges = append(edges, wfGraphEdge{targetID: strings.TrimSpace(*st.WorkflowID), sameTarget: true})
+			}
+			continue
+		}
+		if kind == "" {
+			if childBase := builtInNestedChildBase(wf.Base, st.ID); childBase != "" {
+				if st.WorkflowID != nil && strings.TrimSpace(*st.WorkflowID) != "" {
+					edges = append(edges, wfGraphEdge{targetID: strings.TrimSpace(*st.WorkflowID)})
+				} else {
+					edges = append(edges, wfGraphEdge{defaultHeight: defaultWorkflowHeight(childBase)})
+				}
+			}
+		}
+	}
+	return edges
+}
+
+// validateWorkflowGraph checks references, cycles, and the 5-level maximum nesting depth across
+// the entire workflow graph (including every ancestor workflow containing an edited workflow)
+// and any scope_targets referencing those workflows.
+// Returns (httpStatus, userMessage); httpStatus == 0 means valid.
+func validateWorkflowGraphTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	overrides map[string]CustomWorkflow,
+	targetOverrideID string,
+	targetOverrideWfID *string,
+) (int, string) {
+	allWfs, err := loadAllWorkflowsTx(ctx, tx)
+	if err != nil {
+		log.Printf("[WORKFLOWS] load graph failed: %v", err)
+		return http.StatusInternalServerError, "Failed to validate workflow graph"
+	}
+	for id, wf := range overrides {
+		wf.Base = strings.ToLower(strings.TrimSpace(wf.Base))
+		allWfs[id] = wf
+	}
+
+	// 1. Validate every referenced workflow exists and has the right base on all overridden workflows.
+	for _, wf := range overrides {
+		for _, st := range wf.Steps {
+			kind := strings.ToLower(strings.TrimSpace(st.Kind))
+			if st.WorkflowID == nil || strings.TrimSpace(*st.WorkflowID) == "" {
+				continue
+			}
+			refID := strings.TrimSpace(*st.WorkflowID)
+			refWf, exists := allWfs[refID]
+			if !exists {
+				return http.StatusBadRequest, "Referenced workflow was not found: " + refID
+			}
+			if kind == "workflow" {
+				if !strings.EqualFold(refWf.Base, wf.Base) {
+					return http.StatusBadRequest, fmt.Sprintf("Workflow %q uses %s, which does not match %s.", refWf.Name, refWf.Base, wf.Base)
+				}
+			} else if kind == "" {
+				expected := builtInNestedChildBase(wf.Base, st.ID)
+				if expected == "" {
+					return http.StatusBadRequest, "Only nested workflow steps can set a child workflow_id: " + st.ID
+				}
+				if !strings.EqualFold(refWf.Base, expected) {
+					return http.StatusBadRequest, fmt.Sprintf("Workflow %q uses %s, which does not match %s.", refWf.Name, refWf.Base, expected)
+				}
+			}
+		}
+	}
+
+	// 2. Cycle detection across the whole graph (3-color DFS) plus height computation.
+	// color: 0 = unvisited, 1 = visiting, 2 = done
+	color := make(map[string]int, len(allWfs))
+	heights := make(map[string]int, len(allWfs))
+	sizes := make(map[string]int, len(allWfs)) // lessons with everything unfolded, stops counting past the limit
+
+	var dfs func(id string) (int, string)
+	dfs = func(id string) (int, string) {
+		if color[id] == 2 {
+			return heights[id], ""
+		}
+		color[id] = 1
+		wf := allWfs[id]
+		h := 1
+		size := len(wf.Steps)
+		for _, edge := range workflowOutgoingEdges(wf) {
+			if edge.defaultHeight > 0 {
+				if 1+edge.defaultHeight > h {
+					h = 1 + edge.defaultHeight
+				}
+				continue
+			}
+			childWf, ok := allWfs[edge.targetID]
+			if !ok {
+				continue
+			}
+			if color[edge.targetID] == 1 {
+				return 0, fmt.Sprintf("A workflow cannot contain itself (cycle through %s).", childWf.Name)
+			}
+			ch, cycleErr := dfs(edge.targetID)
+			if cycleErr != "" {
+				return 0, cycleErr
+			}
+			if 1+ch > h {
+				h = 1 + ch
+			}
+			if edge.sameTarget {
+				size = min(size+sizes[edge.targetID], maxWorkflowUnfoldedLessons+1)
+			}
+		}
+		color[id] = 2
+		heights[id] = h
+		sizes[id] = size
+		return h, ""
+	}
+
+	// Deterministic order so error messages are reproducible.
+	sortedIDs := make([]string, 0, len(allWfs))
+	for id := range allWfs {
+		sortedIDs = append(sortedIDs, id)
+	}
+	sort.Slice(sortedIDs, func(i, j int) bool {
+		if allWfs[sortedIDs[i]].Name != allWfs[sortedIDs[j]].Name {
+			return allWfs[sortedIDs[i]].Name < allWfs[sortedIDs[j]].Name
+		}
+		return sortedIDs[i] < sortedIDs[j]
+	})
+
+	for _, id := range sortedIDs {
+		if color[id] == 0 {
+			if _, cycleErr := dfs(id); cycleErr != "" {
+				return http.StatusBadRequest, cycleErr
+			}
+		}
+	}
+
+	// Check which workflows reach any overridden workflow so ancestor breaks report the parent's name first.
+	reachesOverride := map[string]bool{}
+	if len(overrides) > 0 {
+		var checkReaches func(id string, seen map[string]bool) bool
+		checkReaches = func(id string, seen map[string]bool) bool {
+			if _, isOver := overrides[id]; isOver {
+				return true
+			}
+			if seen[id] {
+				return false
+			}
+			seen[id] = true
+			for _, edge := range workflowOutgoingEdges(allWfs[id]) {
+				if edge.targetID != "" && checkReaches(edge.targetID, seen) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, id := range sortedIDs {
+			if checkReaches(id, map[string]bool{}) {
+				reachesOverride[id] = true
+			}
+		}
+	}
+
+	tooBig := func(id string) string {
+		if h := heights[id]; h > maxWorkflowNestingLevels {
+			return fmt.Sprintf("%s would be %d levels deep. The limit is %d.", allWfs[id].Name, h, maxWorkflowNestingLevels)
+		}
+		if sizes[id] > maxWorkflowUnfoldedLessons {
+			return fmt.Sprintf("%s would hold more than %d lessons, counting the workflows inside it.", allWfs[id].Name, maxWorkflowUnfoldedLessons)
+		}
+		return ""
+	}
+
+	// Report any ancestor workflow that exceeds a limit first, then overridden workflows.
+	for _, id := range sortedIDs {
+		if _, isOver := overrides[id]; isOver {
+			continue
+		}
+		if len(overrides) > 0 && !reachesOverride[id] {
+			continue
+		}
+		if msg := tooBig(id); msg != "" {
+			return http.StatusBadRequest, msg
+		}
+	}
+	for _, id := range sortedIDs {
+		if _, isOver := overrides[id]; !isOver {
+			continue
+		}
+		if msg := tooBig(id); msg != "" {
+			return http.StatusBadRequest, msg
+		}
+	}
+
+	// 3. Also check target ancestor chains in scope_targets so a nested child target's workflow
+	// cannot push its root target beyond 5 levels deep.
+	type stNode struct {
+		id         string
+		name       string
+		targetType string
+		parentID   string
+		workflowID string
+	}
+	stRows, err := tx.Query(ctx, `SELECT id::text, scope_target, type, COALESCE(parent_id::text, ''), COALESCE(workflow_id::text, '') FROM scope_targets`)
+	if err != nil {
+		log.Printf("[WORKFLOWS] load targets for depth check failed: %v", err)
+		return http.StatusInternalServerError, "Failed to validate target workflow depth"
+	}
+	targets := map[string]stNode{}
+	for stRows.Next() {
+		var n stNode
+		if stRows.Scan(&n.id, &n.name, &n.targetType, &n.parentID, &n.workflowID) == nil {
+			targets[n.id] = n
+		}
+	}
+	stRows.Close()
+
+	if targetOverrideID != "" {
+		if n, ok := targets[targetOverrideID]; ok {
+			if targetOverrideWfID != nil {
+				n.workflowID = strings.TrimSpace(*targetOverrideWfID)
+			} else {
+				n.workflowID = ""
+			}
+			targets[targetOverrideID] = n
+		}
+	}
+
+	checkTarget := func(n stNode) (int, string) {
+		if n.workflowID == "" {
+			return 0, ""
+		}
+		wfHeight, ok := heights[n.workflowID]
+		if !ok {
+			return 0, ""
+		}
+		// Count distinct target ancestors above n.
+		ancCount := 0
+		rootName := n.name
+		seen := map[string]bool{n.id: true}
+		curr := n.parentID
+		for curr != "" && !seen[curr] && ancCount < 10 {
+			seen[curr] = true
+			p, exists := targets[curr]
+			if !exists {
+				break
+			}
+			ancCount++
+			rootName = p.name
+			curr = p.parentID
+		}
+		total := ancCount + wfHeight
+		if total > maxWorkflowNestingLevels {
+			return http.StatusBadRequest, fmt.Sprintf("%s would be %d levels deep. The limit is %d.", rootName, total, maxWorkflowNestingLevels)
+		}
+		return 0, ""
+	}
+
+	if targetOverrideID != "" {
+		if n, ok := targets[targetOverrideID]; ok {
+			if code, msg := checkTarget(n); code != 0 {
+				return code, msg
+			}
+		}
+	} else if len(overrides) > 0 {
+		for _, n := range targets {
+			if n.workflowID != "" && reachesOverride[n.workflowID] {
+				if code, msg := checkTarget(n); code != 0 {
+					return code, msg
+				}
+			}
+		}
+	}
+
+	return 0, ""
+}
+
+// ValidateChildWorkflowDepthTx verifies under the workflow graph advisory lock that assigning
+// childWorkflowID to a child target created under parentID does not exceed 5 workflow levels.
+func ValidateChildWorkflowDepthTx(ctx context.Context, tx pgx.Tx, parentID, childWorkflowID string) (int, string) {
+	if strings.TrimSpace(childWorkflowID) == "" {
+		return 0, ""
+	}
+	if err := lockWorkflowGraphTx(ctx, tx); err != nil {
+		return http.StatusInternalServerError, "Failed to lock workflow graph"
+	}
+	allWfs, err := loadAllWorkflowsTx(ctx, tx)
+	if err != nil {
+		return http.StatusInternalServerError, "Failed to load workflows"
+	}
+	if _, ok := allWfs[childWorkflowID]; !ok {
+		return 0, ""
+	}
+
+	// Compute height of childWorkflowID with cycle guard.
+	known := map[string]int{}
+	var heightOf func(id string, visiting map[string]bool) int
+	heightOf = func(id string, visiting map[string]bool) int {
+		if h, ok := known[id]; ok {
+			return h
+		}
+		if visiting[id] {
+			return 1
+		}
+		visiting[id] = true
+		defer delete(visiting, id)
+		h := 1
+		for _, edge := range workflowOutgoingEdges(allWfs[id]) {
+			if edge.defaultHeight > 0 {
+				if 1+edge.defaultHeight > h {
+					h = 1 + edge.defaultHeight
+				}
+				continue
+			}
+			if _, exists := allWfs[edge.targetID]; !exists {
+				continue
+			}
+			ch := heightOf(edge.targetID, visiting)
+			if 1+ch > h {
+				h = 1 + ch
+			}
+		}
+		known[id] = h
+		return h
+	}
+	wfHeight := heightOf(childWorkflowID, map[string]bool{})
+
+	// Count parentID plus its ancestors (so child sits at depth ancCount + 1).
+	ancCount := 0
+	rootName := ""
+	seen := map[string]bool{}
+	curr := parentID
+	for curr != "" && !seen[curr] && ancCount < 10 {
+		seen[curr] = true
+		var name string
+		var nextParent sql.NullString
+		if err := tx.QueryRow(ctx, `SELECT scope_target, parent_id::text FROM scope_targets WHERE id = $1`, curr).Scan(&name, &nextParent); err != nil {
+			break
+		}
+		ancCount++
+		rootName = name
+		curr = nextParent.String
+	}
+
+	total := ancCount + wfHeight
+	if total > maxWorkflowNestingLevels {
+		if rootName == "" {
+			rootName = "This target"
+		}
+		return http.StatusBadRequest, fmt.Sprintf("%s would be %d levels deep. The limit is %d.", rootName, total, maxWorkflowNestingLevels)
+	}
+	return 0, ""
 }
 
 func decodeLimitedWorkflowBody(w http.ResponseWriter, r *http.Request) (*customWorkflowUpsertReq, int, string) {
@@ -217,6 +709,29 @@ func HandleListCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 		list = append(list, wf)
 	}
 
+	// Annotate UsedIn (names of parent workflows referencing each workflow).
+	usedIn := map[string][]string{}
+	for _, parent := range list {
+		seen := map[string]bool{}
+		for _, st := range parent.Steps {
+			if st.WorkflowID == nil || strings.TrimSpace(*st.WorkflowID) == "" {
+				continue
+			}
+			cid := strings.TrimSpace(*st.WorkflowID)
+			if cid == parent.ID || seen[cid] {
+				continue
+			}
+			seen[cid] = true
+			usedIn[cid] = append(usedIn[cid], parent.Name)
+		}
+	}
+	for i := range list {
+		if parents := usedIn[list[i].ID]; len(parents) > 0 {
+			sort.Strings(parents)
+			list[i].UsedIn = parents
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(list)
@@ -224,6 +739,7 @@ func HandleListCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 
 // HandleCreateCustomWorkflow handles POST /workflows.
 func HandleCreateCustomWorkflow(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	req, status, msg := decodeLimitedWorkflowBody(w, r)
 	if status != 0 {
 		http.Error(w, msg, status)
@@ -246,25 +762,51 @@ func HandleCreateCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user := AuthUserFromContext(r.Context())
+	user := AuthUserFromContext(ctx)
 	var createdBy interface{}
 	if user != nil && user.ID != "" {
 		createdBy = user.ID
 	}
 
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		http.Error(w, "Failed to start transaction", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockWorkflowGraphTx(ctx, tx); err != nil {
+		http.Error(w, "Failed to lock workflow graph", http.StatusInternalServerError)
+		return
+	}
+
+	newID := uuid.New().String()
+	overrides := map[string]CustomWorkflow{
+		newID: {ID: newID, Name: name, Base: base, Steps: steps},
+	}
+	if gCode, gMsg := validateWorkflowGraphTx(ctx, tx, overrides, "", nil); gCode != 0 {
+		http.Error(w, gMsg, gCode)
+		return
+	}
+
 	var wf CustomWorkflow
 	var createdByStr string
-	err = dbPool.QueryRow(r.Context(), `
-		INSERT INTO custom_workflows (name, base, steps, created_by)
-		VALUES ($1, $2, $3::jsonb, $4)
+	err = tx.QueryRow(ctx, `
+		INSERT INTO custom_workflows (id, name, base, steps, created_by)
+		VALUES ($1::uuid, $2, $3, $4::jsonb, $5)
 		RETURNING id::text, name, base, COALESCE(created_by::text, ''), created_at, updated_at`,
-		name, base, string(stepsJSON), createdBy).
+		newID, name, base, string(stepsJSON), createdBy).
 		Scan(&wf.ID, &wf.Name, &wf.Base, &createdByStr, &wf.CreatedAt, &wf.UpdatedAt)
 	if err != nil {
 		log.Printf("[WORKFLOWS] create failed: %v", err)
 		http.Error(w, "Failed to create workflow", http.StatusInternalServerError)
 		return
 	}
+	if err := tx.Commit(ctx); err != nil {
+		http.Error(w, "Failed to save workflow", http.StatusInternalServerError)
+		return
+	}
+
 	wf.CreatedBy = createdByStr
 	wf.Steps = steps
 	wf.CanEdit = true
@@ -283,9 +825,27 @@ func HandleUpdateCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req, status, msg := decodeLimitedWorkflowBody(w, r)
+	if status != 0 {
+		http.Error(w, msg, status)
+		return
+	}
+
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		http.Error(w, "Failed to start transaction", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockWorkflowGraphTx(ctx, tx); err != nil {
+		http.Error(w, "Failed to lock workflow graph", http.StatusInternalServerError)
+		return
+	}
+
 	var existingBase string
 	var createdBy sql.NullString
-	err := dbPool.QueryRow(ctx, `SELECT base, created_by::text FROM custom_workflows WHERE id = $1`, id).Scan(&existingBase, &createdBy)
+	err = tx.QueryRow(ctx, `SELECT base, created_by::text FROM custom_workflows WHERE id = $1`, id).Scan(&existingBase, &createdBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "Workflow not found", http.StatusNotFound)
 		return
@@ -301,11 +861,6 @@ func HandleUpdateCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, status, msg := decodeLimitedWorkflowBody(w, r)
-	if status != 0 {
-		http.Error(w, msg, status)
-		return
-	}
 	if strings.TrimSpace(req.Base) == "" {
 		req.Base = existingBase
 	}
@@ -324,10 +879,22 @@ func HandleUpdateCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to encode steps", http.StatusInternalServerError)
 		return
 	}
+	if len(stepsJSON) > maxCustomWorkflowBodyBytes {
+		http.Error(w, "Workflow steps exceed 64 KB limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	overrides := map[string]CustomWorkflow{
+		id: {ID: id, Name: name, Base: base, Steps: steps},
+	}
+	if gCode, gMsg := validateWorkflowGraphTx(ctx, tx, overrides, "", nil); gCode != 0 {
+		http.Error(w, gMsg, gCode)
+		return
+	}
 
 	var wf CustomWorkflow
 	var cb string
-	err = dbPool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		UPDATE custom_workflows
 		   SET name = $2, steps = $3::jsonb, updated_at = NOW()
 		 WHERE id = $1
@@ -339,6 +906,11 @@ func HandleUpdateCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to update workflow", http.StatusInternalServerError)
 		return
 	}
+	if err := tx.Commit(ctx); err != nil {
+		http.Error(w, "Failed to save workflow", http.StatusInternalServerError)
+		return
+	}
+
 	wf.CreatedBy = cb
 	wf.Steps = steps
 	wf.CanEdit = true
@@ -349,6 +921,7 @@ func HandleUpdateCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleDeleteCustomWorkflow handles DELETE /workflows/{id}.
+// Refuses with 409 Conflict listing parent workflow names if any other workflow uses this one.
 func HandleDeleteCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := strings.TrimSpace(mux.Vars(r)["id"])
@@ -357,8 +930,20 @@ func HandleDeleteCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		http.Error(w, "Failed to start transaction", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockWorkflowGraphTx(ctx, tx); err != nil {
+		http.Error(w, "Failed to lock workflow graph", http.StatusInternalServerError)
+		return
+	}
+
 	var createdBy sql.NullString
-	err := dbPool.QueryRow(ctx, `SELECT created_by::text FROM custom_workflows WHERE id = $1`, id).Scan(&createdBy)
+	err = tx.QueryRow(ctx, `SELECT created_by::text FROM custom_workflows WHERE id = $1`, id).Scan(&createdBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "Workflow not found", http.StatusNotFound)
 		return
@@ -374,8 +959,47 @@ func HandleDeleteCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := deleteCustomWorkflow(ctx, id); err != nil {
+	// Refuse deletion with 409 Conflict if any other workflow references this workflow.
+	refRows, err := tx.Query(ctx, `
+		SELECT name
+		  FROM custom_workflows
+		 WHERE id <> $1::uuid
+		   AND jsonb_typeof(steps) = 'array'
+		   AND EXISTS (
+		       SELECT 1 FROM jsonb_array_elements(steps) AS s(step)
+		        WHERE LOWER(COALESCE(s.step->>'workflow_id', '')) = LOWER($1::text)
+		   )
+		 ORDER BY name ASC`, id)
+	if err != nil {
+		http.Error(w, "Failed checking workflow references", http.StatusInternalServerError)
+		return
+	}
+	var parentNames []string
+	for refRows.Next() {
+		var pname string
+		if refRows.Scan(&pname) == nil && pname != "" {
+			parentNames = append(parentNames, pname)
+		}
+	}
+	refRows.Close()
+
+	if len(parentNames) > 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"error":   "workflow_in_use",
+			"message": "This workflow is used inside: " + strings.Join(parentNames, ", ") + ". Remove it there before deleting.",
+			"parents": parentNames,
+		})
+		return
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM custom_workflows WHERE id = $1::uuid`, id); err != nil {
 		log.Printf("[WORKFLOWS] delete %s failed: %v", id, err)
+		http.Error(w, "Failed to delete workflow", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
 		http.Error(w, "Failed to delete workflow", http.StatusInternalServerError)
 		return
 	}
@@ -385,29 +1009,281 @@ func HandleDeleteCustomWorkflow(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{"deleted": true, "id": id})
 }
 
-// deleteCustomWorkflow removes a workflow and takes it out of the child steps of the others. A step
-// that names no workflow uses the default one.
-func deleteCustomWorkflow(ctx context.Context, id string) error {
+type workflowImportItem struct {
+	ID    string               `json:"id,omitempty"`
+	Name  string               `json:"name"`
+	Base  string               `json:"base"`
+	Steps []CustomWorkflowStep `json:"steps"`
+}
+
+type workflowImportFile struct {
+	Format    string               `json:"format"`
+	Version   int                  `json:"version"`
+	ID        string               `json:"id,omitempty"`
+	Name      string               `json:"name"`
+	Base      string               `json:"base"`
+	Steps     []CustomWorkflowStep `json:"steps"`
+	Workflows []workflowImportItem `json:"workflows,omitempty"`
+}
+
+// HandleImportCustomWorkflows handles POST /workflows/import.
+// Accepts version 1 and version 2 ars0n-workflow JSON up to 256 KB and 20 workflows.
+// Always creates new workflows owned by the caller in one advisory-locked transaction.
+func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	limited := http.MaxBytesReader(w, r.Body, maxWorkflowImportBodyBytes)
+	rawBytes, err := io.ReadAll(limited)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, "Workflow import file exceeds 256 KB limit", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "Failed to read import body", http.StatusBadRequest)
+		return
+	}
+	if len(rawBytes) > maxWorkflowImportBodyBytes {
+		http.Error(w, "Workflow import file exceeds 256 KB limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	var file workflowImportFile
+	if err := json.Unmarshal(rawBytes, &file); err != nil {
+		http.Error(w, "Import file is not valid JSON", http.StatusBadRequest)
+		return
+	}
+	if file.Format != "ars0n-workflow" || (file.Version != 1 && file.Version != 2) {
+		http.Error(w, "Unsupported workflow file format. Expected ars0n-workflow version 1 or 2.", http.StatusBadRequest)
+		return
+	}
+
+	rawItems := make([]workflowImportItem, 0, 1+len(file.Workflows))
+	rootLocalID := strings.TrimSpace(file.ID)
+	if rootLocalID == "" {
+		rootLocalID = "__root__"
+	}
+	rawItems = append(rawItems, workflowImportItem{
+		ID:    rootLocalID,
+		Name:  file.Name,
+		Base:  file.Base,
+		Steps: file.Steps,
+	})
+	if file.Version == 2 && len(file.Workflows) > 0 {
+		for idx, sub := range file.Workflows {
+			lid := strings.TrimSpace(sub.ID)
+			if lid == "" {
+				http.Error(w, fmt.Sprintf("Included workflow #%d is missing an id", idx+1), http.StatusBadRequest)
+				return
+			}
+			rawItems = append(rawItems, workflowImportItem{
+				ID:    lid,
+				Name:  sub.Name,
+				Base:  sub.Base,
+				Steps: sub.Steps,
+			})
+		}
+	}
+	if len(rawItems) > maxWorkflowImportCount {
+		http.Error(w, fmt.Sprintf("Import file cannot contain more than %d workflows", maxWorkflowImportCount), http.StatusBadRequest)
+		return
+	}
+
+	// Always allocate brand-new UUIDs so imports never overwrite existing workflows.
+	localToNewID := make(map[string]string, len(rawItems))
+	localBase := make(map[string]string, len(rawItems))
+	for _, it := range rawItems {
+		if _, dup := localToNewID[it.ID]; dup {
+			http.Error(w, "Duplicate workflow id in import file: "+it.ID, http.StatusBadRequest)
+			return
+		}
+		b := strings.ToLower(strings.TrimSpace(it.Base))
+		if b != "company" && b != "wildcard" && b != "url" {
+			http.Error(w, "Unknown base workflow: "+it.Base, http.StatusBadRequest)
+			return
+		}
+		localToNewID[it.ID] = uuid.New().String()
+		localBase[it.ID] = b
+	}
+
+	catalog, _ := LoadClientCatalog()
+	validBuiltIn := map[string]map[string]bool{}
+	if catalog != nil {
+		for _, wfCat := range catalog.Workflows {
+			wb := strings.ToLower(strings.TrimSpace(wfCat.Workflow))
+			if validBuiltIn[wb] == nil {
+				validBuiltIn[wb] = map[string]bool{}
+			}
+			for _, sec := range wfCat.Sections {
+				validBuiltIn[wb][sec.ID] = true
+			}
+		}
+	}
+
 	tx, err := dbPool.Begin(ctx)
 	if err != nil {
-		return err
+		http.Error(w, "Failed to start transaction", http.StatusInternalServerError)
+		return
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `
-		UPDATE custom_workflows cw
-		   SET steps = (SELECT jsonb_agg(CASE WHEN LOWER(e.step->>'workflow_id') = LOWER($1::text)
-		                                      THEN e.step - 'workflow_id' ELSE e.step END ORDER BY e.n)
-		                  FROM jsonb_array_elements(cw.steps) WITH ORDINALITY AS e(step, n)),
-		       updated_at = NOW()
-		 WHERE jsonb_typeof(cw.steps) = 'array'
-		   AND EXISTS (SELECT 1 FROM jsonb_array_elements(cw.steps) AS s(step)
-		                WHERE LOWER(s.step->>'workflow_id') = LOWER($1::text))`, id); err != nil {
-		return err
+
+	if err := lockWorkflowGraphTx(ctx, tx); err != nil {
+		http.Error(w, "Failed to lock workflow graph", http.StatusInternalServerError)
+		return
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM custom_workflows WHERE id = $1::uuid`, id); err != nil {
-		return err
+
+	existingWfs, err := loadAllWorkflowsTx(ctx, tx)
+	if err != nil {
+		http.Error(w, "Failed to load existing workflows", http.StatusInternalServerError)
+		return
 	}
-	return tx.Commit(ctx)
+
+	var droppedIDs []string
+	var resetChildIDs []string
+	overrides := make(map[string]CustomWorkflow, len(rawItems))
+	orderedNew := make([]CustomWorkflow, 0, len(rawItems))
+
+	for _, it := range rawItems {
+		base := localBase[it.ID]
+		knownBuiltIn := validBuiltIn[base]
+
+		if it.Steps == nil {
+			http.Error(w, "Workflow steps must be a JSON array", http.StatusBadRequest)
+			return
+		}
+
+		// Filter unknown built-in step IDs and remap workflow_id references cleanly.
+		keptSteps := make([]CustomWorkflowStep, 0, len(it.Steps))
+		keptSet := map[string]bool{}
+		for _, rawStep := range it.Steps {
+			kind := strings.ToLower(strings.TrimSpace(rawStep.Kind))
+			sid := strings.TrimSpace(rawStep.ID)
+
+			if kind == "" && len(knownBuiltIn) > 0 && !knownBuiltIn[sid] {
+				if sid != "" {
+					droppedIDs = append(droppedIDs, sid)
+				}
+				continue
+			}
+
+			stepCopy := rawStep
+			stepCopy.ID = sid
+			stepCopy.Kind = kind
+			if stepCopy.Parent != nil {
+				p := strings.TrimSpace(*stepCopy.Parent)
+				if p == "" || !keptSet[p] {
+					stepCopy.Parent = nil
+				} else {
+					pCopy := p
+					stepCopy.Parent = &pCopy
+				}
+			}
+
+			if stepCopy.WorkflowID != nil && strings.TrimSpace(*stepCopy.WorkflowID) != "" {
+				origRef := strings.TrimSpace(*stepCopy.WorkflowID)
+				if remapped, inBundle := localToNewID[origRef]; inBundle {
+					rCopy := remapped
+					stepCopy.WorkflowID = &rCopy
+				} else if kind == "workflow" {
+					// Same-target nested workflow must exist either inside the bundle or on this install with matching base.
+					if ex, ok := existingWfs[origRef]; ok && strings.EqualFold(ex.Base, base) {
+						eCopy := ex.ID
+						stepCopy.WorkflowID = &eCopy
+					} else {
+						http.Error(w, "Referenced workflow is missing from import file: "+origRef, http.StatusBadRequest)
+						return
+					}
+				} else if kind == "" {
+					expected := builtInNestedChildBase(base, sid)
+					if ex, ok := existingWfs[origRef]; ok && expected != "" && strings.EqualFold(ex.Base, expected) {
+						eCopy := ex.ID
+						stepCopy.WorkflowID = &eCopy
+					} else {
+						stepCopy.WorkflowID = nil
+						resetChildIDs = append(resetChildIDs, sid)
+					}
+				}
+			}
+
+			keptSet[sid] = true
+			keptSteps = append(keptSteps, stepCopy)
+		}
+
+		name, validBase, cleanedSteps, valErr := validateCustomWorkflowPayload(&customWorkflowUpsertReq{
+			Name:  it.Name,
+			Base:  base,
+			Steps: keptSteps,
+		})
+		if valErr != "" {
+			http.Error(w, valErr, http.StatusBadRequest)
+			return
+		}
+		stepsBytes, _ := json.Marshal(cleanedSteps)
+		if len(stepsBytes) > maxCustomWorkflowBodyBytes {
+			http.Error(w, "Imported workflow exceeds 64 KB step limit: "+name, http.StatusRequestEntityTooLarge)
+			return
+		}
+
+		newID := localToNewID[it.ID]
+		wf := CustomWorkflow{
+			ID:    newID,
+			Name:  name,
+			Base:  validBase,
+			Steps: cleanedSteps,
+		}
+		overrides[newID] = wf
+		orderedNew = append(orderedNew, wf)
+	}
+
+	if gCode, gMsg := validateWorkflowGraphTx(ctx, tx, overrides, "", nil); gCode != 0 {
+		http.Error(w, gMsg, gCode)
+		return
+	}
+
+	user := AuthUserFromContext(ctx)
+	var createdBy interface{}
+	if user != nil && user.ID != "" {
+		createdBy = user.ID
+	}
+
+	createdList := make([]CustomWorkflow, 0, len(orderedNew))
+	for _, wf := range orderedNew {
+		stepsJSON, err := json.Marshal(wf.Steps)
+		if err != nil {
+			http.Error(w, "Failed to encode steps", http.StatusInternalServerError)
+			return
+		}
+		var out CustomWorkflow
+		var cb string
+		err = tx.QueryRow(ctx, `
+			INSERT INTO custom_workflows (id, name, base, steps, created_by)
+			VALUES ($1::uuid, $2, $3, $4::jsonb, $5)
+			RETURNING id::text, name, base, COALESCE(created_by::text, ''), created_at, updated_at`,
+			wf.ID, wf.Name, wf.Base, string(stepsJSON), createdBy).
+			Scan(&out.ID, &out.Name, &out.Base, &cb, &out.CreatedAt, &out.UpdatedAt)
+		if err != nil {
+			log.Printf("[WORKFLOWS] import insert failed: %v", err)
+			http.Error(w, "Failed to save imported workflows", http.StatusInternalServerError)
+			return
+		}
+		out.CreatedBy = cb
+		out.Steps = wf.Steps
+		out.CanEdit = true
+		createdList = append(createdList, out)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		http.Error(w, "Failed to commit imported workflows", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"workflow":        createdList[0],
+		"workflows":       createdList,
+		"dropped_ids":     droppedIDs,
+		"reset_child_ids": resetChildIDs,
+	})
 }
 
 // HandleSetScopeTargetWorkflow handles PUT /scopetarget/{id}/workflow.
@@ -428,8 +1304,20 @@ func HandleSetScopeTargetWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		http.Error(w, "Failed to start transaction", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockWorkflowGraphTx(ctx, tx); err != nil {
+		http.Error(w, "Failed to lock workflow graph", http.StatusInternalServerError)
+		return
+	}
+
 	var targetType string
-	err := dbPool.QueryRow(ctx, `SELECT type FROM scope_targets WHERE id = $1`, targetID).Scan(&targetType)
+	err = tx.QueryRow(ctx, `SELECT type FROM scope_targets WHERE id = $1`, targetID).Scan(&targetType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "Scope target not found", http.StatusNotFound)
 		return
@@ -449,7 +1337,7 @@ func HandleSetScopeTargetWorkflow(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var wfBase string
-			err := dbPool.QueryRow(ctx, `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase)
+			err := tx.QueryRow(ctx, `SELECT base FROM custom_workflows WHERE id = $1`, wfID).Scan(&wfBase)
 			if errors.Is(err, pgx.ErrNoRows) {
 				http.Error(w, "Workflow not found", http.StatusNotFound)
 				return
@@ -462,14 +1350,22 @@ func HandleSetScopeTargetWorkflow(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "Workflow base "+wfBase+" does not match target type "+targetType, http.StatusBadRequest)
 				return
 			}
+			if gCode, gMsg := validateWorkflowGraphTx(ctx, tx, nil, targetID, &wfID); gCode != 0 {
+				http.Error(w, gMsg, gCode)
+				return
+			}
 			wfParam = wfID
 			outWfID = &wfID
 		}
 	}
 
-	if _, err := dbPool.Exec(ctx, `UPDATE scope_targets SET workflow_id = $1 WHERE id = $2`, wfParam, targetID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE scope_targets SET workflow_id = $1 WHERE id = $2`, wfParam, targetID); err != nil {
 		log.Printf("[WORKFLOWS] assign target %s failed: %v", targetID, err)
 		http.Error(w, "Failed to update target workflow", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		http.Error(w, "Failed to save target workflow", http.StatusInternalServerError)
 		return
 	}
 
@@ -505,17 +1401,20 @@ func (f *TargetWorkflowFilter) ShouldSkip(sectionID, toolKey string) bool {
 	return false
 }
 
-// LoadTargetWorkflowFilter reads a target's assigned custom workflow (if any) for Auto scan filtering.
+// LoadTargetWorkflowFilter reads a target's assigned custom workflow (and any nested same-base
+// workflows up to level 5, stopping on repeats) for Auto scan filtering.
 func LoadTargetWorkflowFilter(ctx context.Context, targetID string) (*TargetWorkflowFilter, error) {
 	if dbPool == nil || strings.TrimSpace(targetID) == "" {
 		return nil, nil
 	}
+	var rootWfID string
+	var rootBase string
 	var stepsRaw []byte
 	err := dbPool.QueryRow(ctx, `
-		SELECT cw.steps
+		SELECT cw.id::text, cw.base, cw.steps
 		  FROM scope_targets st
 		  JOIN custom_workflows cw ON cw.id = st.workflow_id
-		 WHERE st.id = $1`, targetID).Scan(&stepsRaw)
+		 WHERE st.id = $1`, targetID).Scan(&rootWfID, &rootBase, &stepsRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -523,29 +1422,65 @@ func LoadTargetWorkflowFilter(ctx context.Context, targetID string) (*TargetWork
 		return nil, err
 	}
 
-	var steps []CustomWorkflowStep
-	if err := json.Unmarshal(stepsRaw, &steps); err != nil {
+	var rootSteps []CustomWorkflowStep
+	if err := json.Unmarshal(stepsRaw, &rootSteps); err != nil {
 		return nil, err
 	}
+
 	filter := &TargetWorkflowFilter{
-		IncludedSections:  make(map[string]bool, len(steps)),
-		OffToolsBySection: make(map[string]map[string]bool),
+		IncludedSections:  map[string]bool{},
+		OffToolsBySection: map[string]map[string]bool{},
 	}
-	for _, s := range steps {
-		id := strings.TrimSpace(s.ID)
-		if id == "" {
-			continue
+
+	visited := map[string]bool{rootWfID: true}
+	var collect func(steps []CustomWorkflowStep, depth int)
+	collect = func(steps []CustomWorkflowStep, depth int) {
+		if depth > maxWorkflowNestingLevels {
+			return
 		}
-		filter.IncludedSections[id] = true
-		if len(s.OffTools) > 0 {
-			m := make(map[string]bool, len(s.OffTools))
-			for _, tk := range s.OffTools {
-				if t := strings.TrimSpace(tk); t != "" {
-					m[t] = true
+		for _, s := range steps {
+			kind := strings.ToLower(strings.TrimSpace(s.Kind))
+			if kind == "manual" {
+				continue
+			}
+			if kind == "workflow" {
+				if depth >= maxWorkflowNestingLevels || s.WorkflowID == nil {
+					continue
+				}
+				cid := strings.TrimSpace(*s.WorkflowID)
+				if cid == "" || visited[cid] {
+					continue
+				}
+				visited[cid] = true
+				var cBase string
+				var cRaw []byte
+				if qerr := dbPool.QueryRow(ctx, `SELECT base, steps FROM custom_workflows WHERE id = $1`, cid).Scan(&cBase, &cRaw); qerr == nil && strings.EqualFold(cBase, rootBase) {
+					var cSteps []CustomWorkflowStep
+					if json.Unmarshal(cRaw, &cSteps) == nil {
+						collect(cSteps, depth+1)
+					}
+				}
+				continue
+			}
+			id := strings.TrimSpace(s.ID)
+			if id == "" {
+				continue
+			}
+			filter.IncludedSections[id] = true
+			if len(s.OffTools) > 0 {
+				m := filter.OffToolsBySection[id]
+				if m == nil {
+					m = make(map[string]bool, len(s.OffTools))
+					filter.OffToolsBySection[id] = m
+				}
+				for _, tk := range s.OffTools {
+					if t := strings.TrimSpace(tk); t != "" {
+						m[t] = true
+					}
 				}
 			}
-			filter.OffToolsBySection[id] = m
 		}
 	}
+	collect(rootSteps, 1)
 	return filter, nil
 }

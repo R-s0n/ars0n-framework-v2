@@ -142,6 +142,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scope-rules/from-import":   {Kind: PolicyAuth},
 	"/scopetarget/read":          {Kind: PolicyAuth, ExtScope: "targets:read"},
 	"/workflows":                 {Kind: PolicyAuth},
+	"/workflows/import":          {Kind: PolicyAuth},
 	"/workflows/{id}":            {Kind: PolicyAuth},
 	"/scope-target-metrics":      {Kind: PolicyAuth},
 	"/activity":                  {Kind: PolicyAuth},

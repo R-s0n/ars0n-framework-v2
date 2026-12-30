@@ -3,6 +3,7 @@ import { askBeforeLeaving } from '../components/ui/useUnsavedGuard';
 import { getSection, WORKFLOWS } from '../workspace/sections';
 
 const WORKFLOW_KEYS = new Set(Object.keys(WORKFLOWS));
+const MAX_ROUTE_DEPTH = 5;
 
 export function readLastSection(scopeTargetId) {
   if (!scopeTargetId) return null;
@@ -22,15 +23,108 @@ export function writeLastSection(scopeTargetId, sectionId) {
   }
 }
 
-export function isValidSectionId(workflowKey, sectionId) {
-  if (!workflowKey || !WORKFLOW_KEYS.has(workflowKey)) return false;
-  if (!sectionId || sectionId === 'overview') return true;
-  return Boolean(getSection(workflowKey, sectionId));
+export function splitSectionPath(sectionId) {
+  if (!sectionId || sectionId === 'overview') return [];
+  return String(sectionId)
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, MAX_ROUTE_DEPTH);
 }
 
-export function resolveRememberedSection(workflowKey, scopeTargetId) {
+/**
+ * Walks a multi-segment section path (e.g. "token-checks/jwt-check") through nested
+ * custom workflows (kind === 'custom-workflow'). If an unknown segment appears, falls back
+ * to the nearest known parent instead of returning an empty page.
+ */
+export function resolveSectionByPath(workflowDef, rawSectionId) {
+  if (!workflowDef || !rawSectionId || rawSectionId === 'overview') {
+    return {
+      section: null,
+      trail: [],
+      resolvedPath: 'overview',
+      parentWorkflow: workflowDef || null,
+      exact: !rawSectionId || rawSectionId === 'overview',
+    };
+  }
+
+  const segments = splitSectionPath(rawSectionId);
+  if (segments.length === 0) {
+    return {
+      section: null,
+      trail: [],
+      resolvedPath: 'overview',
+      parentWorkflow: workflowDef,
+      exact: true,
+    };
+  }
+
+  let currWf = workflowDef;
+  const trail = [];
+  const matchedSegments = [];
+  let exact = true;
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const sec = (currWf?.sections || []).find((s) => s.id === seg) || null;
+    if (!sec) {
+      exact = false;
+      break;
+    }
+    matchedSegments.push(seg);
+    trail.push({
+      segment: seg,
+      path: matchedSegments.join('/'),
+      section: sec,
+      workflow: currWf,
+    });
+    if (i < segments.length - 1) {
+      if (sec.kind === 'custom-workflow' && sec.nestedWorkflow) {
+        currWf = sec.nestedWorkflow;
+      } else {
+        exact = false;
+        break;
+      }
+    }
+  }
+
+  if (trail.length === 0) {
+    return {
+      section: null,
+      trail: [],
+      resolvedPath: 'overview',
+      parentWorkflow: workflowDef,
+      exact: false,
+    };
+  }
+
+  const leaf = trail[trail.length - 1];
+  return {
+    section: leaf.section,
+    trail,
+    resolvedPath: leaf.path,
+    parentWorkflow: leaf.workflow,
+    exact,
+  };
+}
+
+export function isValidSectionId(workflowKey, sectionId, workflowDef = null) {
+  if (!workflowKey || !WORKFLOW_KEYS.has(workflowKey)) return false;
+  if (!sectionId || sectionId === 'overview') return true;
+  if (workflowDef && workflowDef.workflow === workflowKey) {
+    const resolved = resolveSectionByPath(workflowDef, sectionId);
+    return Boolean(resolved.exact && resolved.section);
+  }
+  const segs = splitSectionPath(sectionId);
+  if (segs.length === 1) {
+    return Boolean(getSection(workflowKey, segs[0]));
+  }
+  return false;
+}
+
+export function resolveRememberedSection(workflowKey, scopeTargetId, workflowDef = null) {
   const saved = readLastSection(scopeTargetId);
-  if (saved && isValidSectionId(workflowKey, saved)) {
+  if (saved && isValidSectionId(workflowKey, saved, workflowDef)) {
     return saved;
   }
   return 'overview';
@@ -98,10 +192,12 @@ export function parseHashRoute(rawHash) {
     return { view: head, workflow: null, sectionId: null };
   }
   if (WORKFLOW_KEYS.has(head)) {
+    const segs = parts.slice(1, 1 + MAX_ROUTE_DEPTH).map(decodePath).filter(Boolean);
+    const sectionId = segs.length > 0 ? segs.join('/') : 'overview';
     const out = {
       view: 'workspace',
       workflow: head,
-      sectionId: parts[1] || 'overview',
+      sectionId,
     };
     if (targetId) out.targetId = targetId;
     return out;
@@ -130,7 +226,13 @@ export function serializeHashRoute(route) {
   if (route.view === 'activity') return '#/activity';
   if (route.view === 'ai') return '#/ai';
   if (route.view === 'workspace' && route.workflow) {
-    const base = `#/${route.workflow}/${route.sectionId || 'overview'}`;
+    const sec = route.sectionId || 'overview';
+    const encodedSec = sec
+      .split('/')
+      .filter(Boolean)
+      .map((s) => encodeURIComponent(s))
+      .join('/') || 'overview';
+    const base = `#/${route.workflow}/${encodedSec}`;
     if (route.targetId) {
       return `${base}?t=${encodeURIComponent(route.targetId)}`;
     }
@@ -150,9 +252,7 @@ export function useHashRoute() {
   const syncFromLocation = useCallback((reason = 'hashchange') => {
     const parsed = parseHashRoute(window.location.hash);
     if (parsed.view === 'workspace' && parsed.workflow) {
-      if (isValidSectionId(parsed.workflow, parsed.sectionId)) {
-        lastWorkspaceHash.current = serializeHashRoute(parsed);
-      }
+      lastWorkspaceHash.current = serializeHashRoute(parsed);
     }
     navReasonRef.current = reason;
     shownHash.current = window.location.hash;

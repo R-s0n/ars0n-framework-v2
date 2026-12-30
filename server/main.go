@@ -284,6 +284,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/workflow", utils.HandleSetScopeTargetWorkflow).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/workflows", utils.HandleListCustomWorkflows).Methods("GET", "OPTIONS")
 	r.HandleFunc("/workflows", utils.HandleCreateCustomWorkflow).Methods("POST", "OPTIONS")
+	r.HandleFunc("/workflows/import", utils.HandleImportCustomWorkflows).Methods("POST", "OPTIONS")
 	r.HandleFunc("/workflows/{id}", utils.HandleUpdateCustomWorkflow).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/workflows/{id}", utils.HandleDeleteCustomWorkflow).Methods("DELETE", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/access", utils.HandleGetScopeTargetAccess).Methods("GET", "OPTIONS")

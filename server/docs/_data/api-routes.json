@@ -4771,6 +4771,12 @@
       "access": "Signed-in user (api:write)"
     },
     {
+      "method": "POST",
+      "path": "/api/workflows/import",
+      "policy": "auth",
+      "access": "Signed-in user (api:write)"
+    },
+    {
       "method": "DELETE",
       "path": "/api/workflows/{id}",
       "policy": "auth",
@@ -4897,5 +4903,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 816
+  "total_routes": 817
 }

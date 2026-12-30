@@ -7,7 +7,7 @@ summary: Identities, roles and policies.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **0** (from 816 registered API bindings).
+Total endpoints in this group: **0** (from 817 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Callout, TreeGuides, useTypedForm, useUnsavedGuard } from '../components/ui';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Callout, NestedLayersIcon, TreeGuides, useTypedForm, useUnsavedGuard } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { TOOL_NAMES } from '../data/toolNames';
@@ -7,14 +7,18 @@ import { WORKFLOWS } from './sections';
 import { dataKeyMeta, sectionGivesKeys } from './sections/dataKeys';
 import { computeTreeGuides, placementsFor, providersForDataKey } from './sections/derive';
 import {
+  MAX_MANUAL_NOTE_LEN,
+  MAX_WORKFLOW_LEVELS,
   buildDefaultStepsFromBase,
   buildWorkflowExportPayload,
+  computeWorkflowGraphMetrics,
+  generateUniqueStepId,
   validateCustomWorkflowDraft,
 } from './sections/customWorkflow';
 import { useWorkspace } from './WorkspaceContext';
 
-function downloadWorkflowJson(draft) {
-  const payload = buildWorkflowExportPayload(draft);
+function downloadWorkflowJson(draft, allCustomWorkflows) {
+  const payload = buildWorkflowExportPayload(draft, allCustomWorkflows);
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const slug = String(draft.name || 'workflow')
@@ -31,9 +35,10 @@ function downloadWorkflowJson(draft) {
 }
 
 /**
- * Board 8: Custom workflow editor (#/workflows/<id>) and read-only base viewer (#/workflows/base-<key>).
- * Supports step toggles, drag-and-drop + keyboard reorder/nesting, per-tool checkboxes,
- * child workflow "Uses" selector, missing-dependency 1-click fix, and JSON export.
+ * Custom workflow editor (#/workflows/<id>) and read-only base viewer (#/workflows/base-<key>).
+ * Supports built-in steps, plain-text steps by hand (kind:"manual"), nested workflows
+ * (kind:"workflow") up to 5 levels deep with read-only inline preview and "Open this workflow",
+ * ineligible-workflow explanations, drag/keyboard reorder, and v2 JSON export.
  */
 export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor }) {
   const ws = useWorkspace();
@@ -59,12 +64,22 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
   const [draggedId, setDraggedId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [showAddStep, setShowAddStep] = useState(false);
-  const [showAddWorkflow, setShowAddWorkflow] = useState(false);
+  const [addPanel, setAddPanel] = useState(null); // null | 'builtin' | 'workflow'
+  const [expandedNested, setExpandedNested] = useState({});
+  const usedStepIdsRef = useRef(new Set());
+  const stepListRef = useRef(null);
+  const addedStepRef = useRef(null);
+
+  const wfById = useMemo(
+    () => new Map(customWorkflows.map((w) => [w.id, w])),
+    [customWorkflows]
+  );
 
   // Hydrate editor rows from saved workflow or base workflow.
   useEffect(() => {
     if (!baseWf) return;
+    setAddPanel(null);
+    setExpandedNested({});
     if (isBaseView) {
       const rec = TARGET_TYPES.find((t) => t.workflow === baseWf.workflow);
       loadName(rec ? rec.label : baseWf.workflow);
@@ -72,6 +87,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         ...s,
         enabled: true,
       }));
+      usedStepIdsRef.current = new Set(defaults.map((d) => d.id));
       loadRows(defaults);
       setSelectedId(defaults[0]?.id || null);
       return;
@@ -79,66 +95,75 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     if (!savedWf) return;
 
     loadName(savedWf.name || '');
-    const savedMap = new Map((savedWf.steps || []).map((s, idx) => [s.id, { ...s, order: idx }]));
+    const savedBuiltInIds = new Set();
     const baseById = new Map(baseWf.sections.map((s) => [s.id, s]));
+    const seenIds = new Set(baseWf.sections.map((s) => s.id));
 
-    // Enabled steps in their saved order, followed by disabled base steps in base order
-    // (or interleaved cleanly: keep enabled in exact saved order, disabled right after).
     const enabledList = [];
     for (const s of savedWf.steps || []) {
+      const kind = String(s.kind || '').toLowerCase();
+      seenIds.add(s.id);
+      if (kind === 'manual') {
+        enabledList.push({
+          id: s.id,
+          kind: 'manual',
+          parent: s.parent || null,
+          title: s.title || s.id,
+          note: s.note || '',
+          off_tools: [],
+          workflow_id: null,
+          enabled: true,
+        });
+        continue;
+      }
+      if (kind === 'workflow') {
+        const refWf = s.workflow_id ? wfById.get(s.workflow_id) : null;
+        enabledList.push({
+          id: s.id,
+          kind: 'workflow',
+          parent: s.parent || null,
+          title: s.title || refWf?.name || 'Nested workflow',
+          note: '',
+          off_tools: [],
+          workflow_id: s.workflow_id || null,
+          enabled: true,
+        });
+        continue;
+      }
       const baseSec = baseById.get(s.id);
       if (!baseSec) continue;
+      savedBuiltInIds.add(baseSec.id);
       enabledList.push({
         id: baseSec.id,
+        kind: '',
         parent: s.parent || null,
         title: s.title || baseSec.title,
+        note: '',
         off_tools: Array.isArray(s.off_tools) ? [...s.off_tools] : [],
         workflow_id: s.workflow_id || null,
         enabled: true,
       });
     }
-    const disabledList = baseWf.sections
-      .filter((s) => !savedMap.has(s.id))
+    usedStepIdsRef.current = seenIds;
+
+    const disabledBuiltIn = baseWf.sections
+      .filter((s) => !savedBuiltInIds.has(s.id))
       .map((s) => ({
         id: s.id,
+        kind: '',
         parent: s.parent || null,
         title: s.title,
+        note: '',
         off_tools: [],
         workflow_id: null,
         enabled: false,
       }));
 
-    // Merge into display list keeping original order when nothing was reordered,
-    // or enabled first + disabled available under switches.
-    const merged = [];
-    let enabledCursor = 0;
-    const emitted = new Set();
-    for (const baseSec of baseWf.sections) {
-      if (savedMap.has(baseSec.id)) {
-        if (enabledCursor < enabledList.length) {
-          const item = enabledList[enabledCursor++];
-          merged.push(item);
-          emitted.add(item.id);
-        }
-      } else {
-        const dis = disabledList.find((d) => d.id === baseSec.id);
-        if (dis && !emitted.has(dis.id)) {
-          merged.push(dis);
-          emitted.add(dis.id);
-        }
-      }
-    }
-    while (enabledCursor < enabledList.length) {
-      const item = enabledList[enabledCursor++];
-      if (!emitted.has(item.id)) {
-        merged.push(item);
-        emitted.add(item.id);
-      }
-    }
-
+    // Keep enabled steps in exact saved order, followed by disabled built-in steps.
+    const merged = [...enabledList, ...disabledBuiltIn];
     loadRows(merged);
     setSelectedId((prev) => (prev && merged.some((r) => r.id === prev) ? prev : merged[0]?.id || null));
-  }, [baseWf, isBaseView, savedWf, loadName, loadRows]);
+  }, [baseWf, isBaseView, savedWf, loadName, loadRows, wfById]);
 
   const baseById = useMemo(
     () => new Map((baseWf?.sections || []).map((s) => [s.id, s])),
@@ -151,17 +176,33 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         .filter((r) => r.enabled)
         .map((r) => ({
           id: r.id,
+          kind: r.kind || '',
           parent: r.parent || null,
           title: r.title,
+          note: r.note || '',
           off_tools: r.off_tools || [],
           workflow_id: r.workflow_id || null,
         })),
     [rows]
   );
 
+  const graphMetrics = useMemo(
+    () =>
+      computeWorkflowGraphMetrics(customWorkflows, {
+        id: savedWf?.id || '__base__',
+        name: name || `${baseKey || ''} workflow`,
+        base: baseKey || 'url',
+        steps: enabledSteps,
+      }),
+    [customWorkflows, savedWf?.id, name, baseKey, enabledSteps]
+  );
+
   const validation = useMemo(
-    () => (baseKey ? validateCustomWorkflowDraft(baseKey, enabledSteps, name) : { valid: false, errors: [], warnings: [] }),
-    [baseKey, enabledSteps, name]
+    () =>
+      baseKey
+        ? validateCustomWorkflowDraft(baseKey, enabledSteps, name, customWorkflows, savedWf?.id || null)
+        : { valid: false, errors: [], warnings: [] },
+    [baseKey, enabledSteps, name, customWorkflows, savedWf?.id]
   );
 
   const warningByStepId = useMemo(
@@ -180,8 +221,21 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     setSaveError('');
     try {
       const stepsPayload = enabledSteps.map((s) => {
-        const baseSec = baseById.get(s.id);
+        const kind = String(s.kind || '').toLowerCase();
         const entry = { id: s.id, parent: s.parent || null };
+        if (kind === 'manual') {
+          entry.kind = 'manual';
+          entry.title = String(s.title || '').trim();
+          if (s.note && s.note.trim()) entry.note = s.note.trim();
+          return entry;
+        }
+        if (kind === 'workflow') {
+          entry.kind = 'workflow';
+          if (s.title && s.title.trim()) entry.title = s.title.trim();
+          if (s.workflow_id) entry.workflow_id = s.workflow_id;
+          return entry;
+        }
+        const baseSec = baseById.get(s.id);
         if (s.title && baseSec && s.title.trim() !== baseSec.title) {
           entry.title = s.title.trim();
         }
@@ -230,7 +284,11 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
 
   const baseLabel = TARGET_TYPES.find((t) => t.workflow === baseKey)?.label || baseKey;
   const selectedRow = rows.find((r) => r.id === selectedId) || rows[0] || null;
-  const selectedBaseSec = selectedRow ? baseById.get(selectedRow.id) : null;
+  const selectedKind = String(selectedRow?.kind || '').toLowerCase();
+  const selectedBaseSec = selectedRow && selectedKind === '' ? baseById.get(selectedRow.id) : null;
+  const selectedNestedWf = selectedRow && selectedKind === 'workflow' && selectedRow.workflow_id
+    ? wfById.get(selectedRow.workflow_id) || null
+    : null;
   const selectedIdx = selectedRow ? rows.findIndex((r) => r.id === selectedRow.id) : -1;
 
   // Normalize parents so no enabled step points at a missing/later/disabled parent or exceeds depth 3.
@@ -255,6 +313,78 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         prev.map((r) => (r.id === stepId ? { ...r, enabled: nextOn } : r))
       )
     );
+  };
+
+  const removeCustomStep = (stepId) => {
+    if (readOnly) return;
+    // Keep stepId inside usedStepIdsRef so new steps never reuse a removed step ID.
+    usedStepIdsRef.current.add(stepId);
+    setRows((prev) => normalizeRows(prev.filter((r) => r.id !== stepId)));
+    setSelectedId((prev) => (prev === stepId ? null : prev));
+  };
+
+  // The add buttons sit below the list and the new step lands above the steps that are off, often
+  // far out of view: scroll there and put the focus on it.
+  const showAddedStep = (stepId) => {
+    addedStepRef.current = stepId;
+    setSelectedId(stepId);
+    setAddPanel(null);
+  };
+
+  useEffect(() => {
+    if (!addedStepRef.current || addedStepRef.current !== selectedId) return;
+    addedStepRef.current = null;
+    const row = stepListRef.current?.querySelector('.af-erow-select[aria-current="true"]');
+    row?.scrollIntoView?.({ block: 'center' });
+    row?.focus({ preventScroll: true });
+  }, [selectedId, rows]);
+
+  const handleAddManualStep = () => {
+    if (readOnly) return;
+    const id = generateUniqueStepId(usedStepIdsRef.current, 'manual');
+    usedStepIdsRef.current.add(id);
+    const newRow = {
+      id,
+      kind: 'manual',
+      parent: null,
+      title: 'Manual check',
+      note: '',
+      off_tools: [],
+      workflow_id: null,
+      enabled: true,
+    };
+    setRows((prev) => {
+      const firstDisabled = prev.findIndex((r) => !r.enabled);
+      const next = [...prev];
+      if (firstDisabled >= 0) next.splice(firstDisabled, 0, newRow);
+      else next.push(newRow);
+      return normalizeRows(next);
+    });
+    showAddedStep(id);
+  };
+
+  const handleAddNestedWorkflow = (candidateWf) => {
+    if (readOnly || !candidateWf) return;
+    const id = generateUniqueStepId(usedStepIdsRef.current, candidateWf.name || 'workflow');
+    usedStepIdsRef.current.add(id);
+    const newRow = {
+      id,
+      kind: 'workflow',
+      parent: null,
+      title: String(candidateWf.name || 'Nested workflow').slice(0, 36),
+      note: '',
+      off_tools: [],
+      workflow_id: candidateWf.id,
+      enabled: true,
+    };
+    setRows((prev) => {
+      const firstDisabled = prev.findIndex((r) => !r.enabled);
+      const next = [...prev];
+      if (firstDisabled >= 0) next.splice(firstDisabled, 0, newRow);
+      else next.push(newRow);
+      return normalizeRows(next);
+    });
+    showAddedStep(id);
   };
 
   const turnOnMissingProvider = (providerId, beforeStepId) => {
@@ -332,6 +462,13 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     );
   };
 
+  const setStepNote = (stepId, val) => {
+    if (readOnly) return;
+    setRows((prev) =>
+      prev.map((r) => (r.id === stepId ? { ...r, note: val.slice(0, MAX_MANUAL_NOTE_LEN) } : r))
+    );
+  };
+
   const setStepChildWorkflow = (stepId, wfId) => {
     if (readOnly) return;
     setRows((prev) =>
@@ -367,7 +504,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     if (!selectedRow || selectedIdx <= 0) return [];
     const depths = new Map();
     const out = [];
-    for (let i = 0; i < selectedIdx; i++) {
+    for (let i = 0; i < selectedIdx; i += 1) {
       const r = rows[i];
       if (!r.enabled) continue;
       const d = r.parent && depths.has(r.parent) ? depths.get(r.parent) + 1 : 1;
@@ -378,19 +515,27 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
   }, [rows, selectedRow, selectedIdx]);
 
   const disabledRegularSteps = rows.filter(
-    (r) => !r.enabled && baseById.get(r.id)?.kind !== 'workflow'
+    (r) => !r.enabled && r.kind === '' && baseById.get(r.id)?.kind !== 'workflow'
   );
-  const workflowStepOptions = rows.filter(
-    (r) => !r.enabled && baseById.get(r.id)?.kind === 'workflow'
+  const disabledBuiltInNestedSteps = rows.filter(
+    (r) => !r.enabled && r.kind === '' && baseById.get(r.id)?.kind === 'workflow'
   );
-  const canAddWholeWorkflow = baseKey === 'company' || baseKey === 'wildcard';
+
+  // List ALL custom workflows with their eligibility reason (ineligible workflows stay visible with reason!).
+  const workflowCandidates = useMemo(
+    () =>
+      customWorkflows.map((wf) => ({
+        wf,
+        reason: graphMetrics.reasonForAdding(wf, baseKey),
+      })),
+    [customWorkflows, graphMetrics, baseKey]
+  );
 
   const selectedTools = useMemo(() => {
     if (!selectedBaseSec) return [];
     const out = [];
     const seen = new Set();
     for (const p of placementsFor(selectedBaseSec, { includeSteps: true })) {
-      // Parts of one pipeline card (consolidate, then probe) always run together.
       if (!p.tool || p.pipeline || seen.has(p.tool)) continue;
       seen.add(p.tool);
       out.push({
@@ -415,10 +560,12 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
       ? (selectedBaseSec.id === 'wildcard-workflow' ? 'wildcard' : 'url')
       : null;
   const matchingChildWorkflows = childWorkflowBase
-    ? customWorkflows.filter((w) => w.base === childWorkflowBase && w.id !== savedWf?.id)
+    ? customWorkflows.map((w) => ({
+        wf: w,
+        reason: graphMetrics.reasonForAdding(w, childWorkflowBase),
+      })).filter((c) => c.wf.base === childWorkflowBase && c.wf.id !== savedWf?.id)
     : [];
 
-  // Below every hook: the workflows can arrive after the page has opened.
   if (!baseWf) {
     return (
       <div className="af-wf-page">
@@ -453,7 +600,11 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           <p className="af-wf-lead">
             {isBaseView
               ? `Standard ${baseLabel} workflow. ${rows.length} steps.`
-              : `Cloned from ${baseLabel}. ${enabledSteps.length} of ${rows.length} steps on. The original never changes.`}
+              : `Cloned from ${baseLabel}. ${enabledSteps.length} steps on. The original never changes.`}
+            {' \u00b7 '}
+            <span className="af-wf-level-badge" data-testid="workflow-levels-badge">
+              {`${graphMetrics.totalLevels} of ${MAX_WORKFLOW_LEVELS} levels`}
+            </span>
           </p>
         </div>
 
@@ -461,7 +612,12 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           <Button
             tier="secondary"
             size="lg"
-            onClick={() => downloadWorkflowJson({ name, base: baseKey, steps: enabledSteps })}
+            onClick={() =>
+              downloadWorkflowJson(
+                { id: savedWf?.id, name, base: baseKey, steps: enabledSteps },
+                customWorkflows
+              )
+            }
           >
             Export
           </Button>
@@ -514,12 +670,17 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
             )}
           </div>
 
-          <div className="af-wf-steps-list" role="list">
+          <div className="af-wf-steps-list" role="list" ref={stepListRef}>
             {rows.map((row) => {
-              const baseSec = baseById.get(row.id);
+              const rowKind = String(row.kind || '').toLowerCase();
+              const baseSec = rowKind === '' ? baseById.get(row.id) : null;
+              const nestedWf = rowKind === 'workflow' && row.workflow_id ? wfById.get(row.workflow_id) : null;
               const isCur = selectedRow?.id === row.id;
               const guides = guideMap.get(row.id)?.guides || [];
               const warn = row.enabled ? warningByStepId.get(row.id) : null;
+              const isNestedBox = rowKind === 'workflow' || baseSec?.kind === 'workflow';
+              const previewOpen = Boolean(expandedNested[row.id]);
+
               return (
                 <div
                   key={row.id}
@@ -530,44 +691,102 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                     if (!readOnly) e.preventDefault();
                   }}
                   onDrop={() => handleDropOnStep(row.id)}
-                  className={`af-erow${isCur ? ' is-cur' : ''}${!row.enabled ? ' is-off' : ''}${warn ? ' has-warn' : ''}`}
+                  className={`af-erow${isCur ? ' is-cur' : ''}${!row.enabled ? ' is-off' : ''}${warn ? ' has-warn' : ''}${isNestedBox ? ' af-erow--nested' : ''}`}
                 >
-                  {!readOnly && (
-                    <span className="af-erow-grip" aria-hidden="true">
-                      <i className="bi bi-grip-vertical" />
-                    </span>
-                  )}
-                  <TreeGuides guides={guides} stem={Boolean(guideMap.get(row.id)?.hasChildren)} />
-
-                  <button
-                    type="button"
-                    className="af-erow-select"
-                    aria-current={isCur ? 'true' : undefined}
-                    onClick={() => setSelectedId(row.id)}
-                  >
-                    <span className="af-erow-title">{row.title}</span>
-                    {baseSec?.kind === 'workflow' && (
-                      <span className="af-badge">Workflow</span>
-                    )}
-                    {warn && (
-                      <span className="af-erow-warn-line">
-                        <i className="bi bi-exclamation-triangle" aria-hidden="true" />
-                        <span>{warn.message}</span>
+                  <div className="af-erow-top">
+                    {!readOnly && (
+                      <span className="af-erow-grip" aria-hidden="true">
+                        <i className="bi bi-grip-vertical" />
                       </span>
                     )}
-                  </button>
+                    <TreeGuides guides={guides} stem={Boolean(guideMap.get(row.id)?.hasChildren)} />
 
-                  {!readOnly && (
                     <button
                       type="button"
-                      role="switch"
-                      aria-checked={row.enabled}
-                      aria-label={`Include ${row.title}`}
-                      className={`af-switch${row.enabled ? ' is-on' : ''}`}
-                      onClick={() => toggleStep(row.id, !row.enabled)}
+                      className="af-erow-select"
+                      aria-current={isCur ? 'true' : undefined}
+                      onClick={() => setSelectedId(row.id)}
                     >
-                      <span className="af-switch-thumb" />
+                      <span className="af-erow-title">{row.title}</span>
+                      {rowKind === 'manual' && <span className="af-badge">By hand</span>}
+                      {isNestedBox && (
+                        <span className="af-badge af-badge--nested">
+                          <NestedLayersIcon size={12} />
+                          <span>
+                            {rowKind === 'workflow' && nestedWf
+                              ? `Workflow (${nestedWf.steps?.length || 0} lessons)`
+                              : 'Workflow'}
+                          </span>
+                        </span>
+                      )}
+                      {warn && (
+                        <span className="af-erow-warn-line">
+                          <i className="bi bi-exclamation-triangle" aria-hidden="true" />
+                          <span>{warn.message}</span>
+                        </span>
+                      )}
                     </button>
+
+                    {rowKind === 'workflow' && nestedWf && (
+                      <button
+                        type="button"
+                        className="af-rail-row-chev"
+                        aria-expanded={previewOpen}
+                        aria-label={`${previewOpen ? 'Hide' : 'Show'} lessons in ${row.title}`}
+                        onClick={() =>
+                          setExpandedNested((prev) => ({ ...prev, [row.id]: !prev[row.id] }))
+                        }
+                      >
+                        <i className={`bi bi-chevron-${previewOpen ? 'up' : 'down'}`} aria-hidden="true" />
+                      </button>
+                    )}
+
+                    {!readOnly && (rowKind === '' ? (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={row.enabled}
+                        aria-label={`Include ${row.title}`}
+                        className={`af-switch${row.enabled ? ' is-on' : ''}`}
+                        onClick={() => toggleStep(row.id, !row.enabled)}
+                      >
+                        <span className="af-switch-thumb" />
+                      </button>
+                    ) : (
+                      <Button
+                        tier="link"
+                        size="sm"
+                        aria-label={`Remove ${row.title}`}
+                        onClick={() => removeCustomStep(row.id)}
+                      >
+                        Remove
+                      </Button>
+                    ))}
+                  </div>
+
+                  {rowKind === 'workflow' && nestedWf && previewOpen && (
+                    <div className="af-erow-nested-preview" aria-label={`Lessons inside ${nestedWf.name}`}>
+                      <div className="af-erow-nested-head">
+                        <span>{`Read-only preview of ${nestedWf.name}`}</span>
+                        <Button
+                          tier="link"
+                          size="sm"
+                          onClick={() => onOpenEditor?.(nestedWf.id)}
+                        >
+                          Open this workflow
+                        </Button>
+                      </div>
+                      <ul className="af-erow-nested-list">
+                        {(nestedWf.steps || []).map((st) => {
+                          const label =
+                            st.title ||
+                            WORKFLOWS[nestedWf.base]?.sections?.find((s) => s.id === st.id)?.title ||
+                            (st.kind === 'workflow' && st.workflow_id ? wfById.get(st.workflow_id)?.name : null) ||
+                            st.id;
+                          return <li key={st.id}>{label}</li>;
+                        })}
+                      </ul>
+                    </div>
                   )}
                 </div>
               );
@@ -581,29 +800,27 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                   tier="secondary"
                   size="sm"
                   disabled={disabledRegularSteps.length === 0}
-                  onClick={() => {
-                    setShowAddStep((v) => !v);
-                    setShowAddWorkflow(false);
-                  }}
+                  onClick={() => setAddPanel((v) => (v === 'builtin' ? null : 'builtin'))}
                 >
-                  Add a step
+                  Add a built-in step
                 </Button>
-                {canAddWholeWorkflow && (
-                  <Button
-                    tier="secondary"
-                    size="sm"
-                    disabled={workflowStepOptions.length === 0}
-                    onClick={() => {
-                      setShowAddWorkflow((v) => !v);
-                      setShowAddStep(false);
-                    }}
-                  >
-                    Add a whole workflow
-                  </Button>
-                )}
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  onClick={handleAddManualStep}
+                >
+                  Add a step by hand
+                </Button>
+                <Button
+                  tier="secondary"
+                  size="sm"
+                  onClick={() => setAddPanel((v) => (v === 'workflow' ? null : 'workflow'))}
+                >
+                  Add another workflow
+                </Button>
               </div>
 
-              {showAddStep && disabledRegularSteps.length > 0 && (
+              {addPanel === 'builtin' && disabledRegularSteps.length > 0 && (
                 <div className="af-wf-add-picker">
                   {disabledRegularSteps.map((s) => (
                     <Button
@@ -612,8 +829,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                       size="sm"
                       onClick={() => {
                         toggleStep(s.id, true);
-                        setSelectedId(s.id);
-                        setShowAddStep(false);
+                        showAddedStep(s.id);
                       }}
                     >
                       {s.title}
@@ -622,22 +838,54 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                 </div>
               )}
 
-              {showAddWorkflow && workflowStepOptions.length > 0 && (
-                <div className="af-wf-add-picker">
-                  {workflowStepOptions.map((s) => (
-                    <Button
-                      key={s.id}
-                      tier="secondary"
-                      size="sm"
-                      onClick={() => {
-                        toggleStep(s.id, true);
-                        setSelectedId(s.id);
-                        setShowAddWorkflow(false);
-                      }}
-                    >
-                      {s.title}
-                    </Button>
+              {addPanel === 'workflow' && (
+                <div className="af-wf-add-wf-list" aria-label="Add another workflow">
+                  {disabledBuiltInNestedSteps.map((s) => (
+                    <div key={s.id} className="af-wf-add-wf-item">
+                      <div className="af-wf-add-wf-copy">
+                        <strong>{s.title}</strong>
+                        <span>Built-in handoff to child targets</span>
+                      </div>
+                      <Button
+                        tier="secondary"
+                        size="sm"
+                        onClick={() => {
+                          toggleStep(s.id, true);
+                          showAddedStep(s.id);
+                        }}
+                      >
+                        Add
+                      </Button>
+                    </div>
                   ))}
+
+                  {workflowCandidates.length === 0 ? (
+                    <p className="af-wf-insp-note">
+                      No other custom workflows yet. Clone a workflow first to place it inside this one.
+                    </p>
+                  ) : (
+                    workflowCandidates.map(({ wf, reason }) => (
+                      <div
+                        key={wf.id}
+                        className={`af-wf-add-wf-item${reason ? ' is-disabled' : ''}`}
+                      >
+                        <div className="af-wf-add-wf-copy">
+                          <strong>{wf.name}</strong>
+                          <span>
+                            {reason || `${wf.steps?.length || 0} lessons · runs on this same target`}
+                          </span>
+                        </div>
+                        <Button
+                          tier="secondary"
+                          size="sm"
+                          disabled={Boolean(reason)}
+                          onClick={() => handleAddNestedWorkflow(wf)}
+                        >
+                          Add
+                        </Button>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
             </div>
@@ -645,7 +893,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         </section>
 
         <aside className="af-wf-inspector" aria-label="Step details">
-          {selectedRow && selectedBaseSec && (
+          {selectedRow && (
             <>
               <div className="af-wf-insp-head">
                 <h2>{selectedRow.title}</h2>
@@ -722,32 +970,61 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                   )}
                 </div>
 
-                <div className="af-wf-insp-row">
-                  <span className="af-wf-insp-label">Needs</span>
-                  <div className="af-wf-insp-val">
-                    {selectedNeedsMeta ? (
-                      <>
-                        <div>{selectedNeedsMeta.label}</div>
-                        {selectedNeedsProviders.length > 0 && (
-                          <div className="af-wf-insp-sub">
-                            {`Found by ${selectedNeedsProviders.map((p) => p.title).join(', ')}.`}
-                          </div>
+                {selectedBaseSec && (
+                  <>
+                    <div className="af-wf-insp-row">
+                      <span className="af-wf-insp-label">Needs</span>
+                      <div className="af-wf-insp-val">
+                        {selectedNeedsMeta ? (
+                          <>
+                            <div>{selectedNeedsMeta.label}</div>
+                            {selectedNeedsProviders.length > 0 && (
+                              <div className="af-wf-insp-sub">
+                                {`Found by ${selectedNeedsProviders.map((p) => p.title).join(', ')}.`}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <span>Nothing, always open</span>
                         )}
-                      </>
-                    ) : (
-                      <span>Nothing, always open</span>
-                    )}
-                  </div>
-                </div>
+                      </div>
+                    </div>
 
-                <div className="af-wf-insp-row">
-                  <span className="af-wf-insp-label">Gives</span>
-                  <span className="af-wf-insp-val">
-                    {selectedGivesLabels.length > 0
-                      ? selectedGivesLabels.join(', ')
-                      : selectedBaseSec.headlineMetric?.unit || 'Results'}
-                  </span>
-                </div>
+                    <div className="af-wf-insp-row">
+                      <span className="af-wf-insp-label">Gives</span>
+                      <span className="af-wf-insp-val">
+                        {selectedGivesLabels.length > 0
+                          ? selectedGivesLabels.join(', ')
+                          : selectedBaseSec.headlineMetric?.unit || 'Results'}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {selectedKind === 'manual' && (
+                  <div className="af-wf-insp-row">
+                    <span className="af-wf-insp-label">Type</span>
+                    <span className="af-wf-insp-val">Step by hand (finished with Mark as done)</span>
+                  </div>
+                )}
+
+                {selectedKind === 'workflow' && (
+                  <div className="af-wf-insp-row">
+                    <span className="af-wf-insp-label">Workflow</span>
+                    <div className="af-wf-insp-val">
+                      <div>{selectedNestedWf?.name || selectedRow.workflow_id}</div>
+                      {selectedNestedWf && (
+                        <Button
+                          tier="secondary"
+                          size="sm"
+                          onClick={() => onOpenEditor?.(selectedNestedWf.id)}
+                        >
+                          Open this workflow
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {!readOnly && (
@@ -763,6 +1040,27 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                     value={selectedRow.title}
                     onChange={(e) => setStepTitle(selectedRow.id, e.target.value)}
                   />
+                </div>
+              )}
+
+              {selectedKind === 'manual' && (
+                <div className="af-wf-insp-field">
+                  <label htmlFor="wf-step-note" className="af-wf-insp-label">
+                    Instructions (plain text)
+                  </label>
+                  <textarea
+                    id="wf-step-note"
+                    rows={5}
+                    maxLength={MAX_MANUAL_NOTE_LEN}
+                    disabled={readOnly}
+                    className="af-input af-wf-note-input"
+                    placeholder="Write what to check by hand."
+                    value={selectedRow.note || ''}
+                    onChange={(e) => setStepNote(selectedRow.id, e.target.value)}
+                  />
+                  <span className="af-wf-insp-note">
+                    {`${(selectedRow.note || '').length} / ${MAX_MANUAL_NOTE_LEN} characters. Shown as plain text (no Markdown, HTML, or links).`}
+                  </span>
                 </div>
               )}
 
@@ -805,9 +1103,9 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                     <option value="">
                       {`${childWorkflowBase === 'wildcard' ? 'Wildcard' : 'URL'} (default)`}
                     </option>
-                    {matchingChildWorkflows.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.name}
+                    {matchingChildWorkflows.map(({ wf, reason }) => (
+                      <option key={wf.id} value={wf.id} disabled={Boolean(reason)}>
+                        {reason ? `${wf.name} (${reason})` : wf.name}
                       </option>
                     ))}
                   </select>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import WorkflowRail from '../shell/WorkflowRail';
 import OverviewPane from './overview/OverviewPane';
@@ -694,6 +694,50 @@ describe('Learning UI PR 1', () => {
       await waitFor(() => expect(screen.getByTestId('pct').textContent).toBe('36%'));
       fireEvent.click(screen.getByRole('button', { name: 'LoadKids' }));
       await waitFor(() => expect(screen.getByTestId('kids').textContent).toBe('1'));
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  it('reloads when an action outside the scan store finishes, and an older answer never undoes a mark', async () => {
+    const before = makeCompanyProgress();
+    const afterMark = { ...before, percent: 36 };
+    const answer = (body) => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body });
+    const waiting = [];
+    const origFetch = global.fetch;
+    global.fetch = vi.fn().mockImplementation((url, opts) => {
+      if (opts?.method === 'PUT') return Promise.resolve(answer(afterMark));
+      if (waiting.length === 0) {
+        waiting.push(null);
+        return Promise.resolve(answer(before));
+      }
+      return new Promise((resolve) => { waiting.push(() => resolve(answer(before))); });
+    });
+
+    function Harness({ signal }) {
+      const state = useTargetProgressState({ targetId: 'cmp-1', refreshSignal: signal });
+      return (
+        <div>
+          <span data-testid="pct">{state.progress ? `${state.progress.percent}%` : 'loading'}</span>
+          <button type="button" onClick={() => state.setMark({ step: 'company/root-domains-no-key/reverse-whois', state: 'done' })}>
+            Mark
+          </button>
+        </div>
+      );
+    }
+
+    try {
+      const { rerender } = render(<Harness signal="busy" />);
+      await waitFor(() => expect(screen.getByTestId('pct').textContent).toBe('27%'));
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+
+      rerender(<Harness signal="idle" />);
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark' }));
+      await waitFor(() => expect(screen.getByTestId('pct').textContent).toBe('36%'));
+      await act(async () => { waiting[1](); });
+      expect(screen.getByTestId('pct').textContent).toBe('36%');
     } finally {
       global.fetch = origFetch;
     }

@@ -1,39 +1,50 @@
 ---
 title: How workflows work
 type: concept
-summary: Steps, steps inside steps, and what unlocks the next one.
+summary: Lessons, steps, progress, and what unlocks the next one.
 ---
 
 ## What it is
 
-A workflow in Ars0n Framework v2 is a tree of methodology steps tailored to a target type (**Company**, **Wildcard**, or **URL**). Each step groups the tools that answer one hunting question, declares what data it needs from earlier steps, and feeds the steps underneath or after it.
+A workflow in Ars0n Framework v2 is a tree of methodology lessons tailored to a target type (**Company**, **Wildcard**, or **URL**). Each lesson groups the steps that answer one hunting question, declares what data it needs from earlier lessons, and tracks your progress from the server so every view shows the same percentage.
 
 ## Why it matters
 
-Bug bounty recon and web testing are not flat lists of independent tools. You cannot port-scan network ranges until you have network ranges, you cannot crawl live web servers until you have probed subdomains, and you cannot fuzz hidden parameters until you have validated endpoints. Organizing steps as a tree with explicit dependencies shows what is ready right now and why a later step is waiting.
+Bug bounty recon and web testing are not flat lists of independent tools. You cannot port-scan network ranges until you have network ranges, you cannot crawl live web servers until you have probed subdomains, and you cannot fuzz hidden parameters until you have validated endpoints. Organizing work as lessons with clear steps, progress rings, and explicit dependencies shows what is done, what comes next, and why each step matters.
 
 ## How it works in the app
 
-### Parent steps, child steps, and dotted numbering
+### Workflow progress and lesson states
+
+- The **server computes every percentage** so the left rail, Overview, lesson header, target chip, and nested workflow tables always agree.
+- A tool step is **done** once its tool finishes for that target (`completed` or `partial`). Finding nothing counts too. Failed or cancelled runs do not count.
+- A step done **by hand** (such as Google dorking, Reverse Whois, Authentication, Authorization, Threat modeling, or a custom manual step) is finished when you press **Mark as done**.
+- A **skipped** step, a turned-off tool, or a step with **nothing to do** (such as a lesson whose upstream providers finished without finding the needed data, or an attack tool with zero matching vectors) does not count against your percentage.
+- Every counted lesson weighs the same in the workflow percentage, so discovering hundreds of new servers cannot make your overall percentage crash.
+- Percentages show `100%` only when every counted lesson is done, and `0%` only when nothing is done yet.
+
+### Parent lessons, child lessons, and dotted numbering
 
 ![Workflows catalog showing Company, Wildcard, and URL workflows alongside custom and upcoming workflows](../images/workflows-tree.png)
 
-- Top-level stages are numbered `1`, `2`, `3`, and so on.
-- Steps that depend directly on a parent stage appear nested underneath it with dotted numbers (`1.1`, `1.2`, `1.1.1`) and tree guide lines in the left rail.
-- Long branches can fold in the left rail so large workflows (such as the 24-step URL workflow) stay easy to scan.
-- Step numbers are computed dynamically from the workflow tree. If you reorder or hide steps in a custom workflow, every number updates automatically everywhere in the UI and in the Help panel.
+- Top-level lessons are numbered `1`, `2`, `3`, and so on.
+- Lessons that depend directly on a parent lesson appear nested underneath it with dotted numbers (`1.1`, `1.2`, `1.1.1`) and tree guide lines in the left rail.
+- Long branches can fold in the left rail so large workflows (such as the 24-lesson URL workflow) stay easy to scan.
+- Numbers are computed dynamically from the workflow tree. If you reorder or hide steps in a custom workflow, every number updates automatically everywhere in the UI and in the Help panel.
 
 ### Prerequisite locks and live unlock notices
 
-- Each step checks whether the target already has the data its tools need (for example verified network ranges, consolidated root domains, live web servers, or consolidated attack vectors).
-- If a prerequisite is missing, the step displays a **locked-step panel** listing exactly what data is missing and offering direct links to the earlier steps that produce it.
-- Locks are **fail-open** by design: if you already know what you are doing or want to inspect configuration early, click **Show the tools anyway** to open the step for the current visit.
-- When a running scan finishes and supplies missing prerequisite data, newly ready steps unlock automatically and a green banner notifies you that they are ready.
+- Each lesson checks whether the target already has the data its tools need (for example verified network ranges, consolidated root domains, live web servers, or consolidated attack vectors).
+- If a prerequisite is missing, the lesson displays a **locked panel** listing what data is missing and linking to the earlier lessons that produce it.
+- Locks are **fail-open** by design: if you want to inspect settings early, click **Show the tools anyway** to open the lesson for the current visit.
+- When a running scan supplies missing prerequisite data, newly ready lessons unlock automatically and a green banner notifies you that they are ready.
 
-### Overview and step help
+### Overview, Lesson complete, and Understand it
 
-- Every target starts with an **Overview** pane showing workflow progress and next suggested actions.
-- Clicking **Help** in any step header (or `?` in the top bar) opens the right Help panel for that step, listing its purpose, tools, known problems, and deep-dive methodology lessons.
+- Every target starts on its **Overview** showing overall progress, a segmented bar, what was found so far, an **Up next** card, and the full list of lessons.
+- Inside any lesson, steps appear in one unified list. When the last counted step finishes, a green **Lesson complete** banner summarizes what you found and points to the next open lesson.
+- On the right side of a lesson, **Understand it** shows collapsible questions pulled directly from the lesson's documentation page. Reading them is optional and never changes your percentage.
+- Clicking **Help** in any lesson header (or `?` in the top bar) opens the full Help panel with tool details, known problems, and methodology guides.
 
 ## Related pages
 

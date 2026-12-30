@@ -1,13 +1,13 @@
 ---
 title: Build your own workflow
 type: how-to
-summary: Combine steps you use into a workflow of your own.
+summary: Combine built-in lessons, steps by hand, and other workflows into a reusable workflow of your own.
 ---
 
 ## Before you start
 
 - Sign in to Ars0n Framework v2. Any signed-in user (`member` or `admin`) can clone a built-in workflow and create custom workflows.
-- Decide which base target type your workflow belongs to: **Company**, **Wildcard**, or **URL**. Every custom workflow keeps its base type so scans, Auto scan, and the workflow rail stay wired to the right tools.
+- Decide which base target type your workflow belongs to: **Company**, **Wildcard**, or **URL**. Every custom workflow keeps its base type so scans, Auto scan, progress tracking, and the workflow rail stay wired to the right tools.
 
 ## Steps
 
@@ -15,40 +15,50 @@ summary: Combine steps you use into a workflow of your own.
 
 1. Click **Workflows** in the top bar.
 2. Under **Ready to use**, find **Company**, **Wildcard**, or **URL** and click **Clone**.
-   Ars0n Framework creates a copy (for example `Wildcard copy`) and opens the workflow editor immediately.
+   Ars0n Framework creates a copy (for example `URL copy`) and opens the workflow editor immediately.
 
-### 2. Edit steps, order, tools, and nested workflows
+### 2. Edit steps, add steps by hand, and nest other workflows
 
-1. Rename the workflow at the top of the editor (1 to 60 characters).
-2. Turn off steps you do not want using each row's switch, or re-enable hidden base steps.
-3. Reorder or nest steps:
+1. Rename the workflow in the right-hand inspector (1 to 60 characters). The header shows how many of the 5 allowed nesting levels this workflow currently uses (for example `2 of 5 levels`), including any parent workflows that contain it.
+2. Turn off built-in steps you do not want using each row's switch, or click **Add a built-in step** to turn one back on.
+3. Click **Add a step by hand** to create a manual lesson (`kind: "manual"`):
+   - Give it a title (up to 36 characters) and plain-text instructions (up to 2,000 characters).
+   - Instructions are always shown as plain text (no Markdown, HTML, or clickable links) so shared workflow files stay safe to read.
+   - Inside a target workspace, a step by hand has a single **Mark as done** button (plus **Skip**).
+4. Click **Add another workflow** to nest another custom workflow of the same target type directly inside this one (worked on the same target):
+   - Workflows that cannot be added (because they are a different target type, would create a loop, or would exceed 5 levels) stay listed with the exact reason they are disabled.
+   - Nested workflows appear in the step list as raised stacked boxes. Click the chevron to preview their lessons read-only, or click **Open this workflow** to edit the inner workflow directly.
+5. Reorder or group steps inside the workflow (up to 3 step levels, 100 steps, and 64 KB per workflow):
    - Drag rows with your mouse, **or**
    - Use **Move up**, **Move down**, and **Sits under** on the selected step. These work with the keyboard.
-4. Select any step to customize it in the right-hand inspector:
-   - Uncheck individual tools you want to hide from that step (`off_tools`).
-   - On a nested workflow step (**Wildcard workflow** or **URL workflow**), use **Uses** to choose which custom workflow new child targets created from this step should use by default.
-5. Watch for dependency warnings: if you placed a step before its prerequisite or turned off a step that another step needs, the editor shows a warning with a one-click fix button.
-6. Click **Save workflow**.
+6. Select any built-in step to customize it in the inspector:
+   - Uncheck individual tools you want to hide (`off_tools`).
+   - On a built-in child handoff step (**Wildcard workflow** or **URL workflow**), use **Uses** to choose which custom workflow new child targets inherit.
+7. Watch for dependency warnings and click the one-click fix button if a step needs an earlier provider.
+8. Click **Save workflow**.
 
 ### 3. Assign the custom workflow to a target
 
 - **For a new target:** Pick your custom workflow in the **Workflow** dropdown inside **Add scope target**.
-- **For an existing target:** Switch the target's workflow in the target header or **Scope targets** table. Switching workflows changes only which steps and tools appear (and which steps Auto scan skips as `not_in_workflow`); no existing scan data is deleted.
+- **For an existing target:** Switch the target's workflow in the Overview workflow selector or the **Scope targets** table. Switching workflows keeps all saved scan results and marks.
 
-### 4. Share workflows via JSON import and export
+### 4. Share workflows via version 2 JSON export and import
 
-- Click **Export** on any custom workflow to download a `<slug>.workflow.json` file (`ars0n-workflow` format).
-- On the **Workflows** catalog page, click **Import a workflow** to upload a workflow file. Untrusted JSON is validated strictly against allowed base keys, valid step IDs, and acyclic parent links before saving.
+- Click **Export** on any custom workflow to download a `<slug>.workflow.json` file (`ars0n-workflow` format version 2). If the workflow contains other custom workflows, the export bundles them automatically.
+- On the **Workflows** catalog page, click **Import a workflow** to upload a version 1 or version 2 workflow file (up to 20 workflows and 256 KB).
+- Imports run on the server in one locked transaction (`POST /api/workflows/import`), validate every cycle, depth, and size rule, remap internal workflow references, and always create new workflows owned by you without overwriting existing ones.
 
 ## Check that it worked
 
-- Open a target using your custom workflow. The left rail displays only your enabled steps in your custom tree order with recalculated dotted numbers.
-- If you run **Auto scan** on a Wildcard target using a trimmed custom workflow, omitted steps and disabled tools are skipped automatically.
+- Open a target using your custom workflow. The left rail displays your lessons, steps by hand, and stacked nested workflow boxes with server-computed progress percentages.
+- Opening a lesson inside a nested workflow uses a multi-segment URL such as `#/url/token-checks/check-jwt?t=<target-id>`.
+- If you run **Auto scan** on a Wildcard target using a custom workflow, omitted steps and disabled tools are skipped automatically while Auto scan keeps its standard order.
 
 ## If something goes wrong
 
-- **Deleting a custom workflow that targets still use:** Deleting a custom workflow never deletes scan results. Any target using that workflow switches cleanly back to its built-in default workflow.
-- **The import is refused:** Confirm the file uses valid JSON with a supported `base` (`company`, `wildcard`, or `url`), recognized step IDs, and no circular parent references.
+- **Save is refused with a depth or cycle error:** The server checks both what is inside your workflow and every parent workflow that contains it. If adding a nested workflow pushes a parent past 5 levels, the error names that parent workflow.
+- **Deleting a workflow returns an in-use error (`409`):** A workflow referenced inside another workflow cannot be deleted until you remove it from the named parent workflows first. Deleting an unreferenced workflow never deletes scan results; any targets using it switch back to the default workflow.
+- **The import is refused:** Confirm the file is valid JSON under 256 KB, contains at most 20 workflows, uses `ars0n-workflow` version 1 or 2, has no cycles, and stays within 5 nesting levels.
 
 ## Related pages
 
