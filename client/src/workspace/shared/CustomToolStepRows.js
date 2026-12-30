@@ -279,7 +279,9 @@ export default function CustomToolStepRows({
               data-custom-tool={tool.slug}
             >
               <div className="af-lesson-step-mainline">
-                {isDone ? (
+                {liveRun ? (
+                  <ProgressRing state="running" size={32} label="Running" />
+                ) : isDone ? (
                   <ProgressRing percent={100} state="done" size={32} label="Done" />
                 ) : isSkipped ? (
                   <span className="af-lesson-step-badge is-muted" aria-label="Skipped">-</span>

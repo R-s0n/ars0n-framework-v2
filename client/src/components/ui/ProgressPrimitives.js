@@ -26,6 +26,23 @@ export function ProgressRing({
     ? { role: 'img', 'aria-label': label }
     : { 'aria-hidden': true };
 
+  // A tool that runs again is not finished, whatever its last run found.
+  if (state === 'running') {
+    return (
+      <svg
+        {...ariaProps}
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        className={`af-ring af-ring--running ${className}`.trim()}
+      >
+        <circle cx="12" cy="12" r="10" strokeWidth="3" className="af-ring-track" />
+        <path d="M12 2a10 10 0 0 1 10 10" strokeWidth="3" strokeLinecap="round" className="af-ring-turn" />
+      </svg>
+    );
+  }
+
   if (isDone) {
     return (
       <svg
@@ -172,9 +189,11 @@ export function SegmentedBar({
 }
 
 /**
- * Completion panel shown when every counted step in a lesson is done.
+ * Completion panel shown when every counted step in a lesson is done. While one of its tools runs again,
+ * the panel says so and still leads on to the next lesson.
  */
 export function LessonCompleteBanner({
+  running = false,
   message = '',
   nextLabel = '',
   nextHref = '',
@@ -184,8 +203,12 @@ export function LessonCompleteBanner({
   return (
     <section role="status" className="af-lesson-complete">
       <div className="af-lesson-complete-copy">
-        <h2 className="af-lesson-complete-title">Lesson complete</h2>
-        {message && <p className="af-lesson-complete-msg">{message}</p>}
+        <h2 className="af-lesson-complete-title">{running ? 'Running again' : 'Lesson complete'}</h2>
+        {running ? (
+          <p className="af-lesson-complete-msg">You can go on while it runs.</p>
+        ) : (
+          message && <p className="af-lesson-complete-msg">{message}</p>
+        )}
       </div>
       {nextLabel && (
         nextHref && !onNext ? (

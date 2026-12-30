@@ -21,7 +21,7 @@ describe('room for messages', () => {
   });
 
   it('what is pinned to the bottom of the window ends above the messages', () => {
-    const pinned = rules.filter(([, body]) => /position: fixed/.test(body) && /\b(bottom|inset): /.test(body) && !/var\(--notice-h\)/.test(body));
+    const pinned = rules.filter(([, body]) => /position: fixed/.test(body) && /\b(bottom|inset): (?!auto)/.test(body) && !/var\(--notice-h\)/.test(body));
     expect(pinned.map(([name]) => name)).toEqual(['.af-toast-region']);
   });
 });

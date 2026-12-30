@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Button, ProgressRing } from '../components/ui';
 import { useOptionalHelpPanel } from '../contexts/HelpPanelContext';
-import { useSectionScanSummary } from '../scan/useScanState';
+import useSectionSummary from './useSectionSummary';
 import { getLessonText } from '../data/lessonText';
 import { formatCount } from '../utils/formatters';
 import { displayIndex, parentSection, sectionSummaryParts } from '../workspace/sections/derive';
@@ -38,27 +38,10 @@ export default function SectionHeader({
   const helpPanel = useOptionalHelpPanel();
   const helpOpen = Boolean(helpPanel?.open);
 
-  const extraBusyCount = useMemo(() => {
-    if (!section || isOverview) return 0;
-    let count = 0;
-    for (const job of section.jobs || []) {
-      if (typeof job.busy === 'function') {
-        const targetSec = typeof job.sectionFor === 'function' ? job.sectionFor(ws) : section.id;
-        if (targetSec === section.id && job.busy(ws)) {
-          count += 1;
-        }
-      }
-    }
-    return count;
-  }, [section, isOverview, ws]);
-
-  const sectionKey = !isOverview && section ? `${wfKey}/${section.id}` : '';
-  const scanSummary = useSectionScanSummary(sectionKey, {
-    extraBusyCount,
-    isTurnedOff: isTurnedOff || ws?.isTurnedOff || null,
-    needsSetupKeys: needsSetupKeys || ws?.needsSetupTools || null,
+  const scanSummary = useSectionSummary(isOverview ? null : section, wfKey, ws, {
+    isTurnedOff,
+    needsSetupKeys,
     chosenSetupKeys,
-    leftOut: section?.offTools || null,
   });
 
   const idx = !isOverview && section && workflow ? displayIndex(section, workflow) : '';
@@ -93,6 +76,7 @@ export default function SectionHeader({
 
   const showHelpButton = !isOverview && Boolean(section) && Boolean(helpPanel);
   const showLessonRing = !isOverview && Boolean(lessonProgress);
+  const runsAgain = lessonProgress?.state === 'done' && !lessonProgress.locked && scanSummary.running + scanSummary.queued > 0;
 
   const hrefFor = (secId) =>
     typeof hrefForSection === 'function' ? hrefForSection(secId) : `#/${wfKey}/${secId}`;
@@ -179,17 +163,19 @@ export default function SectionHeader({
               <div className="af-lesson-head-ring">
                 <ProgressRing
                   percent={lessonProgress.percent}
-                  state={lessonProgress.locked ? 'locked' : lessonProgress.state}
+                  state={lessonProgress.locked ? 'locked' : runsAgain ? 'running' : lessonProgress.state}
                   size={64}
                   label={ringCountLabel}
                 />
                 <span className="af-lesson-head-ring-text">
                   <b className="af-lesson-head-ring-pct">
-                    {lessonProgress.state === 'skipped'
-                      ? 'Skipped'
-                      : lessonProgress.state === 'nothing'
-                        ? 'Done'
-                        : `${lessonProgress.percent}%`}
+                    {runsAgain
+                      ? 'Running'
+                      : lessonProgress.state === 'skipped'
+                        ? 'Skipped'
+                        : lessonProgress.state === 'nothing'
+                          ? 'Done'
+                          : `${lessonProgress.percent}%`}
                   </b>
                   <span className="af-lesson-head-ring-count">{ringCountLabel}</span>
                 </span>

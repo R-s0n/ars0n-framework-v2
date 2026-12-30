@@ -1141,7 +1141,8 @@ export default function WorkflowRail({
     const stem = showTree && Boolean(guideMap.get(row.id)?.hasChildren);
 
     const pct = lp ? lp.percent : 0;
-    const ringState = locked ? 'locked' : (lp?.state || 'open');
+    const runsAgain = !locked && lp?.state === 'done' && stats.running;
+    const ringState = locked ? 'locked' : runsAgain ? 'running' : (lp?.state || 'open');
     const rightText = locked
       ? ''
       : lp?.state === 'skipped'
@@ -1214,7 +1215,7 @@ export default function WorkflowRail({
         <span className="af-rail-end">
           {stats.running && (
             <>
-              <span className="af-rail-spin" aria-hidden="true" />
+              {!runsAgain && <span className="af-rail-spin" aria-hidden="true" />}
               <span className="visually-hidden">Running.</span>{' '}
             </>
           )}

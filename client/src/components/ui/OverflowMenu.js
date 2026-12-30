@@ -58,6 +58,26 @@ function normalizeMenuItems(rawItems) {
   return out;
 }
 
+const EDGE = 8;
+
+// Puts the menu next to its button. It lies above the whole page, so that no box around the button can cut
+// it off. It opens upwards when there is no room below.
+function placeMenu(menu, anchor, align) {
+  const at = anchor.getBoundingClientRect();
+  // The window ends where the strip with the messages starts.
+  const noticeHeight = parseFloat(document.documentElement.style.getPropertyValue('--notice-h')) || 0;
+  const bottom = window.innerHeight - noticeHeight - EDGE;
+  const width = menu.offsetWidth;
+  const height = menu.scrollHeight + (menu.offsetHeight - menu.clientHeight);
+  const below = bottom - at.bottom - 4;
+  const above = at.top - 4 - EDGE;
+  const up = height > below && above > below;
+  const left = align === 'left' ? at.left : at.right - width;
+  menu.style.maxHeight = `${Math.max(up ? above : below, 120)}px`;
+  menu.style.left = `${Math.max(EDGE, Math.min(left, window.innerWidth - width - EDGE))}px`;
+  menu.style.top = `${up ? Math.max(EDGE, at.top - 4 - Math.min(height, above)) : at.bottom + 4}px`;
+}
+
 /**
  * Disclosure menu for overflow actions (cards, table rows, toolbar account menu).
  * Supports fixed group ordering (folded -> views -> manage -> fixed, BUILD-SPEC 2.8.2),
@@ -77,7 +97,6 @@ export default function OverflowMenu({
   ...rest
 }) {
   const [open, setOpen] = useState(false);
-  const [flipAbove, setFlipAbove] = useState(false);
   const rootRef = useRef(null);
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
@@ -91,13 +110,10 @@ export default function OverflowMenu({
       focusOnOpenRef.current = focus;
       setOpen(next);
       onOpenChange?.(next);
-      if (!next) {
-        setFlipAbove(false);
-        if (restoreFocus) {
-          requestAnimationFrame(() => {
-            triggerRef.current?.focus?.();
-          });
-        }
+      if (!next && restoreFocus) {
+        requestAnimationFrame(() => {
+          triggerRef.current?.focus?.();
+        });
       }
     },
     [onOpenChange]
@@ -127,14 +143,23 @@ export default function OverflowMenu({
   }, [open, getEnabledItems]);
 
   useLayoutEffect(() => {
-    if (!open || !menuRef.current || typeof window === 'undefined') return;
-    const rect = menuRef.current.getBoundingClientRect();
-    // The window ends where the strip with the messages starts.
-    const noticeHeight = parseFloat(document.documentElement.style.getPropertyValue('--notice-h')) || 0;
-    if (rect.height > 0 && rect.bottom > window.innerHeight - noticeHeight - 8) {
-      setFlipAbove(true);
+    const menu = menuRef.current;
+    if (!open || !menu) return undefined;
+    // The top layer of the browser. Without it the menu still lies above the page, only a box that moves or
+    // scales its content could cut it off.
+    if (typeof menu.showPopover === 'function') {
+      menu.setAttribute('popover', 'manual');
+      menu.showPopover();
     }
-  }, [open]);
+    let frame = 0;
+    // The page under an open menu can scroll, and a running scan can push its button down.
+    const follow = () => {
+      if (rootRef.current) placeMenu(menu, rootRef.current, align);
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
+    return () => cancelAnimationFrame(frame);
+  }, [open, align]);
 
   useEffect(() => {
     if (!open) return;
@@ -229,7 +254,7 @@ export default function OverflowMenu({
           id={menuId}
           role="menu"
           aria-label={label}
-          className={`af-menu-panel af-menu-panel--${align} af-menu-panel--${itemHeight}${flipAbove ? ' af-menu-panel--above' : ''}`}
+          className={`af-menu-panel af-menu-panel--float af-menu-panel--${itemHeight}`}
           style={{ minWidth }}
           onKeyDown={handleMenuKeyDown}
         >

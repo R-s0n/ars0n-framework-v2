@@ -3,6 +3,7 @@ import { useWorkspace } from './WorkspaceContext';
 import { useOptionalTargetProgress } from './useTargetProgress';
 import OverviewPane from './overview/OverviewPane';
 import SectionHeader from '../shell/SectionHeader';
+import useSectionSummary from '../shell/useSectionSummary';
 import Pager from '../shell/Pager';
 import {
   Button,
@@ -35,6 +36,11 @@ function findLessonProgressAlongTrail(progress, trail) {
     }
   }
   return found;
+}
+
+function LessonEnd({ section, workflowKey, ws, ...banner }) {
+  const { running, queued } = useSectionSummary(section, workflowKey, ws);
+  return <LessonCompleteBanner running={running + queued > 0} {...banner} />;
 }
 
 /**
@@ -615,7 +621,10 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
             )}
 
             {lessonProgress?.state === 'done' && (
-              <LessonCompleteBanner
+              <LessonEnd
+                section={section}
+                workflowKey={containingWorkflow.workflow}
+                ws={ws}
                 message={completeMessage}
                 nextLabel={nextLabel}
                 nextHref={nextSectionAfter ? hrefForSibling(nextSectionAfter.id) : ''}

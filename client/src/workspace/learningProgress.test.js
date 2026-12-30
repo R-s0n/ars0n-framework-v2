@@ -93,8 +93,7 @@ function makeCompanyProgress() {
   };
 }
 
-function wrapWithProviders(ui, { ws = {}, progressCtx = null } = {}) {
-  const store = createScanStore();
+function wrapWithProviders(ui, { ws = {}, progressCtx = null, store = createScanStore() } = {}) {
   const baseWs = {
     activeTarget: { id: 'cmp-1', type: 'Company', scope_target: 'Northwind Group' },
     scopeTargets: [{ id: 'cmp-1', type: 'Company', scope_target: 'Northwind Group' }],
@@ -270,6 +269,29 @@ describe('Learning UI PR 1', () => {
     const status = screen.getByRole('status');
     expect(within(status).getByText('Lesson complete')).toBeTruthy();
     expect(within(status).getByText(/You turned one company name into 13 network ranges/)).toBeTruthy();
+  });
+
+  it('says "Running again" instead of "Lesson complete" while a tool of a finished lesson runs, and shows no check mark for it', () => {
+    const store = createScanStore({ persist: false });
+    store.publish('amass-intel', { toolKey: 'amass-intel', targetId: 'cmp-1', status: 'running', runId: 'r-1', startedAt: Date.now() });
+    const route = { view: 'workspace', workflow: 'company', sectionId: 'network-ranges' };
+    const { container } = wrapWithProviders(
+      <>
+        <WorkflowRail workflow={WORKFLOWS.company} sectionId="network-ranges" />
+        <WorkflowPane workflow={WORKFLOWS.company} />
+      </>,
+      { ws: { route, consolidatedNetworkRangesCount: 13 }, store }
+    );
+
+    expect(screen.queryByText('Lesson complete')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Running again' })).toBeTruthy();
+    expect(screen.getByText('You can go on while it runs.')).toBeTruthy();
+    expect(container.querySelector('.af-lesson-head-ring .af-ring--running')).toBeTruthy();
+    expect(container.querySelector('.af-lesson-head-ring .af-ring--done')).toBeNull();
+    const row = container.querySelector('.af-rail-item[aria-current="page"]');
+    expect(row.querySelector('.af-ring--running')).toBeTruthy();
+    expect(row.querySelector('.af-ring--done')).toBeNull();
+    expect(row.querySelector('.af-rail-spin')).toBeNull();
   });
 
   it('preserves Run again, Configure, History, and Turn off inside lesson row overflow menu when done', () => {

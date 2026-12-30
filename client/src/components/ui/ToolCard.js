@@ -618,6 +618,7 @@ export default function ToolCard({
         !isLive
     );
     const isMuted = isSkipped || isNothing;
+    const isRunning = isLive && effectiveStatus !== 'paused';
 
     // Summarize real metrics for the completed step line & check if >0 found for "Look at:".
     const numericMetrics = (Array.isArray(metrics) ? metrics : []).filter(
@@ -659,7 +660,7 @@ export default function ToolCard({
       lineText = "Skipped. It doesn't count against you.";
     } else if (isNothing) {
       lineText = 'Nothing to test here.';
-    } else if (isDone) {
+    } else if (isDone && !isLive) {
       lineText = doneResultLine;
     } else {
       lineText = stepText?.line || displayDesc;
@@ -735,7 +736,9 @@ export default function ToolCard({
         title={staleTitle}
       >
         <div className="af-lesson-step-mainline">
-          {isDone ? (
+          {isRunning ? (
+            <ProgressRing state="running" size={32} label="Running" />
+          ) : isDone && !isLive ? (
             <ProgressRing percent={100} state="done" size={32} label="Done" />
           ) : isMuted ? (
             <span
@@ -792,7 +795,7 @@ export default function ToolCard({
 
             {lineText && <p className="af-lesson-step-line">{lineText}</p>}
 
-            {isDone && hasPositiveResult && stepText?.look && (
+            {isDone && !isLive && hasPositiveResult && stepText?.look && (
               <p className="af-lesson-step-look">
                 <b>Look at:</b> {stepText.look}
               </p>
