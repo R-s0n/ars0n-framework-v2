@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Button,
+  CategoryIcon,
   NestedLayersIcon,
   ProgressRing,
   TreeGuides,
 } from '../components/ui';
+import { categoryName, defaultCategoryForBase } from '../data/categories';
 import ResizeHandle from './ResizeHandle';
 import { useScanStoreContext } from '../scan/ScanStateProvider';
 import { useOptionalTargetProgress } from '../workspace/useTargetProgress';
@@ -1022,9 +1024,14 @@ export default function WorkflowRail({
           : `Workflow, ${foundCount} ${childNounFor(childType, foundCount)}`);
 
     const nestedNewCount = Number(lp?.nested?.new) || 0;
+    const rowCat = lp?.category || sec.category || defaultCategoryForBase(wfKey);
+    const rowAlso = Array.isArray(lp?.also) && lp.also.length > 0
+      ? lp.also
+      : (Array.isArray(sec.also) ? sec.also : []);
+    const rowCatNames = [rowCat, ...rowAlso].map(categoryName).filter(Boolean).join(' and ');
 
     if (mode === 'collapsed') {
-      const label = `${idx} ${sec.title}${locked ? ', locked' : `, ${pct}%`}${nestedNewCount > 0 ? `, ${nestedNewCount} new` : ''}`;
+      const label = `${idx} ${sec.title}${rowCatNames ? `, ${rowCatNames}` : ''}${locked ? ', locked' : `, ${pct}%`}${nestedNewCount > 0 ? `, ${nestedNewCount} new` : ''}`;
       return (
         <a
           key={row.id}
@@ -1096,6 +1103,12 @@ export default function WorkflowRail({
                 <span className="af-fresh-pill">{`${nestedNewCount} new`}</span>
               </>
             )}
+            <span className="af-rail-cat-icons">
+              <CategoryIcon category={rowCat} size={13} />
+              {rowAlso.map((extra) => (
+                <CategoryIcon key={extra} category={extra} size={13} />
+              ))}
+            </span>
             {rightText && (
               <>
                 {' '}
@@ -1170,8 +1183,14 @@ export default function WorkflowRail({
             : '';
 
     const lessonNewCount = Number(ws?.lessonNewCounts?.[sec.id]) || 0;
+    const rowCat = lp?.category || sec.category || defaultCategoryForBase(wfKey);
+    const rowAlso = Array.isArray(lp?.also) && lp.also.length > 0
+      ? lp.also
+      : (Array.isArray(sec.also) ? sec.also : []);
+    const rowCatNames = [rowCat, ...rowAlso].map(categoryName).filter(Boolean).join(' and ');
 
     const collapsedAccessibleParts = [idx, sec.title];
+    if (rowCatNames) collapsedAccessibleParts.push(`${rowCatNames}.`);
     if (locked && needsMeta) collapsedAccessibleParts.push(`locked, ${needsMeta.railHint.toLowerCase()}.`);
     else if (lp?.state === 'skipped') collapsedAccessibleParts.push('Skipped.');
     else if (lp?.state === 'nothing') collapsedAccessibleParts.push('Nothing to do.');
@@ -1257,6 +1276,14 @@ export default function WorkflowRail({
           {mode !== 'collapsed' && lessonNewCount > 0 && (
             <span className="af-fresh-pill">{`${lessonNewCount} new`}</span>
           )}
+          {mode !== 'collapsed' && (
+            <span className="af-rail-cat-icons">
+              <CategoryIcon category={rowCat} size={13} />
+              {rowAlso.map((extra) => (
+                <CategoryIcon key={extra} category={extra} size={13} />
+              ))}
+            </span>
+          )}
           {mode !== 'collapsed' && rightText && (
             <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>
               {rightText}
@@ -1320,6 +1347,16 @@ export default function WorkflowRail({
     const totalLessons = progress ? progress.lessons_total : orderedSections.length;
     const wfTitle = workflowLabelFor(workflow, ws);
     const subText = `${doneLessons} of ${totalLessons} lessons done`;
+    const categories = Array.isArray(progress?.categories) ? progress.categories : [];
+    const showCategoryBars = categories.length > 1;
+    const isAt100 = totalPct >= 100 && totalLessons > 0;
+
+    const goOverview = () => {
+      const targetHash = hrefFor('overview');
+      if (typeof onNavigate === 'function') onNavigate(targetHash);
+      else if (typeof ws?.navigate === 'function') ws.navigate(targetHash);
+      else window.location.hash = targetHash;
+    };
 
     if (mode === 'collapsed') {
       const label = `${wfTitle} overview, ${totalPct}%, ${subText}`;
@@ -1332,27 +1369,69 @@ export default function WorkflowRail({
           title={label}
           aria-label={label}
         >
-          <ProgressRing percent={totalPct} state={totalPct >= 100 && totalLessons > 0 ? 'done' : 'open'} size={22} />
+          <ProgressRing percent={totalPct} state={isAt100 ? 'done' : 'open'} size={22} />
         </a>
       );
     }
 
     return (
-      <a
-        ref={isCurrent ? currentItemRef : null}
-        className="af-rail-home"
-        href={hrefFor('overview')}
-        aria-current={isCurrent ? 'page' : undefined}
-      >
-        <span className="af-rail-home-top">
-          <span className="af-rail-home-title">{wfTitle}</span>{' '}
-          <span className="af-rail-home-pct">{`${totalPct}%`}</span>
-        </span>{' '}
-        <span className="af-rail-home-bar" aria-hidden="true">
-          <span style={{ width: `${totalPct}%` }} />
-        </span>{' '}
-        <span className="af-rail-home-sub">{subText}</span>
-      </a>
+      <div className={`af-rail-home-wrap${isCurrent ? ' is-current' : ''}`}>
+        <a
+          ref={isCurrent ? currentItemRef : null}
+          className="af-rail-home"
+          href={hrefFor('overview')}
+          aria-current={isCurrent ? 'page' : undefined}
+        >
+          <span className="af-rail-home-top">
+            <span className="af-rail-home-title">{wfTitle}</span>{' '}
+            <span className="af-rail-home-pct">{`${totalPct}%`}</span>
+          </span>{' '}
+          {showCategoryBars ? (
+            <span className="af-rail-cat-bars" aria-label="Progress by category">
+              {categories.map((cat) => (
+                <span key={cat.key} className="af-rail-cat-row">
+                  <CategoryIcon category={cat.key} size={12} decorative />
+                  <span className="af-rail-cat-name">{categoryName(cat.key)}</span>
+                  <span className="af-rail-cat-track" aria-hidden="true">
+                    <span className="af-rail-cat-fill" style={{ width: `${cat.percent}%` }} />
+                  </span>
+                  <span className="af-rail-cat-pct">{`${cat.percent}%`}</span>
+                </span>
+              ))}
+            </span>
+          ) : (
+            <>
+              <span className="af-rail-home-bar" aria-hidden="true">
+                <span style={{ width: `${totalPct}%` }} />
+              </span>{' '}
+              <span className="af-rail-home-sub">{subText}</span>
+            </>
+          )}
+        </a>
+        {isAt100 && mode !== 'strip' && (
+          <button
+            type="button"
+            className="af-rail-back-btn"
+            onClick={goOverview}
+          >
+            <svg
+              aria-hidden="true"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M9 14L4 9l5-5" />
+              <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+            </svg>
+            <span>Back to recon</span>
+          </button>
+        )}
+      </div>
     );
   };
 

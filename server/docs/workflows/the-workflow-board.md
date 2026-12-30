@@ -33,7 +33,7 @@ summary: Arrange steps on a drag-and-drop board, connect inputs to outputs, move
 
 - Use **Choose a step** (or `Tab` to a step card) to select a step.
 - Press the **arrow keys** (`Shift + Arrow` for larger steps) to move the focused step, and **Delete** to remove it.
-- In the right-hand **Details** panel, use **Gets ... from** checkboxes, **Connect to**, and **Add tool** to manage tools and connections without a pointer. Every change is announced in the status bar.
+- In the right-hand **Details** panel, edit **Name**, choose **Category** (**Recon**, **Enumeration**, or **Testing**, with each category's meaning shown underneath) on manual and custom steps, and use **Gets ... from** checkboxes, **Connect to**, and **Add tool** to manage tools and connections without a pointer. Every change is announced in the status bar.
 - Use **Undo** / **Redo** (`Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y`) to step backward or forward across up to 60 changes, including **Tidy up**.
 
 ### 4. Share workflows with version 3 files
@@ -56,6 +56,7 @@ summary: Arrange steps on a drag-and-drop board, connect inputs to outputs, move
 ## Related pages
 
 - [Build your own workflow](./build-your-own-workflow.md)
+- [Back to recon](./back-to-recon.md)
 - [Bring your own tool](./bring-your-own-tool.md)
 - [A workflow inside a workflow](./a-workflow-inside-a-workflow.md)
 - [Licenses](../security/licenses.md)

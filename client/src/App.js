@@ -2136,9 +2136,17 @@ function App() {
   };
 
   const handleOpen = (options) => {
+    const opts = options && !options.nativeEvent && typeof options === 'object' ? options : {};
+    const validTypes = new Set(['Company', 'Wildcard', 'URL']);
+    const initialType = opts.practice === true
+      ? 'URL'
+      : validTypes.has(opts.type)
+        ? opts.type
+        : 'Wildcard';
+    const initialInput = typeof opts.inputText === 'string' ? opts.inputText : '';
     // The type the dialog shows as selected when it opens.
-    setSelections({ type: options?.practice === true ? 'URL' : 'Wildcard', inputText: '' });
-    setPracticeOpen(options?.practice === true);
+    setSelections({ type: initialType, inputText: initialInput });
+    setPracticeOpen(opts.practice === true);
     setShowModal(true);
   };
 

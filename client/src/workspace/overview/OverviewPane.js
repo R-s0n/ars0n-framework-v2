@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react
 import {
   Button,
   Callout,
+  CategoryIcon,
   InlineConfirm,
+  ProgressRing,
   SegmentedBar,
   showToast,
 } from '../../components/ui';
@@ -10,6 +12,14 @@ import Pager from '../../shell/Pager';
 import AssetHistoryChart from './AssetHistoryChart';
 import { cluesOf, titleOf } from '../shared/serverPickerHelpers';
 import { formatFreshDate } from '../../utils/freshDates';
+import {
+  LESSON_CATEGORY_LIST,
+  LESSON_CATEGORY_ORDER,
+  categoryInfo,
+  categoryName,
+  defaultCategoryForBase,
+} from '../../data/categories';
+import { doneHeroCopy, formatRecommendation } from '../../data/recommendationText';
 import { useScanStoreContext } from '../../scan/ScanStateProvider';
 import { useScanActions, useScanActivity } from '../../scan/useScanState';
 import { useNow } from '../../scan/useNow';
@@ -164,6 +174,8 @@ export default function OverviewPane({
   const [showAllProblems, setShowAllProblems] = useState(false);
   const [freshNewTargets, setFreshNewTargets] = useState([]);
   const [busyNewTargetKey, setBusyNewTargetKey] = useState('');
+  const [recommendations, setRecommendations] = useState([]);
+  const [recsLoaded, setRecsLoaded] = useState(false);
 
   const orderedSections = useMemo(
     () => (workflow ? orderSections(workflow.sections || []) : []),
@@ -173,6 +185,34 @@ export default function OverviewPane({
   const wfKey = workflow?.workflow || '';
   const targetId = ws.activeTarget?.id || null;
   const targetName = ws.activeTarget?.scope_target || 'Overview';
+  const isAt100 = Boolean(
+    progress && Number(progress.percent) === 100 && Number(progress.lessons_total) > 0
+  );
+
+  useEffect(() => {
+    if (!targetId || !isAt100 || typeof fetch !== 'function') {
+      setRecommendations([]);
+      setRecsLoaded(false);
+      return undefined;
+    }
+    let cancelled = false;
+    fetch(`/api/scopetarget/${encodeURIComponent(targetId)}/recommendations`)
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        setRecommendations(Array.isArray(data?.items) ? data.items : []);
+        setRecsLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRecommendations([]);
+          setRecsLoaded(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetId, isAt100, ws.assetRefreshKey]);
 
   const lessonByPath = useMemo(() => {
     const map = new Map();
@@ -382,6 +422,9 @@ export default function OverviewPane({
   const lessonsDone = progress ? progress.lessons_done : 0;
   const lessonsTotal = progress ? progress.lessons_total : orderedSections.length;
   const progressLine = `${lessonsDone} of ${lessonsTotal} lessons done`;
+  const categories = Array.isArray(progress?.categories) ? progress.categories : [];
+  const showCategoryBars = categories.length > 1;
+  const categoryPctByKey = new Map(categories.map((c) => [c.key, c.percent]));
 
   // Segments for overall progress bar (one per lesson from server).
   const overviewSegments = orderedSections.map((sec) => {
@@ -389,7 +432,7 @@ export default function OverviewPane({
     return { w: lp ? lp.percent : 0 };
   });
 
-  // Determine "Up next" lesson from server progress.next_lesson (fallback to first open lesson).
+  // Determine "Up next" lesson from server progress.next_lesson (never fall back to lesson 1).
   const nextSection = (() => {
     if (progress?.next_lesson?.path && sectionById.has(progress.next_lesson.path)) {
       return sectionById.get(progress.next_lesson.path);
@@ -398,10 +441,13 @@ export default function OverviewPane({
       orderedSections.find((s) => {
         const lp = lessonByPath.get(s.id);
         return !lp || (lp.state === 'open' && !lp.locked);
-      }) || orderedSections[0]
+      }) || null
     );
   })();
   const nextLessonProgress = nextSection ? lessonByPath.get(nextSection.id) : null;
+  const nextCategory = nextSection
+    ? (nextLessonProgress?.category || nextSection.category || defaultCategoryForBase(wfKey))
+    : '';
   const nextIsNested = Boolean(
     nextSection?.kind === 'workflow' ||
       nextSection?.kind === 'custom-workflow' ||
@@ -473,16 +519,171 @@ export default function OverviewPane({
     ? ws.customWorkflows.filter((w) => w && w.base === wfKey)
     : [];
 
+  const formattedRecs = isAt100
+    ? recommendations.map((item) => ({
+        raw: item,
+        copy: formatRecommendation(item, { ws, activeWorkflow: workflow, needsSetupTools }),
+      }))
+    : [];
+
+  const openRecommendation = (rec) => {
+    if (!rec) {
+      ws.handleOpen?.();
+      return;
+    }
+    if (rec.kind === 'add_parent') {
+      if (rec.facts?.add_type === 'Company' || String(rec.target_type || '').toLowerCase() === 'wildcard') {
+        ws.handleOpen?.({ type: 'Company', inputText: '' });
+      } else {
+        ws.handleOpen?.({ type: 'Wildcard', inputText: rec.facts?.wildcard || '' });
+      }
+      return;
+    }
+    if (rec.target_id && targetId && rec.target_id !== targetId) {
+      const targetWf = String(rec.target_type || '').toLowerCase();
+      const targetHash = rec.section ? `#/${targetWf}/${rec.section}` : `#/${targetWf}/overview`;
+      const found = (ws.scopeTargets || []).find((t) => t.id === rec.target_id) || {
+        id: rec.target_id,
+        type: rec.target_type,
+        scope_target: rec.target_name,
+      };
+      ws.selectTarget?.(found, targetHash);
+      return;
+    }
+    const targetHash = rec.section ? hrefFor(rec.section) : hrefFor('overview');
+    if (typeof ws.navigate === 'function') {
+      ws.navigate(targetHash);
+    } else {
+      window.location.hash = targetHash;
+    }
+  };
+
+  const subdomainCountForHero =
+    Array.isArray(ws.consolidatedSubdomains) && ws.consolidatedSubdomains.length > 0
+      ? ws.consolidatedSubdomains.length
+      : (typeof ws.consolidatedCount === 'number' && ws.consolidatedCount > 0 ? ws.consolidatedCount : null);
+
+  const heroDone = isAt100
+    ? doneHeroCopy(ws.activeTarget?.type || wfKey, targetName, { subdomainCount: subdomainCountForHero })
+    : null;
+
+  // Group lessons by category for Overview below 100% when more than one category is present.
+  const groupedCategorySections = (() => {
+    const map = new Map();
+    for (const sec of orderedSections) {
+      const lp = lessonByPath.get(sec.id);
+      const cat = lp?.category || sec.category || defaultCategoryForBase(wfKey);
+      if (!map.has(cat)) map.set(cat, []);
+      map.get(cat).push(sec);
+    }
+    const groups = [];
+    for (const key of LESSON_CATEGORY_ORDER) {
+      const list = map.get(key);
+      if (list && list.length > 0) {
+        groups.push({ key, info: categoryInfo(key), sections: list });
+      }
+    }
+    return groups;
+  })();
+
+  const useCategoryBoxes = !isAt100 && groupedCategorySections.length > 1;
+
+  const renderLessonRow = (sec) => {
+    const idx = displayIndex(sec, workflow);
+    const lp = lessonByPath.get(sec.id) || null;
+    const isNested = sec.kind === 'workflow' || sec.kind === 'custom-workflow' || Boolean(lp?.nested);
+    const isLocked = Boolean(
+      lp?.locked ||
+        (!lp && sec.needs && ws?.sectionLocks?.[sec.id]?.locked)
+    );
+    const hl = headlineOf(sec, ws);
+    const hasFoundVal = hl.value !== null && hl.value !== undefined && hl.value > 0;
+    const needsMeta = sec.needs ? dataKeyMeta(sec.needs) : null;
+
+    let infoText = '';
+    if (isLocked && needsMeta) {
+      infoText = needsMeta.railHint;
+    } else if (isNested && lp?.nested?.over === 'lessons') {
+      const cnt = lp.nested.found || sec.nestedWorkflow?.sections?.length || 0;
+      infoText = `A whole workflow: ${formatCount(cnt)} ${cnt === 1 ? 'lesson' : 'lessons'} on this target`;
+    } else if (isNested && lp?.nested) {
+      const n = lp.nested;
+      infoText = `A whole workflow: ${n.lessons_each} lessons for each of ${formatCount(n.found)} ${childNounFor(n.child_type, n.found)}`;
+    } else if (isNested) {
+      infoText = 'A whole workflow inside this one';
+    } else if (lp?.state === 'skipped') {
+      infoText = "Every step skipped, so it doesn't count";
+    } else if (lp?.state === 'nothing') {
+      infoText = 'Nothing to do here';
+    } else if (sec.kind === 'manual') {
+      infoText = lp ? `${lp.steps_done} of ${lp.steps_total} steps · Step by hand` : 'Step by hand';
+    } else if (lp) {
+      infoText = `${lp.steps_done} of ${lp.steps_total} steps`;
+      if (hasFoundVal && hl.unit) {
+        const foundPiece = countOf(hl.value, hl.unit).trim();
+        infoText += /\bfound$/i.test(foundPiece) ? `, ${foundPiece}` : `, ${foundPiece} found`;
+      }
+    } else {
+      const lt = getLessonText(wfKey, sec.id);
+      infoText = lt?.why || '';
+    }
+
+    let barSegments = null;
+    if (isNested && lp?.nested && Array.isArray(lp.nested.percents) && lp.nested.percents.length > 0) {
+      barSegments = lp.nested.percents.map((p) => ({ w: p }));
+    } else if (!isNested && lp?.steps) {
+      const counted = lp.steps.filter((st) => st.state !== 'skipped' && st.state !== 'nothing');
+      barSegments = counted.map((st) => ({ w: st.state === 'done' ? 100 : 0 }));
+    }
+
+    const rightText = isLocked
+      ? 'Locked'
+      : lp?.state === 'skipped'
+        ? 'Skipped'
+        : lp?.state === 'nothing'
+          ? 'Nothing to do'
+          : `${lp ? lp.percent : 0}%`;
+    const rightClass = [
+      'af-overview-lesson-right',
+      lp?.state === 'done' ? 'is-done' : '',
+      isLocked || lp?.state === 'skipped' || lp?.state === 'nothing' ? 'is-muted' : '',
+    ].filter(Boolean).join(' ');
+
+    return (
+      <a
+        key={sec.id}
+        href={hrefFor(sec.id)}
+        className={`af-overview-lesson-row${isNested ? ' is-nested' : ''}${isLocked ? ' is-locked' : ''}`}
+      >
+        <span className="af-overview-lesson-idx">{idx}</span>
+        <span className="af-overview-lesson-copy">
+          <span className="af-overview-lesson-title">{sec.title}</span>
+          <span className="af-overview-lesson-info">{infoText}</span>
+        </span>
+        <span className="af-overview-lesson-bar">
+          <SegmentedBar
+            size="sm"
+            segments={barSegments}
+            percent={lp ? lp.percent : 0}
+          />
+        </span>
+        <span className={rightClass}>{rightText}</span>
+      </a>
+    );
+  };
+
   return (
     <div className="af-section-pane af-overview-pane" data-section="overview">
-      <div className="af-sec-head-wrap">
-        <header className="af-sec-head">
-          <div className="af-sec-title">
-            <h1 id="af-section-title" tabIndex={-1}>{targetName}</h1>
-            <p className="af-sec-lead">{workflowSubtitle(wfKey, orderedSections.length)}</p>
-          </div>
-        </header>
-      </div>
+      {!isAt100 && (
+        <div className="af-sec-head-wrap">
+          <header className="af-sec-head">
+            <div className="af-sec-title">
+              <h1 id="af-section-title" tabIndex={-1}>{targetName}</h1>
+              <p className="af-sec-lead">{workflowSubtitle(wfKey, orderedSections.length)}</p>
+            </div>
+          </header>
+        </div>
+      )}
 
       {freshNewTargets.map((group) => {
         const isWildcardGroup = group.childType === 'Wildcard';
@@ -587,71 +788,252 @@ export default function OverviewPane({
         </div>
       )}
 
-      <div className="af-overview-hero-grid">
-        <section className="af-overview-progress-card" aria-label="Workflow progress">
-          <div className="af-overview-progress-head">
-            <span className="af-overview-big-pct">{`${totalPct}%`}</span>
-            <span className="af-overview-muted">{progressLine}</span>
-          </div>
-          <SegmentedBar segments={overviewSegments} percent={totalPct} label={progressLine} />
-          <div className="af-overview-found-row" role="region" aria-label="Key metrics">
-            {kpiItems.map((item) => {
-              const hasVal = item.value !== null && item.value !== undefined;
-              return (
-                <a key={item.key} href={item.href} className="af-overview-found-chip" title={item.fromLabel || item.label}>
-                  <b>{hasVal ? formatCount(item.value) : '-'}</b>
-                  <span>{item.label}</span>
-                  {item.fromLabel && <span className="visually-hidden">{item.fromLabel}</span>}
-                </a>
-              );
-            })}
-            {moreResults.length > 0 && (
-              <button
-                type="button"
-                className="af-overview-found-chip"
-                aria-expanded={moreOpen}
-                aria-controls="af-more-results"
-                onClick={() => setMoreOpen((v) => !v)}
-              >
-                <span>
-                  {moreOpen
-                    ? 'Hide more results'
-                    : `More results (${moreResults.length} ${moreResults.length === 1 ? 'kind' : 'kinds'})`}
+      {isAt100 && heroDone ? (
+        <>
+          <section className="af-btr-hero" aria-label="Target finished" data-testid="overview-done-hero">
+            <div className="af-btr-hero-copy">
+              <div className="af-btr-pct-row">
+                <ProgressRing percent={100} state="done" size={32} />
+                <span className="af-btr-pct">100%</span>
+                <span className="af-btr-lessons-count">
+                  {`${lessonsDone} of ${lessonsTotal} ${lessonsTotal === 1 ? 'lesson' : 'lessons'}`}
                 </span>
-                {!moreOpen && moreResultsKindList && (
-                  <span className="visually-hidden">{`: ${moreResultsKindList}`}</span>
+              </div>
+              <h1 id="af-section-title" tabIndex={-1} className="af-btr-headline">
+                {heroDone.headline}
+              </h1>
+              <p className="af-btr-why">{heroDone.why}</p>
+              <div className="af-btr-cta">
+                {formattedRecs.length > 0 ? (
+                  <Button
+                    tier="primary"
+                    size="lg"
+                    onClick={() => openRecommendation(formattedRecs[0].raw)}
+                  >
+                    Back to recon
+                  </Button>
+                ) : (
+                  <Button
+                    tier="primary"
+                    size="lg"
+                    onClick={() => ws.handleOpen?.()}
+                  >
+                    {recsLoaded ? 'Add the next target' : 'Back to recon'}
+                  </Button>
                 )}
-              </button>
-            )}
-          </div>
-        </section>
+              </div>
+            </div>
 
-        {nextSection && (
-          <section className="af-overview-next-card" aria-label="Up next">
-            <span className="af-overview-next-kicker">Up next</span>
-            <h2 className="af-overview-next-title">
-              {nextIdx ? `${nextIdx} ${nextSection.title}` : nextSection.title}
-            </h2>
-            {nextLead && <p className="af-overview-next-lead">{nextLead}</p>}
-            <div className="af-overview-next-actions">
-              <a
-                href={hrefFor(nextSection.id)}
-                className="af-ui-btn af-ui-btn--primary af-ui-btn--lg"
-              >
-                Continue
-              </a>
-              {quietAlternativeSection && (
-                <a
-                  href={hrefFor(quietAlternativeSection.id)}
-                  className="af-inline-link"
+            <div className="af-btr-loop-wrap">
+              <span className="visually-hidden">
+                The workflow is a loop: Recon finds targets, Enumeration maps one app, Testing attacks it, and then the next round starts back at Recon.
+              </span>
+              <div className="af-btr-loop" aria-hidden="true">
+                <div className="af-btr-loop-boxes">
+                  {LESSON_CATEGORY_LIST.map((cat) => (
+                    <div
+                      key={cat.key}
+                      className={`af-btr-loop-box${cat.key === 'recon' ? ' is-recon' : ''}`}
+                    >
+                      <CategoryIcon category={cat.key} size={18} decorative />
+                      <span className="af-btr-loop-name">{cat.name}</span>
+                      <span className="af-btr-loop-job">{cat.shortJob}</span>
+                    </div>
+                  ))}
+                </div>
+                <svg
+                  className="af-btr-loop-arrow"
+                  viewBox="0 0 360 32"
+                  fill="none"
+                  preserveAspectRatio="none"
                 >
-                  {`Or keep looking for targets: ${quietAlternativeSection.title}`}
-                </a>
+                  <path
+                    d="M300 0V16Q300 24 292 24H68Q60 24 60 16V4"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M54 10L60 3L66 10"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span className="af-btr-loop-caption">Then the next round starts.</span>
+              </div>
+            </div>
+          </section>
+
+          {formattedRecs.length > 0 && (
+            <section className="af-btr-section" aria-label={heroDone.recHeading} data-testid="overview-recommendations">
+              <div className="af-btr-section-head">
+                <h2>{heroDone.recHeading}</h2>
+                <span className="af-btr-section-sub">Best one first, picked from what you did here.</span>
+              </div>
+              <div className="af-btr-rec-list">
+                {formattedRecs.map(({ raw, copy }, idxRec) => (
+                  <div
+                    key={`${raw.kind}:${raw.target_id}:${raw.section}:${idxRec}`}
+                    className="af-btr-rec-row"
+                    data-rec-kind={raw.kind}
+                  >
+                    <div className="af-btr-rec-copy">
+                      <div className="af-btr-rec-title-line">
+                        <span className="af-btr-rec-title">{copy.title}</span>
+                        {copy.category && (
+                          <span className="af-cat-chip">
+                            <CategoryIcon category={copy.category} size={12} decorative />
+                            <span>{categoryName(copy.category)}</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="af-btr-rec-why">{copy.reason}</p>
+                    </div>
+                    <div className="af-btr-rec-action">
+                      <Button
+                        tier="secondary"
+                        size="md"
+                        onClick={() => openRecommendation(raw)}
+                      >
+                        {copy.cta}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {(kpiItems.length > 0 || moreResults.length > 0) && (
+            <section className="af-btr-section" aria-label="What you found here">
+              <div className="af-btr-section-head">
+                <h2>What you found here</h2>
+              </div>
+              <div className="af-overview-found-row" role="region" aria-label="Key metrics">
+                {kpiItems.map((item) => {
+                  const hasVal = item.value !== null && item.value !== undefined;
+                  return (
+                    <a key={item.key} href={item.href} className="af-overview-found-chip" title={item.fromLabel || item.label}>
+                      <b>{hasVal ? formatCount(item.value) : '-'}</b>
+                      <span>{item.label}</span>
+                      {item.fromLabel && <span className="visually-hidden">{item.fromLabel}</span>}
+                    </a>
+                  );
+                })}
+                {moreResults.length > 0 && (
+                  <button
+                    type="button"
+                    className="af-overview-found-chip"
+                    aria-expanded={moreOpen}
+                    aria-controls="af-more-results"
+                    onClick={() => setMoreOpen((v) => !v)}
+                  >
+                    <span>
+                      {moreOpen
+                        ? 'Hide more results'
+                        : `More results (${moreResults.length} ${moreResults.length === 1 ? 'kind' : 'kinds'})`}
+                    </span>
+                    {!moreOpen && moreResultsKindList && (
+                      <span className="visually-hidden">{`: ${moreResultsKindList}`}</span>
+                    )}
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+        </>
+      ) : (
+        <div className="af-overview-hero-grid">
+          <section className="af-overview-progress-card" aria-label="Workflow progress">
+            <div className="af-overview-progress-head">
+              <span className="af-overview-big-pct">{`${totalPct}%`}</span>
+              <span className="af-overview-muted">{progressLine}</span>
+            </div>
+            {showCategoryBars ? (
+              <div className="af-overview-cat-bars" aria-label="Progress by category" data-testid="overview-category-bars">
+                {categories.map((cat) => (
+                  <div key={cat.key} className="af-overview-cat-bar-row">
+                    <CategoryIcon category={cat.key} size={14} decorative />
+                    <span className="af-overview-cat-bar-name">{categoryName(cat.key)}</span>
+                    <span className="af-overview-cat-bar-track" aria-hidden="true">
+                      <span className="af-overview-cat-bar-fill" style={{ width: `${cat.percent}%` }} />
+                    </span>
+                    <span className="af-overview-cat-bar-pct">{`${cat.percent}%`}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <SegmentedBar segments={overviewSegments} percent={totalPct} label={progressLine} />
+            )}
+            <div className="af-overview-found-row" role="region" aria-label="Key metrics">
+              {kpiItems.map((item) => {
+                const hasVal = item.value !== null && item.value !== undefined;
+                return (
+                  <a key={item.key} href={item.href} className="af-overview-found-chip" title={item.fromLabel || item.label}>
+                    <b>{hasVal ? formatCount(item.value) : '-'}</b>
+                    <span>{item.label}</span>
+                    {item.fromLabel && <span className="visually-hidden">{item.fromLabel}</span>}
+                  </a>
+                );
+              })}
+              {moreResults.length > 0 && (
+                <button
+                  type="button"
+                  className="af-overview-found-chip"
+                  aria-expanded={moreOpen}
+                  aria-controls="af-more-results"
+                  onClick={() => setMoreOpen((v) => !v)}
+                >
+                  <span>
+                    {moreOpen
+                      ? 'Hide more results'
+                      : `More results (${moreResults.length} ${moreResults.length === 1 ? 'kind' : 'kinds'})`}
+                  </span>
+                  {!moreOpen && moreResultsKindList && (
+                    <span className="visually-hidden">{`: ${moreResultsKindList}`}</span>
+                  )}
+                </button>
               )}
             </div>
           </section>
-        )}
-      </div>
+
+          {nextSection && (
+            <section className="af-overview-next-card" aria-label="Up next">
+              <div className="af-overview-next-top">
+                <span className="af-overview-next-kicker">Up next</span>
+                {nextCategory && (
+                  <span className="af-cat-chip">
+                    <CategoryIcon category={nextCategory} size={12} decorative />
+                    <span>{categoryName(nextCategory)}</span>
+                  </span>
+                )}
+              </div>
+              <h2 className="af-overview-next-title">
+                {nextIdx ? `${nextIdx} ${nextSection.title}` : nextSection.title}
+              </h2>
+              {nextLead && <p className="af-overview-next-lead">{nextLead}</p>}
+              <div className="af-overview-next-actions">
+                <a
+                  href={hrefFor(nextSection.id)}
+                  className="af-ui-btn af-ui-btn--primary af-ui-btn--lg"
+                >
+                  Continue
+                </a>
+                {quietAlternativeSection && (
+                  <a
+                    href={hrefFor(quietAlternativeSection.id)}
+                    className="af-inline-link"
+                  >
+                    {`Or keep looking for targets: ${quietAlternativeSection.title}`}
+                  </a>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
       {moreResults.length > 0 && moreOpen && (
         <div id="af-more-results" className="af-more-results">
@@ -755,91 +1137,44 @@ export default function OverviewPane({
             )}
           </p>
         )}
-        <div className="af-overview-lessons">
-          {orderedSections.map((sec) => {
-            const idx = displayIndex(sec, workflow);
-            const lp = lessonByPath.get(sec.id) || null;
-            const isNested = sec.kind === 'workflow' || sec.kind === 'custom-workflow' || Boolean(lp?.nested);
-            const isLocked = Boolean(
-              lp?.locked ||
-                (!lp && sec.needs && ws?.sectionLocks?.[sec.id]?.locked)
-            );
-            const hl = headlineOf(sec, ws);
-            const hasFoundVal = hl.value !== null && hl.value !== undefined && hl.value > 0;
-            const needsMeta = sec.needs ? dataKeyMeta(sec.needs) : null;
-
-            let infoText = '';
-            if (isLocked && needsMeta) {
-              infoText = needsMeta.railHint;
-            } else if (isNested && lp?.nested?.over === 'lessons') {
-              const cnt = lp.nested.found || sec.nestedWorkflow?.sections?.length || 0;
-              infoText = `A whole workflow: ${formatCount(cnt)} ${cnt === 1 ? 'lesson' : 'lessons'} on this target`;
-            } else if (isNested && lp?.nested) {
-              const n = lp.nested;
-              infoText = `A whole workflow: ${n.lessons_each} lessons for each of ${formatCount(n.found)} ${childNounFor(n.child_type, n.found)}`;
-            } else if (isNested) {
-              infoText = 'A whole workflow inside this one';
-            } else if (lp?.state === 'skipped') {
-              infoText = "Every step skipped, so it doesn't count";
-            } else if (lp?.state === 'nothing') {
-              infoText = 'Nothing to do here';
-            } else if (sec.kind === 'manual') {
-              infoText = lp ? `${lp.steps_done} of ${lp.steps_total} steps · Step by hand` : 'Step by hand';
-            } else if (lp) {
-              infoText = `${lp.steps_done} of ${lp.steps_total} steps`;
-              if (hasFoundVal && hl.unit) {
-                const foundPiece = countOf(hl.value, hl.unit).trim();
-                infoText += /\bfound$/i.test(foundPiece) ? `, ${foundPiece}` : `, ${foundPiece} found`;
-              }
-            } else {
-              const lt = getLessonText(wfKey, sec.id);
-              infoText = lt?.why || '';
-            }
-
-            let barSegments = null;
-            if (isNested && lp?.nested && Array.isArray(lp.nested.percents) && lp.nested.percents.length > 0) {
-              barSegments = lp.nested.percents.map((p) => ({ w: p }));
-            } else if (!isNested && lp?.steps) {
-              const counted = lp.steps.filter((st) => st.state !== 'skipped' && st.state !== 'nothing');
-              barSegments = counted.map((st) => ({ w: st.state === 'done' ? 100 : 0 }));
-            }
-
-            const rightText = isLocked
-              ? 'Locked'
-              : lp?.state === 'skipped'
-                ? 'Skipped'
-                : lp?.state === 'nothing'
-                  ? 'Nothing to do'
-                  : `${lp ? lp.percent : 0}%`;
-            const rightClass = [
-              'af-overview-lesson-right',
-              lp?.state === 'done' ? 'is-done' : '',
-              isLocked || lp?.state === 'skipped' || lp?.state === 'nothing' ? 'is-muted' : '',
-            ].filter(Boolean).join(' ');
-
-            return (
-              <a
-                key={sec.id}
-                href={hrefFor(sec.id)}
-                className={`af-overview-lesson-row${isNested ? ' is-nested' : ''}${isLocked ? ' is-locked' : ''}`}
-              >
-                <span className="af-overview-lesson-idx">{idx}</span>
-                <span className="af-overview-lesson-copy">
-                  <span className="af-overview-lesson-title">{sec.title}</span>
-                  <span className="af-overview-lesson-info">{infoText}</span>
-                </span>
-                <span className="af-overview-lesson-bar">
-                  <SegmentedBar
-                    size="sm"
-                    segments={barSegments}
-                    percent={lp ? lp.percent : 0}
-                  />
-                </span>
-                <span className={rightClass}>{rightText}</span>
-              </a>
-            );
-          })}
-        </div>
+        {useCategoryBoxes ? (
+          <div className="af-overview-cat-groups" data-testid="overview-category-groups">
+            {groupedCategorySections.map((group) => {
+              const catPct = categoryPctByKey.has(group.key) ? categoryPctByKey.get(group.key) : null;
+              return (
+                <section
+                  key={group.key}
+                  className="af-overview-cat-box"
+                  aria-label={group.info?.name || group.key}
+                >
+                  <div className="af-overview-cat-box-head">
+                    <div className="af-overview-cat-box-title-wrap">
+                      <CategoryIcon category={group.key} size={16} decorative />
+                      <div>
+                        <h3 className="af-overview-cat-box-title">{group.info?.name || group.key}</h3>
+                        {group.info?.meaning && (
+                          <p className="af-overview-cat-box-meaning">{group.info.meaning}</p>
+                        )}
+                      </div>
+                    </div>
+                    {catPct !== null && (
+                      <span className={`af-overview-cat-box-pct${catPct === 100 ? ' is-done' : ''}`}>
+                        {`${catPct}%`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="af-overview-cat-box-list">
+                    {group.sections.map((sec) => renderLessonRow(sec))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="af-overview-lessons">
+            {orderedSections.map((sec) => renderLessonRow(sec))}
+          </div>
+        )}
       </section>
 
       <AssetHistoryChart

@@ -154,6 +154,12 @@
               "title": "New and gone",
               "type": "concept",
               "summary": "How fresh scans update lists, mark new, back and gone assets, and keep history."
+            },
+            {
+              "path": "workflows/back-to-recon",
+              "title": "Back to recon",
+              "type": "concept",
+              "summary": "The Recon, Enumeration and Testing loop, and what happens when a target reaches 100%."
             }
           ]
         },

@@ -249,6 +249,12 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     return hrefFor(full);
   };
 
+  const targetDisplayName = ws.activeTarget?.scope_target || 'This target';
+  const isTargetAt100 = Boolean(
+    progress && Number(progress.percent) === 100 && Number(progress.lessons_total) > 0
+  );
+  const lastLessonMessage = `That was the last one. ${targetDisplayName} is at 100%.`;
+
   const ancestorCrumb = trail.length > 1 ? (
     <nav className="af-nested-trail" aria-label="Workflow path">
       <a className="af-inline-link" href={hrefFor('overview')}>
@@ -462,9 +468,9 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
 
               {isDone && (
                 <LessonCompleteBanner
-                  message={`You finished ${section.title}.`}
-                  nextLabel={nextAfterCustom ? `Next: ${nextAfterCustom.title}` : ''}
-                  nextHref={nextAfterCustom ? hrefForSibling(nextAfterCustom.id) : ''}
+                  message={isTargetAt100 ? lastLessonMessage : `You finished ${section.title}.`}
+                  nextLabel={isTargetAt100 ? 'Back to recon' : (nextAfterCustom ? `Next: ${nextAfterCustom.title}` : '')}
+                  nextHref={isTargetAt100 ? hrefFor('overview') : (nextAfterCustom ? hrefForSibling(nextAfterCustom.id) : '')}
                 />
               )}
             </div>
@@ -562,9 +568,9 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
 
             {isDone && (
               <LessonCompleteBanner
-                message={`You finished ${section.title}.`}
-                nextLabel={nextAfterManual ? `Next: ${nextAfterManual.title}` : ''}
-                nextHref={nextAfterManual ? hrefForSibling(nextAfterManual.id) : ''}
+                message={isTargetAt100 ? lastLessonMessage : `You finished ${section.title}.`}
+                nextLabel={isTargetAt100 ? 'Back to recon' : (nextAfterManual ? `Next: ${nextAfterManual.title}` : '')}
+                nextHref={isTargetAt100 ? hrefFor('overview') : (nextAfterManual ? hrefForSibling(nextAfterManual.id) : '')}
               />
             )}
           </div>
@@ -601,14 +607,20 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
 
   const lessonCopy = getLessonText(workflow.workflow, section.id);
   const hl = headlineOf(section, ws);
-  const completeMessage =
-    !isNested && lessonProgress?.state === 'done' && lessonCopy?.won
-      ? lessonCopy.won(typeof hl?.value === 'number' ? hl.value : 0)
-      : '';
+  const completeMessage = isTargetAt100
+    ? lastLessonMessage
+    : (!isNested && lessonProgress?.state === 'done' && lessonCopy?.won
+        ? lessonCopy.won(typeof hl?.value === 'number' ? hl.value : 0)
+        : '');
   const nextSectionIdx = nextSectionAfter ? displayIndex(nextSectionAfter, containingWorkflow) : '';
-  const nextLabel = nextSectionAfter
-    ? `Next: ${nextSectionIdx ? `${nextSectionIdx} ` : ''}${nextSectionAfter.title}`
-    : '';
+  const nextLabel = isTargetAt100
+    ? 'Back to recon'
+    : (nextSectionAfter
+        ? `Next: ${nextSectionIdx ? `${nextSectionIdx} ` : ''}${nextSectionAfter.title}`
+        : '');
+  const nextHref = isTargetAt100
+    ? hrefFor('overview')
+    : (nextSectionAfter ? hrefForSibling(nextSectionAfter.id) : '');
 
   const handleNavigateDoc = (docPath, heading) => {
     if (typeof ws.navigate === 'function') {
@@ -622,26 +634,38 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     }
   };
 
-  // Fresh-round prompt, summary banner, and gone footer (BUILD.md section 6).
+  // Fresh-round prompt, summary banner, and gone footer (BUILD.md sections 6 & 9).
   const now = new Date();
   const freshTotal = (Number(assetChanges?.new) || 0) + (Number(assetChanges?.back) || 0);
   const freshGone = Number(assetChanges?.gone) || 0;
   const freshHasStepRuns =
     assetChanges?.steps && Object.keys(assetChanges.steps).length > 0;
-  const showOldLessonPrompt =
+  const isLiveCrawlingDone =
     !isNested &&
-    lessonProgress?.state === 'done' &&
-    Boolean(newestStepAt) &&
-    isAtLeast24HoursAgo(newestStepAt, now) &&
-    !freshHasStepRuns;
+    workflow.workflow === 'url' &&
+    section.id === 'live-crawling' &&
+    lessonProgress?.state === 'done';
+  const showOldLessonPrompt =
+    isLiveCrawlingDone ||
+    (!isNested &&
+      lessonProgress?.state === 'done' &&
+      Boolean(newestStepAt) &&
+      isAtLeast24HoursAgo(newestStepAt, now) &&
+      !freshHasStepRuns);
 
   const oldLessonPromptText = (() => {
     if (!showOldLessonPrompt) return '';
+    if (isLiveCrawlingDone) {
+      return 'Run these again to find pages that were added.';
+    }
     const diff = calendarDayDiff(newestStepAt, now);
     const when =
       diff === 1
         ? 'yesterday'
         : `on ${formatFreshDate(newestStepAt, { now })}, ${formatDaysAgo(newestStepAt, now)}`;
+    if (assetChanges && !assetChanges.kind) {
+      return `You last did this ${when}. Run the tools again.`;
+    }
     return `You last did this ${when}. Run the tools again. What is new gets marked, what is gone goes to the history.`;
   })();
 
@@ -865,7 +889,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                 ws={ws}
                 message={completeMessage}
                 nextLabel={nextLabel}
-                nextHref={nextSectionAfter ? hrefForSibling(nextSectionAfter.id) : ''}
+                nextHref={nextHref}
               />
             )}
           </div>

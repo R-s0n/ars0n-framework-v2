@@ -14,6 +14,12 @@ import '../styles/workflowBoard.css';
 import { Button } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { TOOL_NAMES } from '../data/toolNames';
+import {
+  LESSON_CATEGORY_LIST,
+  categoryInfo,
+  defaultCategoryForBase,
+  isValidLessonCategory,
+} from '../data/categories';
 import { movableScanCardsForWorkflow } from './sections/cardRegistry';
 import { generateUniqueStepId, MAX_MANUAL_NOTE_LEN } from './sections/customWorkflow';
 import { toolFitsWorkflow } from './shared/customToolHelpers';
@@ -440,6 +446,7 @@ function BoardInner({
       const newStep = {
         id: newId,
         kind: item.stepKind === 'manual' ? 'manual' : 'custom',
+        category: '',
         parent: null,
         after: [],
         x,
@@ -1165,6 +1172,32 @@ function BoardInner({
                   onChange={(e) => updateSelectedStepField({ title: e.target.value })}
                 />
               </label>
+
+              {(selectedStep.kind === 'custom' || selectedStep.kind === 'manual') && (() => {
+                const effCat = isValidLessonCategory(selectedStep.category)
+                  ? selectedStep.category
+                  : defaultCategoryForBase(baseKey);
+                const catMeta = categoryInfo(effCat);
+                return (
+                  <div className="d-flex flex-column gap-1">
+                    <label className="af-ct-field">
+                      Category
+                      <select
+                        aria-label="Category"
+                        className="af-ct-select"
+                        disabled={readOnly}
+                        value={effCat}
+                        onChange={(e) => updateSelectedStepField({ category: e.target.value })}
+                      >
+                        {LESSON_CATEGORY_LIST.map((c) => (
+                          <option key={c.key} value={c.key}>{c.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {catMeta && <span className="af-ct-muted">{catMeta.meaning}</span>}
+                  </div>
+                );
+              })()}
 
               {(selectedStep.kind === 'custom' || selectedStep.kind === 'manual') && (
                 <label className="af-ct-field">

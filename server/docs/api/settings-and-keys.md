@@ -7,7 +7,7 @@ summary: Rate limits, headers, keys and webhooks.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **112** (from 833 registered API bindings).
+Total endpoints in this group: **112** (from 834 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
