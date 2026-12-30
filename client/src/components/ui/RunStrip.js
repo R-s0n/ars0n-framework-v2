@@ -280,7 +280,10 @@ export default function RunStrip({
     const progressKind = toolRecord?.progress?.kind || 'none';
 
     let leadText = '';
-    if (hasTotal) {
+    if (hasTotal && progress.step) {
+      // A scan of several steps counts from 0 in each of them. Without the step that looks like a restart.
+      leadText = `${progress.step} \u00b7 ${formatCount(progress.done)} of ${formatCount(progress.total)} done`;
+    } else if (hasTotal) {
       leadText = formatProgress(progress);
     } else if (hasFound) {
       leadText = `${formatCount(progress.found)} found so far`;

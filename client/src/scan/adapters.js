@@ -19,6 +19,19 @@ export const METADATA_STEP_LABELS = Object.freeze({
   ffuf: 'Fuzzing directories',
 });
 
+// The Company scan always runs all of its steps, in this order, and names them itself.
+const COMPANY_METADATA_STEPS = Object.freeze({
+  'Names and certificates': 'names',
+  Screenshots: 'screenshots',
+  'Katana crawl': 'katana',
+  'TLS certificates': 'ssl',
+  Technologies: 'technology',
+  'ffuf scan': 'ffuf',
+});
+
+// The other steps give all servers to one tool at once, so their count stays at 0 until they end.
+const METADATA_STEPS_THAT_COUNT = ['names', 'katana', 'ffuf'];
+
 /**
  * Count non-empty lines in a scan result string (or sql.NullString).
  * Returns null for null/undefined/empty input.
@@ -217,12 +230,13 @@ export function fromMetadataRow({
 }) {
   const totalUrls = Number(row?.total_urls || 0);
   const processedUrls = Number(row?.processed_urls || 0);
-  const steps = Array.isArray(row?.config?.steps) ? row.config.steps : null;
-  const stepName = row?.current_step ? (METADATA_STEP_LABELS[row.current_step] || row.current_step) : null;
+  const step = COMPANY_METADATA_STEPS[row?.current_step] || row?.current_step || null;
+  const steps = toolKey === 'company-metadata' ? Object.values(COMPANY_METADATA_STEPS) : null;
+  const stepName = step ? (METADATA_STEP_LABELS[step] || step) : null;
   let phase = null;
   if (stepName) {
     if (steps && steps.length > 0) {
-      const idx = steps.indexOf(row.current_step);
+      const idx = steps.indexOf(step);
       phase = idx >= 0 ? `Step ${idx + 1} of ${steps.length}: ${stepName}` : stepName;
     } else {
       phase = stepName;
@@ -231,8 +245,8 @@ export function fromMetadataRow({
   const statusOverride = row?.cancel_requested && isLiveStatus(row?.status, { pendingMeans: 'running' })
     ? 'cancelling'
     : null;
-  const progress = totalUrls > 0
-    ? { done: processedUrls, total: totalUrls, noun: 'URL' }
+  const progress = totalUrls > 0 && (!step || METADATA_STEPS_THAT_COUNT.includes(step))
+    ? { done: processedUrls, total: totalUrls, noun: 'Server', step: phase }
     : null;
   const resultCount = row && (row.status === 'success' || row.status === 'completed' || row.status === 'cancelled')
     ? totalUrls
