@@ -153,7 +153,7 @@ func CollectNetworkRangesWithSources(
 
 	// 3. Newest finished custom tool run per tool_slug with gives = 'network_ranges'.
 	customRunRows, crErr := q.Query(ctx, `
-		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, created_at
+		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, COALESCE(finished_at, created_at)
 		FROM custom_tool_runs
 		WHERE scope_target_id = $1::uuid
 		  AND gives = 'network_ranges'

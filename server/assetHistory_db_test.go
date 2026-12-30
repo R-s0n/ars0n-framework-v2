@@ -611,3 +611,88 @@ func TestAssetHistoryScale50000SubdomainsAndProgressQueryCount(t *testing.T) {
 		t.Fatalf("/progress query count grew with child targets: 1 child=%d queries, 50 children=%d queries", q1, q50)
 	}
 }
+
+// An own tool can run while somebody consolidates. What it finds counts from its end, so the lesson
+// shows it before the next Consolidate.
+func TestOwnToolThatEndsAfterConsolidateShowsItsNewFinds(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	wcID := uuid.New().String()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, wcID)
+	})
+	exec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility) VALUES ($1, 'Wildcard', 'Passive', '*.northwind.example', false, 'workspace')`, wcID)
+	exec(`INSERT INTO subfinder_scans (scan_id, scope_target_id, domain, status, result, created_at) VALUES (gen_random_uuid(), $1, 'northwind.example', 'success', 'www.northwind.example', now() - interval '20 days')`, wcID)
+	if _, err := utils.ConsolidateSubdomains(wcID); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE asset_snapshots SET taken_at = now() - interval '20 days' WHERE scope_target_id = $1`, wcID)
+	exec(`UPDATE subfinder_scans SET finished_at = now() - interval '20 days' WHERE scope_target_id = $1`, wcID)
+
+	// It started an hour ago, somebody consolidated half an hour ago, and it ended just now.
+	exec(`INSERT INTO asset_snapshots (scope_target_id, kind, number, taken_at, total) VALUES ($1, 'subdomains', 2, now() - interval '30 minutes', 1)`, wcID)
+	runID := uuid.New().String()
+	exec(`INSERT INTO custom_tool_runs (scan_id, scope_target_id, tool_slug, tool_name, tool_version, step_key, image, command, gives, status, created_at, finished_at)
+		VALUES ($1, $2, 'my-finder', 'My finder', 1, 'x', 'x', '[]', 'subdomains', 'success', now() - interval '1 hour', now())`, runID, wcID)
+	exec(`INSERT INTO custom_tool_items (scan_id, scope_target_id, value) VALUES ($1, $2, 'pay-beta.northwind.example')`, runID, wcID)
+
+	admin := &utils.AuthUser{ID: uuid.New().String(), Email: "admin@northwind.example", Role: "admin", AuthMethod: "session"}
+	rec := execAssetReq(t, r, http.MethodGet, "/scopetarget/"+wcID+"/asset-changes?section=consolidate-round-1", admin)
+	var res struct {
+		Steps map[string]struct {
+			New int `json:"new"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%d %v: %s", rec.Code, err, rec.Body.String())
+	}
+	if res.Steps["wildcard/consolidate-round-1/consolidate"].New != 1 {
+		t.Errorf("the own tool found a name after the last Consolidate, but the Consolidate step doesn't say so: %s", rec.Body.String())
+	}
+}
+
+// Large companies often reach the time limit of the port scan. Its servers are there, so they belong
+// in the history, and the ones it didn't get to are not gone.
+func TestStoppedPortScanAddsItsServersToTheHistory(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	coID := uuid.New().String()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, coID)
+	})
+	exec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility) VALUES ($1, 'Company', 'Passive', 'Northwind Group', false, 'workspace')`, coID)
+	scan := func(status, age string, urls ...string) {
+		t.Helper()
+		id := uuid.New().String()
+		exec(`INSERT INTO ip_port_scans (scan_id, scope_target_id, status, created_at) VALUES ($1, $2, $3, now() - $4::interval)`, id, coID, status, age)
+		for i, u := range urls {
+			exec(`INSERT INTO live_web_servers (scan_id, ip_address, port, protocol, url) VALUES ($1, $2, 443, 'https', $3)`, id, fmt.Sprintf("203.0.113.%d", i+1), u)
+		}
+		if err := utils.RecordWebServersSnapshot(ctx, coID, "Company", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan("success", "20 days", "https://203.0.113.1", "https://203.0.113.2")
+	exec(`UPDATE asset_snapshots SET taken_at = now() - interval '20 days' WHERE scope_target_id = $1`, coID)
+	scan("cancelled", "1 minute", "https://203.0.113.9")
+
+	var now, gone int
+	if err := dbPool.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE to_number IS NULL), COUNT(*) FILTER (WHERE to_number IS NOT NULL)
+		FROM asset_history WHERE scope_target_id = $1 AND kind = 'web_servers'`, coID).Scan(&now, &gone); err != nil {
+		t.Fatal(err)
+	}
+	if now != 3 || gone != 0 {
+		t.Errorf("after a stopped scan %d servers are there and %d gone, want 3 and 0", now, gone)
+	}
+}
