@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 
@@ -89,14 +88,10 @@ func RunWAFProbeScan(w http.ResponseWriter, r *http.Request) {
 
 // resolveProbeConfig merges, in order: probe defaults, the target's saved config, an inline
 // override from the request, and the target's saved FFUF auth material.
+//
+// All limits count for one endpoint. A limit that is shared by the endpoints of a run is too low for each
+// of them as soon as there are enough endpoints.
 func resolveProbeConfig(scopeTargetID, url string, inline json.RawMessage) ([]byte, error) {
-	return resolveProbeConfigForRun(scopeTargetID, url, inline, 0, 1)
-}
-
-// resolveProbeConfigForRun is resolveProbeConfig for one of the endpoints of a run. The limits of requests
-// and seconds count for each endpoint: every scan needs all of its tests' requests. The limit of deliberate
-// blocks counts for the whole run, because all of them are held against the same IP address.
-func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage, endpoint, endpointCount int) ([]byte, error) {
 	cfg := map[string]interface{}{}
 
 	var saved []byte
@@ -122,12 +117,6 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 	allow, deny := LoadScanScope(scopeTargetID).requestPatterns(url)
 	target["scope"] = map[string]interface{}{"allow": allow, "deny": deny}
 
-	if global, _ := cfg["global"].(map[string]interface{}); global != nil {
-		if total, ok := numberFromConfig(global["trip_budget"]); ok {
-			global["trip_budget"] = shareOfBlocks(total, endpoint, endpointCount)
-		}
-	}
-
 	attachFFUFAuth(scopeTargetID, target)
 	attachSavedSession(scopeTargetID, target)
 
@@ -143,37 +132,6 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 	}
 
 	return json.Marshal(cfg)
-}
-
-// shareOfBlocks is how many of the run's deliberate blocks one endpoint may use. The first endpoints get
-// what does not divide evenly. With a share of 0 the probe leaves out the tests that have to be blocked.
-func shareOfBlocks(total, endpoint, endpointCount int) int {
-	share := total / endpointCount
-	if endpoint < total%endpointCount {
-		share++
-	}
-	return share
-}
-
-// numberFromConfig reads a config number that may have arrived as a JSON float, an int, or a string.
-// JSON decoding into interface{} always produces float64, but a config hand-edited or round-tripped
-// through the MCP layer can carry either of the other two.
-func numberFromConfig(v interface{}) (int, bool) {
-	switch n := v.(type) {
-	case float64:
-		return int(n), true
-	case int:
-		return n, true
-	case json.Number:
-		if i, err := n.Int64(); err == nil {
-			return int(i), true
-		}
-	case string:
-		if i, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
-			return i, true
-		}
-	}
-	return 0, false
 }
 
 // probeRunEndpoint is one selected endpoint in a multi-endpoint run.
@@ -285,7 +243,7 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		return nil, est, fmt.Errorf("none of the selected endpoints can be used")
 	}
 
-	effective, err := resolveProbeConfigForRun(scopeTargetID, planned[0].URL, inline, 0, len(planned))
+	effective, err := resolveProbeConfig(scopeTargetID, planned[0].URL, inline)
 	if err != nil {
 		return nil, est, err
 	}
@@ -347,8 +305,8 @@ func RunWAFProbeMultiScan(w http.ResponseWriter, r *http.Request) {
 	}
 	batch := make([]queued, 0, len(planned))
 
-	for i, ep := range planned {
-		cfgJSON, err := resolveProbeConfigForRun(payload.ScopeTargetID, ep.URL, payload.Config, i, len(planned))
+	for _, ep := range planned {
+		cfgJSON, err := resolveProbeConfig(payload.ScopeTargetID, ep.URL, payload.Config)
 		if err != nil {
 			http.Error(w, "The settings of the probe could not be read: "+err.Error(), http.StatusInternalServerError)
 			return

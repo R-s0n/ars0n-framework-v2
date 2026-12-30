@@ -47,11 +47,12 @@ class Governor:
 
         self.aborted = None            # {rule_id, detail, fired_at, phase, request_n}
         self.stopped_phases = []
-        self.skip_trip_tests = False
         self.current_phase = ""
 
         self.baseline_ms = None        # set by preflight; abort rules are relative to it
+        self.baseline_class = None     # what kind of answer the page gives when nothing is wrong
         self._recent = []              # rolling window of response classes
+        self._provoking = False
         self._latency_streak = 0
         self._canary_blocks = 0
         self._canary_error_streak = 0
@@ -98,14 +99,23 @@ class Governor:
             self._next_slot = at + 1.0 / self.limit
         time.sleep(max(0.0, at - now))
 
-    def take_trip(self):
-        """Reserve one deliberate block. Returns True if the trip budget allows it."""
-        with self._lock:
-            if self.trips_used >= self.g["trip_budget"]:
-                self.skip_trip_tests = True
-                return False
+    def provoke(self, send):
+        """Send something a firewall is meant to block. Returns None, and sends nothing, once the limit of
+        deliberate blocks is reached. The load tests do not count: they stop at the first rate that is refused."""
+        if self.trips_used >= self.g["trip_budget"]:
+            return None
+        self._provoking = True
+        try:
+            resp = send()
+        finally:
+            self._provoking = False
+        if is_block_class(resp.class_):
             self.trips_used += 1
-            return True
+        return resp
+
+    def answers_as_usual(self, cls):
+        """A page that always answers with a server error is not broken when it still does."""
+        return is_answer_class(cls) or (cls == "server_error" and cls == self.baseline_class)
 
     # ------------------------------------------------------------------ observation
 
@@ -113,7 +123,8 @@ class Governor:
         """Feed every response through the abort rules."""
         with self._lock:
             cls = resp.class_
-            self._recent.append(cls)
+            if not self._provoking:   # or the firewall tests would stop the load tests after them
+                self._recent.append(cls)
             if len(self._recent) > 100:
                 self._recent.pop(0)
 
@@ -250,7 +261,6 @@ class Governor:
             "errors": self.errors_seen,
             "aborted": self.aborted,
             "stopped_phases": self.stopped_phases,
-            "skip_trip_tests": self.skip_trip_tests,
         }
 
 
@@ -295,7 +305,7 @@ class Canary:
         if not self.samples:
             return None
         last = self.samples[-1]
-        return is_answer_class(last["class"])
+        return self.governor.answers_as_usual(last["class"])
 
     def recovery_check(self):
         """After a load phase, confirm the target came back. A rate recommendation derived from a
@@ -313,7 +323,7 @@ class Canary:
         while time.time() < deadline and healthy < probes and not self.governor.aborted:
             resp = self.check(reason="recovery")
             latencies.append(resp.ms)
-            if is_answer_class(resp.class_):
+            if self.governor.answers_as_usual(resp.class_):
                 healthy += 1
             else:
                 healthy = 0
@@ -324,7 +334,8 @@ class Canary:
         latency_ok = True
         if recovered and baseline and latencies:
             mult = self.cfg.get("degradation_latency_multiplier", 3.0)
-            latency_ok = (median(latencies) or 0) <= baseline * mult
+            # Same floor as load_degradation: a 2ms page that answers in 7ms has not become slow.
+            latency_ok = (median(latencies) or 0) <= max(baseline * mult, 500)
 
         return {
             "recovered": bool(recovered and latency_ok),

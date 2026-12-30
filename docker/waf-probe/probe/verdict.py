@@ -250,7 +250,7 @@ def build_findings(ctx):
 
     health = r.get("post_load_health") or {}
     if health.get("verdict") == "not_recovered":
-        add("not_recovered", P0, "Target did not return to baseline after load",
+        add("not_recovered", P0, "Target no longer answers as it did before the tests",
             health.get("note", ""), CONF_MEASURED, ["all"], "post_load_health",
             "A healthy canary at baseline latency would disprove this.")
 
@@ -329,7 +329,7 @@ def derive_rate(ctx):
         chain.append({"step": "health_gate", "value": None,
                       "result": "withheld: target did not recover", "source": "post_load_health"})
         return {"safe_rps": None, "confidence": None, "verified": False, "chain": chain,
-                "withheld_reason": "target did not recover to baseline after load"}
+                "withheld_reason": "the target no longer answers as it did before the tests"}
 
     candidates = [c for c in (declared, measured) if c]
     if not candidates:

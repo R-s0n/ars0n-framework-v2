@@ -99,6 +99,7 @@ def preflight_baseline(ctx):
     host_changed = bool(final_host and origin_host and final_host.lower() != origin_host.lower())
 
     ctx.governor.baseline_ms = p50 or handshake_ms
+    ctx.governor.baseline_class = first.class_
 
     result = {
         "verdict": "ok",

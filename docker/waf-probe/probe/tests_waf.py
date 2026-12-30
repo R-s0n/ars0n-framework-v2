@@ -14,7 +14,7 @@ import time
 from urllib.parse import quote, urljoin
 
 from .payloads import assert_inert, build_payloads, build_placebos
-from .util import (is_answer_class, is_block_class, jitter, median, normalise_body, similarity,
+from .util import (is_block_class, jitter, median, normalise_body, similarity,
                    token, truncate, was_refused)
 
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -171,8 +171,10 @@ def waf_class_matrix(ctx):
         assert_inert(p["payload"])   # belt and braces: the allowlist is also enforced at emit time
         if not ctx.governor.should_continue():
             break
-        r = ctx.rec.get(ctx.base_url, phase="waf_matrix", label=p["class"],
-                        params={"q": p["payload"]})
+        r = ctx.governor.provoke(lambda: ctx.rec.get(
+            ctx.base_url, phase="waf_matrix", label=p["class"], params={"q": p["payload"]}))
+        if r is None:
+            break
         entry = by_class.setdefault(p["class"], {"sent": 0, "blocked": 0, "statuses": [],
                                                   "samples": []})
         entry["sent"] += 1
@@ -180,7 +182,6 @@ def waf_class_matrix(ctx):
             entry["statuses"].append(r.status)
             if is_block_class(r.class_):
                 entry["blocked"] += 1
-                ctx.governor.take_trip()
             entry["samples"].append({"status": r.status, "class": r.class_,
                                      "size": r.decoded_size})
         time.sleep(jitter(0.25, ctx.g["jitter_pct"]))
@@ -202,6 +203,8 @@ def waf_class_matrix(ctx):
             ignored.append(cls)
         else:
             unknown.append(cls)
+
+    unknown += [cls for cls in classes if cls not in by_class]   # a limit was reached before them
 
     if control_ratio >= 0.5:
         verdict = "inconclusive_control_blocked"
@@ -260,8 +263,10 @@ def waf_response_mode(ctx):
     for p in payloads:
         assert_inert(p["payload"])
         started = time.time()
-        r = ctx.rec.get(ctx.base_url, phase="waf_mode", label="block-mode",
-                        params={"q": p["payload"]})
+        r = ctx.governor.provoke(lambda: ctx.rec.get(
+            ctx.base_url, phase="waf_mode", label="block-mode", params={"q": p["payload"]}))
+        if r is None:
+            break
         observations.append((r, int((time.time() - started) * 1000)))
 
     answered = [(r, ms) for r, ms in observations if r.status]
@@ -338,8 +343,10 @@ def waf_block_signature(ctx):
     blocked = []
     for p in payloads:
         assert_inert(p["payload"])
-        r = ctx.rec.get(ctx.base_url, phase="waf_signature", label="signature",
-                        params={"q": p["payload"]})
+        r = ctx.governor.provoke(lambda: ctx.rec.get(
+            ctx.base_url, phase="waf_signature", label="signature", params={"q": p["payload"]}))
+        if r is None:
+            break
         if r.status and is_block_class(r.class_):
             blocked.append(r)
 
@@ -435,10 +442,8 @@ def waf_bot_persona(ctx):
 def waf_stickiness(ctx):
     """Does one block escalate into an IP ban, and how long does it last?
 
-    This is the only test that deliberately spends multiple trips, and the cost is borne by the
-    operator's egress IP across every target, not just this one. It is bounded by the run's trip
-    budget rather than by a separate switch: when the budget is spent, the trip_budget abort rule
-    skips it.
+    The cost is borne by the operator's egress IP across every target, not just this one. Like every
+    test that provokes blocks, it is bounded by the limit of deliberate blocks.
     """
     cfg = ctx.test_cfg("waf_stickiness")
     trips = int(cfg.get("trips", 3))
@@ -455,12 +460,11 @@ def waf_stickiness(ctx):
         if ctx.governor.aborted:
             stopped = True
             break
-        if not ctx.governor.take_trip():
-            break
         p = build_payloads([inspected], 1, ctx.g["probe_token_prefix"])[0]
         assert_inert(p["payload"])
-        ctx.rec.get(ctx.base_url, phase="waf_sticky", label=f"trip#{i + 1}",
-                    params={"q": p["payload"]})
+        if ctx.governor.provoke(lambda: ctx.rec.get(
+                ctx.base_url, phase="waf_sticky", label=f"trip#{i + 1}", params={"q": p["payload"]})) is None:
+            break
         # Immediately follow with a benign request: if that is blocked too, the block is now
         # attached to us rather than to the payload.
         benign = ctx.rec.get(ctx.base_url, phase="waf_sticky", label=f"after#{i + 1}")
@@ -494,7 +498,7 @@ def waf_stickiness(ctx):
                 recovery = {"recovered": None, "after_seconds": waited,
                             "note": "the probe stopped before the block was seen to clear"}
                 break
-            if is_answer_class(r.class_):
+            if ctx.governor.answers_as_usual(r.class_):
                 recovery = {"recovered": True, "after_seconds": waited}
                 break
         if recovery is None:
@@ -526,7 +530,8 @@ def waf_surface_matrix(ctx):
     Nothing is sent here that the class matrix did not already send: only the carrier changes.
     """
     cfg = ctx.test_cfg("waf_surface_matrix")
-    surfaces = cfg.get("surfaces", ["query", "body", "header", "cookie", "path"])
+    carriers = ["query", "body", "header", "cookie", "path"]
+    surfaces = [s for s in cfg.get("surfaces", carriers) if s in carriers]
     marker = ctx.g["probe_token_prefix"]
 
     control = ctx.results.get("waf_control_arm") or {}
@@ -552,12 +557,10 @@ def waf_surface_matrix(ctx):
     for surface in surfaces:
         if not ctx.governor.should_continue():
             break
-        r = _send_on_surface(ctx, surface, payload, marker)
+        r = ctx.governor.provoke(lambda: _send_on_surface(ctx, surface, payload, marker))
         if r is None:
-            continue
+            break
         blocked = is_block_class(r.class_)
-        if blocked:
-            ctx.governor.take_trip()
         per_surface[surface] = {"status": r.status, "class": r.class_, "blocked": blocked,
                                 "size": r.decoded_size}
         time.sleep(jitter(0.3, ctx.g["jitter_pct"]))
@@ -606,7 +609,7 @@ def waf_surface_matrix(ctx):
 
 
 def _send_on_surface(ctx, surface, payload, marker):
-    """One request carrying `payload` on one carrier. Returns None for an unknown carrier.
+    """One request carrying `payload` on one carrier.
 
     Every carrier here is read-only. The body arm is a POST carrying an unknown parameter name and
     an inert value, so it creates nothing; it exists because a ruleset that skips request bodies is
@@ -626,11 +629,9 @@ def _send_on_surface(ctx, surface, payload, marker):
     if surface == "cookie":
         return ctx.rec.get(ctx.base_url, phase="waf_surface", label=label,
                            headers={"Cookie": marker + "_c=" + quote(payload, safe="")})
-    if surface == "path":
-        # Percent-encoded so the payload stays inside one path segment and cannot walk the URL.
-        return ctx.rec.get(urljoin(ctx.base_url, quote(payload, safe="")),
-                           phase="waf_surface", label=label)
-    return None
+    # Percent-encoded so the payload stays inside one path segment and cannot walk the URL.
+    return ctx.rec.get(urljoin(ctx.base_url, quote(payload, safe="")),
+                       phase="waf_surface", label=label)
 
 
 def waf_normalization(ctx):
@@ -659,32 +660,36 @@ def waf_normalization(ctx):
     raw = payloads[0]["payload"]
     assert_inert(raw)
 
-    baseline = ctx.rec.get(ctx.base_url, phase="waf_norm", label="raw", params={"q": raw})
+    baseline = ctx.governor.provoke(lambda: ctx.rec.get(
+        ctx.base_url, phase="waf_norm", label="raw", params={"q": raw}))
     if not is_block_class(baseline.class_):
         return {"verdict": "unstable_baseline",
                 "baseline_status": baseline.status,
                 "note": ("The raw payload was not blocked this time, so a transformed payload "
                          "passing would say nothing about decoding depth.")}
-    ctx.governor.take_trip()
 
     per_transform = {}
+    complete = False
     for name in transforms:
         if not ctx.governor.should_continue():
             break
         variant = _transform_payload(raw, name)
         if variant is None:
             continue
-        r = ctx.rec.get(ctx.base_url, phase="waf_norm", label=name, params={"q": variant})
+        r = ctx.governor.provoke(lambda: ctx.rec.get(
+            ctx.base_url, phase="waf_norm", label=name, params={"q": variant}))
+        if r is None:
+            break
         blocked = is_block_class(r.class_)
-        if blocked:
-            ctx.governor.take_trip()
         per_transform[name] = {"status": r.status, "class": r.class_, "still_blocked": blocked}
         time.sleep(jitter(0.4, ctx.g["jitter_pct"]))
+    else:
+        complete = True
 
     decoded = sorted(n for n, d in per_transform.items() if d["still_blocked"])
     missed = sorted(n for n, d in per_transform.items() if not d["still_blocked"])
 
-    if not per_transform:
+    if not per_transform or (not complete and not (decoded and missed)):
         verdict = "unknown"
     elif not missed:
         verdict = "normalises_fully"
@@ -713,7 +718,7 @@ def waf_normalization(ctx):
             "partial_normalisation": (
                 "The ruleset decodes " + ", ".join(decoded) + " but not " + ", ".join(missed)
                 + "."),
-            "unknown": "No transform produced a usable response.",
+            "unknown": "Not every transform was tried, so there is nothing to conclude.",
         }[verdict],
     }
 

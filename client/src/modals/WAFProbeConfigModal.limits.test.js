@@ -1,7 +1,7 @@
 import { probeLimits } from './WAFProbeConfigModal';
 
-const settings = (more) => ({ global: { request_budget: 900, wall_clock_seconds: 660, trip_budget: 4, ...more } });
-const needs = { requests: 667, seconds: 500, trips_required: 7 };
+const settings = (more) => ({ global: { request_budget: 900, wall_clock_seconds: 660, trip_budget: 40, ...more } });
+const needs = { requests: 667, seconds: 500, trips_max: 28 };
 
 test('the default limits are enough for every endpoint', () => {
   expect(probeLimits(settings(), needs, 2)).toEqual({ notes: [], totalRequests: 1334, totalSeconds: 1000 });
@@ -16,7 +16,7 @@ test('a limit that is too low says what it leaves out', () => {
 });
 
 test('too few deliberate blocks', () => {
-  expect(probeLimits(settings(), needs, 6).notes[0]).toMatch(/first 4 of the 6 endpoints only/);
-  expect(probeLimits(settings({ trip_budget: 0 }), needs, 1).notes[0]).toMatch(/^7 of the selected tests .* left out/);
-  expect(probeLimits(settings({ trip_budget: 0 }), { ...needs, trips_required: 0 }, 3).notes).toEqual([]);
+  expect(probeLimits(settings({ trip_budget: 4 }), needs, 6).notes).toEqual([expect.stringMatching(/up to 28 times per endpoint\. They stop after 4/)]);
+  expect(probeLimits(settings({ trip_budget: 0 }), needs, 1).notes).toEqual([expect.stringMatching(/firewall tests are left out/)]);
+  expect(probeLimits(settings({ trip_budget: 0 }), { ...needs, trips_max: 0 }, 3).notes).toEqual([]);
 });

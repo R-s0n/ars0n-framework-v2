@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin
 
-from .util import (is_answer_class, is_block_class, jitter, median, percentile, token,
+from .util import (is_block_class, jitter, median, percentile, token,
                    was_refused)
 
 
@@ -106,8 +106,6 @@ def load_ramp(ctx):
 
         if step["throttled"] or step["error_ratio"] > 0.5:
             limited_at = rps
-            if step["throttled"]:
-                ctx.governor.take_trip()
             break
         # A step whose achieved rate falls far short of what we offered means we never actually
         # applied the rate, so it cannot count as a clean pass.
@@ -187,7 +185,8 @@ def _hold_rate(ctx, rps, seconds, budget):
 
     elapsed = max(time.time() - started, 0.001)
     answered = [r for r in results if r.status]
-    throttled = [r for r in results if r.class_ == "rate_limited"]
+    # A firewall that answers a rate with 403 or a challenge limits it just like one that answers 429.
+    throttled = [r for r in results if is_block_class(r.class_)]
     errors = [r for r in results if r.class_ == "error"]
     latencies = [r.ms for r in answered]
 
@@ -241,7 +240,7 @@ def load_burst(ctx):
         elapsed = max(time.time() - started, 0.001)
 
         answered = [r for r in results if r.status]
-        limited = [r for r in results if r.class_ == "rate_limited"]
+        limited = [r for r in results if is_block_class(r.class_)]
         observations.append({
             "size": size,
             "elapsed_s": round(elapsed, 2),
@@ -254,7 +253,6 @@ def load_burst(ctx):
 
         if limited:
             throttled_at = size
-            ctx.governor.take_trip()
             break
         absorbed = size
         time.sleep(jitter(rest, ctx.g["jitter_pct"]))
@@ -432,7 +430,7 @@ def load_recovery(ctx):
             stopped = True
             break
         polls.append({"at_s": int(waited), "status": r.status, "class": r.class_, "ms": r.ms})
-        if is_answer_class(r.class_):
+        if ctx.governor.answers_as_usual(r.class_):
             recovered_at = waited
             break
 
@@ -522,30 +520,22 @@ def post_load_health(ctx):
         # Nothing was measured, so this must not become a finding against the target.
         return {"verdict": "unknown", "reason": "stopped by the operator before the target was checked"}
     result["note"] = {
-        "recovered": "The target returned to baseline after the load phase.",
+        "recovered": "The target answers as it did before the tests.",
         "degraded": ("The target answered but is still slower than baseline. Rate recommendations "
                      "are marked unverified."),
-        "not_recovered": ("The target did not return to baseline. No rate recommendation is "
-                          "offered, and the load findings should be treated as unreliable."),
+        "not_recovered": ("The target no longer answers as it did before the tests. No rate recommendation "
+                          "is offered, and the load findings should be treated as unreliable."),
     }.get(result["verdict"], "")
     return result
 
 
 def _load_allowed(ctx):
     gate = ctx.results.get("load_baseline_gate")
-    if gate and not gate.get("proceed", True):
-        return False
-    if ctx.governor.skip_trip_tests and ctx.governor.trips_used >= ctx.g["trip_budget"]:
-        return False
-    return True
+    return not gate or gate.get("proceed", True)
 
 
 def _load_skipped(ctx):
-    gate = ctx.results.get("load_baseline_gate") or {}
-    if not gate.get("proceed", True):
-        return {"verdict": "skipped",
-                "reason": f"target not quiet: {gate.get('verdict')}"}
-    return {"verdict": "skipped", "reason": "trip budget exhausted"}
+    return {"verdict": "skipped", "reason": ctx.results["load_baseline_gate"]["note"]}
 
 
 def load_path_class(ctx):
@@ -658,8 +648,7 @@ def load_scope(ctx):
     buys a fresh budget; a per-endpoint limit means the recommendation belongs to a path rather
     than to the target.
 
-    It costs trips by construction: the answer only exists once something has actually been
-    throttled. The governor's trip budget bounds it, and it is skipped once that budget is spent.
+    The answer only exists once something has actually been throttled, so it repeats the rate that was.
     """
     if not _load_allowed(ctx):
         return _load_skipped(ctx)
@@ -671,9 +660,6 @@ def load_scope(ctx):
                 "note": ("Nothing was throttled during the ramp, so there is no limit whose scope "
                          "could be attributed. This is a clean result, not a gap.")}
 
-    if ctx.governor.skip_trip_tests:
-        return {"verdict": "skipped", "reason": "trip budget spent"}
-
     cfg = ctx.test_cfg("load_scope")
     variants = cfg.get("variants", ["fresh_session", "second_path"])
     per_variant = int(cfg.get("requests_per_variant", 30))
@@ -681,14 +667,12 @@ def load_scope(ctx):
 
     observations = {}
     for name in variants:
-        if not ctx.governor.should_continue() or ctx.governor.skip_trip_tests:
+        if not ctx.governor.should_continue():
             break
         obs = _scope_variant(ctx, name, rps, per_variant)
         if obs is None:
             continue
         observations[name] = obs
-        if obs["throttled"]:
-            ctx.governor.take_trip()
         time.sleep(jitter(4.0, ctx.g["jitter_pct"]))
 
     fresh = observations.get("fresh_session")
@@ -786,7 +770,8 @@ def _hold_rate_as(ctx, rps, count, *, identity, url, label):
 
     elapsed = max(time.time() - started, 0.001)
     answered = [r for r in results if r.status]
-    throttled = [r for r in results if r.class_ == "rate_limited"]
+    # A firewall that answers a rate with 403 or a challenge limits it just like one that answers 429.
+    throttled = [r for r in results if is_block_class(r.class_)]
     median_delay = median(sched_delays) or 0
 
     return {
