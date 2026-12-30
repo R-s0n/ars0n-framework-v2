@@ -86,9 +86,8 @@ const configureWafProbeSchema = z.object({
     'save: the endpoints to probe, one scan each, run one at a time. Pick one per distinct ' +
     'application rather than one per host: a domain that routes several applications needs an ' +
     'endpoint for each, because the edge, the WAF policy and the origin tier can differ per ' +
-    'route. Use list_waf_probe_targets to see what is eligible. request_budget and ' +
-    'wall_clock_seconds under "global" count for each endpoint, trip_budget is shared by all of ' +
-    'them.'),
+    'route. Use list_waf_probe_targets to see what is eligible. All limits under ' +
+    '"global" count for each endpoint.'),
 });
 
 async function configureWafProbe(params) {
@@ -155,9 +154,9 @@ async function configureWafProbe(params) {
   if (n > 0) {
     out.targets = merged.targets.map((t) => t.url);
     out.endpoint_count = n;
-    out.budget_note = `Each of the ${n} endpoints may use ${g.request_budget} requests. The `
-      + `${g.trip_budget} deliberate blocks are shared by all of them. A scan stops when it reaches `
-      + `a limit and lists the tests it left out. Use dry_run_waf_probe to see what the tests need.`;
+    out.budget_note = `Each of the ${n} endpoints may use ${g.request_budget} requests and `
+      + `${g.trip_budget} deliberate blocks. A scan lists the tests that a limit left out. Use `
+      + `dry_run_waf_probe to see what the tests need.`;
   }
   return out;
 }

@@ -188,7 +188,11 @@ def _run_phases(ctx, checkpoint_path):
             func = TEST_FUNCS[meta["id"]]   # _should_run has already rejected anything missing
 
             try:
-                ctx.results[meta["id"]] = func(ctx)
+                result = func(ctx)
+                if result.get("verdict") == "skipped":
+                    ctx.skip(meta["id"], result["reason"])
+                else:
+                    ctx.results[meta["id"]] = result
             except AbortSignal:
                 raise
             except Exception as e:  # noqa: BLE001 - one bad test must not lose the run
@@ -259,8 +263,8 @@ def _should_run(ctx, meta):
         ctx.skip(tid, "disabled")
         return False
 
-    if meta.get("trips") and ctx.g["trip_budget"] <= 0:
-        ctx.skip(tid, "It has to be blocked to measure anything, and the limit of deliberate blocks is 0")
+    if meta.get("trips") and ctx.governor.trips_used >= ctx.g["trip_budget"]:
+        ctx.skip(tid, f"It provokes blocks, and the limit of {ctx.g['trip_budget']} deliberate blocks was reached")
         return False
 
     if meta["phase"] == 5 and ctx.governor.phase_stopped("phase5"):

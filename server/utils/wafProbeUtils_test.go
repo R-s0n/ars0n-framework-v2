@@ -1,49 +1,40 @@
 package utils
 
 import (
-	"encoding/json"
-	"reflect"
+	"os"
 	"testing"
 )
 
-// A limit of requests that is split between the endpoints is too low for every one of them. The probe then
-// could not start with its own default settings and two endpoints.
-func TestEveryEndpointOfAProbeRunGetsTheFullRequestLimit(t *testing.T) {
+// Saved settings hold every number, so a better default reaches them only through the migration.
+func TestTheMigrationRaisesTheOldBlockLimit(t *testing.T) {
 	ctx := wildcardTestDB(t)
-	target := targetWithHTTP(t, ctx, testTargetHTTP)
-	settings := json.RawMessage(`{"global":{"request_budget":900,"wall_clock_seconds":660,"trip_budget":4}}`)
-	for _, tc := range []struct {
-		endpoints int
-		blocks    []int
-	}{
-		{1, []int{4}},
-		{2, []int{2, 2}},
-		{3, []int{2, 1, 1}},
-		{6, []int{1, 1, 1, 1, 0, 0}},
+	sql, err := os.ReadFile("../migrations/0033_probe_block_limit.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ preset, before, after string }{
+		{"standard", "4", "40"},
+		{"thorough", "12", "80"},
+		{"standard", "7", "7"},
+		{"standard", "0", "0"},
+		{"safe", "0", "0"},
 	} {
-		var blocks []int
-		for i := 0; i < tc.endpoints; i++ {
-			raw, err := resolveProbeConfigForRun(target, "https://www.example.com/", settings, i, tc.endpoints)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var cfg struct {
-				Global struct {
-					Requests int `json:"request_budget"`
-					Seconds  int `json:"wall_clock_seconds"`
-					Blocks   int `json:"trip_budget"`
-				} `json:"global"`
-			}
-			if err := json.Unmarshal(raw, &cfg); err != nil {
-				t.Fatal(err)
-			}
-			if cfg.Global.Requests != 900 || cfg.Global.Seconds != 660 {
-				t.Errorf("endpoint %d of %d gets %d requests and %d seconds", i+1, tc.endpoints, cfg.Global.Requests, cfg.Global.Seconds)
-			}
-			blocks = append(blocks, cfg.Global.Blocks)
+		target := targetWithHTTP(t, ctx, testTargetHTTP)
+		if _, err := dbPool.Exec(ctx, `INSERT INTO waf_probe_configs (scope_target_id, config)
+			VALUES ($1, jsonb_build_object('preset', $2::text, 'global', jsonb_build_object('trip_budget', $3::int, 'request_budget', 900)))`,
+			target, tc.preset, tc.before); err != nil {
+			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(blocks, tc.blocks) {
-			t.Errorf("%d endpoints share the deliberate blocks as %v, want %v", tc.endpoints, blocks, tc.blocks)
+		if _, err := dbPool.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+		var blocks, requests string
+		if err := dbPool.QueryRow(ctx, `SELECT config->'global'->>'trip_budget', config->'global'->>'request_budget'
+			FROM waf_probe_configs WHERE scope_target_id = $1`, target).Scan(&blocks, &requests); err != nil {
+			t.Fatal(err)
+		}
+		if blocks != tc.after || requests != "900" {
+			t.Errorf("%s with %s blocks ends up with %s blocks and %s requests", tc.preset, tc.before, blocks, requests)
 		}
 	}
 }

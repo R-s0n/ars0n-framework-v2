@@ -62,7 +62,7 @@ export function probeLimits(config, estimate, endpointCount) {
   const { request_budget: requests = 0, wall_clock_seconds: seconds = 0, trip_budget: blocks = 0 } = config?.global || {};
   const need = estimate?.requests || 0;
   const time = estimate?.seconds || 0;
-  const needBlocks = estimate?.trips_required || 0;
+  const mostBlocks = estimate?.trips_max || 0;
   const notes = [];
   if (need > requests) {
     notes.push(`The probe stops at ${formatCount(requests)} requests per endpoint. The selected tests need about ${formatCount(need)}, so the last ones are left out.`);
@@ -70,10 +70,10 @@ export function probeLimits(config, estimate, endpointCount) {
   if (time > seconds) {
     notes.push(`The probe stops after ${formatDuration(seconds)} per endpoint. The selected tests need about ${formatDuration(time)}, so the last ones are left out.`);
   }
-  if (needBlocks > 0 && blocks < Math.max(endpointCount, 1)) {
-    notes.push(`${needBlocks} of the selected tests only measure something when they get blocked. ${blocks > 0
-      ? `With a trip budget of ${blocks} they run on the first ${blocks} of the ${endpointCount} endpoints only.`
-      : 'With a trip budget of 0 they are left out.'}`);
+  if (mostBlocks > blocks) {
+    notes.push(blocks > 0
+      ? `The firewall tests can be blocked up to ${mostBlocks} times per endpoint. They stop after ${blocks}, so the last ones can be left out.`
+      : 'The firewall tests are left out, because no deliberate blocks are allowed.');
   }
   return {
     notes,
@@ -448,7 +448,7 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
                         <strong className="text-capitalize" style={{ fontSize: 'var(--font-size-14)' }}>{name}</strong>
                         <div className="af-option-note">{PRESET_BLURBS[name]}</div>
                         <div className="af-mono" style={{ fontSize: 'var(--font-size-12)', color: 'var(--text)' }}>
-                          {p.global.request_budget} req {'\u00b7'} {formatDuration(p.global.wall_clock_seconds)} {'\u00b7'} {p.global.trip_budget} trips
+                          {p.global.request_budget} req {'\u00b7'} {formatDuration(p.global.wall_clock_seconds)} {'\u00b7'} up to {p.global.trip_budget} blocks
                         </div>
                         {loadCount > 0 && (
                           <span className="af-a2-badge is-warning">includes {loadCount} load tests</span>
@@ -476,8 +476,8 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
                   <FormField label="Max request rate (req/s)" htmlFor="waf-max-rps" hint="Hard offered-rate ceiling.">
                     <Form.Control id="waf-max-rps" type="number" min={0.5} max={50} step={0.5} className="af-tabular" value={config.global.max_rps} onChange={(e) => setGlobal('max_rps', Number(e.target.value))} />
                   </FormField>
-                  <FormField label="Trip budget" htmlFor="waf-trip-budget" hint="Deliberate blocks allowed in the whole run, shared by its endpoints.">
-                    <Form.Control id="waf-trip-budget" type="number" min={0} max={50} className="af-tabular" value={config.global.trip_budget} onChange={(e) => setGlobal('trip_budget', Number(e.target.value))} />
+                  <FormField label="Trip budget" htmlFor="waf-trip-budget" hint="For each endpoint: how often the firewall tests may get blocked on purpose. The load tests do not count.">
+                    <Form.Control id="waf-trip-budget" type="number" min={0} max={200} className="af-tabular" value={config.global.trip_budget} onChange={(e) => setGlobal('trip_budget', Number(e.target.value))} />
                   </FormField>
                   <FormField label="Backend timeout (seconds)" htmlFor="waf-go-timeout" hint="Must exceed wall clock by at least 90s.">
                     <Form.Control id="waf-go-timeout" type="number" min={60} max={2400} className="af-tabular" value={config.global.go_context_timeout_seconds} onChange={(e) => setGlobal('go_context_timeout_seconds', Number(e.target.value))} />
@@ -502,7 +502,7 @@ export const WAFProbeConfigModal = ({ show, handleClose, activeTarget, onSaved, 
                       {tripLedger ? tripLedger.trips_24h : '?'} {nounFor(tripLedger?.trips_24h, 'blocks')} from this IP address in the last 24 hours
                     </span>
                     <span className="af-option-note">
-                      This run may spend up to {config.global.trip_budget} more.
+                      This run may add up to {config.global.trip_budget} per endpoint.
                     </span>
                   </div>
                   {(config.global.abort_rules || []).map((rule, i) => (

@@ -124,10 +124,10 @@ TEST_REGISTRY = [
          group="Security Controls", cost=20, seconds=16, trips=True,
          question="Which classes of input does the ruleset actually inspect?"),
     dict(id="waf_response_mode", name="Block Response Mode", phase=4, locked=False,
-         group="Security Controls", cost=6, seconds=6,
+         group="Security Controls", cost=6, seconds=6, trips=True,
          question="Does it block, challenge, tarpit, or silently swap the response?"),
     dict(id="waf_block_signature", name="Filterable Block Signature", phase=4, locked=False,
-         group="Security Controls", cost=6, seconds=5,
+         group="Security Controls", cost=6, seconds=5, trips=True,
          question="Is the block response consistent enough to filter out of scan results?"),
     dict(id="waf_bot_persona", name="Bot Management & Client Persona", phase=4, locked=False,
          group="Security Controls", cost=6, seconds=6,
@@ -147,10 +147,10 @@ TEST_REGISTRY = [
          group="Load", cost=6, seconds=6,
          question="Is the target quiet enough right now for a load measurement to be valid?"),
     dict(id="load_ramp", name="Sustained-Rate Staircase", phase=5, locked=False,
-         group="Load", cost=90, seconds=45, trips=True,
+         group="Load", cost=90, seconds=45,
          question="What sustained request rate does this target actually tolerate?"),
     dict(id="load_burst", name="Burst Capacity / Token-Bucket Depth", phase=5, locked=False,
-         group="Load", cost=50, seconds=30, trips=True,
+         group="Load", cost=50, seconds=30,
          question="How big a burst absorbs before throttling, which is a different number from sustained?"),
     dict(id="load_concurrency", name="Concurrency Ceiling", phase=5, locked=False,
          group="Load", cost=48, seconds=24,
@@ -165,7 +165,7 @@ TEST_REGISTRY = [
          group="Load", cost=40, seconds=24,
          question="Is the expensive endpoint limited differently from a static asset?"),
     dict(id="load_scope", name="Limit Scope Attribution", phase=5, locked=False,
-         group="Load", cost=60, seconds=40, trips=True,
+         group="Load", cost=60, seconds=40,
          question="Is the limit per-IP, per-session, or per-endpoint?"),
     dict(id="load_validation", name="Derived-Budget Validation Hold", phase=5, locked=False,
          group="Load", cost=45, seconds=30,
@@ -236,7 +236,9 @@ def default_config():
             "max_concurrency": 6,
             "characterisation_rps": 3.0,
             "max_rps": 10.0,
-            "trip_budget": 4,
+            # Covers every request of the firewall tests, so a firewall that blocks them all is still
+            # measured in full. See most_blocks.
+            "trip_budget": 40,
             "trip_budget_24h": 40,
             "cooldown_between_phases_ms": 3000,
             "request_timeout_s": 15,
@@ -427,7 +429,7 @@ _PRESET_OVERRIDES = {
     "thorough": {
         "global": {"request_budget": 3000, "wall_clock_seconds": 1200,
                    "go_context_timeout_seconds": 1320, "max_concurrency": 25,
-                   "characterisation_rps": 5.0, "max_rps": 20.0, "trip_budget": 12},
+                   "characterisation_rps": 5.0, "max_rps": 20.0, "trip_budget": 80},
         "tests": {
             "preflight_baseline": {"samples": 20},
             "notfound_fingerprint": {"shapes": ["bare", "slash", "html", "js", "json",
@@ -651,9 +653,8 @@ def estimate_cost(cfg):
         block = cfg["tests"].get(meta["id"], {})
         if not block.get("enabled"):
             continue
-        # A test that calls governor.take_trip() has to be blocked to measure anything, so the runner
-        # leaves it out when no deliberate block is allowed. test_trips_flag_matches_take_trip_callers
-        # keeps the flag honest.
+        # A test that calls governor.provoke() sends what a firewall blocks, so the runner leaves it out
+        # when no deliberate block is allowed. test_trips_flag_matches_provoke_callers keeps the flag honest.
         if meta.get("trips"):
             trips_required.append(meta["id"])
             if cfg["global"]["trip_budget"] <= 0:
@@ -688,7 +689,22 @@ def estimate_cost(cfg):
         # left out. The passive and safe presets have none.
         "trips_required": len(trips_required),
         "trips_required_tests": trips_required,
+        "trips_max": most_blocks(cfg),
     }
+
+
+def most_blocks(cfg):
+    """How many blocks the enabled firewall tests cause when the firewall blocks everything they send."""
+    tests = cfg["tests"]
+    sends = {
+        "waf_class_matrix": lambda t: len(t.get("classes", [])) * int(t.get("payloads_per_class", 2)),
+        "waf_response_mode": lambda t: int(t.get("samples", 3)),
+        "waf_block_signature": lambda t: int(t.get("repeats", 3)),
+        "waf_surface_matrix": lambda t: len(t.get("surfaces", [])),
+        "waf_normalization": lambda t: 1 + len(t.get("transforms", [])),
+        "waf_stickiness": lambda t: int(t.get("trips", 3)),
+    }
+    return sum(count(tests[tid]) for tid, count in sends.items() if tests.get(tid, {}).get("enabled"))
 
 
 def test_requests(test_id, cfg):

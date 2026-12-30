@@ -128,6 +128,7 @@ class TestConfig(unittest.TestCase):
             estimate = config.estimate_cost(cfg)
             self.assertLessEqual(estimate["requests"], cfg["global"]["request_budget"], name)
             self.assertLessEqual(estimate["seconds"], cfg["global"]["wall_clock_seconds"], name)
+            self.assertLessEqual(estimate["trips_max"], cfg["global"]["trip_budget"], name)
 
     def test_a_low_limit_never_keeps_the_probe_from_starting(self):
         cfg = config.default_config()
@@ -252,7 +253,7 @@ class TestVerdict(unittest.TestCase):
         rate = verdict.derive_rate(ctx)
         self.assertIsNone(rate["safe_rps"],
                           "a rate derived from a target left degraded must not be published")
-        self.assertIn("recover", rate["withheld_reason"])
+        self.assertIn("no longer answers", rate["withheld_reason"])
 
     def test_unverified_rate_is_marked_inferred(self):
         ctx = self._Ctx({"load_ramp": {"verdict": "rate_limited", "safe_sustained_rps": 4.0}})
@@ -840,6 +841,134 @@ class TestLimits(unittest.TestCase):
         self.assertLess(config.estimate_cost(cfg)["requests"], whole["requests"])
 
 
+class TestRecoveryIsComparedWithThePageItself(unittest.TestCase):
+    def _verdict(self, usual, now, baseline_ms=200, ms=200):
+        from unittest import mock
+        from probe.governor import Canary, Governor
+        cfg = config.default_config()
+        gov = Governor(cfg)
+        gov.baseline_class, gov.baseline_ms = usual, baseline_ms
+        rec = mock.Mock()
+        rec.get.return_value = mock.Mock(status=200, class_=now, ms=ms)
+        clock = iter(range(0, 10000, 5))
+        with mock.patch("time.sleep"), mock.patch("time.time", lambda: next(clock)):
+            return Canary(cfg, rec, gov, "https://shop.example.test/").recovery_check()["verdict"]
+
+    def test_the_verdicts(self):
+        self.assertEqual(self._verdict("server_error", "server_error"), "recovered")
+        self.assertEqual(self._verdict("ok", "server_error"), "not_recovered")
+        self.assertEqual(self._verdict("server_error", "ok"), "recovered")
+        self.assertEqual(self._verdict("ok", "ok", baseline_ms=2, ms=7), "recovered")
+        self.assertEqual(self._verdict("ok", "ok", baseline_ms=200, ms=900), "degraded")
+
+
+class TestBehindAFirewall(unittest.TestCase):
+    """The whole probe against a small server whose firewall blocks every payload. The page itself always
+    answers with a server error, like an address that expects a sign-in form does."""
+
+    def _run(self, **limits):
+        import http.server
+        import threading
+        from unittest import mock
+        from urllib.parse import unquote
+        from probe import runner
+        blocked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def answer(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("latin-1")
+                sent = unquote(unquote(" ".join([self.path, body, str(self.headers.get("Cookie")),
+                                                 *(v for k, v in self.headers.items() if k.endswith("-Probe"))])))
+                bad = any(mark in sent for mark in ("..", "<", "'", '"', "$", "{", ";"))
+                if bad:
+                    blocked.append(self.path)
+                page = b"blocked" if bad else b"sign in first"
+                self.send_response(403 if bad else 500)
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(page)
+
+            do_GET = do_HEAD = do_POST = do_OPTIONS = answer
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cfg = config.default_config()
+        cfg["target"]["url"] = f"http://127.0.0.1:{server.server_port}/callback"
+        cfg["global"].update(limits)
+        cfg["tests"]["waf_vendor_fingerprint"]["wafw00f"] = False
+        try:
+            with mock.patch("time.sleep"):
+                return runner.run(cfg, "scan-1"), blocked
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_the_default_limits_run_every_test(self):
+        doc, blocked = self._run()
+        self.assertEqual(doc["run"]["status"], "complete", doc["run"])
+        self.assertEqual(doc["skipped"], [])
+        self.assertEqual(doc["run"]["stopped_phases"], [], "blocks of the firewall tests must not stop the load tests")
+        self.assertEqual(doc["results"]["waf_class_matrix"]["classes_ignored"], [])
+        self.assertEqual(doc["results"]["load_ramp"]["verdict"], "no_limit_observed")
+        self.assertEqual(doc["budget"]["trips_used"], len(blocked), "every block counts")
+        self.assertGreater(len(blocked), 20)
+        self.assertEqual(doc["results"]["post_load_health"]["verdict"], "recovered")
+        self.assertNotIn("not_recovered", [f["id"] for f in doc["findings"]])
+        self.assertIsNotNone(doc["verdict"]["safe_rps"])
+
+    def test_the_limit_of_blocks_holds_and_leaves_the_load_tests_alone(self):
+        for limit in (0, 3, 14):
+            doc, blocked = self._run(trip_budget=limit)
+            self.assertEqual(len(blocked), limit)
+            self.assertEqual(doc["results"]["load_ramp"]["verdict"], "no_limit_observed")
+            left_out = {s["test"]: s["reason"] for s in doc["skipped"]}
+            self.assertIn("waf_stickiness", left_out)
+            self.assertIn(f"limit of {limit} deliberate blocks", left_out["waf_stickiness"])
+            self.assertFalse([t for t in left_out if t.startswith("load")], left_out)
+        doc, _ = self._run(trip_budget=3)
+        matrix = doc["results"]["waf_class_matrix"]
+        self.assertTrue(matrix["classes_unknown"], "classes that were not tried are not called ignored")
+        self.assertEqual(matrix["classes_ignored"], [])
+
+    def test_a_rate_that_is_answered_with_403_is_a_limit(self):
+        from unittest import mock
+        from probe import runner
+        cfg = config.default_config()
+        cfg["target"]["url"] = "https://shop.example.test/"
+        ctx = runner.Context(cfg, "scan-1")
+        seen = []
+
+        def get(*_args, **_kw):
+            seen.append(1)
+            blocked = len(seen) > 15
+            return mock.Mock(status=403 if blocked else 200, class_="blocked" if blocked else "ok", ms=20, error=None)
+
+        ctx.rec.get = get
+        with mock.patch("time.sleep"):
+            ramp = tests_load.load_ramp(ctx)
+        self.assertEqual((ramp["verdict"], ramp["limited_at_rps"]), ("rate_limited", 5))
+
+    def test_a_test_that_did_not_run_is_listed_as_skipped(self):
+        from unittest import mock
+        from probe import runner
+        cfg = config.default_config()
+        cfg["target"]["url"] = "https://shop.example.test/"
+        cfg["global"].update({"cooldown_between_phases_ms": 0, "pin_resolved_ip": False})
+        busy = {"proceed": False, "verdict": "already_limited", "note": "The target is already busy."}
+        funcs = {t: (lambda ctx: {}) for t in runner.TEST_FUNCS if not t.startswith("load_")}
+        funcs["load_baseline_gate"] = lambda ctx: busy
+        with mock.patch.dict(runner.TEST_FUNCS, funcs), mock.patch.object(runner, "_post_test_hooks"):
+            doc = runner.run(cfg, "scan-1")
+        skipped = {s["test"]: s["reason"] for s in doc["skipped"]}
+        self.assertEqual(skipped["load_ramp"], "The target is already busy.")
+        self.assertEqual(doc["run"]["tests_skipped"], 8)
+        self.assertNotIn("load_ramp", doc["run"]["tests_run"])
+
+
 class TestUnreachableTarget(unittest.TestCase):
     """A host that never answers used to cost four minutes and come back as partially defended."""
 
@@ -1028,14 +1157,14 @@ class TestRegistryIntegrity(unittest.TestCase):
         orphans = [k for k in TEST_FUNCS if k not in config.TEST_BY_ID]
         self.assertEqual(orphans, [], f"implemented but not in the registry, so unreachable: {orphans}")
 
-    def test_trips_flag_matches_take_trip_callers(self):
+    def test_trips_flag_matches_provoke_callers(self):
         # trips=True is what estimate_cost reports as trips_required, and the runner leaves these tests
         # out when no deliberate block is allowed. A hand-maintained list would rot the first time
-        # somebody added or removed a take_trip() call, and the failure would be silent in the worst
+        # somebody added or removed a provoke() call, and the failure would be silent in the worst
         # direction: a test that provokes blocks although none is allowed.
         #
         # So the flag is checked against the source rather than trusted. Parsed with ast rather than
-        # grepped so that a mention of take_trip in a comment or a docstring does not count.
+        # grepped so that a mention of provoke in a comment or a docstring does not count.
         import ast
         import pathlib
 
@@ -1049,7 +1178,7 @@ class TestRegistryIntegrity(unittest.TestCase):
                 for inner in ast.walk(node):
                     if (isinstance(inner, ast.Call)
                             and isinstance(inner.func, ast.Attribute)
-                            and inner.func.attr == "take_trip"):
+                            and inner.func.attr == "provoke"):
                         callers.add(node.name)
                         break
 
@@ -1060,7 +1189,7 @@ class TestRegistryIntegrity(unittest.TestCase):
 
         self.assertEqual(
             declared, callers,
-            "TEST_REGISTRY trips=True must match the tests that call governor.take_trip(). "
+            "TEST_REGISTRY trips=True must match the tests that call governor.provoke(). "
             f"declared-but-never-trips={sorted(declared - callers)}, "
             f"trips-but-undeclared={sorted(callers - declared)}")
 

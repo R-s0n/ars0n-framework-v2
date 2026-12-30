@@ -866,9 +866,9 @@ module.exports = {
     step: S_PROBE,
     tool: 'Reads and writes the saved probe config for a target, expanding a preset into its full '
       + 'config before saving and carrying the endpoint list across a preset change.',
-    lies: 'request_budget and wall_clock_seconds count for EACH endpoint, trip_budget is shared by the '
-      + 'whole run. A scan that reaches a limit stops there: its status is partial, and the tests it '
-      + 'left out are listed as skipped, not as clean. Saving a preset by '
+    lies: 'Every limit counts for EACH endpoint. A scan that reaches the limit of requests or seconds '
+      + 'stops there with the status partial. trip_budget only ends the firewall tests. What a limit '
+      + 'left out is listed as skipped, not as clean. Saving a preset by '
       + 'NAME stores no budgets at all, because the backend merges the saved config over an empty '
       + 'map and never looks a preset up, which is why this expands it first.',
     next: 'dry_run_waf_probe, list_waf_probe_targets, run_waf_probe',
