@@ -21,6 +21,14 @@ func TestBuiltinLessonStepsMatchClientCatalogBidirectional(t *testing.T) {
 		for _, sec := range wf.Sections {
 			secKey := wfKey + "/" + sec.ID
 			catalogSections[secKey] = sec
+			if !ValidLessonCategory(sec.Category) {
+				t.Errorf("catalog section %q has invalid or missing category %q", secKey, sec.Category)
+			}
+			for _, extra := range sec.Also {
+				if !ValidLessonCategory(extra) {
+					t.Errorf("catalog section %q has invalid also category %q", secKey, extra)
+				}
+			}
 			_, isNested := BuiltinNestedSections[secKey]
 			steps, hasSteps := BuiltinLessonSteps[secKey]
 			if sec.Kind == "workflow" {
