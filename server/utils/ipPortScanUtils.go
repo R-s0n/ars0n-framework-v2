@@ -233,6 +233,9 @@ func ExecuteIPPortScan(scanID, scopeTargetID string) {
 		noteWhatIsLeftOut()
 	default:
 		run.save("success")
+		if snapErr := RecordWebServersSnapshot(context.Background(), scopeTargetID, "Company", time.Now().UTC()); snapErr != nil {
+			log.Printf("[IP-PORT-SCAN] [WARN] Failed to record Company web_servers snapshot: %v", snapErr)
+		}
 	}
 	log.Printf("[IP-PORT-SCAN] [INFO] IP/Port scan of %d addresses ended in %s: %d live hosts, %d web servers",
 		run.addresses, time.Since(startTime), len(run.hosts), run.webServers)

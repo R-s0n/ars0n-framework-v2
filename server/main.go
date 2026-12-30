@@ -172,6 +172,9 @@ func main() {
 	// One-time startup backfill for URL attack tool "nothing to test" marks on existing targets.
 	go utils.BackfillVectorNothingMarks(appCtx)
 
+	// One-time idempotent startup backfill for asset history snapshots on existing targets.
+	go utils.BackfillAssetHistory(appCtx)
+
 	// Hand the embedded knowledge base to the handlers, rooted so their paths start at methodology/
 	// rather than at knowledge-base/. Logged with a count because a zero means the embed stopped
 	// matching and every /knowledge-base route is about to answer 503, which is worth one line here
@@ -281,6 +284,9 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/children", utils.HandleCreateScopeTargetChildren).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/progress", utils.HandleGetScopeTargetProgress).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/progress/marks", utils.HandlePutScopeTargetProgressMark).Methods("PUT", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/assets", utils.HandleGetScopeTargetAssets).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/asset-scans", utils.HandleGetScopeTargetAssetScans).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/asset-changes", utils.HandleGetScopeTargetAssetChanges).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/workflow", utils.HandleSetScopeTargetWorkflow).Methods("PUT", "OPTIONS")
 	r.HandleFunc("/workflows", utils.HandleListCustomWorkflows).Methods("GET", "OPTIONS")
 	r.HandleFunc("/workflows", utils.HandleCreateCustomWorkflow).Methods("POST", "OPTIONS")
@@ -3628,7 +3634,7 @@ func getLiveWebServersCount(w http.ResponseWriter, r *http.Request) {
 		SELECT COUNT(DISTINCT lws.id)
 		FROM live_web_servers lws
 		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		WHERE ips.scope_target_id = $1 AND ips.status = 'success'
+		WHERE ips.scope_target_id = $1 AND ` + utils.LatestIPPortScanFilter("ips") + `
 	`
 
 	err := dbPool.QueryRow(context.Background(), ipPortQuery, scopeTargetID).Scan(&count)
@@ -4184,7 +4190,7 @@ func getLiveWebServerDomains(scopeTargetID string) ([]string, error) {
 		SELECT DISTINCT lws.url 
 		FROM live_web_servers lws
 		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		WHERE ips.scope_target_id = $1 AND ips.status = 'success' 
+		WHERE ips.scope_target_id = $1 AND `+utils.LatestIPPortScanFilter("ips")+`
 		AND lws.url IS NOT NULL AND lws.url != ''
 	`, scopeTargetID)
 	if err != nil {

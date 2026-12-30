@@ -595,6 +595,11 @@ func ExecuteAndParseHttpxScan(scanID, domain string, scanConfig *HttpxScanConfig
 
 	status, resultStr, notes := storeHttpxResults(context.Background(), scopeTargetID, domain, string(result), domainsToScan, ports, scanConfig)
 	UpdateHttpxScanStatus(scanID, status, resultStr, strings.TrimSpace(notes+"\n"+stderr.String()), MaskedCommand(cmd.Args), execTime)
+	if status == "success" || status == "completed" {
+		if snapErr := RecordWebServersSnapshot(context.Background(), scopeTargetID, "Wildcard", time.Now().UTC()); snapErr != nil {
+			log.Printf("[WARN] Failed to record Wildcard web_servers snapshot: %v", snapErr)
+		}
+	}
 	log.Printf("[INFO] HTTPX scan completed in %s", execTime)
 }
 
@@ -776,301 +781,339 @@ func gauResultURL(line string) string {
 	return parsed.URL
 }
 
-// ConsolidateSubdomains consolidates subdomains from various sources
-func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
-	log.Printf("[INFO] Starting consolidation for scope target ID: %s", scopeTargetID)
-
+// CollectSubdomainsWithSources reads the newest finished run of every subdomain discovery tool
+// (including empty completed runs and newest finished custom tools) without writing anything.
+// Returns subdomain -> sorted list of ALL tools that found it, latestToolAt, per-tool found sets,
+// and per-tool latest finished timestamps.
+func CollectSubdomainsWithSources(
+	ctx context.Context,
+	q domainSourceQuerier,
+	scopeTargetID string,
+) (map[string][]string, time.Time, map[string]map[string]bool, map[string]time.Time, error) {
 	var baseDomain string
-	err := dbPool.QueryRow(context.Background(), `
-		SELECT TRIM(LEADING '*.' FROM scope_target) 
-		FROM scope_targets 
-		WHERE id = $1`, scopeTargetID).Scan(&baseDomain)
+	bRows, err := q.Query(ctx, `
+		SELECT TRIM(LEADING '*.' FROM scope_target)
+		FROM scope_targets
+		WHERE id = $1`, scopeTargetID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get base domain: %v", err)
+		return nil, time.Time{}, nil, nil, fmt.Errorf("failed to get base domain: %w", err)
 	}
-	baseDomain = strings.ToLower(baseDomain)
-	log.Printf("[INFO] Base domain for consolidation: %s", baseDomain)
-
-	uniqueSubdomains := make(map[string]bool)
-	toolResults := make(map[string]int)
-
-	// Special handling for Amass - get from subdomains table
-	amassQuery := `
-		SELECT s.subdomain 
-		FROM subdomains s 
-		JOIN amass_scans a ON s.scan_id = a.scan_id 
-		WHERE a.scope_target_id = $1 
-			AND a.status = 'success'
-			AND a.created_at = (
-				SELECT MAX(created_at) 
-				FROM amass_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success'
-			)`
-
-	log.Printf("[DEBUG] Processing results from amass using subdomains table")
-	amassRows, err := dbPool.Query(context.Background(), amassQuery, scopeTargetID)
-	if err != nil && err != pgx.ErrNoRows {
-		log.Printf("[ERROR] Failed to get Amass subdomains: %v", err)
+	if bRows.Next() {
+		err = bRows.Scan(&baseDomain)
 	} else {
-		count := 0
-		for amassRows.Next() {
-			var subdomain string
-			if err := amassRows.Scan(&subdomain); err != nil {
-				log.Printf("[ERROR] Failed to scan Amass subdomain: %v", err)
-				continue
-			}
-			subdomain = strings.ToLower(strings.TrimSpace(subdomain))
-			if hostWithinDomain(subdomain, baseDomain) {
-				if !uniqueSubdomains[subdomain] {
-					count++
-				}
-				uniqueSubdomains[subdomain] = true
-			}
+		err = pgx.ErrNoRows
+	}
+	bRows.Close()
+	if err != nil {
+		return nil, time.Time{}, nil, nil, fmt.Errorf("failed to get base domain: %w", err)
+	}
+	baseDomain = strings.ToLower(strings.TrimSpace(baseDomain))
+
+	sourcesBySub := make(map[string]map[string]bool)
+	perTool := make(map[string]map[string]bool)
+	toolRunAt := make(map[string]time.Time)
+	var latestToolAt time.Time
+
+	recordRunAt := func(tool string, at time.Time) {
+		if at.IsZero() {
+			return
 		}
-		amassRows.Close()
-		toolResults["amass"] = count
-		log.Printf("[INFO] Found %d new unique subdomains from amass", count)
+		at = at.UTC()
+		if prev, ok := toolRunAt[tool]; !ok || at.After(prev) {
+			toolRunAt[tool] = at
+		}
+		if at.After(latestToolAt) {
+			latestToolAt = at
+		}
+	}
+	addSub := func(tool, sub string) {
+		sub = strings.ToLower(strings.TrimSpace(sub))
+		if sub == "" || !hostWithinDomain(sub, baseDomain) {
+			return
+		}
+		if sourcesBySub[sub] == nil {
+			sourcesBySub[sub] = make(map[string]bool)
+		}
+		sourcesBySub[sub][tool] = true
+		if perTool[tool] == nil {
+			perTool[tool] = make(map[string]bool)
+		}
+		perTool[tool][sub] = true
 	}
 
-	// Handle other tools
+	// 1. Amass: newest finished scan ('success' or 'completed'), even if it found 0 subdomains.
+	var amassScanID string
+	var amassAt *time.Time
+	aMetaRows, aMetaErr := q.Query(ctx, `
+		SELECT scan_id::text, COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+		FROM amass_scans
+		WHERE scope_target_id = $1
+		  AND status IN ('success', 'completed')
+		ORDER BY created_at DESC, scan_id DESC
+		LIMIT 1`, scopeTargetID)
+	if aMetaErr == nil {
+		if aMetaRows.Next() {
+			_ = aMetaRows.Scan(&amassScanID, &amassAt)
+		}
+		aMetaRows.Close()
+	}
+	if amassScanID != "" {
+		if amassAt != nil {
+			recordRunAt("amass", *amassAt)
+		}
+		amassRows, err := q.Query(ctx, `SELECT subdomain FROM subdomains WHERE scan_id = $1::uuid`, amassScanID)
+		if err != nil && err != pgx.ErrNoRows {
+			log.Printf("[ERROR] Failed to get Amass subdomains: %v", err)
+		} else if err == nil {
+			for amassRows.Next() {
+				var subdomain string
+				if amassRows.Scan(&subdomain) == nil {
+					addSub("amass", subdomain)
+				}
+			}
+			amassRows.Close()
+		}
+	}
+
+	// 2. All other built-in subdomain tools: take the newest finished run ('success' or 'completed'),
+	// even when result is empty or NULL, so an empty newest run does not fall back to an older run.
 	queries := []struct {
 		query string
 		table string
 	}{
 		{
 			query: `
-				SELECT result 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
 				FROM sublist3r_scans
 				WHERE scope_target_id = $1
-					AND status = 'success'
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "sublist3r",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM assetfinder_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM assetfinder_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "assetfinder",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM ctl_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM ctl_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "ctl",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM subfinder_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM subfinder_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "subfinder",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM gau_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM gau_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "gau",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM shuffledns_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM shuffledns_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "shuffledns",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM shufflednscustom_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM shufflednscustom_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "shuffledns_custom",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM gospider_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM gospider_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "gospider",
 		},
 		{
 			query: `
-				SELECT result 
-				FROM subdomainizer_scans 
-				WHERE scope_target_id = $1 
-					AND status = 'success' 
-					AND result IS NOT NULL 
-					AND result != '' 
-				ORDER BY created_at DESC 
+				SELECT COALESCE(result, ''), COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+				FROM subdomainizer_scans
+				WHERE scope_target_id = $1
+					AND status IN ('success', 'completed')
+				ORDER BY created_at DESC, scan_id DESC
 				LIMIT 1`,
 			table: "subdomainizer",
 		},
 	}
 
-	for _, q := range queries {
-		log.Printf("[DEBUG] Processing results from %s", q.table)
-		var result sql.NullString
-		err := dbPool.QueryRow(context.Background(), q.query, scopeTargetID).Scan(&result)
-		if err != nil {
-			if err == pgx.ErrNoRows {
-				log.Printf("[DEBUG] No results found for %s", q.table)
-				continue
+	for _, tq := range queries {
+		rows, qerr := q.Query(ctx, tq.query, scopeTargetID)
+		if qerr != nil {
+			log.Printf("[ERROR] Failed to get results from %s: %v", tq.table, qerr)
+			continue
+		}
+		var result string
+		var runAt *time.Time
+		foundRow := false
+		if rows.Next() {
+			if rows.Scan(&result, &runAt) == nil {
+				foundRow = true
 			}
-			log.Printf("[ERROR] Failed to get results from %s: %v", q.table, err)
+		}
+		rows.Close()
+		if !foundRow {
 			continue
 		}
-
-		if !result.Valid || result.String == "" {
-			log.Printf("[DEBUG] No valid results found for %s", q.table)
+		if runAt != nil {
+			recordRunAt(tq.table, *runAt)
+		}
+		if result == "" {
 			continue
 		}
-
-		count := 0
-		if q.table == "gau" {
-			lines := strings.Split(result.String, "\n")
-			log.Printf("[DEBUG] Processing %d lines from GAU", len(lines))
-			for i, line := range lines {
+		if tq.table == "gau" {
+			for _, line := range strings.Split(result, "\n") {
 				if line == "" {
 					continue
 				}
 				gauURL := gauResultURL(line)
 				if gauURL == "" {
-					log.Printf("[ERROR] Failed to parse GAU result line %d", i)
 					continue
 				}
-				parsedURL, err := url.Parse(gauURL)
-				if err != nil {
-					log.Printf("[ERROR] Failed to parse URL %s: %v", gauURL, err)
+				parsedURL, perr := url.Parse(gauURL)
+				if perr != nil {
 					continue
 				}
-				hostname := strings.ToLower(parsedURL.Hostname())
-				if hostWithinDomain(hostname, baseDomain) {
-					if !uniqueSubdomains[hostname] {
-						count++
-					}
-					uniqueSubdomains[hostname] = true
-				}
+				addSub(tq.table, parsedURL.Hostname())
 			}
 		} else {
-			lines := strings.Split(result.String, "\n")
-			log.Printf("[DEBUG] Processing %d lines from %s", len(lines), q.table)
-			for _, line := range lines {
-				subdomain := strings.ToLower(strings.TrimSpace(line))
-				if subdomain == "" {
-					continue
-				}
-				if hostWithinDomain(subdomain, baseDomain) {
-					if !uniqueSubdomains[subdomain] {
-						count++
+			for _, line := range strings.Split(result, "\n") {
+				addSub(tq.table, line)
+			}
+		}
+	}
+
+	// 3. Newest finished custom tool runs per tool_slug with gives = 'subdomains'.
+	// Query runs first so even a 0-item run records its toolRunAt timestamp.
+	customRunRows, crErr := q.Query(ctx, `
+		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, created_at
+		FROM custom_tool_runs
+		WHERE scope_target_id = $1::uuid
+		  AND gives = 'subdomains'
+		  AND status IN ('success', 'partial')
+		ORDER BY tool_slug, created_at DESC, scan_id DESC`, scopeTargetID)
+	if crErr == nil {
+		type crInfo struct {
+			scanID string
+			slug   string
+		}
+		var runs []crInfo
+		for customRunRows.Next() {
+			var scanID, slug string
+			var createdAt time.Time
+			if customRunRows.Scan(&scanID, &slug, &createdAt) == nil {
+				recordRunAt("own:"+slug, createdAt)
+				runs = append(runs, crInfo{scanID: scanID, slug: slug})
+			}
+		}
+		customRunRows.Close()
+		if len(runs) > 0 {
+			scanIDs := make([]string, len(runs))
+			slugByScan := make(map[string]string, len(runs))
+			for i, r := range runs {
+				scanIDs[i] = r.scanID
+				slugByScan[r.scanID] = "own:" + r.slug
+			}
+			itemRows, iErr := q.Query(ctx, `
+				SELECT scan_id::text, value
+				FROM custom_tool_items
+				WHERE scan_id = ANY($1::uuid[])`, scanIDs)
+			if iErr == nil {
+				for itemRows.Next() {
+					var sid, val string
+					if itemRows.Scan(&sid, &val) == nil {
+						addSub(slugByScan[sid], val)
 					}
-					uniqueSubdomains[subdomain] = true
 				}
-			}
-		}
-		toolResults[q.table] = count
-		log.Printf("[INFO] Found %d new unique subdomains from %s", count, q.table)
-	}
-
-	// Include newest finished custom tool runs per tool_slug with gives = 'subdomains'
-	customSubRows, csErr := dbPool.Query(context.Background(), `
-		SELECT r.tool_slug, i.value
-		FROM custom_tool_items i
-		JOIN (
-			SELECT DISTINCT ON (tool_slug) scan_id, tool_slug
-			FROM custom_tool_runs
-			WHERE scope_target_id = $1::uuid
-			  AND gives = 'subdomains'
-			  AND status IN ('success', 'partial')
-			ORDER BY tool_slug, created_at DESC
-		) r ON i.scan_id = r.scan_id`, scopeTargetID)
-	if csErr != nil && csErr != pgx.ErrNoRows {
-		log.Printf("[ERROR] Failed to get custom tool subdomains: %v", csErr)
-	} else if csErr == nil {
-		defer customSubRows.Close()
-		for customSubRows.Next() {
-			var slug, rawSub string
-			if customSubRows.Scan(&slug, &rawSub) != nil {
-				continue
-			}
-			subdomain := strings.ToLower(strings.TrimSpace(rawSub))
-			if subdomain == "" {
-				continue
-			}
-			if hostWithinDomain(subdomain, baseDomain) {
-				if !uniqueSubdomains[subdomain] {
-					toolResults["own:"+slug]++
-				}
-				uniqueSubdomains[subdomain] = true
+				itemRows.Close()
 			}
 		}
 	}
 
-	var consolidatedSubdomains []string
-	for subdomain := range uniqueSubdomains {
-		consolidatedSubdomains = append(consolidatedSubdomains, subdomain)
+	out := make(map[string][]string, len(sourcesBySub))
+	for sub, set := range sourcesBySub {
+		srcs := make([]string, 0, len(set))
+		for s := range set {
+			srcs = append(srcs, s)
+		}
+		sort.Strings(srcs)
+		out[sub] = srcs
 	}
-	sort.Strings(consolidatedSubdomains)
+	return out, latestToolAt, perTool, toolRunAt, nil
+}
 
-	log.Printf("[INFO] Tool contribution breakdown:")
-	for tool, count := range toolResults {
-		log.Printf("- %s: %d subdomains", tool, count)
-	}
-	log.Printf("[INFO] Total unique subdomains found: %d", len(consolidatedSubdomains))
+// ConsolidateSubdomains consolidates subdomains from the newest finished run of each source
+// and records an asset snapshot in the same transaction.
+func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
+	log.Printf("[INFO] Starting consolidation for scope target ID: %s", scopeTargetID)
+	ctx := context.Background()
 
-	// Update database
-	tx, err := dbPool.Begin(context.Background())
+	tx, err := dbPool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %v", err)
 	}
-	defer tx.Rollback(context.Background())
+	defer tx.Rollback(ctx)
 
-	_, err = tx.Exec(context.Background(), `DELETE FROM consolidated_subdomains WHERE scope_target_id = $1`, scopeTargetID)
+	sourcesBySub, latestToolAt, _, _, err := CollectSubdomainsWithSources(ctx, tx, scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+
+	consolidatedSubdomains := make([]string, 0, len(sourcesBySub))
+	snapEntries := make([]AssetSnapshotEntry, 0, len(sourcesBySub))
+	for subdomain, srcs := range sourcesBySub {
+		consolidatedSubdomains = append(consolidatedSubdomains, subdomain)
+		snapEntries = append(snapEntries, AssetSnapshotEntry{
+			Item:    subdomain,
+			Label:   subdomain,
+			FoundBy: srcs,
+		})
+	}
+	sort.Strings(consolidatedSubdomains)
+	log.Printf("[INFO] Total unique subdomains found: %d", len(consolidatedSubdomains))
+
+	_, err = tx.Exec(ctx, `DELETE FROM consolidated_subdomains WHERE scope_target_id = $1`, scopeTargetID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete old consolidated subdomains: %v", err)
 	}
 
-	_, err = tx.Exec(context.Background(),
+	_, err = tx.Exec(ctx,
 		`INSERT INTO consolidated_subdomains (scope_target_id, subdomain)
 		SELECT $1, name FROM unnest($2::text[]) AS name
 		ON CONFLICT (scope_target_id, subdomain) DO NOTHING`,
@@ -1079,10 +1122,14 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 		return nil, fmt.Errorf("failed to insert consolidated subdomains: %v", err)
 	}
 
-	if err := tx.Commit(context.Background()); err != nil {
+	if _, _, err := RecordAssetSnapshotTx(ctx, tx, scopeTargetID, AssetKindSubdomains, snapEntries, time.Now().UTC(), latestToolAt); err != nil {
+		return nil, fmt.Errorf("failed to record subdomains snapshot: %v", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %v", err)
 	}
-	RecordServerStepDone(context.Background(), scopeTargetID, "wildcard/consolidate-round-1/consolidate")
+	RecordServerStepDone(ctx, scopeTargetID, "wildcard/consolidate-round-1/consolidate")
 
 	return consolidatedSubdomains, nil
 }
@@ -1902,32 +1949,62 @@ var companyDomainSources = []struct {
 	{"live_web_servers", `SELECT DISTINCT lws.url
 		FROM live_web_servers lws
 		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		WHERE ips.scope_target_id = $1 AND ips.status = 'success'
+		WHERE ips.scope_target_id = $1 AND ` + LatestIPPortScanFilter("ips") + `
 		AND (lws.url IS NOT NULL AND lws.url != '')`, plainCompanyDomain, false},
 }
 
 func newestCompanyResultQuery(table string) string {
-	return `SELECT result FROM ` + table + `
-		WHERE scope_target_id = $1 AND status = 'success' AND result IS NOT NULL
-		ORDER BY created_at DESC LIMIT 1`
+	return `SELECT COALESCE(result, '') FROM ` + table + `
+		WHERE scope_target_id = $1 AND status IN ('success', 'completed')
+		ORDER BY created_at DESC, scan_id DESC LIMIT 1`
 }
 
-// CollectCompanyRootDomains reads every root-domain source used by ConsolidateCompanyDomains.
-// Both Consolidate and GET /scopetarget/{id}/data call this function so the step lock and the
-// Consolidate button can never disagree.
-//
-// The sources hold host names, wildcards, URLs and rows stored before the entry forms checked their
-// input. Each one counts as its root domain, and companyRootDomainOf says what is left out.
-func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scopeTargetID string) (map[string]string, error) {
-	domainMap := make(map[string]string) // domain -> source
+// CollectCompanyRootDomainsWithSources reads every root-domain source used by
+// ConsolidateCompanyDomains and records EVERY source that found each root domain (not just the
+// first), along with the latest finished tool timestamp and per-tool run timestamps.
+func CollectCompanyRootDomainsWithSources(
+	ctx context.Context,
+	q domainSourceQuerier,
+	scopeTargetID string,
+) (map[string][]string, time.Time, map[string]time.Time, error) {
+	firstOrder := make(map[string][]string)
+	seenSrc := make(map[string]map[string]bool)
+	toolRunAt := make(map[string]time.Time)
+	var latestToolAt time.Time
+
+	recordRunAt := func(tool string, at time.Time) {
+		if at.IsZero() {
+			return
+		}
+		at = at.UTC()
+		if prev, ok := toolRunAt[tool]; !ok || at.After(prev) {
+			toolRunAt[tool] = at
+		}
+		if at.After(latestToolAt) {
+			latestToolAt = at
+		}
+	}
+	addDomain := func(domain, src string) {
+		if domain == "" || src == "" {
+			return
+		}
+		if seenSrc[domain] == nil {
+			seenSrc[domain] = make(map[string]bool)
+		}
+		if !seenSrc[domain][src] {
+			seenSrc[domain][src] = true
+			firstOrder[domain] = append(firstOrder[domain], src)
+		}
+	}
+
 	for _, source := range companyDomainSources {
 		rows, err := q.Query(ctx, source.query, scopeTargetID)
 		if err != nil {
-			return nil, fmt.Errorf("read the %s domains: %w", source.name, err)
+			return nil, time.Time{}, nil, fmt.Errorf("read the %s domains: %w", source.name, err)
 		}
 		values, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
-			return nil, fmt.Errorf("read the %s domains: %w", source.name, err)
+			return nil, time.Time{}, nil, fmt.Errorf("read the %s domains: %w", source.name, err)
 		}
 		for _, value := range values {
 			for _, raw := range source.read(value) {
@@ -1935,38 +2012,102 @@ func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scope
 				if domain == "" {
 					continue
 				}
-				if _, exists := domainMap[domain]; !exists {
-					domainMap[domain] = source.name
-				}
+				addDomain(domain, source.name)
 			}
 		}
 	}
+
+	// Collect latest finished timestamps for each company root-domain tool table.
+	scanTimeQueries := []struct {
+		tool  string
+		query string
+	}{
+		{"ctl_company", `SELECT MAX(COALESCE(finished_at, created_at AT TIME ZONE 'UTC')) FROM ctl_company_scans WHERE scope_target_id = $1 AND status IN ('success', 'completed')`},
+		{"securitytrails_company", `SELECT MAX(COALESCE(finished_at, created_at AT TIME ZONE 'UTC')) FROM securitytrails_company_scans WHERE scope_target_id = $1 AND status IN ('success', 'completed')`},
+		{"censys_company", `SELECT MAX(COALESCE(finished_at, created_at AT TIME ZONE 'UTC')) FROM censys_company_scans WHERE scope_target_id = $1 AND status IN ('success', 'completed')`},
+		{"github_recon", `SELECT MAX(COALESCE(finished_at, created_at AT TIME ZONE 'UTC')) FROM github_recon_scans WHERE scope_target_id = $1 AND status IN ('success', 'completed')`},
+		{"shodan_company", `SELECT MAX(COALESCE(finished_at, created_at AT TIME ZONE 'UTC')) FROM shodan_company_scans WHERE scope_target_id = $1 AND status IN ('success', 'completed')`},
+		{"live_web_servers", `SELECT MAX(COALESCE(finished_at, created_at AT TIME ZONE 'UTC')) FROM ip_port_scans WHERE scope_target_id = $1 AND status IN ('success', 'completed')`},
+		{"google_dorking", `SELECT MAX(created_at AT TIME ZONE 'UTC') FROM google_dorking_domains WHERE scope_target_id = $1`},
+		{"reverse_whois", `SELECT MAX(created_at AT TIME ZONE 'UTC') FROM reverse_whois_domains WHERE scope_target_id = $1`},
+	}
+	for _, stq := range scanTimeQueries {
+		tRows, terr := q.Query(ctx, stq.query, scopeTargetID)
+		if terr == nil {
+			if tRows.Next() {
+				var ts *time.Time
+				if tRows.Scan(&ts) == nil && ts != nil {
+					recordRunAt(stq.tool, *ts)
+				}
+			}
+			tRows.Close()
+		}
+	}
+
 	// Include newest finished custom tool runs per tool_slug with gives = 'root_domains'.
-	customDomRows, cdErr := q.Query(ctx, `
-		SELECT r.tool_slug, i.value
-		FROM custom_tool_items i
-		JOIN (
-			SELECT DISTINCT ON (tool_slug) scan_id, tool_slug
-			FROM custom_tool_runs
-			WHERE scope_target_id = $1::uuid
-			  AND gives = 'root_domains'
-			  AND status IN ('success', 'partial')
-			ORDER BY tool_slug, created_at DESC
-		) r ON i.scan_id = r.scan_id`, scopeTargetID)
-	if cdErr == nil {
-		defer customDomRows.Close()
-		for customDomRows.Next() {
-			var slug, rawDom string
-			if customDomRows.Scan(&slug, &rawDom) != nil {
-				continue
+	customRunRows, crErr := q.Query(ctx, `
+		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, created_at
+		FROM custom_tool_runs
+		WHERE scope_target_id = $1::uuid
+		  AND gives = 'root_domains'
+		  AND status IN ('success', 'partial')
+		ORDER BY tool_slug, created_at DESC, scan_id DESC`, scopeTargetID)
+	if crErr == nil {
+		type crInfo struct {
+			scanID string
+			slug   string
+		}
+		var runs []crInfo
+		for customRunRows.Next() {
+			var scanID, slug string
+			var createdAt time.Time
+			if customRunRows.Scan(&scanID, &slug, &createdAt) == nil {
+				recordRunAt("own:"+slug, createdAt)
+				runs = append(runs, crInfo{scanID: scanID, slug: slug})
 			}
-			domain := companyRootDomainOf(rawDom, false)
-			if domain == "" {
-				continue
+		}
+		customRunRows.Close()
+		if len(runs) > 0 {
+			scanIDs := make([]string, len(runs))
+			slugByScan := make(map[string]string, len(runs))
+			for i, r := range runs {
+				scanIDs[i] = r.scanID
+				slugByScan[r.scanID] = "own:" + r.slug
 			}
-			if _, exists := domainMap[domain]; !exists {
-				domainMap[domain] = "own:" + slug
+			itemRows, iErr := q.Query(ctx, `
+				SELECT scan_id::text, value
+				FROM custom_tool_items
+				WHERE scan_id = ANY($1::uuid[])`, scanIDs)
+			if iErr == nil {
+				for itemRows.Next() {
+					var sid, rawDom string
+					if itemRows.Scan(&sid, &rawDom) == nil {
+						domain := companyRootDomainOf(rawDom, false)
+						if domain != "" {
+							addDomain(domain, slugByScan[sid])
+						}
+					}
+				}
+				itemRows.Close()
 			}
+		}
+	}
+
+	return firstOrder, latestToolAt, toolRunAt, nil
+}
+
+// CollectCompanyRootDomains reads every root-domain source used by ConsolidateCompanyDomains.
+// Both Consolidate and GET /scopetarget/{id}/data call this function so the step lock and the
+// Consolidate button can never disagree.
+func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scopeTargetID string) (map[string]string, error) {
+	allSources, _, _, err := CollectCompanyRootDomainsWithSources(ctx, q, scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+	domainMap := make(map[string]string, len(allSources))
+	for domain, srcs := range allSources {
+		if len(srcs) > 0 {
+			domainMap[domain] = srcs[0]
 		}
 	}
 	return domainMap, nil
@@ -1996,6 +2137,7 @@ func TrimCompanyDomains(ctx context.Context, scopeTargetID string, remove func()
 		return fmt.Errorf("read the consolidated domains: %w", err)
 	}
 	gone := []string{}
+	goneCanonical := []string{}
 	for _, stored := range consolidated {
 		// An older list can hold host names, or a domain as it was typed.
 		domain := companyRootDomainOf(stored, true)
@@ -2003,6 +2145,9 @@ func TrimCompanyDomains(ctx context.Context, scopeTargetID string, remove func()
 		_, still := after[domain]
 		if domain == "" || (was && !still) {
 			gone = append(gone, stored)
+			if domain != "" {
+				goneCanonical = append(goneCanonical, domain)
+			}
 		}
 	}
 	if len(gone) == 0 {
@@ -2012,43 +2157,55 @@ func TrimCompanyDomains(ctx context.Context, scopeTargetID string, remove func()
 		scopeTargetID, gone); err != nil {
 		return fmt.Errorf("remove the trimmed domains from the consolidated list: %w", err)
 	}
+	if len(goneCanonical) > 0 {
+		if merr := MarkAssetHistoryRemoved(ctx, scopeTargetID, AssetKindRootDomains, goneCanonical); merr != nil {
+			log.Printf("[WARN] Failed to mark trimmed root domains removed in history: %v", merr)
+		}
+	}
 	return nil
 }
 
-// ConsolidateCompanyDomains consolidates company domains from various sources
+// ConsolidateCompanyDomains consolidates company domains from various sources and records a snapshot.
 func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 	log.Printf("[INFO] Starting company domain consolidation for scope target: %s", scopeTargetID)
+	ctx := context.Background()
 
-	// Start a transaction
-	tx, err := dbPool.Begin(context.Background())
+	tx, err := dbPool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start transaction: %v", err)
 	}
-	defer tx.Rollback(context.Background())
+	defer tx.Rollback(ctx)
 
-	domainMap, err := CollectCompanyRootDomains(context.Background(), tx, scopeTargetID)
+	sourcesMap, latestToolAt, _, err := CollectCompanyRootDomainsWithSources(ctx, tx, scopeTargetID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Convert to sorted slice
-	var consolidatedDomains []string
-	for domain := range domainMap {
+	consolidatedDomains := make([]string, 0, len(sourcesMap))
+	snapEntries := make([]AssetSnapshotEntry, 0, len(sourcesMap))
+	for domain, srcs := range sourcesMap {
 		consolidatedDomains = append(consolidatedDomains, domain)
+		snapEntries = append(snapEntries, AssetSnapshotEntry{
+			Item:    domain,
+			Label:   domain,
+			FoundBy: srcs,
+		})
 	}
 	sort.Strings(consolidatedDomains)
 
 	log.Printf("[INFO] Total unique company domains found: %d", len(consolidatedDomains))
 
-	// Clear old consolidated domains and insert new ones
-	_, err = tx.Exec(context.Background(), `DELETE FROM consolidated_company_domains WHERE scope_target_id = $1`, scopeTargetID)
+	_, err = tx.Exec(ctx, `DELETE FROM consolidated_company_domains WHERE scope_target_id = $1`, scopeTargetID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete old consolidated company domains: %v", err)
 	}
 
 	for _, domain := range consolidatedDomains {
-		source := domainMap[domain]
-		_, err = tx.Exec(context.Background(),
+		source := ""
+		if srcs := sourcesMap[domain]; len(srcs) > 0 {
+			source = srcs[0]
+		}
+		_, err = tx.Exec(ctx,
 			`INSERT INTO consolidated_company_domains (scope_target_id, domain, source) VALUES ($1, $2, $3)
 			 ON CONFLICT (scope_target_id, domain) DO NOTHING`,
 			scopeTargetID, domain, source)
@@ -2057,10 +2214,14 @@ func ConsolidateCompanyDomains(scopeTargetID string) ([]string, error) {
 		}
 	}
 
-	if err = tx.Commit(context.Background()); err != nil {
+	if _, _, err := RecordAssetSnapshotTx(ctx, tx, scopeTargetID, AssetKindRootDomains, snapEntries, time.Now().UTC(), latestToolAt); err != nil {
+		return nil, fmt.Errorf("failed to record root domains snapshot: %v", err)
+	}
+
+	if err = tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %v", err)
 	}
-	RecordServerStepDone(context.Background(), scopeTargetID, "company/consolidate-root-domains/consolidate")
+	RecordServerStepDone(ctx, scopeTargetID, "company/consolidate-root-domains/consolidate")
 
 	return consolidatedDomains, nil
 }

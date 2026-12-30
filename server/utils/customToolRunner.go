@@ -156,7 +156,7 @@ func loadCustomToolInputs(
 				SELECT DISTINCT lws.url
 				FROM live_web_servers lws
 				JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-				WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+				WHERE ips.scope_target_id = $1::uuid AND `+LatestIPPortScanFilter("ips")+`
 				  AND lws.url IS NOT NULL AND lws.url <> ''
 				ORDER BY lws.url`, scopeTargetID)
 			if qerr != nil {
@@ -262,6 +262,7 @@ func persistDirectCustomGifts(ctx context.Context, scopeTargetID, targetType, to
 			return
 		}
 		scope := LoadScanScope(scopeTargetID)
+		insertedAny := false
 		for _, raw := range items {
 			u := strings.TrimSpace(raw)
 			low := strings.ToLower(u)
@@ -272,11 +273,19 @@ func persistDirectCustomGifts(ctx context.Context, scopeTargetID, targetType, to
 			if norm == "" || !scope.AllowsAddress(norm) {
 				continue
 			}
-			_, _ = dbPool.Exec(ctx, `
+			tag, ierr := dbPool.Exec(ctx, `
 				INSERT INTO target_urls (url, scope_target_id, newly_discovered, no_longer_live)
 				VALUES ($1, $2::uuid, true, false)
 				ON CONFLICT (url, scope_target_id) DO NOTHING`,
 				norm, scopeTargetID)
+			if ierr == nil && tag.RowsAffected() > 0 {
+				insertedAny = true
+			}
+		}
+		if insertedAny {
+			if snapErr := RecordWebServersSnapshot(ctx, scopeTargetID, "Wildcard", time.Now().UTC()); snapErr != nil {
+				log.Printf("[CUSTOM-TOOL] [WARN] Failed to record Wildcard web_servers snapshot: %v", snapErr)
+			}
 		}
 
 	case "endpoints":

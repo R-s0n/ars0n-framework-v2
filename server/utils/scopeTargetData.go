@@ -39,11 +39,11 @@ func ComputeScopeTargetData(ctx context.Context, scopeTargetID string, targetTyp
 				EXISTS (
 					SELECT 1 FROM intel_network_ranges inr
 					JOIN amass_intel_scans ais ON inr.scan_id = ais.scan_id
-					WHERE ais.scope_target_id = $1 AND ais.status = 'success'
+					WHERE ais.scope_target_id = $1 AND `+LatestFinishedScanFilter("amass_intel_scans", "ais")+`
 				) OR EXISTS (
 					SELECT 1 FROM metabigor_network_ranges mnr
 					JOIN metabigor_company_scans mcs ON mnr.scan_id = mcs.scan_id
-					WHERE mcs.scope_target_id = $1 AND mcs.status = 'success'
+					WHERE mcs.scope_target_id = $1 AND `+LatestFinishedScanFilter("metabigor_company_scans", "mcs")+`
 				)
 			)`,
 			scopeTargetID); err != nil {
@@ -54,7 +54,7 @@ func ComputeScopeTargetData(ctx context.Context, scopeTargetID string, targetTyp
 			`SELECT EXISTS (
 				SELECT 1 FROM live_web_servers lws
 				JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-				WHERE ips.scope_target_id = $1
+				WHERE ips.scope_target_id = $1 AND `+LatestIPPortScanFilter("ips")+`
 			)`,
 			scopeTargetID); err != nil {
 			return nil, err

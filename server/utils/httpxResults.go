@@ -177,6 +177,30 @@ func markUnansweredTargetURLs(ctx context.Context, scopeTargetID string, hosts [
 		}
 	}
 
+	// Also mark servers whose subdomain left consolidated_subdomains, ONLY if that host was once
+	// tracked in subdomain history (so servers added by an own tool that were never in the
+	// subdomain list stay live).
+	currentSubs := map[string]bool{}
+	if subRows, serr := dbPool.Query(ctx, `SELECT LOWER(subdomain) FROM consolidated_subdomains WHERE scope_target_id = $1::uuid`, scopeTargetID); serr == nil {
+		for subRows.Next() {
+			var s string
+			if subRows.Scan(&s) == nil && s != "" {
+				currentSubs[s] = true
+			}
+		}
+		subRows.Close()
+	}
+	everSub := map[string]bool{}
+	if hRows, herr := dbPool.Query(ctx, `SELECT DISTINCT item FROM asset_history WHERE scope_target_id = $1::uuid AND kind = 'subdomains'`, scopeTargetID); herr == nil {
+		for hRows.Next() {
+			var item string
+			if hRows.Scan(&item) == nil && item != "" {
+				everSub[item] = true
+			}
+		}
+		hRows.Close()
+	}
+
 	rows, err := dbPool.Query(ctx,
 		`SELECT id::text, url FROM target_urls WHERE scope_target_id = $1 AND NOT COALESCE(no_longer_live, false)`, scopeTargetID)
 	if err != nil {
@@ -189,7 +213,22 @@ func markUnansweredTargetURLs(ctx context.Context, scopeTargetID string, hosts [
 		if err := rows.Scan(&id, &address); err != nil {
 			return 0, err
 		}
-		if origin, hostPort, ok := webOrigin(address); ok && asked[hostPort] && !answered[origin] {
+		origin, hostPort, ok := webOrigin(address)
+		if !ok {
+			continue
+		}
+		if answered[origin] {
+			continue
+		}
+		if asked[hostPort] {
+			gone = append(gone, id)
+			continue
+		}
+		host := hostPort
+		if idx := strings.LastIndex(hostPort, ":"); idx > 0 {
+			host = hostPort[:idx]
+		}
+		if host != "" && everSub[host] && !currentSubs[host] {
 			gone = append(gone, id)
 		}
 	}

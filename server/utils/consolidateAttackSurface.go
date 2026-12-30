@@ -409,7 +409,7 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 				COALESCE(description, 'Unknown') as description, COALESCE(country, 'Unknown') as country, 'Amass Intel' as source
 			FROM intel_asn_data ia
 			JOIN amass_intel_scans ais ON ia.scan_id = ais.scan_id
-			WHERE ais.scope_target_id = $1::uuid AND ais.status = 'success'
+			WHERE ais.scope_target_id = $1::uuid AND ` + LatestFinishedScanFilter("amass_intel_scans", "ais") + `
 		),
 		metabigor_asns AS (
 			SELECT
@@ -420,7 +420,7 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 				'Metabigor' as source
 			FROM metabigor_asn_data mad
 			JOIN metabigor_company_scans mcs ON mad.scan_id = mcs.scan_id
-			WHERE mcs.scope_target_id = $1::uuid AND mcs.status = 'success'
+			WHERE mcs.scope_target_id = $1::uuid AND ` + LatestFinishedScanFilter("metabigor_company_scans", "mcs") + `
 		),
 		amass_enum_asns AS (
 			SELECT
@@ -541,7 +541,7 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 				organization, description, country, 1 as priority
 			FROM intel_asn_data ia
 			JOIN amass_intel_scans ais ON ia.scan_id = ais.scan_id
-			WHERE ais.scope_target_id = $1::uuid AND ais.status = 'success'
+			WHERE ais.scope_target_id = $1::uuid AND ` + LatestFinishedScanFilter("amass_intel_scans", "ais") + `
 				AND asn_number IS NOT NULL AND asn_number != ''
 			
 			UNION ALL
@@ -564,7 +564,7 @@ func consolidateASNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int,
 				3 as priority
 			FROM metabigor_asn_data mad
 			JOIN metabigor_company_scans mcs ON mad.scan_id = mcs.scan_id
-			WHERE mcs.scope_target_id = $1::uuid AND mcs.status = 'success'
+			WHERE mcs.scope_target_id = $1::uuid AND ` + LatestFinishedScanFilter("metabigor_company_scans", "mcs") + `
 			
 			UNION ALL
 			
@@ -640,7 +640,7 @@ func consolidateNetworkRanges(ctx context.Context, tx pgx.Tx, scopeTargetID stri
 				1 as priority
 			FROM intel_network_ranges inr
 			JOIN amass_intel_scans ais ON inr.scan_id = ais.scan_id
-			WHERE ais.scope_target_id = $1::uuid AND ais.status = 'success'
+			WHERE ais.scope_target_id = $1::uuid AND ` + LatestFinishedScanFilter("amass_intel_scans", "ais") + `
 				AND inr.cidr_block IS NOT NULL AND inr.cidr_block != ''
 				AND inr.cidr_block ~ '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
 			
@@ -656,7 +656,7 @@ func consolidateNetworkRanges(ctx context.Context, tx pgx.Tx, scopeTargetID stri
 				2 as priority
 			FROM metabigor_network_ranges mnr
 			JOIN metabigor_company_scans mcs ON mnr.scan_id = mcs.scan_id
-			WHERE mcs.scope_target_id = $1::uuid AND mcs.status = 'success'
+			WHERE mcs.scope_target_id = $1::uuid AND ` + LatestFinishedScanFilter("metabigor_company_scans", "mcs") + `
 				AND mnr.cidr_block IS NOT NULL AND mnr.cidr_block != ''
 				AND mnr.cidr_block ~ '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
 			
@@ -757,7 +757,7 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 			COUNT(*) as count
 		FROM discovered_live_ips dli
 		JOIN ip_port_scans ips ON dli.scan_id = ips.scan_id
-		WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+		WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 		
 		UNION ALL
 		
@@ -766,7 +766,7 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 			COUNT(*) as count
 		FROM live_web_servers lws
 		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+		WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 		
 		UNION ALL
 		
@@ -831,7 +831,7 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 				ARRAY[host(dli.ip_address)]::text[] as source_ips
 			FROM discovered_live_ips dli
 			JOIN ip_port_scans ips ON dli.scan_id = ips.scan_id
-			WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+			WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 			AND dli.ip_address IS NOT NULL
 
 			UNION
@@ -843,7 +843,7 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 				ARRAY[host(lws.ip_address)]::text[] as source_ips
 			FROM live_web_servers lws
 			JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-			WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+			WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 			AND lws.ip_address IS NOT NULL
 
 			UNION
@@ -936,13 +936,13 @@ func consolidateIPAddresses(ctx context.Context, tx pgx.Tx, scopeTargetID string
 				SELECT r.cidr_block, r.asn, r.organization, r.country
 				FROM metabigor_network_ranges r
 				JOIN metabigor_company_scans mcs ON r.scan_id = mcs.scan_id
-				WHERE mcs.scope_target_id = $1::uuid
+				WHERE mcs.scope_target_id = $1::uuid AND ` + LatestFinishedScanFilter("metabigor_company_scans", "mcs") + `
 			) mnr ON ip.ip_address << mnr.cidr_block::inet
 			LEFT JOIN (
 				SELECT s.ip_address, s.hostname
 				FROM live_web_servers s
 				JOIN ip_port_scans ips ON s.scan_id = ips.scan_id
-				WHERE ips.scope_target_id = $1::uuid
+				WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 			) lws ON ip.ip_address = lws.ip_address
 			LEFT JOIN (
 				SELECT tu.url, unnest(tu.dns_ptr_records) as ptr_record
@@ -1055,7 +1055,7 @@ func consolidateLiveWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID str
 			COUNT(*) as count
 		FROM live_web_servers lws
 		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+		WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 		
 		UNION ALL
 		
@@ -1168,7 +1168,7 @@ func consolidateLiveWebServers(ctx context.Context, tx pgx.Tx, scopeTargetID str
 				lws.findings_json
 			FROM live_web_servers lws
 			JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-			WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+			WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 				
 			UNION ALL
 				
@@ -2227,7 +2227,7 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 			COUNT(*) as count
 		FROM live_web_servers lws
 		JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+		WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 		
 						UNION ALL
 		
@@ -2725,7 +2725,7 @@ func consolidateFQDNs(ctx context.Context, tx pgx.Tx, scopeTargetID string) (int
 					END as domain_from_url
 				FROM live_web_servers lws
 				JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-				WHERE ips.scope_target_id = $1::uuid AND ips.status = 'success'
+				WHERE ips.scope_target_id = $1::uuid AND ` + LatestIPPortScanFilter("ips") + `
 				AND lws.url IS NOT NULL
 			) lws_domains
 			WHERE domain_from_url IS NOT NULL 

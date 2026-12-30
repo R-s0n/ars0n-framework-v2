@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -136,6 +137,12 @@ type scopeTargetChildItem struct {
 	LessonsTotal int            `json:"lessons_total"`
 	NextLesson   *NextLessonRef `json:"next_lesson,omitempty"`
 	LeftOut      bool           `json:"left_out"`
+	Tag          string         `json:"tag,omitempty"`
+	Gone         bool           `json:"gone,omitempty"`
+	FirstFound   *time.Time     `json:"first_found,omitempty"`
+	LastFound    *time.Time     `json:"last_found,omitempty"`
+	RemovedAt    *time.Time     `json:"removed_at,omitempty"`
+	GoneSince    *time.Time     `json:"gone_since,omitempty"`
 	// Server is what the scans of the parent found out about a found server. Only for URL targets.
 	Server *foundServerInfo `json:"server,omitempty"`
 }
@@ -189,7 +196,7 @@ func collectParentCandidates(ctx context.Context, parentID, parentType, childTyp
 			SELECT DISTINCT lws.url
 			  FROM live_web_servers lws
 			  JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-			 WHERE ips.scope_target_id = $1 AND lws.url IS NOT NULL AND lws.url <> ''
+			 WHERE ips.scope_target_id = $1 AND `+LatestIPPortScanFilter("ips")+` AND lws.url IS NOT NULL AND lws.url <> ''
 			 ORDER BY lws.url ASC`, parentID)
 		if err != nil {
 			return nil, err
@@ -618,7 +625,7 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Merge server-computed progress summaries onto every child row.
+	// Merge server-computed progress and asset history summaries onto every child row.
 	if progSummaries, perr := ComputeChildProgressSummaries(ctx, parentID, parentType, childType, items, AuthUserFromContext(ctx)); perr == nil {
 		for idx := range items {
 			mk := matchKey(items[idx].Name)
@@ -629,6 +636,12 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 				items[idx].LessonsTotal = s.LessonsTotal
 				items[idx].NextLesson = s.NextLesson
 				items[idx].LeftOut = s.LeftOut
+				items[idx].Tag = s.Tag
+				items[idx].Gone = s.Gone
+				items[idx].FirstFound = s.FirstFound
+				items[idx].LastFound = s.LastFound
+				items[idx].RemovedAt = s.RemovedAt
+				items[idx].GoneSince = s.GoneSince
 				if s.LessonsTotal > 0 && s.LessonsDone == s.LessonsTotal && items[idx].Status != "running" {
 					items[idx].Status = "finished"
 				}
@@ -638,6 +651,56 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[CHILDREN] compute child progress summaries for %s: %v", parentID, perr)
 	}
 
+	// Include gone history items that were never added as a child target (excluding restricted keys
+	// and manually removed items) so the Gone group in NestedWorkflowStepBody / ServerPicker shows them too.
+	if histBatch, herr := LoadAssetProgressBatch(ctx, []string{parentID}); herr == nil {
+		histKind := childHistoryKindForType(childType)
+		if ld := histBatch.ByTargetKind[parentID+"|"+histKind]; ld != nil {
+			for _, hs := range ld.Items {
+				if hs == nil || !hs.Gone || hs.Removed {
+					continue
+				}
+				dispName := hs.Label
+				if childType == "Wildcard" {
+					if norm, ok := normalizeChildValue("Wildcard", dispName); ok {
+						dispName = norm
+					}
+				}
+				mk := matchKey(dispName)
+				if mk == "" || emittedKeys[mk] || restrictedKeys[mk] {
+					continue
+				}
+				emittedKeys[mk] = true
+				items = append(items, scopeTargetChildItem{
+					Name:         dispName,
+					ItemKey:      mk,
+					TargetID:     nil,
+					Linked:       false,
+					Status:       "not_added",
+					Counts:       map[string]int{},
+					Tag:          "gone",
+					Gone:         true,
+					FirstFound:   hs.FirstFound,
+					LastFound:    hs.LastFound,
+					GoneSince:    hs.GoneSince,
+					Server:       servers[mk],
+				})
+			}
+		}
+	}
+
+	tagRank := func(it scopeTargetChildItem) int {
+		if it.Gone {
+			return 3
+		}
+		if it.Tag == "new" {
+			return 0
+		}
+		if it.Tag == "back" {
+			return 1
+		}
+		return 2
+	}
 	statusRank := map[string]int{
 		"running":     0,
 		"finished":    1,
@@ -646,6 +709,10 @@ func HandleGetScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 		"not_added":   4,
 	}
 	sort.Slice(items, func(i, j int) bool {
+		ti, tj := tagRank(items[i]), tagRank(items[j])
+		if ti != tj {
+			return ti < tj
+		}
 		ri, rj := statusRank[items[i].Status], statusRank[items[j].Status]
 		if ri != rj {
 			return ri < rj

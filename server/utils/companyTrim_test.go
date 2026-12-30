@@ -189,7 +189,7 @@ func TestTrimmedNetworkRangesLeaveThePortScan(t *testing.T) {
 	listed := func(target string) []string {
 		return companyColumn(t, ctx, `SELECT DISTINCT cidr_block FROM consolidated_network_ranges WHERE scope_target_id = $1 ORDER BY 1`, target)
 	}
-	assertStrings(t, listed(target), []string{"192.0.2.0/28", "192.0.2.16/28", "192.0.2.32/28", "198.51.100.0/28"}, "consolidated")
+	assertStrings(t, listed(target), []string{"192.0.2.0/28", "192.0.2.32/28", "198.51.100.0/28"}, "consolidated (newest scan per tool only)")
 
 	call := func(handler http.HandlerFunc, vars map[string]string) {
 		t.Helper()
@@ -200,9 +200,9 @@ func TestTrimmedNetworkRangesLeaveThePortScan(t *testing.T) {
 		}
 	}
 	call(DeleteIntelNetworkRange, map[string]string{"id": newRanges[0]})
-	assertStrings(t, listed(target), []string{"192.0.2.16/28", "192.0.2.32/28", "198.51.100.0/28"}, "after trimming one range")
+	assertStrings(t, listed(target), []string{"192.0.2.32/28", "198.51.100.0/28"}, "after trimming one range")
 	call(DeleteIntelNetworkRange, map[string]string{"id": newRanges[1]})
-	assertStrings(t, listed(target), []string{"192.0.2.16/28", "192.0.2.32/28", "198.51.100.0/28"}, "Metabigor still holds the trimmed range")
+	assertStrings(t, listed(target), []string{"192.0.2.32/28", "198.51.100.0/28"}, "Metabigor still holds the trimmed range")
 	call(DeleteAllIntelNetworkRanges, map[string]string{"scan_id": oldScan})
 	call(DeleteAllMetabigorNetworkRanges, map[string]string{"scan_id": metabigorScan})
 	assertStrings(t, listed(target), []string{}, "after trimming every scan")
