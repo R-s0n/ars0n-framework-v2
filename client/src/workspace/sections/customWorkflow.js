@@ -585,7 +585,8 @@ export function validateCustomWorkflowDraft(
   }
 
   return {
-    valid: errors.length === 0 && warnings.length === 0,
+    // A warning is advice. The step can get its input from an own tool or from an earlier scan.
+    valid: errors.length === 0,
     errors,
     warnings,
   };

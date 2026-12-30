@@ -35,6 +35,8 @@ import {
   resolveStepBoardTools,
 } from './board/boardLayout';
 
+// Never closer than the real size, or a single step fills the whole board.
+const FIT_VIEW = { padding: 0.14, maxZoom: 1 };
 const DRAG_MIME = 'application/x-ars0n-board-item';
 
 const StepBoardNode = memo(function StepBoardNode({ id, data }) {
@@ -201,6 +203,13 @@ function BoardInner({
 }) {
   const { isAdmin, customToolsEnabled } = useAuth();
   const rf = useReactFlow();
+  const showWholeBoard = useCallback(() => {
+    try {
+      rf.fitView?.({ ...FIT_VIEW, duration: 220 });
+    } catch {
+      // ignore in jsdom
+    }
+  }, [rf]);
   const canvasWrapRef = useRef(null);
 
   const [libTab, setLibTab] = useState('steps'); // 'steps' | 'tools'
@@ -277,6 +286,19 @@ function BoardInner({
     }
     return m;
   }, [enabledSteps, autoLayoutPositions]);
+
+  // A new step that wasn't dropped somewhere lands beside the others, which can be out of sight.
+  const stepCountRef = useRef(enabledSteps.length);
+  const droppedRef = useRef(false);
+  useEffect(() => {
+    const grew = enabledSteps.length > stepCountRef.current;
+    stepCountRef.current = enabledSteps.length;
+    const dropped = droppedRef.current;
+    droppedRef.current = false;
+    if (!grew || dropped) return undefined;
+    const timer = setTimeout(showWholeBoard, 80);
+    return () => clearTimeout(timer);
+  }, [enabledSteps.length, showWholeBoard]);
 
   // Clear selectedToolKey if the step or tool disappeared.
   useEffect(() => {
@@ -398,6 +420,7 @@ function BoardInner({
         return;
       }
       const spot = position || nextFreeBoardPosition(enabledSteps, effectivePosById);
+      droppedRef.current = Boolean(position);
       const x = Math.max(-20000, Math.min(20000, Math.round(spot.x)));
       const y = Math.max(-20000, Math.min(20000, Math.round(spot.y)));
 
@@ -626,12 +649,8 @@ function BoardInner({
     });
     onCommitRows(nextRows);
     setStatusNote('Lined up from left to right.');
-    try {
-      rf.fitView?.({ padding: 0.14, duration: 220 });
-    } catch {
-      // ignore in jsdom
-    }
-  }, [readOnly, enabledSteps, toolCountById, rows, onCommitRows, rf]);
+    showWholeBoard();
+  }, [readOnly, enabledSteps, toolCountById, rows, onCommitRows, showWholeBoard]);
 
   // Keyboard shortcuts for Undo / Redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y).
   useEffect(() => {
@@ -1028,7 +1047,7 @@ function BoardInner({
             edgesFocusable={false}
             nodeTypes={NODE_TYPES}
             fitView
-            fitViewOptions={{ padding: 0.14 }}
+            fitViewOptions={FIT_VIEW}
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
             elementsSelectable
@@ -1063,6 +1082,12 @@ function BoardInner({
             <Background gap={20} size={1} />
             <Controls showInteractive={false} />
           </ReactFlow>
+          {enabledSteps.length === 0 && (
+            <div className="af-board-empty">
+              <strong>This workflow has no steps yet</strong>
+              <span>Click a step on the left, or drag it here.</span>
+            </div>
+          )}
         </div>
 
         {/* Right Details Inspector */}

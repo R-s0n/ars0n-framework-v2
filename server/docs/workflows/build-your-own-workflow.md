@@ -6,16 +6,19 @@ summary: Combine built-in lessons, steps by hand, and other workflows into a reu
 
 ## Before you start
 
-- Sign in to Ars0n Framework v2. Any signed-in user (`member` or `admin`) can clone a built-in workflow and create custom workflows.
+- Sign in to Ars0n Framework v2. Any signed-in user (`member` or `admin`) can create a workflow or clone a built-in one.
 - Decide which base target type your workflow belongs to: **Company**, **Wildcard**, or **URL**. Every custom workflow keeps its base type so scans, Auto scan, progress tracking, and the workflow rail stay wired to the right tools.
 
 ## Steps
 
-### 1. Clone a built-in workflow
+### 1. Start empty, or clone a built-in workflow
 
-1. Click **Workflows** in the top bar.
-2. Under **Ready to use**, find **Company**, **Wildcard**, or **URL** and click **Clone**.
-   Ars0n Framework creates a copy (for example `URL copy`) and opens the workflow editor immediately.
+Click **Workflows** in the top bar, then do one of these:
+
+- **Start empty:** Click **New workflow**, type a name, and choose **Company**, **Wildcard**, or **URL**. The board opens without steps. Click a step on the left, or drag it onto the board. In the **List** view, all built-in steps are there but switched off.
+- **Clone:** Under **Ready to use**, find **Company**, **Wildcard**, or **URL** and click **Clone**. Ars0n Framework creates a copy (for example `URL copy`) and opens the workflow editor immediately.
+
+You can't change the target type of a workflow later.
 
 ### 2. Edit steps, add steps by hand, and nest other workflows
 
@@ -35,7 +38,7 @@ summary: Combine built-in lessons, steps by hand, and other workflows into a reu
 6. Select any built-in step to customize it in the inspector:
    - Uncheck individual tools you want to hide (`off_tools`).
    - On a built-in child handoff step (**Wildcard workflow** or **URL workflow**), use **Uses** to choose which custom workflow new child targets inherit.
-7. Watch for dependency warnings and click the one-click fix button if a step needs an earlier provider.
+7. If a step needs something that no earlier step finds, the editor says so and offers to add the missing step. You can save the workflow anyway.
 8. Click **Save workflow**.
 
 ### 3. Assign the custom workflow to a target

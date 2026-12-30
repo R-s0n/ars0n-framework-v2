@@ -554,6 +554,16 @@ export default function OverviewPane({
 
       <section className="af-overview-pipeline" aria-label="Lessons">
         <h2>Lessons</h2>
+        {workflow && orderedSections.length === 0 && (
+          <p className="af-ct-muted">
+            This workflow has no steps yet.{' '}
+            {ws?.activeTarget?.workflow_id && (
+              <a className="af-inline-link" href={`#/workflows/${ws.activeTarget.workflow_id}`}>
+                Add steps
+              </a>
+            )}
+          </p>
+        )}
         <div className="af-overview-lessons">
           {orderedSections.map((sec) => {
             const idx = displayIndex(sec, workflow);

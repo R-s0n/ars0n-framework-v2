@@ -50,7 +50,7 @@ describe('Custom workflows engine and UI (Nested Workflows Section 5)', () => {
       { id: 'nuclei', parent: null, title: 'Nuclei scanning' },
     ];
     const res = validateCustomWorkflowDraft('wildcard', draft, 'Broken pass');
-    expect(res.valid).toBe(false);
+    expect(res.valid).toBe(true);
     expect(res.warnings).toHaveLength(1);
     expect(res.warnings[0].stepId).toBe('nuclei');
     expect(res.warnings[0].message).toBe('Needs live web servers, but nothing here finds them.');
@@ -128,7 +128,7 @@ describe('Custom workflows engine and UI (Nested Workflows Section 5)', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Workflows' })).toBeInTheDocument();
     expect(screen.getByText('Quick wildcard pass')).toBeInTheDocument();
-    expect(screen.getByText(/Cloned from Wildcard · 1 of 10 steps · used by 3 targets/i)).toBeInTheDocument();
+    expect(screen.getByText(/For Wildcard targets · 1 of 10 steps · used by 3 targets/i)).toBeInTheDocument();
     expect(screen.getByText('Hardware and IoT')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Import a workflow' })).toBeInTheDocument();
 
@@ -136,7 +136,7 @@ describe('Custom workflows engine and UI (Nested Workflows Section 5)', () => {
     expect(onOpenEditor).toHaveBeenCalledWith('cw-1');
   });
 
-  it('WorkflowEditorPage blocks Save on missing dependency and offers 1-click Turn on fix', () => {
+  it('WorkflowEditorPage points out a missing dependency, still saves, and offers 1-click Turn on fix', () => {
     const customWf = {
       id: 'cw-1',
       name: 'Quick wildcard pass',
@@ -160,12 +160,12 @@ describe('Custom workflows engine and UI (Nested Workflows Section 5)', () => {
 
     // Turning off Consolidate and probe, round 1 breaks Nuclei's live_web_servers need
     fireEvent.click(screen.getByRole('switch', { name: 'Include Consolidate and probe, round 1' }));
-    expect(saveBtn).toBeDisabled();
+    expect(saveBtn).toBeEnabled();
 
     // Select Nuclei scanning -> inspector shows warning + 1-click Turn on button
     fireEvent.click(screen.getByRole('button', { name: /Nuclei scanning/i }));
     const fixBtn = screen.getByRole('button', { name: 'Turn on Consolidate and probe, round 1' });
     fireEvent.click(fixBtn);
-    expect(saveBtn).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Turn on Consolidate and probe, round 1' })).toBeNull();
   });
 });

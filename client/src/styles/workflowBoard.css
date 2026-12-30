@@ -155,6 +155,24 @@
   background: var(--surface-canvas);
 }
 
+.af-board-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  text-align: center;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.af-board-empty strong {
+  color: var(--text);
+  font-size: var(--font-size-16);
+}
+
 .af-board-canvas .react-flow {
   --xy-attribution-background-color: transparent;
   background: var(--surface-canvas);
