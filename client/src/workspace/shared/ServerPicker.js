@@ -99,6 +99,13 @@ function ServerPanel({ row, state, busy, disabled, onOpen, onLeaveOut, panelRef 
       <Picture src={pictureSrc(s)} size="lg" alt={`The page on ${titleOf(row)}`} />
       <div>
         <h2 className="af-pick-panel-title">
+          {(row.tag === 'new' || row.tag === 'back' || row.gone) && (
+            <>
+              <span className={`af-fresh-tag af-fresh-tag--${row.gone ? 'gone' : row.tag}`}>
+                {row.gone ? 'Gone' : row.tag === 'new' ? 'New' : 'Back'}
+              </span>{' '}
+            </>
+          )}
           <Title row={row} />
         </h2>
         <p className="af-pick-panel-sub">
@@ -107,10 +114,27 @@ function ServerPanel({ row, state, busy, disabled, onOpen, onLeaveOut, panelRef 
           {s?.by_name?.status ? `, ${s.by_name.status} when asked for ${s.by_name.name}` : ''}
         </p>
         {(s?.by_name?.title || s?.title) && <p className="af-pick-panel-page">{s.by_name?.title || s.title}</p>}
+        {row.gone && (
+          <p className="af-nested-note">
+            Your URL workflow, notes and results are kept. It no longer counts toward your percentage.
+          </p>
+        )}
       </div>
 
       <div className="af-pick-panel-actions">
-        {state.isLeftOut ? (
+        {row.gone ? (
+          row.target_id ? (
+            <Button
+              tier="secondary"
+              size="lg"
+              busy={busy}
+              busyLabel="Opening…"
+              onClick={() => onOpen(row)}
+            >
+              Open workflow
+            </Button>
+          ) : null
+        ) : state.isLeftOut ? (
           <Button tier="primary" size="lg" disabled={disabled} onClick={() => onLeaveOut(row, false)}>
             Bring back
           </Button>
@@ -126,12 +150,12 @@ function ServerPanel({ row, state, busy, disabled, onOpen, onLeaveOut, panelRef 
           </Button>
         )}
         <div className="af-pick-panel-links">
-          {link && (
+          {link && !row.gone && (
             <a className="af-pick-link" href={link} target="_blank" rel="noopener noreferrer">
               Open it in the browser
             </a>
           )}
-          {!state.isLeftOut && (
+          {!state.isLeftOut && !row.gone && (
             <Button tier="link" size="lg" disabled={disabled} onClick={() => onLeaveOut(row, true)}>
               Leave out
             </Button>
@@ -280,7 +304,19 @@ export default function ServerPicker({
     />
   );
 
-  const action = (row, state) => (state.isLeftOut ? (
+  const action = (row, state) => (row.gone ? (
+    row.target_id ? (
+      <Button
+        size="lg"
+        busy={busyKey === keyOf(row)}
+        busyLabel="Opening…"
+        aria-label={`Open ${row.name}`}
+        onClick={() => onOpen(row)}
+      >
+        Open
+      </Button>
+    ) : null
+  ) : state.isLeftOut ? (
     <Button size="lg" disabled={disabled} aria-label={`Bring back ${row.name}`} onClick={() => onLeaveOut(row, false)}>
       Bring back
     </Button>
@@ -319,7 +355,16 @@ export default function ServerPicker({
               <div className="af-pick-card-body">
                 <div className="af-pick-card-head">
                   <div>
-                    <h2><Title row={row} /></h2>
+                    <h2>
+                      {(row.tag === 'new' || row.tag === 'back' || row.gone) && (
+                        <>
+                          <span className={`af-fresh-tag af-fresh-tag--${row.gone ? 'gone' : row.tag}`}>
+                            {row.gone ? 'Gone' : row.tag === 'new' ? 'New' : 'Back'}
+                          </span>{' '}
+                        </>
+                      )}
+                      <Title row={row} />
+                    </h2>
                     <span className="af-pick-panel-sub">
                       {row.server?.name && <Address row={row} />}
                       {row.server?.status ? `${row.server.name ? ', answers' : 'Answers'} ${row.server.status}` : ''}
@@ -377,6 +422,11 @@ export default function ServerPicker({
                   <Picture src={pictureSrc(row.server)} size="sm" />
                   <span className="af-pick-id">
                     <span className="af-pick-name">
+                      {(row.tag === 'new' || row.tag === 'back' || row.gone) && (
+                        <span className={`af-fresh-tag af-fresh-tag--${row.gone ? 'gone' : row.tag}`}>
+                          {row.gone ? 'Gone' : row.tag === 'new' ? 'New' : 'Back'}
+                        </span>
+                      )}
                       <b><Title row={row} /></b>
                       {row.server?.name && <Address row={row} />}
                       {row.server?.status > 0 && <span>{`answers ${row.server.status}`}</span>}

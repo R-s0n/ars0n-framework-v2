@@ -22,6 +22,17 @@ import { SectionRegistryCardGrid } from './sections/cardRegistry';
 import { getLessonText } from '../data/lessonText';
 import { displayIndex, headlineOf, orderSections } from './sections/derive';
 import { resolveSectionByPath, serializeHashRoute } from '../shell/useHashRoute';
+import { formatCount } from '../utils/formatters';
+import {
+  assetKindNoun,
+  calendarDayDiff,
+  formatDaysAgo,
+  formatFoundByList,
+  formatFreshCountTitle,
+  formatFreshDate,
+  isAtLeast24HoursAgo,
+  nextLessonForFreshRound,
+} from '../utils/freshDates';
 
 function findLessonProgressAlongTrail(progress, trail) {
   if (!progress || !Array.isArray(trail) || trail.length === 0) return null;
@@ -54,6 +65,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const progressCtx = useOptionalTargetProgress();
   const progress = progressCtx?.progress || ws?.targetProgress || null;
   const [overriddenKey, setOverriddenKey] = useState(null);
+  const [assetChanges, setAssetChanges] = useState(null);
 
   const rawSectionId = ws.route?.sectionId || 'overview';
   const targetId = ws.activeTarget?.id || '';
@@ -72,7 +84,42 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
 
   useEffect(() => {
     setOverriddenKey(null);
+    setAssetChanges(null);
   }, [visitKey]);
+
+  const setLessonNewCount = ws.setLessonNewCount;
+  const assetRefreshKey = ws.assetRefreshKey || 0;
+  const sectionIdForFetch =
+    section && section.id && section.kind !== 'workflow' && section.kind !== 'custom-workflow'
+      ? section.id
+      : '';
+
+  useEffect(() => {
+    if (!targetId || !sectionIdForFetch || resolvedPath === 'overview' || typeof fetch !== 'function') {
+      setAssetChanges(null);
+      return undefined;
+    }
+    let cancelled = false;
+    fetch(
+      `/api/scopetarget/${encodeURIComponent(targetId)}/asset-changes?section=${encodeURIComponent(sectionIdForFetch)}`
+    )
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (data && data.kind) {
+          setAssetChanges(data);
+          setLessonNewCount?.(sectionIdForFetch, (Number(data.new) || 0) + (Number(data.back) || 0));
+        } else {
+          setAssetChanges(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAssetChanges(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetId, sectionIdForFetch, resolvedPath, assetRefreshKey, progress?.percent, setLessonNewCount]);
 
   const orderedSections = useMemo(
     () => (containingWorkflow ? orderSections(containingWorkflow.sections || []) : []),
@@ -132,10 +179,25 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
       stepsByKey,
       stepsByTool,
       nextStepKey,
+      assetChanges,
+      onOpenAssetList: ws.handleOpenAssetListModal,
       setMark: runSetMark,
       markingStep: progressCtx?.markingStep || null,
     };
-  }, [section, workflow, lessonProgress, progressCtx, ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [section, workflow, lessonProgress, assetChanges, progressCtx, ws]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const newestStepAt = useMemo(() => {
+    let best = null;
+    for (const st of lessonProgress?.steps || []) {
+      if (st?.state === 'done' && st?.at) {
+        const ms = new Date(st.at).getTime();
+        if (!Number.isNaN(ms) && (!best || ms > best.ms)) {
+          best = { raw: st.at, ms };
+        }
+      }
+    }
+    return best ? best.raw : null;
+  }, [lessonProgress]);
 
   const movedToolsCtx = useMemo(() => {
     const movedOut = new Set();
@@ -393,6 +455,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                 workflowKey={workflow.workflow}
                 toolRefs={section.tools || []}
                 lessonProgress={lessonProgress}
+                assetChanges={assetChanges}
                 onSetMark={runSetMark}
                 startIndex={(Array.isArray(section.movedTools) ? section.movedTools.length : 0) + 1}
               />
@@ -559,6 +622,48 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     }
   };
 
+  // Fresh-round prompt, summary banner, and gone footer (BUILD.md section 6).
+  const now = new Date();
+  const freshTotal = (Number(assetChanges?.new) || 0) + (Number(assetChanges?.back) || 0);
+  const freshGone = Number(assetChanges?.gone) || 0;
+  const freshHasStepRuns =
+    assetChanges?.steps && Object.keys(assetChanges.steps).length > 0;
+  const showOldLessonPrompt =
+    !isNested &&
+    lessonProgress?.state === 'done' &&
+    Boolean(newestStepAt) &&
+    isAtLeast24HoursAgo(newestStepAt, now) &&
+    !freshHasStepRuns;
+
+  const oldLessonPromptText = (() => {
+    if (!showOldLessonPrompt) return '';
+    const diff = calendarDayDiff(newestStepAt, now);
+    const when =
+      diff === 1
+        ? 'yesterday'
+        : `on ${formatFreshDate(newestStepAt, { now })}, ${formatDaysAgo(newestStepAt, now)}`;
+    return `You last did this ${when}. Run the tools again. What is new gets marked, what is gone goes to the history.`;
+  })();
+
+  const freshBannerItems = Array.isArray(assetChanges?.items) ? assetChanges.items : [];
+  const showFreshBanner = !isNested && Boolean(assetChanges?.kind) && freshTotal > 0;
+  const nextFreshSec =
+    assetChanges?.kind && freshTotal > 0
+      ? nextLessonForFreshRound(assetChanges.kind, section.id, Boolean(assetChanges.merged), orderedSections)
+      : null;
+  const showFreshFooter =
+    !isNested &&
+    Boolean(assetChanges?.kind) &&
+    Boolean(assetChanges?.all_ran) &&
+    (freshGone > 0 || freshTotal > 0);
+
+  const freshItemWhy = (it) => {
+    if (it.tag === 'new') return 'No earlier scan had it';
+    if (it.removed_at) return `You took this out on ${formatFreshDate(it.removed_at, { now })}`;
+    if (it.gone_since) return `Was gone since ${formatFreshDate(it.gone_since, { now })}`;
+    return 'Was missing from the previous scan';
+  };
+
   // Nested workflow pages draw their own stacked hero header when unlocked/overridden.
   const showStandardHeader = !isNested || (isLocked && !isOverridden);
 
@@ -574,6 +679,12 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
           lessonProgress={lessonProgress}
           hrefForSection={hrefForSibling}
         />
+      )}
+
+      {showOldLessonPrompt && (
+        <p className="af-fresh-lesson-note" data-testid="fresh-lesson-stale-prompt">
+          {oldLessonPromptText}
+        </p>
       )}
 
       {isLocked && !isOverridden ? (
@@ -594,6 +705,72 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
       ) : (
         <div className="af-lesson-layout has-aside">
           <div className="af-lesson-main">
+            {showFreshBanner && (
+              <section
+                className="af-fresh-banner"
+                aria-label="New items found in this lesson"
+                data-testid="fresh-lesson-banner"
+              >
+                <div className="af-fresh-banner-head">
+                  <div className="af-fresh-banner-metric">
+                    <span className="af-fresh-banner-num">
+                      {formatCount((Number(assetChanges.new) || 0) > 0 ? Number(assetChanges.new) : Number(assetChanges.back) || 0)}
+                    </span>
+                    <span className="af-fresh-banner-noun">
+                      {formatFreshCountTitle(
+                        assetChanges.kind,
+                        Number(assetChanges.new) || 0,
+                        Number(assetChanges.back) || 0
+                      ).replace(/^\d+\s+/, '')}
+                    </span>
+                  </div>
+                  <div className="d-flex flex-wrap align-items-center gap-3">
+                    {assetChanges.compared_with && (
+                      <span className="af-fresh-banner-cmp">
+                        {`Compared with ${formatFreshDate(assetChanges.compared_with, { now })}`}
+                      </span>
+                    )}
+                    {typeof ws.handleOpenAssetListModal === 'function' && (
+                      <button
+                        type="button"
+                        className="af-fresh-inline-link"
+                        onClick={() =>
+                          ws.handleOpenAssetListModal({ kind: assetChanges.kind, view: 'new' })
+                        }
+                      >
+                        Show in the list
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {freshBannerItems.length > 0 && (
+                  <ul className="af-fresh-banner-list">
+                    {freshBannerItems.slice(0, 10).map((it) => (
+                      <li key={it.item} className="af-fresh-banner-row">
+                        <span className={`af-fresh-tag af-fresh-tag--${it.tag === 'back' ? 'back' : 'new'}`}>
+                          {it.tag === 'back' ? 'Back' : 'New'}
+                        </span>
+                        <span className="af-fresh-banner-name">{it.label || it.item}</span>
+                        <span className="af-fresh-banner-why">
+                          {freshItemWhy(it)}
+                          {Array.isArray(it.found_by) && it.found_by.length > 0
+                            ? ` \u00b7 ${formatFoundByList(it.found_by)}`
+                            : ''}
+                        </span>
+                      </li>
+                    ))}
+                    {freshTotal > Math.min(10, freshBannerItems.length) && (
+                      <li className="af-fresh-banner-row">
+                        <span className="af-fresh-banner-why">
+                          {`and ${formatCount(freshTotal - Math.min(10, freshBannerItems.length))} more`}
+                        </span>
+                      </li>
+                    )}
+                  </ul>
+                )}
+              </section>
+            )}
+
             {Body ? (
               <SectionOffToolsProvider value={section.offTools || null}>
                 <SectionMovedToolsProvider value={movedToolsCtx}>
@@ -614,13 +791,74 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                   workflowKey={workflow.workflow}
                   toolRefs={section.ownTools}
                   lessonProgress={lessonProgress}
+                  assetChanges={assetChanges}
                   onSetMark={runSetMark}
                   startIndex={(lessonProgress?.steps?.length || 0) - section.ownTools.length + 1}
                 />
               </div>
             )}
 
-            {lessonProgress?.state === 'done' && (
+            {showFreshFooter && (
+              <section
+                className="af-fresh-gone-footer"
+                aria-label="What changed in this round"
+                data-testid="fresh-lesson-gone-footer"
+              >
+                <div className="af-fresh-gone-copy">
+                  <strong className="af-fresh-gone-title">
+                    {freshGone > 0
+                      ? `${formatCount(freshGone)} from last time ${freshGone === 1 ? 'is' : 'are'} gone`
+                      : `All tools ran again`}
+                  </strong>
+                  <span className="af-fresh-gone-sub">
+                    {freshGone > 0 ? (
+                      <>
+                        {'Nothing was thrown away. '}
+                        {typeof ws.handleOpenAssetListModal === 'function' ? (
+                          <button
+                            type="button"
+                            className="af-fresh-inline-link"
+                            onClick={() =>
+                              ws.handleOpenAssetListModal({ kind: assetChanges.kind, view: 'gone' })
+                            }
+                          >
+                            Open the history
+                          </button>
+                        ) : (
+                          'Open the history'
+                        )}
+                        {` to see ${assetKindNoun(assetChanges.kind, freshGone)} that left.`}
+                      </>
+                    ) : (
+                      <>
+                        {'Nothing left since last time. '}
+                        {typeof ws.handleOpenAssetListModal === 'function' && (
+                          <button
+                            type="button"
+                            className="af-fresh-inline-link"
+                            onClick={() =>
+                              ws.handleOpenAssetListModal({ kind: assetChanges.kind, view: 'new' })
+                            }
+                          >
+                            Show in the list
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </div>
+                {nextFreshSec && (
+                  <a
+                    href={hrefForSibling(nextFreshSec.id)}
+                    className="af-ui-btn af-ui-btn--primary af-ui-btn--md"
+                  >
+                    {`Next: ${nextFreshSec.title}`}
+                  </a>
+                )}
+              </section>
+            )}
+
+            {lessonProgress?.state === 'done' && !showFreshFooter && (
               <LessonEnd
                 section={section}
                 workflowKey={containingWorkflow.workflow}

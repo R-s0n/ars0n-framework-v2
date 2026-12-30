@@ -7,7 +7,7 @@ summary: Subdomains, merging and probing.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **61** (from 830 registered API bindings).
+Total endpoints in this group: **61** (from 833 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppModal, Button, Callout, ProgressRing } from '../../components/ui';
 import { showToast } from '../../components/ui/ToastProvider';
 import { formatCount, formatTimestamp } from '../../utils/formatters';
+import {
+  formatFreshDate,
+  formatFreshStepBadge,
+  isAtLeast24HoursAgo,
+} from '../../utils/freshDates';
 import { useWorkspace } from '../WorkspaceContext';
 import { useOptionalTargetProgress } from '../useTargetProgress';
 import { CustomToolHistoryModal, CustomToolResultsModal } from './CustomToolResultsModal';
@@ -26,6 +31,7 @@ export default function CustomToolStepRows({
   workflowKey = '',
   toolRefs = [],
   lessonProgress = null,
+  assetChanges = null,
   onSetMark = null,
   startIndex = 1,
 }) {
@@ -260,6 +266,19 @@ export default function CustomToolStepRows({
           const isFailed = !liveRun && latestRun && (latestRun.status === 'error' || latestRun.status === 'failed');
           const hasSettings = Array.isArray(tool.spec?.settings) && tool.spec.settings.length > 0;
           const toolName = tool.spec?.name || tool.slug;
+          const stepFresh =
+            assetChanges?.steps?.[stepKey] ||
+            assetChanges?.steps?.[`own:${tool.slug}`] ||
+            null;
+          const ranInFreshRound = Boolean(stepFresh) && !liveRun;
+          const freshHits = (Number(stepFresh?.new) || 0) + (Number(stepFresh?.back) || 0);
+          const lastAt = stepProg?.at || latestRun?.created_at || null;
+          const isStaleDone =
+            isDone &&
+            !liveRun &&
+            !ranInFreshRound &&
+            Boolean(lastAt) &&
+            isAtLeast24HoursAgo(lastAt);
 
           const statusLine = (() => {
             if (liveRun) return 'Running in an isolated container...';
@@ -267,6 +286,12 @@ export default function CustomToolStepRows({
             if (isFailed) return latestRun.error || 'The last run stopped with an error.';
             if (latestRun && (latestRun.status === 'success' || latestRun.status === 'partial')) {
               const count = latestRun.item_count ?? 0;
+              if (ranInFreshRound) {
+                return `Just now. ${formatCount(count)} ${givesLowLabel(latestRun.gives)}.`;
+              }
+              if (isStaleDone) {
+                return `Last run ${formatFreshDate(lastAt)}. ${formatCount(count)} ${givesLowLabel(latestRun.gives)}.`;
+              }
               return `${formatCount(count)} ${givesLowLabel(latestRun.gives)} · ${latestRun.execution_time || 'finished'} · ${formatTimestamp(latestRun.created_at)}`;
             }
             return tool.spec?.about || 'Ready to run.';
@@ -275,7 +300,7 @@ export default function CustomToolStepRows({
           return (
             <article
               key={`${tool.id}-${idx}`}
-              className={`af-lesson-step-row${isSkipped ? ' is-muted' : ''}${isFailed ? ' is-failed' : ''}`}
+              className={`af-lesson-step-row${isSkipped ? ' is-muted' : ''}${isFailed ? ' is-failed' : ''}${ranInFreshRound && freshHits > 0 ? ' is-fresh-hit' : ''}`}
               data-custom-tool={tool.slug}
             >
               <div className="af-lesson-step-mainline">
@@ -318,6 +343,15 @@ export default function CustomToolStepRows({
                     </Button>
                   ) : (
                     <>
+                      {ranInFreshRound && (
+                        freshHits > 0 ? (
+                          <span className="af-fresh-pill">
+                            {formatFreshStepBadge(stepFresh.new || 0, stepFresh.back || 0)}
+                          </span>
+                        ) : (
+                          <span className="af-fresh-nothing">Nothing new</span>
+                        )
+                      )}
                       {latestRun && (
                         <Button
                           tier="secondary"

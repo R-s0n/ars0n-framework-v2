@@ -110,10 +110,13 @@ export default function TrimRecordsModal({
           if (!scansRes.ok) return;
           const scans = await scansRes.json();
           if (!Array.isArray(scans)) return;
-          const scanIds = scans
-            .filter((scan) => scan?.status === 'success')
-            .map((scan) => scan.scan_id || scan.id)
-            .filter(Boolean);
+          // Match networkRangeConsolidation.go: read only the newest finished scan per tool so
+          // the Trim window always mirrors what will be consolidated and scanned.
+          const finishedScans = scans
+            .filter((scan) => scan?.status === 'success' || scan?.status === 'completed')
+            .sort((a, b) => new Date(b?.created_at || 0).getTime() - new Date(a?.created_at || 0).getTime());
+          const newestScanId = finishedScans[0]?.scan_id || finishedScans[0]?.id || null;
+          const scanIds = newestScanId ? [newestScanId] : [];
           const lists = await Promise.all(scanIds.map(async (scanId) => {
             const netRes = await fetch(src.networksPath(scanId));
             if (!netRes.ok) return [];

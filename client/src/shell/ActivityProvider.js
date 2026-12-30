@@ -36,6 +36,7 @@ export function ActivityProvider({
   hasSectionRoutes = false,
   pollServer = true,
   openDrawerRef = null,
+  recordFreshFindsRef = null,
   children,
 }) {
   const { running: clientRunningScans, recent: clientRecentScans } = useScanActivity();
@@ -44,13 +45,18 @@ export function ActivityProvider({
   const [serverItems, setServerItems] = useState([]);
   // Set while an AI assistant has used the framework in the last minute.
   const [assistant, setAssistant] = useState(null);
+  const [unreadNewCount, setUnreadNewCount] = useState(0);
+  const [freshByRun, setFreshByRun] = useState({});
   const activityButtonRef = useRef(null);
   const pollTimerRef = useRef(null);
   const mountedRef = useRef(true);
   const pollNowRef = useRef(null);
+  const isOpenRef = useRef(false);
+  isOpenRef.current = isOpen;
 
   const openDrawer = useCallback(({ scrollToFinished = false } = {}) => {
     setIsOpen(true);
+    setUnreadNewCount(0);
     if (scrollToFinished) {
       setScrollToFinishedToken((n) => n + 1);
     }
@@ -58,6 +64,27 @@ export function ActivityProvider({
 
   if (openDrawerRef) {
     openDrawerRef.current = openDrawer;
+  }
+
+  const recordFreshFinds = useCallback(({ toolKey, runId, newCount = 0, backCount = 0 } = {}) => {
+    const total = (Number(newCount) || 0) + (Number(backCount) || 0);
+    if (total <= 0) return;
+    if (!isOpenRef.current) {
+      setUnreadNewCount((prev) => prev + total);
+    }
+    if (toolKey) {
+      setFreshByRun((prev) => {
+        const next = { ...prev };
+        const payload = { new: Number(newCount) || 0, back: Number(backCount) || 0 };
+        if (runId) next[`${toolKey}:${runId}`] = payload;
+        next[`${toolKey}:latest`] = payload;
+        return next;
+      });
+    }
+  }, []);
+
+  if (recordFreshFindsRef) {
+    recordFreshFindsRef.current = recordFreshFinds;
   }
 
   const closeDrawer = useCallback((returnFocus = false) => {
@@ -70,7 +97,11 @@ export function ActivityProvider({
   }, []);
 
   const toggleDrawer = useCallback(() => {
-    setIsOpen((prev) => !prev);
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (next) setUnreadNewCount(0);
+      return next;
+    });
   }, []);
 
   // Dedicated cross-target Activity poller (4.4.6): respects poll_after_ms and pauses while hidden.
@@ -229,6 +260,9 @@ export function ActivityProvider({
       pausedCount,
       needsOkCount,
       anyRunning,
+      unreadNewCount,
+      freshByRun,
+      recordFreshFinds,
       activeTarget,
       scopeTargets,
       autoScan,
@@ -251,6 +285,9 @@ export function ActivityProvider({
       pausedCount,
       needsOkCount,
       anyRunning,
+      unreadNewCount,
+      freshByRun,
+      recordFreshFinds,
       activeTarget,
       scopeTargets,
       autoScan,

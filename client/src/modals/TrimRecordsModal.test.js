@@ -68,7 +68,7 @@ afterEach(() => {
 });
 
 describe('TrimRecordsModal (BUILD-SPEC 3.13.2)', () => {
-  it('lists the ranges of every successful scan once, and deletes them scan by scan when all are selected', async () => {
+  it('lists the ranges of only the newest finished scan per tool, and deletes that scan when all are selected', async () => {
     const onRecordsDeleted = vi.fn();
     render(
       <TrimRecordsModal
@@ -83,30 +83,29 @@ describe('TrimRecordsModal (BUILD-SPEC 3.13.2)', () => {
     await waitFor(() => {
       expect(screen.getByText('198.51.100.0/24')).toBeInTheDocument();
       expect(screen.getByText('203.0.113.0/24')).toBeInTheDocument();
-      expect(screen.getByText('192.0.2.0/24')).toBeInTheDocument();
     });
+    // Older Amass Intel scan (amass-scan-1) is no longer included in the active list.
+    expect(screen.queryByText('192.0.2.0/24')).not.toBeInTheDocument();
 
-    // RIPEstat is only named for the range that no Amass Intel scan found itself.
     const rowOf = (cidr) => screen.getByText(cidr).closest('tr').textContent;
     expect(rowOf('203.0.113.0/24')).toContain('RIPEstat');
-    expect(rowOf('198.51.100.0/24')).toContain('Amass Intel');
+    expect(rowOf('198.51.100.0/24')).toContain('RIPEstat');
 
     // Select all rows via header checkbox
     const selectAll = screen.getByRole('checkbox', { name: /Select all/i });
     fireEvent.click(selectAll);
 
     // Click bulk Delete button -> opens InlineConfirm
-    fireEvent.click(screen.getByRole('button', { name: 'Delete 3 ranges' }));
-    expect(screen.getByText('Delete 3 network ranges?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete 2 ranges' }));
+    expect(screen.getByText('Delete 2 network ranges?')).toBeInTheDocument();
 
     // Confirm danger delete inside InlineConfirm region
-    const confirmRegion = screen.getByRole('region', { name: 'Delete 3 network ranges?' });
-    fireEvent.click(within(confirmRegion).getByRole('button', { name: 'Delete 3 ranges' }));
+    const confirmRegion = screen.getByRole('region', { name: 'Delete 2 network ranges?' });
+    fireEvent.click(within(confirmRegion).getByRole('button', { name: 'Delete 2 ranges' }));
 
     await waitFor(() => {
       expect(fetchCalls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual([
         '/api/amass-intel/scan/amass-scan-2/network-ranges',
-        '/api/amass-intel/scan/amass-scan-1/network-ranges',
       ]);
     });
     expect(onRecordsDeleted).toHaveBeenCalled();

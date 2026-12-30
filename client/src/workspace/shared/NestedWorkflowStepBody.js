@@ -14,19 +14,34 @@ import { useOptionalTargetProgress } from '../useTargetProgress';
 import ServerPicker, { ServerPickerTools } from './ServerPicker';
 import { CLUE_CHIPS, hasClue, matchesServer, readView, saveView, sortServers } from './serverPickerHelpers';
 
+function freshRankOf(row) {
+  if (row?.tag === 'new') return 0;
+  if (row?.tag === 'back') return 1;
+  return 2;
+}
+
+function sortNewFirst(list) {
+  return [...list].sort((a, b) => freshRankOf(a) - freshRankOf(b));
+}
+
 function filterItems(items, filter, searchQuery) {
   let out = items;
-  if (filter === 'not_added') out = out.filter((it) => !it.left_out && it.status === 'not_added');
-  else if (filter === 'in_progress') {
-    out = out.filter(
-      (it) =>
-        !it.left_out &&
-        (it.status === 'running' || it.status === 'in_progress' || it.status === 'not_started')
-    );
-  } else if (filter === 'finished') out = out.filter((it) => !it.left_out && it.status === 'finished');
-  else if (filter === 'left_out') out = out.filter((it) => Boolean(it.left_out));
-  else if (filter.startsWith('clue:')) {
-    out = out.filter((it) => !it.left_out && hasClue(it, filter.slice('clue:'.length)));
+  if (filter === 'gone') {
+    out = out.filter((it) => Boolean(it.gone));
+  } else {
+    out = out.filter((it) => !it.gone);
+    if (filter === 'not_added') out = out.filter((it) => !it.left_out && it.status === 'not_added');
+    else if (filter === 'in_progress') {
+      out = out.filter(
+        (it) =>
+          !it.left_out &&
+          (it.status === 'running' || it.status === 'in_progress' || it.status === 'not_started')
+      );
+    } else if (filter === 'finished') out = out.filter((it) => !it.left_out && it.status === 'finished');
+    else if (filter === 'left_out') out = out.filter((it) => Boolean(it.left_out));
+    else if (filter.startsWith('clue:')) {
+      out = out.filter((it) => !it.left_out && hasClue(it, filter.slice('clue:'.length)));
+    }
   }
 
   if (searchQuery && searchQuery.trim()) {
@@ -170,11 +185,18 @@ export default function NestedWorkflowStepBody({
   }, [loadChildren]);
 
   const counts = useMemo(() => {
+    let all = 0;
     let notAdded = 0;
     let inProgress = 0;
     let finished = 0;
     let leftOut = 0;
+    let gone = 0;
     for (const it of items) {
+      if (it.gone) {
+        gone += 1;
+        continue;
+      }
+      all += 1;
       if (it.left_out) {
         leftOut += 1;
         continue;
@@ -183,7 +205,7 @@ export default function NestedWorkflowStepBody({
       else if (it.status === 'finished') finished += 1;
       else inProgress += 1;
     }
-    return { all: items.length, notAdded, inProgress, finished, leftOut };
+    return { all, notAdded, inProgress, finished, leftOut, gone };
   }, [items]);
 
   const picksServers = !isWildcard && items.some((it) => it.server);
@@ -195,19 +217,29 @@ export default function NestedWorkflowStepBody({
     [items, picksServers]
   );
   // A chip can go away while it is on, for example when its last server is left out.
-  const activeFilter = filter.startsWith('clue:') && !clueChips.some((c) => c.filter === filter) ? 'all' : filter;
+  const activeFilter =
+    (filter.startsWith('clue:') && !clueChips.some((c) => c.filter === filter)) ||
+    (filter === 'gone' && counts.gone === 0)
+      ? 'all'
+      : filter;
 
   const visibleItems = useMemo(() => {
     const found = filterItems(items, activeFilter, searchQuery);
-    return picksServers ? sortServers(found, sort) : found;
+    const ordered = picksServers ? sortServers(found, sort) : found;
+    return activeFilter === 'gone' ? ordered : sortNewFirst(ordered);
   }, [items, activeFilter, searchQuery, picksServers, sort]);
 
+  const visibleGoneItems = useMemo(() => {
+    if (activeFilter === 'gone' || counts.gone === 0) return [];
+    return filterItems(items, 'gone', searchQuery);
+  }, [items, activeFilter, counts.gone, searchQuery]);
+
   const addedTargetIds = useMemo(
-    () => items.filter((it) => it.target_id && !it.left_out).map((it) => it.target_id),
+    () => items.filter((it) => it.target_id && !it.left_out && !it.gone).map((it) => it.target_id),
     [items]
   );
   const notAddedNames = useMemo(
-    () => items.filter((it) => it.status === 'not_added' && !it.left_out).map((it) => it.name),
+    () => items.filter((it) => it.status === 'not_added' && !it.left_out && !it.gone).map((it) => it.name),
     [items]
   );
 
@@ -227,7 +259,7 @@ export default function NestedWorkflowStepBody({
   const lessonTitle = section?.title || (isWildcard ? 'Wildcard workflow' : 'URL workflow');
   const lessonCopy = getLessonText(parentWfKey, resolvedSectionId);
   const heroPct = lessonProgress ? lessonProgress.percent : 0;
-  const heroFound = lessonProgress?.nested?.found ?? items.length;
+  const heroFound = lessonProgress?.nested?.found ?? counts.all;
   const heroLeftOut = lessonProgress?.nested?.left_out ?? counts.leftOut;
   const heroFinished = lessonProgress?.nested?.finished ?? counts.finished;
   const heroCounted = Math.max(0, heroFound - heroLeftOut);
@@ -235,7 +267,7 @@ export default function NestedWorkflowStepBody({
     if (Array.isArray(lessonProgress?.nested?.percents) && lessonProgress.nested.percents.length > 0) {
       return lessonProgress.nested.percents.map((p) => ({ w: p }));
     }
-    const active = items.filter((it) => !it.left_out);
+    const active = items.filter((it) => !it.left_out && !it.gone);
     if (active.length > 0 && active.length <= 40) {
       return active.map((it) => ({ w: Number(it.percent) || 0 }));
     }
@@ -520,6 +552,18 @@ export default function NestedWorkflowStepBody({
               <span className="af-chip-count">{formatCount(counts.leftOut)}</span>
             </button>
           )}
+          {counts.gone > 0 && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFilter === 'gone'}
+              className={`af-chip${activeFilter === 'gone' ? ' is-active' : ''}`}
+              onClick={() => setFilter('gone')}
+            >
+              <span>Gone</span>{' '}
+              <span className="af-chip-count">{formatCount(counts.gone)}</span>
+            </button>
+          )}
         </div>
 
         <div className="af-nested-actions">
@@ -641,32 +685,49 @@ export default function NestedWorkflowStepBody({
                   onChange={() => toggleSelectRow(rk)}
                 />
                 <div className="af-nested-row-id">
-                  <span className="af-nested-row-name">{row.name}</span>
-                  <span className="af-nested-row-meta">{summarizeRowMeta(row, isWildcard)}</span>
+                  <span className="af-nested-row-name">
+                    {(row.tag === 'new' || row.tag === 'back' || row.gone) && (
+                      <>
+                        <span
+                          className={`af-fresh-tag af-fresh-tag--${row.gone ? 'gone' : row.tag}`}
+                        >
+                          {row.gone ? 'Gone' : row.tag === 'new' ? 'New' : 'Back'}
+                        </span>{' '}
+                      </>
+                    )}
+                    {row.name}
+                  </span>
+                  <span className="af-nested-row-meta">
+                    {row.gone
+                      ? 'Not in the newest scan. Workflow, notes and results are kept.'
+                      : summarizeRowMeta(row, isWildcard)}
+                  </span>
                 </div>
-                <span className={nowClass}>{nowText}</span>
+                <span className={nowClass}>{row.gone ? 'Gone' : nowText}</span>
                 <div className="af-nested-row-prog">
                   <SegmentedBar size="sm" percent={isLeftOut ? 0 : pct} />
                   <span className="af-nested-row-pct">{isLeftOut ? '-' : `${pct}%`}</span>
                 </div>
                 <div className="af-nested-row-actions">
-                  <Button
-                    tier="link"
-                    size="sm"
-                    disabled={busyBatch || rowBusy}
-                    onClick={() => applyLeaveOutState([row], !isLeftOut)}
-                  >
-                    {isLeftOut ? 'Bring back' : 'Leave out'}
-                  </Button>
-                  {!isLeftOut && (
+                  {!row.gone && (
                     <Button
-                      tier={isFirstHot ? 'primary' : 'secondary'}
+                      tier="link"
+                      size="sm"
+                      disabled={busyBatch || rowBusy}
+                      onClick={() => applyLeaveOutState([row], !isLeftOut)}
+                    >
+                      {isLeftOut ? 'Bring back' : 'Leave out'}
+                    </Button>
+                  )}
+                  {!isLeftOut && (!row.gone || row.target_id) && (
+                    <Button
+                      tier={isFirstHot && !row.gone ? 'primary' : 'secondary'}
                       size="md"
                       busy={rowBusy}
                       busyLabel="Opening…"
                       onClick={() => handleStartOrOpenRow(row)}
                     >
-                      {actionLabel}
+                      {row.gone ? 'Open' : actionLabel}
                     </Button>
                   )}
                 </div>
@@ -674,6 +735,54 @@ export default function NestedWorkflowStepBody({
             );
           })}
         </div>
+      )}
+
+      {visibleGoneItems.length > 0 && (
+        <details className="af-nested-gone-details" data-testid="nested-gone-group">
+          <summary className="af-nested-gone-summary">
+            <span>{`Not there any more (${formatCount(visibleGoneItems.length)})`}</span>
+            <i className="bi bi-chevron-down" aria-hidden="true" />
+          </summary>
+          <div className="af-nested-list" role="list" aria-label="Not there any more">
+            {visibleGoneItems.map((row) => {
+              const rk = itemKeyFor(row);
+              const { pct } = rowStateOf(row);
+              const rowBusy = busyRowKey === rk;
+              return (
+                <div key={rk} role="listitem" className="af-nested-row is-left-out">
+                  <div className="af-nested-row-id">
+                    <span className="af-nested-row-name">
+                      <span className="af-fresh-tag af-fresh-tag--gone">Gone</span>{' '}
+                      {row.name}
+                    </span>
+                    <span className="af-nested-row-meta">
+                      {row.target_id
+                        ? 'Your workflow, notes and results are kept. It no longer counts toward your percentage.'
+                        : 'Not in the newest scan.'}
+                    </span>
+                  </div>
+                  <div className="af-nested-row-prog">
+                    <SegmentedBar size="sm" percent={pct} />
+                    <span className="af-nested-row-pct">{row.target_id ? `${pct}%` : '-'}</span>
+                  </div>
+                  <div className="af-nested-row-actions">
+                    {row.target_id && (
+                      <Button
+                        tier="secondary"
+                        size="md"
+                        busy={rowBusy}
+                        busyLabel="Opening…"
+                        onClick={() => handleStartOrOpenRow(row)}
+                      >
+                        Open
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </details>
       )}
     </div>
   );

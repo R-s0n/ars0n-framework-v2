@@ -6,7 +6,7 @@ summary: Find the ASNs and network ranges the company owns.
 
 ## What this step is for
 
-Find the ASNs and network ranges the company owns, then consolidate them.
+Find the ASNs and network ranges the company owns, then consolidate them. Consolidate reads only the newest finished run of each tool so retired ranges leave the active list and move into history (see [New and gone](../new-and-gone.md)).
 
 ## What it needs
 

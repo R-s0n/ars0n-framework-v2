@@ -6,7 +6,7 @@ summary: Merge every subdomain and find the live web servers.
 
 ## What this step is for
 
-Merge every subdomain found so far and probe them for live web servers.
+Merge every subdomain found so far and probe them for live web servers. The consolidated list holds what the newest finished run of each tool found; older subdomains that no longer appear move to history (see [New and gone](../new-and-gone.md)).
 
 ## What it needs
 

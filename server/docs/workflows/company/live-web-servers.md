@@ -6,7 +6,7 @@ summary: Scan the ranges for live IPs and web servers.
 
 ## What this step is for
 
-Scan the consolidated network ranges for live IPs and find the web servers on them.
+Scan the consolidated network ranges for live IPs and find the web servers on them. Live web servers come from the newest finished port scan plus any later stopped or errored scans, while servers no longer answering move into history (see [New and gone](../new-and-gone.md)).
 
 ## What it needs
 

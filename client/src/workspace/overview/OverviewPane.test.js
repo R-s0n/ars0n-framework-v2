@@ -277,6 +277,7 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     );
 
     const running = screen.getByRole('region', { name: 'Running now' });
+    fetchMock.mockClear();
     fireEvent.click(within(running).getByRole('button', { name: 'Cancel' }));
     expect(fetchMock).not.toHaveBeenCalled();
     await act(async () => {

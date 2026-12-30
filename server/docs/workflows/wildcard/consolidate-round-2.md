@@ -6,7 +6,7 @@ summary: Merge again and probe only what is new.
 
 ## What this step is for
 
-Merge again with the results of [Brute force](./brute-force.md) and probe the new subdomains.
+Merge again with the results of [Brute force](./brute-force.md) and probe the live list. The consolidated list always reflects the newest finished run of each tool, with removed names kept in history (see [New and gone](../new-and-gone.md)).
 
 ## What it needs
 

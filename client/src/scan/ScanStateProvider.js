@@ -6,8 +6,54 @@ import { partialTitle } from './unprovenRun';
 import { explainStartError } from './scanErrors';
 import { onScanStartError } from '../utils/apiClient';
 import { formatCount } from '../utils/formatters';
+import { formatFreshCountTitle } from '../utils/freshDates';
 
 const ScanStoreContext = createContext(null);
+
+const ASSET_CHANGE_SECTIONS = new Set([
+  'network-ranges',
+  'root-domains-no-key',
+  'root-domains-api-key',
+  'consolidate-root-domains',
+  'active-enumeration',
+  'subdomain-scraping',
+  'brute-force',
+  'javascript-discovery',
+  'live-web-servers',
+  'consolidate-round-1',
+  'consolidate-round-2',
+  'consolidate-round-3',
+]);
+
+function sectionIdFromKey(sectionKey) {
+  const raw = String(sectionKey || '').trim();
+  if (!raw) return '';
+  const parts = raw.split('/');
+  return parts.length >= 2 ? parts[1] : raw;
+}
+
+function formatToolFinishLine(tools) {
+  const list = Array.isArray(tools) ? tools.filter(Boolean) : [];
+  if (list.length === 0) return 'Just finished';
+  if (list.length === 1) return `${list[0]} just finished`;
+  if (list.length === 2) return `${list[0]} and ${list[1]} just finished`;
+  return `${list.slice(0, 2).join(', ')} and ${list.length - 2} more just finished`;
+}
+
+function matchStepFreshCounts(stepsMap, sectionKey, toolKey) {
+  if (!stepsMap || typeof stepsMap !== 'object') return null;
+  const fullKey = sectionKey && toolKey ? `${sectionKey}/${toolKey}` : '';
+  if (fullKey && stepsMap[fullKey]) return { key: fullKey, ...stepsMap[fullKey] };
+  const suffix = toolKey ? `/${toolKey}` : '';
+  if (suffix) {
+    for (const [k, v] of Object.entries(stepsMap)) {
+      if (k === toolKey || k.endsWith(suffix)) {
+        return { key: k, ...v };
+      }
+    }
+  }
+  return null;
+}
 
 export function useScanStoreContext() {
   return useContext(ScanStoreContext);
@@ -35,11 +81,22 @@ function formatNamesList(records) {
   return `${firstThree} and ${labels.length - 3} more`;
 }
 
-function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
+function ScanAnnouncer({ store, onNavigateSection, onOpenActivity, onOpenAssetList, onFreshFinds }) {
   const [politeText, setPoliteText] = useState('');
   const [alertText, setAlertText] = useState('');
+  const [freshPopup, setFreshPopup] = useState(null);
   const batchStateRef = useRef(new Map());
   const fetchedStateKeysRef = useRef(new Set());
+  const freshAnnouncedRef = useRef(false);
+  const onOpenAssetListRef = useRef(onOpenAssetList);
+  onOpenAssetListRef.current = onOpenAssetList;
+  const onFreshFindsRef = useRef(onFreshFinds);
+  onFreshFindsRef.current = onFreshFinds;
+
+  const dismissFreshPopup = () => {
+    setFreshPopup(null);
+    freshAnnouncedRef.current = false;
+  };
 
   useEffect(() => {
     if (!store) return undefined;
@@ -137,6 +194,107 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
       }
 
       if (to === 'completed' || to === 'partial') {
+        const toastId = `finish:${scan.toolKey}:${record.runId}`;
+        const batchToastId = `finish-batch:${batchId}`;
+
+        // Check /asset-changes for asset-producing lessons so fresh finds get the dedicated pop-up
+        // (always, even when the card is on screen) and update Activity / rail badges.
+        const secId = sectionIdFromKey(scan.sectionKey);
+        const canHaveFreshChanges =
+          Boolean(scan.targetId && scan.targetId !== '*') &&
+          Boolean(secId) &&
+          (ASSET_CHANGE_SECTIONS.has(secId) || String(scan.sectionKey || '').startsWith('custom/'));
+
+        if (canHaveFreshChanges && typeof fetch === 'function') {
+          Promise.resolve(
+            fetch(
+              `/api/scopetarget/${encodeURIComponent(scan.targetId)}/asset-changes?section=${encodeURIComponent(secId)}`
+            )
+          )
+            .then((res) => (res && res.ok ? res.json() : null))
+            .then((data) => {
+              if (!data || !data.kind) return;
+              const stepHit = matchStepFreshCounts(data.steps, scan.sectionKey, scan.toolKey);
+              const stepNew = Number(stepHit?.new) || 0;
+              const stepBack = Number(stepHit?.back) || 0;
+              const lessonTotal = (Number(data.new) || 0) + (Number(data.back) || 0);
+
+              onFreshFindsRef.current?.({
+                targetId: scan.targetId,
+                sectionId: secId,
+                kind: data.kind,
+                toolKey: scan.toolKey,
+                toolLabel: label,
+                runId: record.runId,
+                newCount: stepNew,
+                backCount: stepBack,
+                totalLessonNew: lessonTotal,
+              });
+
+              if (stepNew + stepBack <= 0) return;
+
+              dismissToast(toastId);
+              dismissToast(batchToastId);
+
+              const toolKeyLower = String(scan.toolKey || '').toLowerCase();
+              const allFreshItems = Array.isArray(data.items) ? data.items : [];
+              const matchingItems = allFreshItems.filter((it) => {
+                if (!Array.isArray(it.found_by) || it.found_by.length === 0) return true;
+                return it.found_by.some((src) => {
+                  const s = String(src || '').toLowerCase().replace(/_/g, '-');
+                  return s === toolKeyLower || s === `own:${toolKeyLower}` || s.includes(toolKeyLower);
+                });
+              });
+              const chosenItems = matchingItems.length > 0 ? matchingItems : allFreshItems;
+
+              setFreshPopup((prev) => {
+                const sameBucket =
+                  prev && prev.targetId === scan.targetId && prev.kind === data.kind;
+                const tools = sameBucket ? [...prev.tools] : [];
+                if (!tools.includes(label)) tools.push(label);
+
+                const itemsByKey = new Map(sameBucket ? prev.itemsByKey : []);
+                for (const it of chosenItems) {
+                  if (it?.item && !itemsByKey.has(it.item)) {
+                    itemsByKey.set(it.item, {
+                      item: it.item,
+                      label: it.label || it.item,
+                      tag: it.tag || 'new',
+                    });
+                  }
+                }
+
+                // Keep exact real counts from the server even when items list is capped at 200.
+                let nextNew = 0;
+                let nextBack = 0;
+                for (const entry of itemsByKey.values()) {
+                  if (entry.tag === 'back') nextBack += 1;
+                  else nextNew += 1;
+                }
+                const newCount = Math.max(nextNew, sameBucket ? prev.newCount : 0, stepNew);
+                const backCount = Math.max(nextBack, sameBucket ? prev.backCount : 0, stepBack);
+                const nextPopup = {
+                  targetId: scan.targetId,
+                  kind: data.kind,
+                  tools,
+                  itemsByKey,
+                  newCount,
+                  backCount,
+                };
+
+                if (!freshAnnouncedRef.current) {
+                  freshAnnouncedRef.current = true;
+                  const title = formatFreshCountTitle(data.kind, newCount, backCount);
+                  setPoliteText(`${title}. ${formatToolFinishLine(tools)}.`);
+                }
+                return nextPopup;
+              });
+            })
+            .catch(() => {
+              // Optional fresh-finds check; never fail UI when endpoint is unavailable.
+            });
+        }
+
         let entry = batchStateRef.current.get(batchId);
         if (!entry) {
           entry = {
@@ -179,7 +337,7 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
           }
 
           showToast({
-            id: `finish-batch:${batchId}`,
+            id: batchToastId,
             variant: allCompleted ? 'success' : 'warning',
             duration: 4000,
             silent: true,
@@ -195,7 +353,6 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
         // Single completed / partial toast (only when card is not visible on screen)
         if (visible) return;
 
-        const toastId = `finish:${scan.toolKey}:${record.runId}`;
         entry.shownIds.push(toastId);
 
         if (to === 'completed') {
@@ -247,8 +404,59 @@ function ScanAnnouncer({ store, onNavigateSection, onOpenActivity }) {
     });
   }, [store, onNavigateSection, onOpenActivity]);
 
+  const popupList = freshPopup ? [...freshPopup.itemsByKey.values()] : [];
+  const popupShown = popupList.slice(0, 3);
+  const popupTotal = freshPopup ? freshPopup.newCount + freshPopup.backCount : 0;
+  const popupMore = Math.max(0, popupTotal - popupShown.length);
+  const popupTitle = freshPopup
+    ? formatFreshCountTitle(freshPopup.kind, freshPopup.newCount, freshPopup.backCount)
+    : '';
+
   return (
     <>
+      {freshPopup && (
+        <aside
+          className="af-fresh-popup"
+          aria-label="New items found"
+          data-testid="fresh-finds-popup"
+        >
+          <div className="af-fresh-popup-head">
+            <div>
+              <strong className="af-fresh-popup-title">{popupTitle}</strong>
+              <span className="af-fresh-popup-by">{formatToolFinishLine(freshPopup.tools)}</span>
+            </div>
+            <button
+              type="button"
+              className="af-fresh-popup-close"
+              aria-label="Close new finds notification"
+              onClick={dismissFreshPopup}
+            >
+              <i className="bi bi-x-lg" aria-hidden="true" />
+            </button>
+          </div>
+          {popupShown.length > 0 && (
+            <div className="af-fresh-popup-names">
+              {popupShown.map((it) => (
+                <span key={it.item}>{it.label || it.item}</span>
+              ))}
+              {popupMore > 0 && (
+                <span className="af-fresh-popup-more">{`and ${formatCount(popupMore)} more`}</span>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            className="af-fresh-popup-link"
+            onClick={() => {
+              const k = freshPopup.kind;
+              dismissFreshPopup();
+              onOpenAssetListRef.current?.({ kind: k, view: 'new' });
+            }}
+          >
+            Show in the list
+          </button>
+        </aside>
+      )}
       <div className="visually-hidden" aria-live="polite" aria-atomic="true" data-testid="scan-announcer-polite">
         {politeText}
       </div>
@@ -272,6 +480,8 @@ export default function ScanStateProvider({
   cancelCallbacks = null,
   onNavigateSection = null,
   onOpenActivity = null,
+  onOpenAssetList = null,
+  onFreshFinds = null,
   children,
 }) {
   if (store) {
@@ -303,6 +513,8 @@ export default function ScanStateProvider({
         store={store}
         onNavigateSection={onNavigateSection}
         onOpenActivity={onOpenActivity}
+        onOpenAssetList={onOpenAssetList}
+        onFreshFinds={onFreshFinds}
       />
     </ScanStoreContext.Provider>
   );

@@ -35,6 +35,11 @@ export function CompanyNetworkRangesBody({ ws }) {
         busy: Boolean(ws.isConsolidatingNetworkRanges),
         onClick: ws.handleConsolidateNetworkRanges,
       },
+      view: {
+        label: 'Network ranges',
+        onClick: () => ws.handleOpenAssetListModal?.({ kind: 'network_ranges', view: 'now' }),
+        disabled: !hasRawRanges,
+      },
     },
   ];
 
@@ -100,6 +105,11 @@ export function CompanyLiveWebServersBody({ ws }) {
         onClick: () => ipPortActions.start(ws.handleDiscoverLiveIPs),
       },
       cancelActions: ipPortActions,
+      view: {
+        label: 'Web servers',
+        onClick: () => ws.handleOpenAssetListModal?.({ kind: 'web_servers', view: 'now' }),
+        disabled: !ipPortScan.hasEverRun && liveCount === 0,
+      },
     },
     {
       key: 'company-metadata',
@@ -287,6 +297,11 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
         tier: 'primary',
         busy: Boolean(ws.isConsolidatingCompanyDomains),
         onClick: ws.handleConsolidateCompanyDomains,
+      },
+      view: {
+        label: 'Root domains',
+        onClick: () => ws.handleOpenAssetListModal?.({ kind: 'root_domains', view: 'now' }),
+        disabled: count === 0,
       },
     },
     {

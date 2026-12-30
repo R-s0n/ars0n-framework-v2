@@ -3716,6 +3716,24 @@
     },
     {
       "method": "GET",
+      "path": "/api/scopetarget/{id}/asset-changes",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/asset-scans",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/assets",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
       "path": "/api/scopetarget/{id}/children",
       "policy": "target_param",
       "access": "Target viewer, editor, owner, or admin (api:read)"
@@ -4981,5 +4999,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 830
+  "total_routes": 833
 }

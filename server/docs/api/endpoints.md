@@ -7,7 +7,7 @@ summary: Consolidate, investigate and edit endpoints.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **70** (from 830 registered API bindings).
+Total endpoints in this group: **70** (from 833 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

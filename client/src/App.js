@@ -198,7 +198,7 @@ const TeamAdminModal = lazy(() => import('./modals/TeamAdminModal.js'));
 const TargetAccessModal = lazy(() => import('./modals/TargetAccessModal.js'));
 const CTLResultsModal = lazyNamed(() => import('./modals/CTLResultsModal'), 'CTLResultsModal');
 const ReconResultsModal = lazyNamed(() => import('./modals/ReconResultsModal'), 'ReconResultsModal');
-const UniqueSubdomainsModal = lazyNamed(() => import('./modals/UniqueSubdomainsModal'), 'UniqueSubdomainsModal');
+const AssetListModal = lazy(() => import('./modals/AssetListModal'));
 const CeWLResultsModal = lazyNamed(() => import('./modals/cewlModals'), 'CeWLResultsModal');
 const GoSpiderResultsModal = lazyNamed(() => import('./modals/gospiderModals'), 'GoSpiderResultsModal');
 const SubdomainizerResultsModal = lazyNamed(() => import('./modals/subdomainizerModals'), 'SubdomainizerResultsModal');
@@ -769,7 +769,10 @@ function App() {
   const [attackSurfaceLiveWebServersCount, setAttackSurfaceLiveWebServersCount] = useState(0);
   const [attackSurfaceCloudAssetsCount, setAttackSurfaceCloudAssetsCount] = useState(0);
   const [attackSurfaceFQDNsCount, setAttackSurfaceFQDNsCount] = useState(0);
-  const [showUniqueSubdomainsModal, setShowUniqueSubdomainsModal] = useState(false);
+  const [assetListModal, setAssetListModal] = useState({ open: false, kind: 'subdomains', view: 'now' });
+  const [assetRefreshKey, setAssetRefreshKey] = useState(0);
+  const [lessonNewCounts, setLessonNewCounts] = useState({});
+  const recordFreshFindsRef = useRef(null);
   const [showConfigureHttpxModal, setShowConfigureHttpxModal] = useState(false);
   const [httpxScanConfig, setHttpxScanConfig] = useState(null);
   const [mostRecentCeWLScanStatus, setMostRecentCeWLScanStatus] = useState(null);
@@ -1357,7 +1360,42 @@ function App() {
   const [sessionTtl, setSessionTtl] = useState(() => summariseSessionTtl(null));
 
   const handleCloseAmassResults = () => setAmassResultsTab(null);
-  const handleCloseUniqueSubdomainsModal = () => setShowUniqueSubdomainsModal(false);
+  const handleCloseAssetListModal = () =>
+    setAssetListModal((prev) => ({ ...prev, open: false }));
+  const handleOpenAssetListModal = useCallback(
+    ({ kind, view = 'now' } = {}) => {
+      const target = activeTargetRef.current;
+      const defaultKind = target?.type === 'Company' ? 'root_domains' : 'subdomains';
+      setAssetListModal({
+        open: true,
+        kind: kind || defaultKind,
+        view: view === 'new' || view === 'gone' ? view : 'now',
+      });
+    },
+    []
+  );
+  const setLessonNewCount = useCallback((sectionId, count) => {
+    if (!sectionId) return;
+    setLessonNewCounts((prev) => {
+      const nextVal = Number(count) || 0;
+      if ((prev[sectionId] || 0) === nextVal) return prev;
+      return { ...prev, [sectionId]: nextVal };
+    });
+  }, []);
+  const handleFreshFinds = useCallback((evt) => {
+    if (!evt) return;
+    recordFreshFindsRef.current?.(evt);
+    if (evt.targetId && evt.targetId === activeTargetRef.current?.id) {
+      if (evt.sectionId) {
+        setLessonNewCount(evt.sectionId, evt.totalLessonNew || 0);
+      }
+      setAssetRefreshKey((k) => k + 1);
+    }
+  }, [setLessonNewCount]);
+
+  useEffect(() => {
+    setLessonNewCounts({});
+  }, [activeTarget?.id]);
   const handleCloseMetaDataModal = () => setShowMetaDataModal(false);
   
   const handleOpenConfigureMetaDataModal = () => {
@@ -1594,6 +1632,8 @@ function App() {
       const result = await consolidateNetworkRanges(activeTarget);
       if (result) {
         await fetchConsolidatedNetworkRanges(activeTarget, setConsolidatedNetworkRanges, setConsolidatedNetworkRangesCount);
+        setAssetRefreshKey((k) => k + 1);
+        targetProgressState.reload?.();
       }
     } catch (error) {
       console.error('Error during network range consolidation:', error);
@@ -3800,6 +3840,8 @@ function App() {
       const result = await consolidateSubdomains(target);
       if (result) {
         await fetchConsolidatedSubdomains(target, setConsolidatedSubdomains, setConsolidatedCount);
+        setAssetRefreshKey((k) => k + 1);
+        targetProgressState.reload?.();
       }
     } catch (error) {
       console.error('Error during consolidation:', error);
@@ -3816,6 +3858,8 @@ function App() {
       const result = await consolidateCompanyDomains(activeTarget);
       if (result) {
         await fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
+        setAssetRefreshKey((k) => k + 1);
+        targetProgressState.reload?.();
       }
     } catch (error) {
       console.error('Error during company domain consolidation:', error);
@@ -3861,7 +3905,8 @@ function App() {
     }
   };
 
-  const handleOpenUniqueSubdomainsModal = () => setShowUniqueSubdomainsModal(true);
+  const handleOpenUniqueSubdomainsModal = () =>
+    handleOpenAssetListModal({ kind: 'subdomains', view: 'now' });
   const handleOpenConfigureHttpxModal = () => setShowConfigureHttpxModal(true);
   const handleCloseConfigureHttpxModal = () => setShowConfigureHttpxModal(false);
   // Answers whether the server stored it.
@@ -7952,6 +7997,10 @@ function App() {
     handleOpenTrimRootDomainsModal,
     handleOpenUniqueAttackVectorsModal,
     handleOpenUniqueSubdomainsModal,
+    handleOpenAssetListModal,
+    assetRefreshKey,
+    lessonNewCounts,
+    setLessonNewCount,
     handleOpenWAFProbeResultsModal,
     handleOpenWaybackURLsResultsModal,
     handleOpenWildcardNucleiConfigModal,
@@ -8247,6 +8296,8 @@ function App() {
       }}
       onNavigateSection={(sectionKey) => navigate(`#/${sectionKey}`)}
       onOpenActivity={(opts) => openActivityRef.current?.(opts)}
+      onOpenAssetList={handleOpenAssetListModal}
+      onFreshFinds={handleFreshFinds}
     >
       <ToolPreferencesProvider value={toolPreferences}>
       <TargetProgressProvider value={targetProgressState}>
@@ -8258,6 +8309,7 @@ function App() {
         onSelectTarget={selectTarget}
         hasSectionRoutes={true}
         openDrawerRef={openActivityRef}
+        recordFreshFindsRef={recordFreshFindsRef}
       >
     <WorkspaceContext.Provider value={ws}>
       {showModal && (<Suspense fallback={null}><AddScopeTargetModal
@@ -8513,11 +8565,31 @@ function App() {
         cewlResults={resultRun(mostRecentShuffleDNSCustomScan, shuffleDNSCustomScans)}
       /></Suspense>)}
 
-      {showUniqueSubdomainsModal && (<Suspense fallback={null}><UniqueSubdomainsModal
-        showUniqueSubdomainsModal={showUniqueSubdomainsModal}
-        handleCloseUniqueSubdomainsModal={handleCloseUniqueSubdomainsModal}
-        consolidatedSubdomains={consolidatedSubdomains}
-        setShowToast={setShowToast}
+      {assetListModal.open && (<Suspense fallback={null}><AssetListModal
+        show={assetListModal.open}
+        onHide={handleCloseAssetListModal}
+        target={activeTarget}
+        initialKind={assetListModal.kind}
+        initialView={assetListModal.view}
+        fallbackItems={assetListModal.kind === 'subdomains' ? consolidatedSubdomains : null}
+        onOpenTarget={(childTargetId, kind) => {
+          const found = (scopeTargets || []).find((t) => t.id === childTargetId);
+          if (found) {
+            selectTarget(found);
+          } else {
+            selectTarget({
+              id: childTargetId,
+              type: kind === 'root_domains' ? 'Wildcard' : 'URL',
+              scope_target: '',
+            });
+          }
+        }}
+        onStartWorkflow={(kind) => {
+          const wfKey = workflowForTargetType(activeTarget?.type);
+          if (!wfKey) return;
+          const secId = kind === 'root_domains' ? 'wildcard-workflow' : 'url-workflow';
+          navigate(`#/${wfKey}/${secId}`);
+        }}
       /></Suspense>)}
 
       {showConfigureHttpxModal && (<Suspense fallback={null}><ConfigureHttpxModal

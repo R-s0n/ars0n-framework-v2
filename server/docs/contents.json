@@ -148,6 +148,12 @@
               "title": "The workflow board",
               "type": "how-to",
               "summary": "Arrange steps on a drag-and-drop board, connect inputs to outputs, move built-in scan tools, and share version 3 workflow files."
+            },
+            {
+              "path": "workflows/new-and-gone",
+              "title": "New and gone",
+              "type": "concept",
+              "summary": "How fresh scans update lists, mark new, back and gone assets, and keep history."
             }
           ]
         },
