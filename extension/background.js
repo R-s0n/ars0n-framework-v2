@@ -70,6 +70,11 @@ import {
   normalizeFormData,
   encodeFormBody,
   extractWebRequestBody,
+  followTab,
+  isSignInPlace,
+  sentToSignIn,
+  TARGET_HOSTS_KEY,
+  TRAILS_KEY,
 } from './lib/scope.js';
 
 import {
@@ -2973,6 +2978,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.action === 'getTabTrail') {
+    trailWrites
+      .then(() => chrome.storage.session.get([TRAILS_KEY]))
+      .then((stored) => sendResponse({
+        success: true,
+        trail: (stored[TRAILS_KEY] || {})[message.tabId] || [],
+        signsIn: isSignInPlace(message.url),
+      }))
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
   if (message.action === 'decideHost') {
     decideHost(message.scopeTargetId, String(message.host || '').trim(), message.decision)
       .then((result) => sendResponse({ success: true, ...result }))
@@ -3102,7 +3119,40 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   void detachFromTab(tabId);
+  changeTrail(tabId, () => []);
 });
+
+// The way of a tab, for the popup. A request is seen for each hop of a redirect, the tab itself only shows
+// where it ended. The hosts stay in this browser and are forgotten when it closes.
+let trailWrites = Promise.resolve();
+
+function changeTrail(tabId, next) {
+  trailWrites = trailWrites.then(async () => {
+    const [{ [TRAILS_KEY]: trails = {} }, { [TARGET_HOSTS_KEY]: targetHosts = [] }] = await Promise.all([
+      chrome.storage.session.get([TRAILS_KEY]), chrome.storage.local.get([TARGET_HOSTS_KEY])]);
+    const before = trails[tabId] || [];
+    const after = next(before, targetHosts);
+    if (after === before || (!after.length && !before.length)) return;
+    const { [tabId]: gone, ...others } = trails;
+    await chrome.storage.session.set({ [TRAILS_KEY]: after.length ? { ...others, [tabId]: after } : others });
+  }).catch(() => {});
+}
+
+chrome.webRequest.onBeforeRequest.addListener((details) => {
+  if (details.type !== 'main_frame' || details.tabId < 0 || details.documentLifecycle === 'prerender') return;
+  const host = new URL(details.url).hostname.replace(/^\[|\]$/g, '');
+  changeTrail(details.tabId, (trail, targetHosts) => {
+    void markSignInHost(trail, details.url, host);
+    return followTab(trail, host, targetHosts);
+  });
+}, { urls: ['http://*/*', 'https://*/*'], types: ['main_frame'] });
+
+async function markSignInHost(trail, url, host) {
+  const state = await getState();
+  if (!state.active || !state.scope || !sentToSignIn(state.scope, trail, url)) return;
+  // The popup shows the choice and can change it.
+  await decideHost(state.scopeTargetId, host, 'signIn').catch(() => {});
+}
 
 void restoreRuntimeSurface();
 

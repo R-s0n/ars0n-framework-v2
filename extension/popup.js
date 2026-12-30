@@ -84,6 +84,9 @@ let targetsLoaded = false;
 let pollInFlight = false;
 // What the framework says the target covers. The worker reads it, see describeTargetScope in lib/scope.js.
 let targetScope = { targetId: '', view: null, error: '', readAt: 0 };
+// The tab the popup was opened on: its host, and the hosts it went through since it was on a target.
+let currentTab = { host: '', port: '', trail: [], signsIn: false };
+let targetPickerOpen = false;
 // Errors raised by a user action stay visible until the next action, so the 2s state poll cannot
 // wipe a message the user has not read yet.
 let localError = null;
@@ -121,6 +124,7 @@ async function pollTick() {
   if (pollInFlight) return;
   pollInFlight = true;
   try {
+    await refreshCurrentTab();
     await refreshSessionState();
     await refreshAuthState();
     if (!isConnected) await checkFrameworkConnection();
@@ -154,8 +158,17 @@ function initializeEventListeners() {
     if (nextId) {
       void chrome.storage.local.set({ selectedScopeTargetId: nextId });
     }
+    targetPickerOpen = false;
     updateUI();
     void loadScope();
+  });
+  document.getElementById('switchTargetBtn').addEventListener('click', () => {
+    targetPickerOpen = !targetPickerOpen;
+    renderTarget();
+  });
+  ['hostChoiceSignIn', 'hostChoiceAllow'].forEach((id) => {
+    const choice = document.getElementById(id);
+    choice.addEventListener('change', () => void decideHost(currentTab.host, choice.value));
   });
   wireScopeRules();
   document.getElementById('addHostBtn').addEventListener('click', () => void decideTypedHost('allow'));
@@ -472,9 +485,157 @@ function renderChips(listId, hosts, variantOf) {
   });
 }
 
+/* ------------------------------------------------------------------ the target and the tab */
+
+const plainHost = (host) => String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/^www\./, '');
+const isAddress = (host) => /^\d+(\.\d+){3}$/.test(host) || host.includes(':');
+
+// Every host that is the server of a target: the one it was made with and the others that lead to it.
+function hostsOfTarget(target) {
+  const own = normalizeTargetUrl(target.scope_target || target.target || target.url);
+  return [own && own.hostname, ...(target.other_hosts || [])].filter(Boolean).map(plainHost);
+}
+
+// The target that a tab is about. A server can be opened by its name or by its address, and a login can
+// start on another host, so all of these count. Of several, the one that is open in the framework wins.
+function chooseTarget(targets, tab, lastId) {
+  const best = (list) => list.find((t) => t.active) || list.find((t) => t.id === lastId) || list[0];
+  const of = (host) => targets.filter((t) => hostsOfTarget(t).includes(plainHost(host)));
+
+  const here = tab.host ? of(tab.host) : [];
+  if (here.length) {
+    const samePort = here.filter((t) => normalizeTargetUrl(t.scope_target).port === tab.port);
+    return best(samePort.length ? samePort : here);
+  }
+  const from = [...tab.trail].reverse().map(of).find((list) => list.length);
+  if (from) return best(from);
+  const signsInHere = targets.filter((t) => t.sign_in_host && plainHost(t.sign_in_host) === plainHost(tab.host));
+  return best(signsInHere) || targets.find((t) => t.active) || targets.find((t) => t.id === lastId) || null;
+}
+
+// What the popup says about the tab: one line, the way it took, and the host to ask about.
+function describeTab(target, tab, view) {
+  if (!target) return { line: '', trail: [], ask: '', choice: '', decided: false };
+  const own = hostsOfTarget(target);
+  const isOwn = (host) => own.includes(plainHost(host));
+  const holds = (list, host) => (list || []).some((h) => h.host === host);
+  const hasBoth = own.some(isAddress) && own.some((host) => !isAddress(host));
+  const by = (host) => (isAddress(host) ? 'IP address' : 'name');
+  const start = tab.trail.findIndex(isOwn);
+  const signsIn = (host) => host === target.sign_in_host || Boolean(view && holds(view.signIn, host)) ||
+    (start >= 0 && host === tab.host && tab.signsIn);
+
+  let way = start < 0 ? [] : tab.trail.slice(start);
+  if (tab.host && way.at(-1) !== tab.host) way = [...way, tab.host];
+  if (!way.some(isOwn) && signsIn(tab.host)) way = [normalizeTargetUrl(target.scope_target).hostname, tab.host];
+  const cameFromTarget = way.slice(0, -1).some(isOwn);
+
+  let line = 'This tab is not your target.';
+  if (!tab.host) line = 'Open your target in this tab.';
+  else if (isOwn(tab.host)) {
+    const beenAway = way.slice(0, -1).some((host) => !isOwn(host));
+    if (beenAway) line = `Back on your target${hasBoth ? `, opened by its ${by(tab.host)}` : ''}.`;
+    else line = `This tab is your target${hasBoth ? `, opened by its ${by(tab.host)}` : ''}.`;
+  } else if (view && holds(view.inScope, tab.host)) line = 'Another host that you test too.';
+  else if (signsIn(tab.host)) line = 'Another host, but your target sent you here to sign in.';
+  else if (cameFromTarget) line = 'Another host. You came here from your target.';
+
+  const ask = tab.host && !isOwn(tab.host) && cameFromTarget ? tab.host : '';
+  let choice = '';
+  if (ask && view && holds(view.inScope, ask)) choice = 'allow';
+  else if (ask && signsIn(ask)) choice = 'signIn';
+
+  const note = (host) => {
+    if (isOwn(host)) return hasBoth ? `Your target, by ${isAddress(host) ? 'IP' : 'name'}` : 'Your target';
+    if (view && holds(view.inScope, host)) return 'Tested too';
+    return signsIn(host) ? 'Sign-in only' : 'Another host';
+  };
+  return {
+    line,
+    trail: way.length > 1 && cameFromTarget
+      ? way.map((host, i) => ({ host, note: note(host), here: i === way.length - 1 }))
+      : [],
+    ask,
+    choice,
+    // Not stored yet. Starting to record stores it.
+    decided: Boolean(ask && view && (holds(view.signIn, ask) || holds(view.inScope, ask))),
+  };
+}
+
+async function refreshCurrentTab() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const url = tab && /^https?:/i.test(tab.url || '') ? new URL(tab.url) : null;
+    const answer = url ? await sendToWorker({ action: 'getTabTrail', tabId: tab.id, url: url.origin + url.pathname }) : null;
+    currentTab = {
+      host: url ? url.hostname.replace(/^\[|\]$/g, '') : '',
+      port: url ? url.port : '',
+      trail: (answer && answer.success && answer.trail) || [],
+      signsIn: Boolean(answer && answer.signsIn),
+    };
+  } catch (error) {
+    currentTab = { host: '', port: '', trail: [], signsIn: false };
+  }
+}
+
+let lastTargetSignature = null;
+
+function renderTarget() {
+  const target = availableTargets.find((t) => t.id === currentScopeTargetId()) || null;
+  const locked = sessionState.active || authState.active;
+  const view = targetScope.view;
+  const about = describeTab(target, currentTab, view);
+  const deciding = pendingDecisions.has(about.ask);
+  const signature = JSON.stringify([target, locked, about, targetPickerOpen, deciding, scopeRulesActive, view && [view.signIn, view.inScope]]);
+  if (signature === lastTargetSignature) return;
+  lastTargetSignature = signature;
+
+  const show = (id, on) => document.getElementById(id).classList.toggle('d-none', !on);
+  const own = target ? normalizeTargetUrl(target.scope_target) : null;
+  const names = target ? [own ? own.host : target.scope_target, ...(target.other_hosts || [])] : [];
+  names.sort((a, b) => isAddress(plainHost(a.replace(/:\d+$/, ''))) - isAddress(plainHost(b.replace(/:\d+$/, ''))));
+  document.getElementById('targetName').textContent = names[0] || '';
+  document.getElementById('targetAddress').textContent = names.slice(1).join(', ');
+  show('targetName', target);
+  show('targetAddress', names.length > 1);
+  show('switchTargetBtn', target && !locked);
+  show('targetPicker', !target || (targetPickerOpen && !locked));
+  document.getElementById('switchTargetBtn').setAttribute('aria-expanded', String(targetPickerOpen));
+
+  document.getElementById('tabLine').textContent = about.line;
+  show('tabLine', about.line);
+
+  const trail = document.getElementById('tabTrail');
+  trail.textContent = '';
+  about.trail.forEach(({ host, note, here }) => {
+    const step = document.createElement('li');
+    if (here) step.className = 'is-here';
+    const name = document.createElement('span');
+    name.className = 'mono';
+    name.textContent = host;
+    const what = document.createElement('small');
+    what.textContent = here ? `${note}. You are here.` : note;
+    step.appendChild(name);
+    step.appendChild(what);
+    trail.appendChild(step);
+  });
+  show('tabTrail', about.trail.length);
+
+  // With allow rules in place a decision about one host would change nothing.
+  show('hostChoice', about.ask && view && !scopeRulesActive);
+  document.getElementById('hostChoiceQuestion').textContent = `What about ${about.ask}?`;
+  const signIn = document.getElementById('hostChoiceSignIn');
+  const allow = document.getElementById('hostChoiceAllow');
+  signIn.checked = about.choice === 'signIn';
+  allow.checked = about.choice === 'allow';
+  signIn.disabled = deciding;
+  allow.disabled = deciding;
+}
+
 let lastScopeSignature = null;
 
 function renderScope() {
+  renderTarget();
   const { targetId, view, error } = targetScope;
   const recording = sessionState.active;
   const problem = (recording && sessionState.scopeError) || error || (view && view.problem) || '';
@@ -666,6 +827,7 @@ function renderScopeRules() {
 
   const banner = document.getElementById('scopeRulesActive');
   if (banner) banner.classList.toggle('d-none', !scopeRulesActive);
+  renderTarget();
 
   if (!scopeRules.length) {
     const empty = document.createElement('div');
@@ -1093,8 +1255,13 @@ async function loadURLTargets() {
       const opt = document.createElement('option');
       opt.value = t.id || '';
       opt.setAttribute('data-url', targetUrl);
-      opt.textContent = targetUrl;
+      opt.textContent = (t.other_hosts || []).length ? `${targetUrl} (${t.other_hosts.join(', ')})` : targetUrl;
       targetSelect.appendChild(opt);
+    });
+
+    // The worker notes the way of a tab from the moment it is on one of these.
+    void chrome.storage.local.set({
+      targetHosts: [...new Set(availableTargets.flatMap((t) => [...hostsOfTarget(t), t.sign_in_host].filter(Boolean)))],
     });
 
     if (previousSelection) targetSelect.value = previousSelection;
@@ -1107,7 +1274,10 @@ async function loadURLTargets() {
     } else if (authState.active && authState.scopeTargetId) {
       targetSelect.value = authState.scopeTargetId;
     } else if (!targetSelect.value) {
-      await autoSelectTargetForCurrentTab(targetSelect);
+      await refreshCurrentTab();
+      const { selectedScopeTargetId } = await chrome.storage.local.get(['selectedScopeTargetId']);
+      const target = chooseTarget(availableTargets, currentTab, selectedScopeTargetId);
+      if (target) targetSelect.value = target.id;
     }
 
     if (targetSelect.value) {
@@ -1126,23 +1296,6 @@ async function loadURLTargets() {
   }
 }
 
-async function autoSelectTargetForCurrentTab(targetSelect) {
-  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tabs || !tabs[0] || !tabs[0].url) return;
-
-  const currentUrlObj = normalizeTargetUrl(tabs[0].url);
-  if (!currentUrlObj) return;
-  const currentHostname = currentUrlObj.hostname.replace(/^www\./, '');
-
-  const matchingTarget = availableTargets.find((t) => {
-    const targetUrlObj = normalizeTargetUrl(t.scope_target || t.target || t.url);
-    if (!targetUrlObj) return false;
-    return targetUrlObj.hostname.replace(/^www\./, '') === currentHostname;
-  });
-
-  if (matchingTarget) targetSelect.value = matchingTarget.id;
-}
-
 function updateUI() {
   const statusBadge = document.getElementById('captureStatus');
   const startBtn = document.getElementById('startCaptureBtn');
@@ -1151,7 +1304,7 @@ function updateUI() {
   const stats = sessionState.stats || {};
 
   if (sessionState.active) {
-    statusBadge.textContent = 'Capturing';
+    statusBadge.textContent = 'Recording';
     statusBadge.className = 'badge bg-danger capturing';
     startBtn.classList.add('d-none');
     stopBtn.classList.remove('d-none');
@@ -1176,6 +1329,10 @@ function updateUI() {
   } else {
     failedRow.classList.add('d-none');
   }
+
+  document.getElementById('recordNote').textContent = sessionState.active
+    ? 'Recording the pages of your target. Go click around.'
+    : 'Not recording.';
 
   renderScope();
   renderDeepCaptureStatus();
@@ -1217,6 +1374,9 @@ async function startCapture() {
     return;
   }
 
+  const about = describeTab(availableTargets.find((t) => t.id === scopeTargetId), currentTab, targetScope.view);
+  if (about.choice === 'signIn' && !about.decided && !scopeRulesActive) await decideHost(about.ask, 'signIn');
+
   const settings = { targetUrl, scopeTargetId, ...currentSettings() };
 
   const response = await sendToWorker({ action: 'startCapture', settings, frameworkUrl });
@@ -1240,7 +1400,7 @@ async function stopCapture() {
     const messageSpan = document.getElementById('connectionMessage');
     statusDiv.classList.remove('d-none', 'alert-danger', 'alert-info');
     statusDiv.classList.add('alert-secondary');
-    messageSpan.innerHTML = `<i class="bi bi-check-circle-fill me-2"></i>Capture stopped. ${stats.requestCount || 0} requests captured.`;
+    messageSpan.innerHTML = `<i class="bi bi-check-circle-fill me-2"></i>Recording stopped. ${Number(stats.requestCount) || 0} requests recorded.`;
     setTimeout(() => statusDiv.classList.add('d-none'), 5000);
   } else {
     localError = (response && response.error) || 'Failed to stop capture';

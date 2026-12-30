@@ -29,56 +29,39 @@
         <span id="errorMessage"></span>
       </div>
 
-      <div class="card shadow-sm mb-3">
-        <div class="card-body">
-          <h6 class="card-title text-danger mb-3">
-            <i class="bi bi-globe2"></i> Target Configuration
-          </h6>
-          
-          <div class="mb-3">
-            <label for="targetSelect" class="form-label small">Target</label>
-            <select class="form-control form-control-sm" id="targetSelect">
-              <option value="">Loading targets...</option>
-            </select>
-            <small class="text-muted">Select a URL target from your framework</small>
-          </div>
-
-          <div class="form-check form-switch mb-2">
-            <input class="form-check-input" type="checkbox" id="captureStatic">
-            <label class="form-check-label small" for="captureStatic">
-              Capture Static Assets
-            </label>
-          </div>
-
-          <div class="form-check form-switch mb-2">
-            <input class="form-check-input" type="checkbox" id="captureResponseBodies" checked>
-            <label class="form-check-label small" for="captureResponseBodies">
-              Capture Response Bodies
-            </label>
-          </div>
-
-          <div class="form-check form-switch mb-2">
-            <input class="form-check-input" type="checkbox" id="captureMediaBodies" checked>
-            <label class="form-check-label small" for="captureMediaBodies">
-              Capture Media Bodies
-              <span class="text-muted" style="font-size: 10px;">(images, video, audio, fonts)</span>
-            </label>
-          </div>
-
-          <div class="form-check form-switch mb-1">
-            <input class="form-check-input" type="checkbox" id="deepCapture">
-            <label class="form-check-label small" for="deepCapture">
-              Deep Capture <span class="badge bg-warning text-dark" style="font-size: 9px;">DevTools</span>
-            </label>
-          </div>
-          <small class="text-muted d-block" style="font-size: 11px;">
-            Attaches the DevTools protocol for full bodies on navigations, form posts, and worker
-            traffic. Chrome will show an automation banner, and it cannot attach to a tab that has
-            DevTools open.
-          </small>
-          <div id="deepCaptureStatus" class="small mt-2 d-none"></div>
+      <section class="testing mb-3" aria-label="Your target">
+        <span class="quiet">Testing</span>
+        <h2 id="targetName" class="d-none"></h2>
+        <span id="targetAddress" class="mono d-none"></span>
+        <button id="switchTargetBtn" class="link-button d-none" type="button" aria-expanded="false">Switch target</button>
+        <div id="targetPicker">
+          <label for="targetSelect" class="visually-hidden">Target</label>
+          <select class="form-control form-control-sm" id="targetSelect">
+            <option value="">Loading targets...</option>
+          </select>
         </div>
-      </div>
+
+        <p id="tabLine" class="tab-line d-none" role="status"></p>
+        <ol id="tabTrail" class="trail d-none" aria-label="How this tab got here"></ol>
+
+        <fieldset id="hostChoice" class="d-none">
+          <legend id="hostChoiceQuestion"></legend>
+          <label>
+            <input type="radio" name="hostChoice" id="hostChoiceSignIn" value="signIn">
+            <span>Only record the sign-in<small>Never scanned</small></span>
+          </label>
+          <label>
+            <input type="radio" name="hostChoice" id="hostChoiceAllow" value="allow">
+            <span>Test it too<small>Only if your program covers it</small></span>
+          </label>
+        </fieldset>
+
+        <div class="d-grid mt-3">
+          <button id="startCaptureBtn" class="btn btn-danger" type="button">Start recording</button>
+          <button id="stopCaptureBtn" class="btn btn-outline-danger d-none" type="button">Stop recording</button>
+        </div>
+        <span id="recordNote" class="quiet" role="status"></span>
+      </section>
 
       <div class="card shadow-sm mb-3">
         <div class="card-body">
@@ -173,7 +156,50 @@
       <div class="card shadow-sm mb-3">
         <div class="card-body">
           <h6 class="card-title text-danger mb-3">
-            <i class="bi bi-activity"></i> Capture Status
+            <i class="bi bi-sliders"></i> What to Record
+          </h6>
+
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="captureStatic">
+            <label class="form-check-label small" for="captureStatic">
+              Capture Static Assets
+            </label>
+          </div>
+
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="captureResponseBodies" checked>
+            <label class="form-check-label small" for="captureResponseBodies">
+              Capture Response Bodies
+            </label>
+          </div>
+
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="captureMediaBodies" checked>
+            <label class="form-check-label small" for="captureMediaBodies">
+              Capture Media Bodies
+              <span class="text-muted" style="font-size: 10px;">(images, video, audio, fonts)</span>
+            </label>
+          </div>
+
+          <div class="form-check form-switch mb-1">
+            <input class="form-check-input" type="checkbox" id="deepCapture">
+            <label class="form-check-label small" for="deepCapture">
+              Deep Capture <span class="badge bg-warning text-dark" style="font-size: 9px;">DevTools</span>
+            </label>
+          </div>
+          <small class="text-muted d-block" style="font-size: 11px;">
+            Attaches the DevTools protocol for full bodies on navigations, form posts, and worker
+            traffic. Chrome will show an automation banner, and it cannot attach to a tab that has
+            DevTools open.
+          </small>
+          <div id="deepCaptureStatus" class="small mt-2 d-none"></div>
+        </div>
+      </div>
+
+      <div class="card shadow-sm mb-3">
+        <div class="card-body">
+          <h6 class="card-title text-danger mb-3">
+            <i class="bi bi-activity"></i> Recording
           </h6>
           
           <div class="d-flex justify-content-between align-items-center mb-2">
@@ -210,17 +236,6 @@
             <div id="progressBar" class="progress-bar bg-danger" role="progressbar" style="width: 0%"></div>
           </div>
         </div>
-      </div>
-
-      <div class="d-grid gap-2">
-        <button id="startCaptureBtn" class="btn btn-danger">
-          <i class="bi bi-play-circle-fill me-2"></i>
-          Start Capture
-        </button>
-        <button id="stopCaptureBtn" class="btn btn-outline-danger d-none">
-          <i class="bi bi-stop-circle-fill me-2"></i>
-          Stop Capture
-        </button>
       </div>
 
       <!-- Auth flow recording is a separate session from the capture above. It can be started while
@@ -275,11 +290,11 @@
             <div class="d-grid gap-2">
               <button id="startAuthRecordingBtn" class="btn btn-danger btn-sm">
                 <i class="bi bi-record-circle me-2"></i>
-                Start Recording
+                Record this flow
               </button>
               <button id="stopAuthRecordingBtn" class="btn btn-outline-danger btn-sm d-none">
                 <i class="bi bi-stop-circle-fill me-2"></i>
-                Stop Recording
+                Stop and save the flow
               </button>
             </div>
 

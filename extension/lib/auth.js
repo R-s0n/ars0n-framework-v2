@@ -9,6 +9,7 @@ export const TRUSTED_CONTROL_ACTIONS = new Set([
   'stopCapture',
   'updateSettings',
   'getTargetScope',
+  'getTabTrail',
   'decideHost',
   'setDeepCapture',
   'updateFrameworkUrl',

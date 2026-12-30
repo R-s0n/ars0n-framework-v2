@@ -97,7 +97,7 @@ The Manual Crawling feature has been fully implemented with both the Chrome exte
 ### Capture Flow
 
 1. **User starts capture in extension**
-   - Clicks "Start Capture" in extension popup
+   - Clicks "Start recording" in extension popup
    - Extension sends POST to `/api/manual-crawl/start` with target URL
    - Backend creates a new session and scope target (if needed)
 
@@ -112,7 +112,7 @@ The Manual Crawling feature has been fully implemented with both the Chrome exte
    - Endpoint patterns are extracted (IDs, UUIDs replaced with placeholders)
 
 4. **User stops capture**
-   - Clicks "Stop Capture" in extension
+   - Clicks "Stop recording" in extension
    - Extension sends POST to `/api/manual-crawl/stop` with final statistics
    - Backend updates session status and counts
 
@@ -197,10 +197,10 @@ Settings are persisted in Chrome's local storage and survive browser restarts.
 4. **Test the capture flow**
    - Click the extension icon
    - Enter a target URL (e.g., `https://example.com`)
-   - Click "Start Capture"
+   - Click "Start recording"
    - Browse the target site
    - Observe live statistics updating
-   - Click "Stop Capture"
+   - Click "Stop recording"
 
 5. **Verify in database**
    ```sql

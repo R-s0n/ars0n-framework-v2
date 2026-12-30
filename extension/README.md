@@ -28,7 +28,7 @@ The framework decides both, and the extension reads it when you choose a target 
 1. Sign in to Ars0n Framework v2 and click the **Account security** shield icon in the header.
 2. Open the **Tokens** tab and click **Generate pairing code** (valid for 5 minutes).
 3. Open the extension popup, confirm your framework URL (`http://localhost` or `https://your-vps.example`), paste the pairing code, and click **Pair**.
-4. Select your active URL target and click **Start Capture** (or **Record Auth Flow**).
+4. Open your target in Chrome. The popup finds it by its name or its IP address. Click **Start recording** (or open **Record Auth Flow**).
 
 ## Packaging for Chrome Web Store
 ```bash
