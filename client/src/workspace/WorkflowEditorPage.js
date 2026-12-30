@@ -67,6 +67,8 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
   const [addPanel, setAddPanel] = useState(null); // null | 'builtin' | 'workflow'
   const [expandedNested, setExpandedNested] = useState({});
   const usedStepIdsRef = useRef(new Set());
+  const stepListRef = useRef(null);
+  const addedStepRef = useRef(null);
 
   const wfById = useMemo(
     () => new Map(customWorkflows.map((w) => [w.id, w])),
@@ -321,6 +323,22 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     setSelectedId((prev) => (prev === stepId ? null : prev));
   };
 
+  // The add buttons sit below the list and the new step lands above the steps that are off, often
+  // far out of view: scroll there and put the focus on it.
+  const showAddedStep = (stepId) => {
+    addedStepRef.current = stepId;
+    setSelectedId(stepId);
+    setAddPanel(null);
+  };
+
+  useEffect(() => {
+    if (!addedStepRef.current || addedStepRef.current !== selectedId) return;
+    addedStepRef.current = null;
+    const row = stepListRef.current?.querySelector('.af-erow-select[aria-current="true"]');
+    row?.scrollIntoView?.({ block: 'center' });
+    row?.focus({ preventScroll: true });
+  }, [selectedId, rows]);
+
   const handleAddManualStep = () => {
     if (readOnly) return;
     const id = generateUniqueStepId(usedStepIdsRef.current, 'manual');
@@ -342,8 +360,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
       else next.push(newRow);
       return normalizeRows(next);
     });
-    setSelectedId(id);
-    setAddPanel(null);
+    showAddedStep(id);
   };
 
   const handleAddNestedWorkflow = (candidateWf) => {
@@ -367,8 +384,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
       else next.push(newRow);
       return normalizeRows(next);
     });
-    setSelectedId(id);
-    setAddPanel(null);
+    showAddedStep(id);
   };
 
   const turnOnMissingProvider = (providerId, beforeStepId) => {
@@ -654,7 +670,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
             )}
           </div>
 
-          <div className="af-wf-steps-list" role="list">
+          <div className="af-wf-steps-list" role="list" ref={stepListRef}>
             {rows.map((row) => {
               const rowKind = String(row.kind || '').toLowerCase();
               const baseSec = rowKind === '' ? baseById.get(row.id) : null;
@@ -813,8 +829,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                       size="sm"
                       onClick={() => {
                         toggleStep(s.id, true);
-                        setSelectedId(s.id);
-                        setAddPanel(null);
+                        showAddedStep(s.id);
                       }}
                     >
                       {s.title}
@@ -836,8 +851,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                         size="sm"
                         onClick={() => {
                           toggleStep(s.id, true);
-                          setSelectedId(s.id);
-                          setAddPanel(null);
+                          showAddedStep(s.id);
                         }}
                       >
                         Add

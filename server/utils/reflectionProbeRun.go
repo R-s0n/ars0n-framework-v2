@@ -447,17 +447,18 @@ func runReflectionProbe(runID, scopeTargetID string, vectors []vectorRow, plan [
 // error is the headline, and a headline that runs to ninety words stops being read.
 func finishReflectionRun(ctx context.Context, runID, status string, completed int, runErr, leftOut string) {
 	runErr = strings.TrimSpace(runErr + " " + leftOut)
-	if _, err := SaveScanRow(`
-		UPDATE vector_reflection_runs
-		SET status = $2, phase = '', completed_probes = $3, error = NULLIF($4,''), completed_at = NOW()
-		WHERE id = $1`, runID, status, completed, runErr); err != nil {
-		log.Printf("[REFLECT] finalising run %s: %v", runID, err)
-	}
+	// Before the status: the page reads the progress again the moment the run is reported as over.
 	if dbPool != nil {
 		var scopeTargetID string
 		if err := dbPool.QueryRow(ctx, `SELECT scope_target_id::text FROM vector_reflection_runs WHERE id = $1`, runID).Scan(&scopeTargetID); err == nil && scopeTargetID != "" {
 			RefreshVectorNothingMarks(ctx, scopeTargetID)
 		}
+	}
+	if _, err := SaveScanRow(`
+		UPDATE vector_reflection_runs
+		SET status = $2, phase = '', completed_probes = $3, error = NULLIF($4,''), completed_at = NOW()
+		WHERE id = $1`, runID, status, completed, runErr); err != nil {
+		log.Printf("[REFLECT] finalising run %s: %v", runID, err)
 	}
 }
 

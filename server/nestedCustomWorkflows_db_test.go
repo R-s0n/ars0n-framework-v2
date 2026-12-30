@@ -531,3 +531,77 @@ func TestNestedCustomWorkflowsProgressManualAndOverLessons(t *testing.T) {
 		t.Fatalf("after outer manual done: pct=%d done=%d, want 100 and 2", p3.Percent, p3.LessonsDone)
 	}
 }
+
+// Five levels of 100 steps that all name the next workflow fit in a 23 KB file and unfold to 10^10
+// lessons. Reading the progress of a target with such a workflow used up all memory.
+func TestNestedCustomWorkflowsThatUnfoldWithoutEndAreRefusedAndNeverWalked(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+
+	userID, urlID := uuid.New().String(), uuid.New().String()
+	const levels = 5
+	ids := make([]string, levels)
+	for i := range ids {
+		ids[i] = uuid.New().String()
+	}
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, urlID)
+		_, _ = dbPool.Exec(ctx, `DELETE FROM custom_workflows WHERE id = ANY($1::uuid[]) OR created_by = $2`, ids, userID)
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	})
+	if _, err := dbPool.Exec(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Unfold Tester', 'member')`,
+		userID, "unf-"+userID[:8]+"@test.local"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	user := &utils.AuthUser{ID: userID, Email: "unf@test.local", Role: "member", AuthMethod: "session", CSRFToken: "tok"}
+
+	stepsFor := func(level, count int, next string) string {
+		if level == levels-1 {
+			return `[{"id":"starting-point","parent":null}]`
+		}
+		steps := make([]string, count)
+		for i := range steps {
+			steps[i] = fmt.Sprintf(`{"id":"s%d","kind":"workflow","parent":null,"workflow_id":%q}`, i, next)
+		}
+		return "[" + strings.Join(steps, ",") + "]"
+	}
+
+	importFile := func(count int) *httptest.ResponseRecorder {
+		var inside []string
+		for l := 1; l < levels; l++ {
+			inside = append(inside, fmt.Sprintf(`{"id":"w%d","name":"Level %d","base":"url","steps":%s}`, l, l, stepsFor(l, count, fmt.Sprintf("w%d", l+1))))
+		}
+		return doWfReq(r, http.MethodPost, "/workflows/import", user, fmt.Sprintf(
+			`{"format":"ars0n-workflow","version":2,"id":"w0","name":"Level 0","base":"url","steps":%s,"workflows":[%s]}`,
+			stepsFor(0, count, "w1"), strings.Join(inside, ",")))
+	}
+	if rec := importFile(100); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "more than 500 lessons") {
+		t.Fatalf("import returned %d %s, want 400 with the lesson limit", rec.Code, rec.Body.String())
+	}
+	if rec := importFile(3); rec.Code != http.StatusCreated {
+		t.Fatalf("a small file with the same shape returned %d %s, want 201", rec.Code, rec.Body.String())
+	}
+
+	// An imported database skips the check above, so the reader has to stop by itself.
+	for l := levels - 1; l >= 0; l-- {
+		next := ""
+		if l < levels-1 {
+			next = ids[l+1]
+		}
+		if _, err := dbPool.Exec(ctx, `INSERT INTO custom_workflows (id, name, base, steps, created_by) VALUES ($1, $2, 'url', $3::jsonb, $4)`,
+			ids[l], fmt.Sprintf("Stored %d", l), stepsFor(l, 100, next), userID); err != nil {
+			t.Fatalf("insert level %d: %v", l, err)
+		}
+	}
+	if _, err := dbPool.Exec(ctx, `INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility, created_by, workflow_id) VALUES
+		($1, 'URL', 'Passive', 'https://unfold.northwind.example', false, 'workspace', $2, $3)`, urlID, userID, ids[0]); err != nil {
+		t.Fatalf("insert target: %v", err)
+	}
+	code, p, body := getProgressHTTP(t, r, urlID, user)
+	if code != http.StatusOK || p.LessonsTotal != 100 {
+		t.Fatalf("GET /progress: %d, %d lessons, want 200 and 100", code, p.LessonsTotal)
+	}
+	if len(body) > 1<<20 {
+		t.Fatalf("the answer has %d bytes, want it cut off well below 1 MB", len(body))
+	}
+}

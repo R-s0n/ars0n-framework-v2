@@ -309,6 +309,19 @@ export default function WorkflowRail({
     }
   }, [sectionId, foldableParents, orderedSections, wfKey]);
 
+  // Open every nested workflow on the way to the current lesson, so the sidebar always shows it.
+  useEffect(() => {
+    const parts = String(sectionId || '').split('/');
+    const keys = parts.slice(1).map((_, i) => `nestcw:${activeTargetId || wfKey}:${parts.slice(0, i + 1).join('/')}`);
+    if (keys.length === 0) return;
+    setStoredFolds((prev) => {
+      if (keys.every((k) => prev[k] === true)) return prev;
+      const next = { ...prev, ...Object.fromEntries(keys.map((k) => [k, true])) };
+      writeStoredFolds(wfKey, next);
+      return next;
+    });
+  }, [sectionId, activeTargetId, wfKey]);
+
   useEffect(() => {
     const el = currentItemRef.current;
     if (el && typeof el.scrollIntoView === 'function') {
@@ -1021,7 +1034,7 @@ export default function WorkflowRail({
       ? `nestcw:${activeTargetId || wfKey}:${sec.id}`
       : `nest:${activeTargetId || wfKey}:${sec.id}`;
     const canExpand = !locked && mode === 'expanded' && !isFiltering && (isCustomWfStep || foundCount === null || foundCount > 0);
-    const isOpen = canExpand && (Boolean(storedFolds[openKey]) || (isCustomWfStep && sectionId.startsWith(`${sec.id}/`)));
+    const isOpen = canExpand && Boolean(storedFolds[openKey]);
     const cacheKey = `${activeTargetId}:${childType}`;
     const sectionChildren = progressCtx?.sectionChildrenMap?.[cacheKey] || ws?.childTargetsBySection?.[`${wfKey}/${sec.id}`] || null;
     const rightText = locked ? '' : lp?.state === 'skipped' ? 'Skipped' : lp?.state === 'nothing' ? '' : `${pct}%`;

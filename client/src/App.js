@@ -7142,15 +7142,6 @@ function App() {
     }
     return false;
   }, [childTargetsBySection]);
-  const targetProgressState = useTargetProgressState({
-    targetId: activeTarget?.id || null,
-    workflowId: activeTarget?.workflow_id || null,
-    workflowVersion,
-    turnedOffSig,
-    scopeTargetsCount: Array.isArray(scopeTargets) ? scopeTargets.length : 0,
-    scanStore,
-    hasRunningChildren,
-  });
   const openActivityRef = useRef(null);
   const scanSources = buildScanSources({
     activeTarget,
@@ -7654,6 +7645,30 @@ function App() {
     mostRecentGoogleDorkingScanStatus || '',
     autoScan?.currentStep || '',
   ].join('|');
+
+  // Consolidate and Investigate finish outside the scan store, so their busy flags are named here:
+  // each one that goes out is a step that may have been completed.
+  const progressRefreshSignal = [
+    route?.sectionId || 'overview',
+    targetDataRefreshSignal,
+    isConsolidatingNetworkRanges,
+    isConsolidatingCompanyDomains,
+    isConsolidating,
+    isConsolidatingAttackSurface,
+    isInvestigatingFQDNs,
+    isConsolidatingEndpoints,
+    isConsolidatingAttackVectors,
+  ].join('|');
+  const targetProgressState = useTargetProgressState({
+    targetId: activeTarget?.id || null,
+    workflowId: activeTarget?.workflow_id || null,
+    workflowVersion,
+    turnedOffSig,
+    scopeTargetsCount: Array.isArray(scopeTargets) ? scopeTargets.length : 0,
+    scanStore,
+    hasRunningChildren,
+    refreshSignal: progressRefreshSignal,
+  });
 
   const {
     targetData,

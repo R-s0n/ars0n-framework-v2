@@ -5,6 +5,8 @@ import { placementsFor, providersForDataKey } from './derive';
 const SLUG_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const VALID_BASES = new Set(['company', 'wildcard', 'url']);
 export const MAX_WORKFLOW_LEVELS = 5;
+// The same limit as on the server: lessons in one workflow, counting every workflow inside it.
+const MAX_UNFOLDED_LESSONS = 500;
 export const MAX_MANUAL_NOTE_LEN = 2000;
 
 export function defaultBaseHeight(base) {
@@ -54,7 +56,8 @@ export function resolveEffectiveWorkflow(
   customWorkflow = null,
   allCustomWorkflows = [],
   depth = 1,
-  visited = null
+  visited = null,
+  budget = { left: MAX_UNFOLDED_LESSONS }
 ) {
   const key = String(baseKey || '').toLowerCase();
   const baseWf = WORKFLOWS[key];
@@ -106,12 +109,15 @@ export function resolveEffectiveWorkflow(
       const refWf = refId ? wfMap.get(refId) : null;
       if (!refWf || refWf.base !== key) continue;
       if (depth >= MAX_WORKFLOW_LEVELS || seenWfs.has(refWf.id)) continue;
+      const count = Array.isArray(refWf.steps) ? refWf.steps.length : 0;
+      if (count > budget.left) continue;
+      budget.left -= count;
 
       const title =
         typeof step.title === 'string' && step.title.trim().length > 0
           ? step.title.trim().slice(0, 36)
           : refWf.name;
-      const childDef = resolveEffectiveWorkflow(key, refWf, allCustomWorkflows, depth + 1, seenWfs);
+      const childDef = resolveEffectiveWorkflow(key, refWf, allCustomWorkflows, depth + 1, seenWfs, budget);
       includedIds.add(step.id);
       resolvedSections.push({
         id: step.id,
@@ -233,7 +239,9 @@ export function computeWorkflowGraphMetrics(allCustomWorkflows = [], draftWorkfl
     return out;
   };
 
+  const knownHeights = new Map();
   const heightOf = (id, visiting = new Set()) => {
+    if (knownHeights.has(id)) return knownHeights.get(id);
     if (!wfMap.has(id) || visiting.has(id)) return 1;
     const nextVis = new Set(visiting);
     nextVis.add(id);
@@ -245,23 +253,25 @@ export function computeWorkflowGraphMetrics(allCustomWorkflows = [], draftWorkfl
         h = Math.max(h, 1 + heightOf(e.id, nextVis));
       }
     }
+    knownHeights.set(id, h);
     return h;
   };
 
   const reaches = (fromId, targetId, visiting = new Set()) => {
     if (fromId === targetId) return true;
     if (!wfMap.has(fromId) || visiting.has(fromId)) return false;
-    const nextVis = new Set(visiting);
-    nextVis.add(fromId);
+    visiting.add(fromId);
     for (const e of edgesOf(wfMap.get(fromId))) {
-      if (e.id && reaches(e.id, targetId, nextVis)) return true;
+      if (e.id && reaches(e.id, targetId, visiting)) return true;
     }
     return false;
   };
 
   // Max distance from any ancestor workflow down to draftId.
+  const knownPaths = new Map();
   const longestPathTo = (fromId, targetId, visiting = new Set()) => {
     if (fromId === targetId) return 0;
+    if (knownPaths.has(fromId)) return knownPaths.get(fromId);
     if (!wfMap.has(fromId) || visiting.has(fromId)) return -1;
     const nextVis = new Set(visiting);
     nextVis.add(fromId);
@@ -271,6 +281,7 @@ export function computeWorkflowGraphMetrics(allCustomWorkflows = [], draftWorkfl
       const d = longestPathTo(e.id, targetId, nextVis);
       if (d >= 0 && 1 + d > best) best = 1 + d;
     }
+    knownPaths.set(fromId, best);
     return best;
   };
 

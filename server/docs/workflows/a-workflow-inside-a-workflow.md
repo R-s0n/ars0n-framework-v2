@@ -41,6 +41,7 @@ Real engagements move both down a target funnel (Company to Wildcard to URL) and
 
 - Nesting is capped at **5 workflow levels** total, counting built-in target handoffs. For example: `Northwind Group` (Company, level 1) -> `*.northwind.example` (Wildcard, level 2) -> `https://app.northwind.example` (URL, level 3) -> `Auth deep dive` (level 4) -> `Token checks` (level 5).
 - The server enforces the 5-level limit and rejects cycles (direct or across multiple workflows) inside a locked transaction whenever a workflow is saved, imported, or assigned to a target. If editing a small workflow would push a parent workflow past 5 levels, the save is refused and names the parent workflow that would exceed the limit.
+- One workflow can hold up to 500 lessons, counting the lessons of every custom workflow inside it, once for each time it is used. A save or an import that goes past that is refused.
 - A workflow that is used inside another workflow cannot be deleted (`409 Conflict` listing the parent workflow names) until those references are removed.
 - Deleting a parent target keeps its child targets intact as top-level targets, and `.rs0n` exports preserve parent-child links and step marks.
 

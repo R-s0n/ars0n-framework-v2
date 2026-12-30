@@ -582,12 +582,13 @@ func runVectorScan(scanID, scopeTargetID string, tool VectorTool, vectors []vect
 		}
 	}
 
+	// Before the status: the page reads the progress again the moment the scan is reported as over.
+	RefreshVectorNothingMarks(ctx, scopeTargetID)
 	if _, err := SaveScanRow(`
 		UPDATE vector_scans SET status = 'completed', completed_at = NOW(), current_host = ''
 		WHERE id = $1`, scanID); err != nil {
 		log.Printf("[VECTOR] completing scan %s: %v", scanID, err)
 	}
-	RefreshVectorNothingMarks(ctx, scopeTargetID)
 	pruneVectorTraces(ctx, scopeTargetID, tool.Key)
 }
 

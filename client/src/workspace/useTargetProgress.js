@@ -32,6 +32,7 @@ export function useTargetProgressState({
   scopeTargetsCount = 0,
   scanStore = null,
   hasRunningChildren = false,
+  refreshSignal = '',
 } = {}) {
   const [progress, setProgress] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -41,6 +42,8 @@ export function useTargetProgressState({
   const [markingStep, setMarkingStep] = useState(null);
 
   const reqSeqRef = useRef(0);
+  const targetIdRef = useRef(targetId);
+  targetIdRef.current = targetId;
   const childInFlightRef = useRef(new Set());
   const sectionChildrenInFlightRef = useRef(new Set());
 
@@ -104,6 +107,27 @@ export function useTargetProgressState({
     });
   }, [scanStore, targetId, reload]);
 
+  // Reload when something outside the scan store may have finished a step. The first signal of a
+  // target is only remembered: the target switch above has already loaded it.
+  const lastSignalRef = useRef({ targetId: null, signal: null });
+  useEffect(() => {
+    const last = lastSignalRef.current;
+    lastSignalRef.current = { targetId, signal: refreshSignal };
+    if (!targetId || last.targetId !== targetId || last.signal === refreshSignal) return undefined;
+    const timer = setTimeout(() => reload(), 150);
+    return () => clearTimeout(timer);
+  }, [targetId, refreshSignal, reload]);
+
+  // The browser extension records pages in another tab, so look again when this one comes back.
+  useEffect(() => {
+    if (!targetId || typeof document === 'undefined') return undefined;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') reload();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [targetId, reload]);
+
   // Poll at most every 10 seconds while child targets are actively running.
   useEffect(() => {
     if (!targetId || !hasRunningChildren) return undefined;
@@ -130,9 +154,13 @@ export function useTargetProgressState({
         if (!data || typeof data !== 'object') {
           throw new Error('Invalid progress response');
         }
-        if (tid === targetId) {
+        if (tid === targetIdRef.current) {
+          // A reload that started before this mark was saved must not bring the old state back.
+          reqSeqRef.current += 1;
+          setLoading(false);
+          setError(null);
           setProgress(data);
-        } else {
+        } else if (tid !== targetId) {
           setChildProgressMap((prev) => ({ ...prev, [tid]: data }));
           // Also refresh the active parent target since its nested average may have changed.
           reload();

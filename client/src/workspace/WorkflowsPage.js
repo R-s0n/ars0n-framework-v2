@@ -312,6 +312,10 @@ export default function WorkflowsPage({ onOpenEditor }) {
             {customWorkflows.map((wf) => {
               const totalBaseSteps = WORKFLOWS[wf.base]?.sections?.length || 0;
               const onCount = Array.isArray(wf.steps) ? wf.steps.length : 0;
+              // Steps by hand and nested workflows are not part of the original's step count.
+              const stepsText = wf.steps?.some((s) => s.kind)
+                ? countOf(onCount, 'steps')
+                : `${onCount} of ${totalBaseSteps} steps`;
               const usedText =
                 wf.usage_count === 1
                   ? 'used by 1 target'
@@ -321,7 +325,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                   <div className="af-wf-row-main">
                     <div className="af-wf-row-name">{wf.name}</div>
                     <div className="af-wf-row-sub">
-                      {`Cloned from ${baseLabelOf(wf.base)} · ${onCount} of ${totalBaseSteps} steps · ${usedText}`}
+                      {`Cloned from ${baseLabelOf(wf.base)} · ${stepsText} · ${usedText}`}
                       {Array.isArray(wf.used_in) && wf.used_in.length > 0
                         ? ` · inside ${wf.used_in.join(', ')}`
                         : ''}

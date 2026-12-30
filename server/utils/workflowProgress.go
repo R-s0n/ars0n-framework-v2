@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -169,17 +170,21 @@ type progressBatchData struct {
 	candidatesByParent map[string][]string // "<parentID>|<childType>" -> normalized values
 
 	// Marks & tool preferences
-	marksByTarget      map[string]map[string]progressMarkRow            // targetID -> stepKey (item=="") -> mark
-	itemMarksByTarget  map[string]map[string]map[string]progressMarkRow // targetID -> stepKey -> item -> mark
-	globalTurnedOff    map[string]bool
-	turnedOffByTarget  map[string]map[string]bool
+	marksByTarget     map[string]map[string]progressMarkRow            // targetID -> stepKey (item=="") -> mark
+	itemMarksByTarget map[string]map[string]map[string]progressMarkRow // targetID -> stepKey -> item -> mark
+	globalTurnedOff   map[string]bool
+	turnedOffByTarget map[string]map[string]bool
 
 	// Per-target scan & proof summaries
-	scanDone           map[string]map[string]scanFinishSummary // targetID -> kind -> summary
-	vectorDone         map[string]map[string]time.Time         // targetID -> "<category>|<tool>" -> latest finish
-	manualCrawlDone    map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
-	consolidateSubAt   map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
-	dataPresent        map[string]map[string]bool              // targetID -> dataKey -> exists
+	scanDone         map[string]map[string]scanFinishSummary // targetID -> kind -> summary
+	vectorDone       map[string]map[string]time.Time         // targetID -> "<category>|<tool>" -> latest finish
+	manualCrawlDone  map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
+	consolidateSubAt map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
+	dataPresent      map[string]map[string]bool              // targetID -> dataKey -> exists
+
+	// Lessons that nested workflows may still unfold on the target being computed. Saving refuses a
+	// workflow past the limit, but an imported database was not saved through that check.
+	unfoldLeft int
 }
 
 func newProgressBatchData(cat *ClientCatalog) *progressBatchData {
@@ -1413,10 +1418,12 @@ func (d *progressBatchData) computeTarget(targetID string, cache map[string]*Tar
 }
 
 func (d *progressBatchData) computeTargetAtDepth(targetID string, depth int, cache map[string]*TargetProgress, visiting map[string]bool) *TargetProgress {
-	if depth == 1 {
-		if cached, ok := cache[targetID]; ok {
-			return cached
-		}
+	cacheKey := targetID
+	if depth > 1 {
+		cacheKey = targetID + "@" + strconv.Itoa(depth) // a deeper start cuts nested workflows off sooner
+	}
+	if cached, ok := cache[cacheKey]; ok {
+		return cached
 	}
 	target, ok := d.targetsByID[targetID]
 	if !ok {
@@ -1432,11 +1439,13 @@ func (d *progressBatchData) computeTargetAtDepth(targetID string, depth int, cac
 	if target.WorkflowID != "" {
 		visitedWf[target.WorkflowID] = true
 	}
+	outerLeft := d.unfoldLeft
+	d.unfoldLeft = maxWorkflowUnfoldedLessons
+	defer func() { d.unfoldLeft = outerLeft }()
+
 	sections, activeWfID := d.effectiveSectionsFor(target)
 	res := d.evaluateWorkflowOnTarget(target, sections, activeWfID, depth, cache, visiting, visitedWf)
-	if depth == 1 {
-		cache[targetID] = res
-	}
+	cache[cacheKey] = res
 	return res
 }
 
@@ -1774,9 +1783,10 @@ func (d *progressBatchData) evaluateNestedCustomWorkflow(
 		return lp, false
 	}
 	childSections, childWfID := d.effectiveSectionsForWorkflow(target.Type, refID)
-	if childWfID == nil {
+	if childWfID == nil || len(childSections) > d.unfoldLeft {
 		return lp, false
 	}
+	d.unfoldLeft -= len(childSections)
 
 	nextVisited := make(map[string]bool, len(visitedWf)+1)
 	for k, v := range visitedWf {

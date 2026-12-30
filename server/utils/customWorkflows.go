@@ -27,6 +27,10 @@ const (
 	maxWorkflowNestingLevels   = 5
 	maxManualStepNoteRunes     = 2000
 
+	// Lessons in one workflow, counting every workflow inside it. Five levels of 100 steps that all
+	// name the next workflow fit in a 23 KB file and unfold to 10^10 lessons.
+	maxWorkflowUnfoldedLessons = 500
+
 	// Single advisory lock key ("ars0n_wf") serializing every workflow graph mutation,
 	// import, delete, and target/child workflow depth check inside its transaction.
 	customWorkflowGraphLockKey int64 = 0x617273306e5f7766
@@ -277,7 +281,8 @@ func loadAllWorkflowsTx(ctx context.Context, tx pgx.Tx) (map[string]CustomWorkfl
 
 type wfGraphEdge struct {
 	targetID      string
-	defaultHeight int // > 0 when referencing a built-in default workflow instead of a custom UUID
+	defaultHeight int  // > 0 when referencing a built-in default workflow instead of a custom UUID
+	sameTarget    bool // its lessons are worked on the same target, so they count toward the parent
 }
 
 func workflowOutgoingEdges(wf CustomWorkflow) []wfGraphEdge {
@@ -286,7 +291,7 @@ func workflowOutgoingEdges(wf CustomWorkflow) []wfGraphEdge {
 		kind := strings.ToLower(strings.TrimSpace(st.Kind))
 		if kind == "workflow" {
 			if st.WorkflowID != nil && strings.TrimSpace(*st.WorkflowID) != "" {
-				edges = append(edges, wfGraphEdge{targetID: strings.TrimSpace(*st.WorkflowID)})
+				edges = append(edges, wfGraphEdge{targetID: strings.TrimSpace(*st.WorkflowID), sameTarget: true})
 			}
 			continue
 		}
@@ -356,6 +361,7 @@ func validateWorkflowGraphTx(
 	// color: 0 = unvisited, 1 = visiting, 2 = done
 	color := make(map[string]int, len(allWfs))
 	heights := make(map[string]int, len(allWfs))
+	sizes := make(map[string]int, len(allWfs)) // lessons with everything unfolded, stops counting past the limit
 
 	var dfs func(id string) (int, string)
 	dfs = func(id string) (int, string) {
@@ -365,6 +371,7 @@ func validateWorkflowGraphTx(
 		color[id] = 1
 		wf := allWfs[id]
 		h := 1
+		size := len(wf.Steps)
 		for _, edge := range workflowOutgoingEdges(wf) {
 			if edge.defaultHeight > 0 {
 				if 1+edge.defaultHeight > h {
@@ -386,9 +393,13 @@ func validateWorkflowGraphTx(
 			if 1+ch > h {
 				h = 1 + ch
 			}
+			if edge.sameTarget {
+				size = min(size+sizes[edge.targetID], maxWorkflowUnfoldedLessons+1)
+			}
 		}
 		color[id] = 2
 		heights[id] = h
+		sizes[id] = size
 		return h, ""
 	}
 
@@ -438,7 +449,17 @@ func validateWorkflowGraphTx(
 		}
 	}
 
-	// Report any ancestor workflow that exceeds maxWorkflowNestingLevels first, then overridden workflows.
+	tooBig := func(id string) string {
+		if h := heights[id]; h > maxWorkflowNestingLevels {
+			return fmt.Sprintf("%s would be %d levels deep. The limit is %d.", allWfs[id].Name, h, maxWorkflowNestingLevels)
+		}
+		if sizes[id] > maxWorkflowUnfoldedLessons {
+			return fmt.Sprintf("%s would hold more than %d lessons, counting the workflows inside it.", allWfs[id].Name, maxWorkflowUnfoldedLessons)
+		}
+		return ""
+	}
+
+	// Report any ancestor workflow that exceeds a limit first, then overridden workflows.
 	for _, id := range sortedIDs {
 		if _, isOver := overrides[id]; isOver {
 			continue
@@ -446,16 +467,16 @@ func validateWorkflowGraphTx(
 		if len(overrides) > 0 && !reachesOverride[id] {
 			continue
 		}
-		if h := heights[id]; h > maxWorkflowNestingLevels {
-			return http.StatusBadRequest, fmt.Sprintf("%s would be %d levels deep. The limit is %d.", allWfs[id].Name, h, maxWorkflowNestingLevels)
+		if msg := tooBig(id); msg != "" {
+			return http.StatusBadRequest, msg
 		}
 	}
 	for _, id := range sortedIDs {
 		if _, isOver := overrides[id]; !isOver {
 			continue
 		}
-		if h := heights[id]; h > maxWorkflowNestingLevels {
-			return http.StatusBadRequest, fmt.Sprintf("%s would be %d levels deep. The limit is %d.", allWfs[id].Name, h, maxWorkflowNestingLevels)
+		if msg := tooBig(id); msg != "" {
+			return http.StatusBadRequest, msg
 		}
 	}
 
@@ -560,8 +581,12 @@ func ValidateChildWorkflowDepthTx(ctx context.Context, tx pgx.Tx, parentID, chil
 	}
 
 	// Compute height of childWorkflowID with cycle guard.
+	known := map[string]int{}
 	var heightOf func(id string, visiting map[string]bool) int
 	heightOf = func(id string, visiting map[string]bool) int {
+		if h, ok := known[id]; ok {
+			return h
+		}
 		if visiting[id] {
 			return 1
 		}
@@ -583,6 +608,7 @@ func ValidateChildWorkflowDepthTx(ctx context.Context, tx pgx.Tx, parentID, chil
 				h = 1 + ch
 			}
 		}
+		known[id] = h
 		return h
 	}
 	wfHeight := heightOf(childWorkflowID, map[string]bool{})

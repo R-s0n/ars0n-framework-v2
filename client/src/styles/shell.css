@@ -5224,6 +5224,10 @@ html.af-resizing-col * {
   color: var(--text-secondary);
 }
 
+.af-rail-target-lessons > .af-rail-row-main.is-current {
+  background: var(--rail-active-bg);
+}
+
 .af-rail-row-copy {
   flex: 1 1 0;
   min-width: 0;
@@ -5267,6 +5271,12 @@ html.af-resizing-col * {
 
 .af-rail-row-sub.is-wf {
   color: var(--text-muted-strong);
+}
+
+.af-rail-row-sub.is-wf > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .af-rail-row-pct {
@@ -5843,6 +5853,19 @@ html.af-resizing-col * {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+@media (min-width: 900px) {
+  .af-nested-row > .af-nested-row-actions {
+    min-width: 188px;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 640px) {
+  .af-nested-hero-stat {
+    text-align: left;
+  }
 }
 
 .af-nested-search-bar {
