@@ -5510,6 +5510,7 @@ function App() {
           manualCrawlRefreshTimeoutRef.current = setTimeout(() => {
             loadManualCrawlMetrics();
             loadWaitingHosts();
+            loadFlowCardMetrics();
           }, 3000);
         }
         manualCrawlWasLiveRef.current = hasLive;
@@ -5667,8 +5668,8 @@ function App() {
   // so the repeater is never handed two different requests in one commit.
   const [repeaterRawRequest, setRepeaterRawRequest] = useState(null);
 
-  // The four numbers above those five buttons. Null until the first read lands, which the card
-  // renders as n/a rather than as four zeroes: a card that says 0 before it has asked is a card that
+  // The numbers on the flow cards and on the Replay requests card. Null until the first read lands, which the card
+  // renders as n/a rather than as zeroes: a card that says 0 before it has asked is a card that
   // tells the operator there is nothing here on every single page load.
   const [flowCardMetrics, setFlowCardMetrics] = useState(null);
 
@@ -5726,7 +5727,7 @@ function App() {
       if (DETECT_TERMINAL.has(s.status)) {
         stopDetectPolling();
         setDetectStarting(false);
-        // The run wrote captures and flows, so the card's four numbers are stale until re-read.
+        // The run wrote captures and flows, so the numbers on the cards are stale until re-read.
         loadFlowCardMetrics();
       }
     } catch {
@@ -7735,6 +7736,8 @@ function App() {
     isInvestigatingFQDNs,
     isConsolidatingEndpoints,
     isConsolidatingAttackVectors,
+    showReplayRequestsModal,
+    showRequestFlowBuilderModal,
   ].join('|');
   const targetProgressState = useTargetProgressState({
     targetId: activeTarget?.id || null,

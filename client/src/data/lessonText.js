@@ -327,7 +327,7 @@ export const LESSON_TEXT = {
 
   // ---- URL workflow (24 lessons) ----
   'url/starting-point': {
-    why: 'Walk through the application yourself first so you understand how it behaves, then check how routing and rate limits react.',
+    why: 'Walk through the application yourself and change a few of its requests by hand, so you understand how it behaves. Then check how routing and rate limits react.',
     won: (n) =>
       Number(n) > 0
         ? `You captured ${formatCount(n)} ${Number(n) === 1 ? 'endpoint' : 'endpoints'} and checked how the target responds.`
@@ -336,6 +336,10 @@ export const LESSON_TEXT = {
       'url/starting-point/manual-crawl': {
         line: 'Browse the app by hand with the extension to record real pages and API calls.',
         look: 'adjacent hosts and auth endpoints that appeared while clicking through.',
+      },
+      'url/starting-point/replay-requests': {
+        line: 'Pick a recorded request, change one thing, send it and compare the answers.',
+        look: 'answers that change with an ID, a header or a parameter.',
       },
       'url/starting-point/waf-probe': {
         line: 'Checks host routing, firewall behavior and safe request rates.',
@@ -350,6 +354,10 @@ export const LESSON_TEXT = {
       'url/request-flows/flow-detection': {
         line: 'Groups your captured requests into ordered flows you can replay and edit.',
         look: 'flows that change account state, roles or ownership.',
+      },
+      'url/request-flows/flow-builder': {
+        line: 'Copy a detected flow or start a new one, change its steps and send them in your order.',
+        look: 'steps that still work when you skip, repeat or reorder them.',
       },
     },
   },

@@ -15,6 +15,7 @@ The first public beta of version 2. This is what the framework will look like wh
 #### Highlights
 - **A new workspace.** The Company, Wildcard and URL workflows are trees of steps with one clear next step. A Company hands its root domains to Wildcard targets, and a Wildcard hands its live servers to URL targets. You can build your own workflows and share them as a file.
 - **Pick a server to test.** The port scan's servers come with a name, a picture, their points and the clues behind them, as a list or as pictures. A server that only shows its page when asked for the name in its certificate is found and marked. The name and the IP address belong to the same target, also in the browser extension. See [URL workflow](../workflows/company/url-workflow.md).
+- **Test by hand.** Every recorded request is in **Replay requests**, right after the crawl: change it, send it and compare the answers. The **Flow builder** sends requests in your own order, so you can test the logic of an app.
 - **Activity and AI mode.** The Activity panel shows what is running and everything that ran before. AI mode is a full page view of an assistant at work: every step it takes, the scans it starts and the results coming in.
 - **AI assistants.** 163 tools over MCP for Claude Code, Codex and others, with sign-in in the browser. Add `?tools=company`, `wildcard`, `url` or `core` to the address to load only the tools you need.
 - **Help inside the app.** More than 200 pages of documentation, a Help panel that follows the step you are on, and a fix for each common error message.

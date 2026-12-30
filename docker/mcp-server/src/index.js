@@ -1408,7 +1408,7 @@ A flag that the framework sets itself is refused when you save it, and so are an
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('get_flow_metrics', `The four numbers above the Request Flow Replay buttons: sendable endpoints of everything discovered, detected flows, built flows, saved repeater versions. A number that could not be read is reported as unavailable, never as zero.`, getFlowMetricsSchema.shape, async (params) => {
+  server.tool('get_flow_metrics', `The numbers on the flow cards and on the Replay requests card: sendable endpoints of everything discovered, detected flows, built flows, saved repeater versions. A number that could not be read is reported as unavailable, never as zero.`, getFlowMetricsSchema.shape, async (params) => {
     const result = await getFlowMetrics(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });

@@ -4,8 +4,8 @@ import SingleRequestPane from '../components/SingleRequestPane';
 
 // Replay Requests: the repeater, on its own.
 //
-// It used to be a tab inside Request Flow Replay. It is now one of the four buttons on the Request
-// Flow Replay row and owns a modal of its own, so this file is chrome and one handover, nothing
+// It has a card of its own in the starting point of the URL workflow, right after Manual crawling,
+// and owns a modal of its own, so this file is chrome and one handover, nothing
 // else. Every behaviour of the repeater lives in SingleRequestPane and is unchanged by the split:
 // the sitemap and its query language, the byte-exact request editor, the raw response, the versions
 // column, the line-ending view that is display only, and raw mode.

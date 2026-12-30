@@ -372,7 +372,7 @@
       "inputs": [
         "target_id"
       ],
-      "summary": "The four numbers above the Request Flow Replay buttons: sendable endpoints of everything discovered, detected flows, built flows, saved repeater versions."
+      "summary": "The numbers on the flow cards and on the Replay requests card: sendable endpoints of everything discovered, detected flows, built flows, saved repeater versions."
     },
     {
       "name": "get_methodology",

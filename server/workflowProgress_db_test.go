@@ -700,3 +700,65 @@ func TestWorkflowProgress500ChildrenBatchedQueriesAndSpeed(t *testing.T) {
 	t.Logf("500-child progress: %d queries in %v (company=%d%%, url-workflow=%d%%)",
 		qCount.Load(), elapsed, prog.Percent, uwf.Percent)
 }
+
+// The repeater and the flow builder finish their step with the first request that is really sent:
+// opening a recorded request, or building a flow, does not.
+func TestTestingByHandFinishesItsStepsWhenARequestIsSent(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	userID, targetID, versionID, flowID := uuid.New().String(), uuid.New().String(), uuid.New().String(), uuid.New().String()
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, targetID)
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	})
+	exec := func(q string, args ...interface{}) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Hand Tester', 'member')`, userID, "hand-"+userID[:8]+"@test.local")
+	exec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility, created_by) VALUES ($1, 'URL', 'Passive', 'https://app.northwind.example', false, 'workspace', $2)`, targetID, userID)
+	exec(`INSERT INTO replay_request_versions (id, scope_target_id, raw_request, is_original) VALUES ($1, $2, 'GET / HTTP/1.1', true)`, versionID, targetID)
+	exec(`INSERT INTO request_flows (id, scope_target_id, name) VALUES ($1, $2, 'Checkout')`, flowID, targetID)
+	exec(`INSERT INTO request_flow_steps (id, request_flow_id, step_order, raw_request) VALUES ($1, $2, 0, 'GET / HTTP/1.1')`, uuid.New().String(), flowID)
+	exec(`INSERT INTO request_flow_runs (id, request_flow_id, started_at, requests_sent) VALUES ($1, $2, NOW(), 0)`, uuid.New().String(), flowID)
+
+	user := &utils.AuthUser{ID: userID, Email: "hand@test.local", Role: "member", AuthMethod: "session", CSRFToken: "tok"}
+	states := func() (replay, builder string) {
+		t.Helper()
+		code, p, body := getProgressHTTP(t, r, targetID, user)
+		if code != http.StatusOK {
+			t.Fatalf("GET /progress = %d: %s", code, body)
+		}
+		start := findLesson(t, p, "starting-point")
+		if len(start.Steps) != 3 || start.Steps[0].Key != "url/starting-point/manual-crawl" ||
+			start.Steps[1].Key != "url/starting-point/replay-requests" || start.Steps[2].Key != "url/starting-point/waf-probe" {
+			t.Fatalf("steps of the starting point: %+v", start.Steps)
+		}
+		return start.Steps[1].State, findStep(t, findLesson(t, p, "request-flows"), "url/request-flows/flow-builder").State
+	}
+	if replay, builder := states(); replay != "todo" || builder != "todo" {
+		t.Fatalf("nothing was sent, but replay = %s and builder = %s", replay, builder)
+	}
+	exec(`UPDATE replay_request_versions SET response_status = 200, response_at = NOW() WHERE id = $1`, versionID)
+	if replay, builder := states(); replay != "done" || builder != "todo" {
+		t.Fatalf("after a replay: replay = %s, builder = %s", replay, builder)
+	}
+	exec(`INSERT INTO request_flow_runs (id, request_flow_id, started_at, requests_sent) VALUES ($1, $2, NOW(), 1)`, uuid.New().String(), flowID)
+	if _, builder := states(); builder != "done" {
+		t.Fatalf("after a run that sent a request: builder = %s", builder)
+	}
+
+	rec := execJSONReq(t, r, http.MethodGet, "/flow-metrics/"+targetID, nil, user)
+	var m utils.FlowCardMetrics
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatalf("GET /flow-metrics = %d: %s", rec.Code, rec.Body.String())
+	}
+	if m.Versions.Value == nil || *m.Versions.Value != 0 || m.Versions.Parts["sent"] != 1 || m.Versions.Parts["recorded"] != 0 {
+		t.Fatalf("numbers of the Replay requests card: %+v", m.Versions)
+	}
+	if m.BuiltFlows.Value == nil || *m.BuiltFlows.Value != 1 || m.BuiltFlows.Parts["steps"] != 1 || m.BuiltFlows.Parts["runs"] != 1 {
+		t.Fatalf("numbers of the Flow builder card: %+v", m.BuiltFlows)
+	}
+}

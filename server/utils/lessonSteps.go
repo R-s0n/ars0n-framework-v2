@@ -98,6 +98,8 @@ type LessonStepDef struct {
 	VectorTool     string   // vector_scans.tool for the 12 URL attack lessons
 	VectorCategory string   // vector_scans.category for the 12 URL attack lessons
 	ManualCrawl    bool     // true for url/starting-point/manual-crawl (crawl session >=1 req OR mark)
+	RequestReplay  bool     // true for url/starting-point/replay-requests (a saved request was sent OR mark)
+	BuiltFlowRun   bool     // true for url/request-flows/flow-builder (a built flow sent a request OR mark)
 	AllowsUserDone bool     // true only when the user may mark state="done" via PUT /progress/marks
 }
 
@@ -309,10 +311,28 @@ var BuiltinLessonSteps = map[string][]LessonStepDef{
 			ManualCrawl:    true,
 			AllowsUserDone: true,
 		},
+		{
+			Key:            "url/starting-point/replay-requests",
+			Workflow:       "url",
+			Section:        "starting-point",
+			ToolKey:        "replay-requests",
+			Type:           "hand",
+			RequestReplay:  true,
+			AllowsUserDone: true,
+		},
 		lessonScanStep("url", "starting-point", "waf-probe", "waf-probe", "waf_probe", "waf_probe_run"),
 	},
 	"url/request-flows": {
 		lessonScanStep("url", "request-flows", "flow-detection", "flow-detection", "flow_detection"),
+		{
+			Key:            "url/request-flows/flow-builder",
+			Workflow:       "url",
+			Section:        "request-flows",
+			ToolKey:        "flow-builder",
+			Type:           "hand",
+			BuiltFlowRun:   true,
+			AllowsUserDone: true,
+		},
 	},
 	"url/authentication": {
 		lessonHandStep("url", "authentication", "authentication", "authentication"),

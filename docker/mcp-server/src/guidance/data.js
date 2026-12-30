@@ -1344,7 +1344,7 @@ module.exports = {
 
   get_flow_metrics: {
     step: S_BYPASS,
-    tool: 'The four numbers above the Request Flow Replay buttons: sendable endpoints of everything ' +
+    tool: 'The numbers on the flow cards and on the Replay requests card: sendable endpoints of everything ' +
       'discovered, detected flows, built flows and saved repeater versions.',
     lies: 'A number that could not be read is reported as UNAVAILABLE, never as zero, because this ' +
       'estate has repeatedly shipped fields named like a corpus total that were really an artefact ' +

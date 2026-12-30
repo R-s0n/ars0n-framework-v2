@@ -878,7 +878,9 @@ export default function ToolCard({
                 title={structuredActions.primary.title}
                 onClick={structuredActions.primary.onClick}
               >
-                {isStaleDone ? (isHand ? 'Do it again' : 'Run again') : structuredActions.primary.label}
+                {isStaleDone && !structuredActions.primary.keepLabel
+                  ? (isHand ? 'Do it again' : 'Run again')
+                  : structuredActions.primary.label}
               </Button>
             )}
 
