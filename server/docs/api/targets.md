@@ -7,7 +7,7 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **69** (from 817 registered API bindings).
+Total endpoints in this group: **72** (from 830 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -29,6 +29,9 @@ Total endpoints in this group: **69** (from 817 registered API bindings).
 | `POST` | `/api/scopetarget/{id}/activate` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scopetarget/{id}/children` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/scopetarget/{id}/children` | Target editor, owner, or admin (api:write) |
+| `GET` | `/api/scopetarget/{id}/custom-tools/runs` | Target viewer, editor, owner, or admin (api:read) |
+| `GET` | `/api/scopetarget/{id}/custom-tools/runs/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
+| `POST` | `/api/scopetarget/{id}/custom-tools/{tool_id}/run` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scopetarget/{id}/data` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/scopetarget/{id}/members` | Target editor, owner, or admin (api:write) |
 | `DELETE` | `/api/scopetarget/{id}/members/{user_id}` | Target editor, owner, or admin (api:write) |

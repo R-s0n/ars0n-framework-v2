@@ -25,7 +25,8 @@ summary: Combine built-in lessons, steps by hand, and other workflows into a reu
    - Give it a title (up to 36 characters) and plain-text instructions (up to 2,000 characters).
    - Instructions are always shown as plain text (no Markdown, HTML, or clickable links) so shared workflow files stay safe to read.
    - Inside a target workspace, a step by hand has a single **Mark as done** button (plus **Skip**).
-4. Click **Add another workflow** to nest another custom workflow of the same target type directly inside this one (worked on the same target):
+4. Click **Your own step** to add a custom step (`kind: "custom"`) for your own Docker tools (either a blank step or an independent copy of a step template from **Library**), or select any built-in step and use **Add your own tool** in the inspector to attach tools that fit this workflow's target type. Per-step setting values are saved on the workflow step.
+5. Click **Add another workflow** to nest another custom workflow of the same target type directly inside this one (worked on the same target):
    - Workflows that cannot be added (because they are a different target type, would create a loop, or would exceed 5 levels) stay listed with the exact reason they are disabled.
    - Nested workflows appear in the step list as raised stacked boxes. Click the chevron to preview their lessons read-only, or click **Open this workflow** to edit the inner workflow directly.
 5. Reorder or group steps inside the workflow (up to 3 step levels, 100 steps, and 64 KB per workflow):
@@ -63,6 +64,7 @@ summary: Combine built-in lessons, steps by hand, and other workflows into a reu
 ## Related pages
 
 - [How workflows work](./how-workflows-work.md)
+- [Bring your own tool](./bring-your-own-tool.md)
 - [A workflow inside a workflow](./a-workflow-inside-a-workflow.md)
 - [Scan a wildcard automatically](../guides/scan-a-wildcard-automatically.md)
 - [Files it reads and writes](../reference/files-it-reads-and-writes.md)

@@ -104,6 +104,29 @@ export function resolveEffectiveWorkflow(
       continue;
     }
 
+    if (kind === 'custom') {
+      const title =
+        typeof step.title === 'string' && step.title.trim().length > 0
+          ? step.title.trim().slice(0, 36)
+          : step.id;
+      const tools = Array.isArray(step.tools)
+        ? step.tools.filter((t) => t && typeof t.tool_id === 'string' && t.tool_id.trim())
+        : [];
+      includedIds.add(step.id);
+      resolvedSections.push({
+        id: step.id,
+        workflow: baseWf.workflow,
+        kind: 'custom',
+        parent,
+        title,
+        note: typeof step.note === 'string' ? step.note.slice(0, MAX_MANUAL_NOTE_LEN) : '',
+        tools,
+        sourceWorkflowId: customWorkflow.id || null,
+        jobs: [],
+      });
+      continue;
+    }
+
     if (kind === 'workflow') {
       const refId = step.workflow_id || null;
       const refWf = refId ? wfMap.get(refId) : null;
@@ -145,6 +168,9 @@ export function resolveEffectiveWorkflow(
     const offTools = Array.isArray(step.off_tools)
       ? new Set(step.off_tools.filter((t) => typeof t === 'string' && t.trim()))
       : new Set();
+    const ownTools = Array.isArray(step.own_tools)
+      ? step.own_tools.filter((t) => t && typeof t.tool_id === 'string' && t.tool_id.trim())
+      : [];
 
     includedIds.add(baseSec.id);
     resolvedSections.push({
@@ -152,6 +178,8 @@ export function resolveEffectiveWorkflow(
       parent,
       title,
       offTools,
+      ownTools,
+      sourceWorkflowId: customWorkflow.id || null,
       workflowId: step.workflow_id || null,
     });
   }
@@ -161,7 +189,7 @@ export function resolveEffectiveWorkflow(
     for (const s of secs) {
       if (s.kind === 'custom-workflow' && s.nestedWorkflow) {
         collectIncludedBuiltIn(s.nestedWorkflow.sections || [], out);
-      } else if (s.kind !== 'manual') {
+      } else if (s.kind !== 'manual' && s.kind !== 'custom') {
         out.add(s.id);
       }
     }
@@ -397,14 +425,20 @@ export function validateCustomWorkflowDraft(
     depthById.set(step.id, depth);
 
     const stepTitle = String(step.title || baseSec?.title || '').trim();
-    if (kind === 'manual' && stepTitle.length < 1) {
-      errors.push('Every step by hand needs a title.');
+    if ((kind === 'manual' || kind === 'custom') && stepTitle.length < 1) {
+      errors.push('Every custom step needs a title.');
     }
     if (stepTitle.length > 36) {
       errors.push(`Step title "${stepTitle}" exceeds 36 characters.`);
     }
-    if (kind === 'manual' && String(step.note || '').length > MAX_MANUAL_NOTE_LEN) {
+    if ((kind === 'manual' || kind === 'custom') && String(step.note || '').length > MAX_MANUAL_NOTE_LEN) {
       errors.push(`Note on "${stepTitle}" exceeds ${MAX_MANUAL_NOTE_LEN} characters.`);
+    }
+    if (kind === 'custom') {
+      if (Array.isArray(step.tools) && step.tools.length > 20) {
+        errors.push(`"${stepTitle}" has more than 20 tools.`);
+      }
+      continue;
     }
     if (kind === 'workflow') {
       if (step.workflow_id) {
@@ -459,10 +493,12 @@ function serializeStepForExport(s) {
     parent: s.parent || null,
   };
   const kind = String(s.kind || '').toLowerCase();
-  if (kind === 'manual' || kind === 'workflow') entry.kind = kind;
+  if (kind === 'manual' || kind === 'workflow' || kind === 'custom') entry.kind = kind;
   if (s.title) entry.title = s.title;
-  if (kind === 'manual' && s.note) entry.note = s.note;
+  if ((kind === 'manual' || kind === 'custom') && s.note) entry.note = s.note;
+  if (kind === 'custom' && Array.isArray(s.tools) && s.tools.length > 0) entry.tools = s.tools;
   if (kind === '' && Array.isArray(s.off_tools) && s.off_tools.length > 0) entry.off_tools = s.off_tools;
+  if (kind === '' && Array.isArray(s.own_tools) && s.own_tools.length > 0) entry.own_tools = s.own_tools;
   if (s.workflow_id) entry.workflow_id = s.workflow_id;
   return entry;
 }

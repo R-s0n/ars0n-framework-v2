@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Button, Callout, TreeGuides, confirmDialog } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
+import { useAuth } from '../contexts/AuthContext';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
 import { countOf, formatCount } from '../utils/formatters';
 import { WORKFLOWS, getSection } from './sections';
@@ -62,6 +63,7 @@ function downloadWorkflowJson(wf, allCustomWorkflows) {
  */
 export default function WorkflowsPage({ onOpenEditor }) {
   const ws = useWorkspace();
+  const { customToolsEnabled } = useAuth();
   const customWorkflows = useMemo(
     () => (Array.isArray(ws.customWorkflows) ? ws.customWorkflows : []),
     [ws.customWorkflows]
@@ -232,6 +234,15 @@ export default function WorkflowsPage({ onOpenEditor }) {
           >
             Import a workflow
           </Button>
+          {customToolsEnabled && (
+            <Button
+              tier="secondary"
+              size="lg"
+              href="#/library"
+            >
+              Library
+            </Button>
+          )}
         </div>
       </header>
 

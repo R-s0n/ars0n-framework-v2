@@ -7,7 +7,7 @@ summary: Wordlists, runs and results.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **30** (from 817 registered API bindings).
+Total endpoints in this group: **30** (from 830 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

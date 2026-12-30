@@ -14,6 +14,7 @@ import {
 } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { LockedStepPanel, UnlockBanner } from './shared/LockedStepPanel';
+import CustomToolStepRows from './shared/CustomToolStepRows';
 import { SectionOffToolsProvider } from '../contexts/SectionOffToolsContext';
 import { LessonStepProvider } from '../contexts/LessonStepContext';
 import { getLessonText } from '../data/lessonText';
@@ -305,6 +306,64 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     );
   }
 
+  // Custom step with user-added tools (kind: "custom").
+  if (section.kind === 'custom') {
+    const isDone = lessonProgress?.state === 'done';
+    const lpByPath = new Map(siblingLessonsProgress.map((l) => [l.path, l]));
+    const curIdx = orderedSections.findIndex((s) => s.id === section.id);
+    const nextAfterCustom = isDone
+      ? orderedSections.slice(curIdx + 1).find((s) => {
+          const lp = lpByPath.get(s.id);
+          return !lp || (lp.state === 'open' && !lp.locked);
+        }) || null
+      : null;
+
+    return (
+      <div className="af-section-pane" data-section={resolvedPath}>
+        {unlockBanner}
+        {ancestorCrumb}
+        <SectionHeader
+          section={section}
+          workflow={containingWorkflow}
+          ws={ws}
+          lessonProgress={lessonProgress}
+          hrefForSection={hrefForSibling}
+        />
+
+        <div className="af-lesson-layout">
+          <div className="af-lesson-main">
+            {section.note && (
+              <div className="af-manual-note-box" data-testid="custom-step-note">
+                <p className="af-manual-note-text">{section.note}</p>
+              </div>
+            )}
+
+            <CustomToolStepRows
+              targetId={targetId}
+              workflowId={section.sourceWorkflowId || containingWorkflow?.customWorkflowId || ''}
+              sectionId={section.id}
+              isCustomSection
+              workflowKey={workflow.workflow}
+              toolRefs={section.tools || []}
+              lessonProgress={lessonProgress}
+              onSetMark={runSetMark}
+            />
+
+            {isDone && (
+              <LessonCompleteBanner
+                message={`You finished ${section.title}.`}
+                nextLabel={nextAfterCustom ? `Next: ${nextAfterCustom.title}` : ''}
+                nextHref={nextAfterCustom ? hrefForSibling(nextAfterCustom.id) : ''}
+              />
+            )}
+          </div>
+        </div>
+
+        <Pager workflow={containingWorkflow} sectionId={section.id} hrefForSection={hrefForSibling} />
+      </div>
+    );
+  }
+
   // Custom step by hand (kind: "manual"): strictly plain-text title and note (NO Markdown, NO HTML, NO links).
   if (section.kind === 'manual') {
     const stepKey = section.manualStepKey;
@@ -493,6 +552,22 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                 </LessonStepProvider>
               </SectionOffToolsProvider>
             ) : null}
+
+            {Array.isArray(section.ownTools) && section.ownTools.length > 0 && (
+              <div className="af-ct-own-tools-section">
+                <CustomToolStepRows
+                  targetId={targetId}
+                  workflowId={section.sourceWorkflowId || containingWorkflow?.customWorkflowId || ''}
+                  sectionId={section.id}
+                  isCustomSection={false}
+                  workflowKey={workflow.workflow}
+                  toolRefs={section.ownTools}
+                  lessonProgress={lessonProgress}
+                  onSetMark={runSetMark}
+                  startIndex={(lessonProgress?.steps?.length || 0) - section.ownTools.length + 1}
+                />
+              </div>
+            )}
 
             {lessonProgress?.state === 'done' && (
               <LessonCompleteBanner

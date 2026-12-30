@@ -24,6 +24,8 @@ const ActivityPage = lazy(() => import('../activity/ActivityPage'));
 const AiModePage = lazy(() => import('../activity/AiModePage'));
 const WorkflowsPage = lazy(() => import('../workspace/WorkflowsPage'));
 const WorkflowEditorPage = lazy(() => import('../workspace/WorkflowEditorPage'));
+const LibraryPage = lazy(() => import('../workspace/LibraryPage'));
+const AddCustomToolPage = lazy(() => import('../workspace/AddCustomToolPage'));
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
 /**
@@ -85,8 +87,9 @@ function AppShellInner({
   const isDocs = route?.view === 'docs';
   const isTools = route?.view === 'tools';
   const isWorkflows = route?.view === 'workflows';
+  const isLibrary = route?.view === 'library';
   const isActivity = route?.view === 'activity';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && !isActivity && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && !isLibrary && !isActivity && route?.view !== 'targets' && Boolean(activeWorkflowDef);
   const helpOpen = Boolean(helpPanel?.open) && !isDocs;
 
   const helpWidthRef = useRef(432);
@@ -122,7 +125,7 @@ function AppShellInner({
     '--help-w': `${helpPane.width}px`,
   };
 
-  const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows || isActivity
+  const workDataView = isGlobalScans || isKnowledgeBase || isDocs || isTools || isWorkflows || isLibrary || isActivity
     ? route.view
     : isEmpty || isLoading || isError
       ? 'empty'
@@ -131,7 +134,27 @@ function AppShellInner({
         : 'workspace';
 
   let paneContent = null;
-  if (isWorkflows) {
+  if (isLibrary) {
+    const sub = String(route?.sectionId || '');
+    const isAddTool = sub === 'add-tool';
+    const editToolId = sub.startsWith('tools/') ? sub.slice(6) : null;
+    paneContent = isAddTool || editToolId ? (
+      <Suspense fallback={<LoadingState message="Loading tool editor…" />}>
+        <AddCustomToolPage
+          toolId={editToolId}
+          onBack={() => navigate?.('#/library')}
+          onSaved={() => navigate?.('#/library')}
+        />
+      </Suspense>
+    ) : (
+      <Suspense fallback={<LoadingState message="Loading library…" />}>
+        <LibraryPage
+          onAddTool={() => navigate?.('#/library/add-tool')}
+          onEditTool={(id) => navigate?.(`#/library/tools/${encodeURIComponent(id)}`)}
+        />
+      </Suspense>
+    );
+  } else if (isWorkflows) {
     paneContent = route?.sectionId ? (
       <Suspense fallback={<LoadingState message="Loading workflow editor…" />}>
         <WorkflowEditorPage

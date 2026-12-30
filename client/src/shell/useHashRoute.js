@@ -172,6 +172,9 @@ export function parseHashRoute(rawHash) {
   if (head === 'workflows') {
     return { view: 'workflows', workflow: null, sectionId: parts[1] ? decodePath(parts[1]) : null };
   }
+  if (head === 'library') {
+    return { view: 'library', workflow: null, sectionId: decodePath(parts.slice(1).join('/')) || null };
+  }
   if (head === 'global-scans') {
     return { view: 'global-scans', workflow: null, sectionId: null };
   }
@@ -210,6 +213,9 @@ export function serializeHashRoute(route) {
   if (route.view === 'targets') return '#/targets';
   if (route.view === 'workflows') {
     return route.sectionId ? `#/workflows/${encodeURIComponent(route.sectionId)}` : '#/workflows';
+  }
+  if (route.view === 'library') {
+    return route.sectionId ? `#/library/${encodeURI(route.sectionId)}` : '#/library';
   }
   if (route.view === 'global-scans') return '#/global-scans';
   if (route.view === 'knowledge-base') {

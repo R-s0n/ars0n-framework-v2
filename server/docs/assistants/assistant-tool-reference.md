@@ -7,7 +7,7 @@ summary: All 163 tools with their inputs.
 ## The list
 
 <!-- generated:mcp-tools -->
-Total MCP tools registered by `createServer()`: **163**.
+Total MCP tools registered by `createServer()`: **164**.
 
 | Tool | Inputs | Summary |
 | --- | --- | --- |
@@ -93,6 +93,7 @@ Total MCP tools registered by `createServer()`: **163**.
 | `manage_company_domains` | `action`, `target_id`, `tool`, `domain`, `domains`, `max_results` | List, add, prune and consolidate the root domains the Company workflow discovered, per discovery tool. |
 | `manage_company_tools` | `action`, `target_id`, `tool`, `group`, `provenance`, `option`, `owned_flags`, `settings`, `replace`, `detail` | Read and change the settings of every tool in the Company workflow: amass_intel, metabigor_company, ip_port_scan, ctl_company, securitytrails_company, github_recon, shodan_company, censys_company, amass_enum_company, dns |
 | `manage_context` | `action`, `strategy` | Read the per-session CONTEXT BUDGET (server-output chars by tier/topic/tool, a FLOOR estimate that never gates) and record a hunting-strategy change. |
+| `manage_custom_tools` | `action`, `target_id`, `tool_id`, `step_key`, `tool_slug`, `scan_id`, `settings` | List operator-installed custom Docker tools, inspect their runs/results on a target, and run a custom tool that is already configured in a step of the target workflow. |
 | `manage_database_bundle` | `action`, `scope_target_ids`, `url`, `file_path`, `as_base64`, `redact_secrets` | List, export, import and inspect .rs0n database bundles: a whole scope target with EVERY table it touches - recon plus the full URL workflow (crawl, endpoints, replay, flows, auth, vectors, triage, fuzz, findings) and al |
 | `manage_detected_flows` | `action`, `name`, `description`, `target_id`, `flow_id`, `run_id`, `query`, `show_all`, `dry_run`, `overrides`, `include_all`, `stop_on_error`, `max_steps`, `include_bodies`, `max_results`, `max_request_chars`, `max_body_chars` | Every flow on a target, of BOTH kinds: the ones reconstructed from the capture corpus (a form POST and the page its 302 produced, an OAuth dance across three hosts) and the ones an operator assembled in the flow builder. |
 | `manage_discretionary_access` | `action`, `target_id`, `object_id`, `level_id`, `name`, `description`, `notes`, `rank`, `grant_ceiling_rank`, `can_grant`, `max_results` | Model access a holder can pass on, up to their own level, such as a shared document where an admin can invite admins but a user can only invite users. |

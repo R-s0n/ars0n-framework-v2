@@ -575,10 +575,10 @@ const ROIReport = lazy(() => import('./components/ROIReport'));
 
 const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
 
-const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools', activity: 'Activity', ai: 'AI mode' };
+const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', library: 'Library', tools: 'Tools', activity: 'Activity', ai: 'AI mode' };
 
 function App() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, customToolsEnabled } = useAuth();
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
   const [runHistoryModal, setRunHistoryModal] = useState(null);
   const [amassResultsTab, setAmassResultsTab] = useState(null);
@@ -612,6 +612,8 @@ function App() {
   const [childTargetsBySection, setChildTargetsBySection] = useState({});
   const [globalScansInitialTargetIds, setGlobalScansInitialTargetIds] = useState(null);
   const [customWorkflows, setCustomWorkflows] = useState([]);
+  const [customTools, setCustomTools] = useState([]);
+  const [customSteps, setCustomSteps] = useState([]);
 
   const fetchCustomWorkflows = useCallback(async () => {
     try {
@@ -624,9 +626,44 @@ function App() {
     }
   }, []);
 
+  const fetchCustomTools = useCallback(async () => {
+    if (!customToolsEnabled) {
+      setCustomTools([]);
+      return;
+    }
+    try {
+      const res = await fetch('/api/custom-tools');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.tools)) setCustomTools(data.tools);
+    } catch {
+      // non-fatal
+    }
+  }, [customToolsEnabled]);
+
+  const fetchCustomSteps = useCallback(async () => {
+    if (!customToolsEnabled) {
+      setCustomSteps([]);
+      return;
+    }
+    try {
+      const res = await fetch('/api/custom-steps');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.steps)) setCustomSteps(data.steps);
+    } catch {
+      // non-fatal
+    }
+  }, [customToolsEnabled]);
+
   useEffect(() => {
     fetchCustomWorkflows();
   }, [fetchCustomWorkflows]);
+
+  useEffect(() => {
+    fetchCustomTools();
+    fetchCustomSteps();
+  }, [fetchCustomTools, fetchCustomSteps]);
 
   const activeWorkflowDef = useMemo(() => {
     if (!activeTarget) return null;
@@ -7764,12 +7801,16 @@ function App() {
     consolidatedNetworkRangesCount,
     consolidatedSubdomains,
     createThreatNote,
+    customSteps,
+    customTools,
     customWorkflows,
     deleteThreatNote,
     detectRun,
     detectRunLive,
     dismissUnlockedSection,
     dnsRecords,
+    fetchCustomSteps,
+    fetchCustomTools,
     fetchCustomWorkflows,
     dnsxCompanyDnsRecords,
     dnsxScannedDomainsCount,

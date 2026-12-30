@@ -21,7 +21,7 @@ export default function Toolbar({
   helpOpen = false,
   activitySlot = null,
 }) {
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin, customToolsEnabled, logout } = useAuth();
   const canAdminOps = !user || isAdmin;
   const assistant = useActivity()?.assistant || null;
   const workspaceCurrent = view === 'workspace' || view === 'targets';
@@ -48,6 +48,15 @@ export default function Toolbar({
         >
           Workflows
         </a>
+        {customToolsEnabled && (
+          <a
+            className="af-tb-link"
+            href="#/library"
+            aria-current={view === 'library' ? 'page' : undefined}
+          >
+            Library
+          </a>
+        )}
         <a
           className="af-tb-link"
           href="#/global-scans"

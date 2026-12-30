@@ -1706,6 +1706,66 @@
     },
     {
       "method": "GET",
+      "path": "/api/custom-steps",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/custom-steps",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/custom-steps/{id}",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/custom-steps/{id}",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "GET",
+      "path": "/api/custom-tools",
+      "policy": "auth",
+      "access": "Signed-in user (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/custom-tools",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "POST",
+      "path": "/api/custom-tools/lookup",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "POST",
+      "path": "/api/custom-tools/test",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/custom-tools/{id}",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/custom-tools/{id}",
+      "policy": "admin",
+      "access": "Admin only, from a signed-in browser"
+    },
+    {
+      "method": "GET",
       "path": "/api/discovered-endpoints/{scan_id}",
       "policy": "child_resource",
       "access": "Target viewer, editor, owner, or admin (api:read)"
@@ -3668,6 +3728,24 @@
     },
     {
       "method": "GET",
+      "path": "/api/scopetarget/{id}/custom-tools/runs",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scopetarget/{id}/custom-tools/runs/{scan_id}",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scopetarget/{id}/custom-tools/{tool_id}/run",
+      "policy": "target_param",
+      "access": "Target editor, owner, or admin (api:write)"
+    },
+    {
+      "method": "GET",
       "path": "/api/scopetarget/{id}/data",
       "policy": "target_param",
       "access": "Target viewer, editor, owner, or admin (api:read)"
@@ -4903,5 +4981,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 817
+  "total_routes": 830
 }

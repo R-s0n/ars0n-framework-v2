@@ -7,7 +7,7 @@ summary: Rate limits, headers, keys and webhooks.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **102** (from 817 registered API bindings).
+Total endpoints in this group: **112** (from 830 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -72,6 +72,16 @@ Total endpoints in this group: **102** (from 817 registered API bindings).
 | `GET` | `/api/assistant/events` | Signed-in user (api:read) |
 | `POST` | `/api/assistant/events` | Signed-in user (api:write) |
 | `GET` | `/api/attack-surface-asset-counts/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
+| `GET` | `/api/custom-steps` | Signed-in user (api:read) |
+| `POST` | `/api/custom-steps` | Admin only, from a signed-in browser |
+| `DELETE` | `/api/custom-steps/{id}` | Admin only, from a signed-in browser |
+| `PUT` | `/api/custom-steps/{id}` | Admin only, from a signed-in browser |
+| `GET` | `/api/custom-tools` | Signed-in user (api:read) |
+| `POST` | `/api/custom-tools` | Admin only, from a signed-in browser |
+| `POST` | `/api/custom-tools/lookup` | Admin only, from a signed-in browser |
+| `POST` | `/api/custom-tools/test` | Admin only, from a signed-in browser |
+| `DELETE` | `/api/custom-tools/{id}` | Admin only, from a signed-in browser |
+| `PUT` | `/api/custom-tools/{id}` | Admin only, from a signed-in browser |
 | `GET` | `/api/discovered-endpoints/{scan_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/dnsx-config/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/dnsx-config/{scope_target_id}` | Target editor, owner, or admin (api:write) |
