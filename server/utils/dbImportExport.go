@@ -631,6 +631,8 @@ func HandleDatabaseImport(w http.ResponseWriter, r *http.Request) {
 		writeImportError(w, err)
 		return
 	}
+	// A file from before the history: its scans fill it now, not at the next start.
+	BackfillAssetHistory(context.WithoutCancel(r.Context()))
 
 	message := "Database import completed successfully"
 	if failed > 0 || skipped > 0 {
@@ -772,6 +774,8 @@ func HandleDatabaseImportURL(w http.ResponseWriter, r *http.Request) {
 		writeImportError(w, err)
 		return
 	}
+	// A file from before the history: its scans fill it now, not at the next start.
+	BackfillAssetHistory(context.WithoutCancel(r.Context()))
 
 	message := "Database import from URL completed successfully"
 	if failed > 0 || skipped > 0 {
@@ -830,6 +834,8 @@ func HandleDatabaseImportBase64(w http.ResponseWriter, r *http.Request) {
 		writeImportError(w, err)
 		return
 	}
+	// A file from before the history: its scans fill it now, not at the next start.
+	BackfillAssetHistory(context.WithoutCancel(r.Context()))
 
 	message := "Database import completed successfully"
 	if failed > 0 || skipped > 0 {

@@ -1022,7 +1022,7 @@ func CollectSubdomainsWithSources(
 	// 3. Newest finished custom tool runs per tool_slug with gives = 'subdomains'.
 	// Query runs first so even a 0-item run records its toolRunAt timestamp.
 	customRunRows, crErr := q.Query(ctx, `
-		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, created_at
+		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, COALESCE(finished_at, created_at)
 		FROM custom_tool_runs
 		WHERE scope_target_id = $1::uuid
 		  AND gives = 'subdomains'
@@ -2046,7 +2046,7 @@ func CollectCompanyRootDomainsWithSources(
 
 	// Include newest finished custom tool runs per tool_slug with gives = 'root_domains'.
 	customRunRows, crErr := q.Query(ctx, `
-		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, created_at
+		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, COALESCE(finished_at, created_at)
 		FROM custom_tool_runs
 		WHERE scope_target_id = $1::uuid
 		  AND gives = 'root_domains'

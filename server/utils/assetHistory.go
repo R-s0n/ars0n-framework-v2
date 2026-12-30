@@ -481,10 +481,10 @@ func collectWebServerSnapshotEntries(ctx context.Context, scopeTargetID, targetT
 		}
 		// Include custom tools that gave live_web_servers on this wildcard target.
 		cRows, cerr := dbPool.Query(ctx, `
-			SELECT r.tool_slug, i.value, r.created_at
+			SELECT r.tool_slug, i.value, r.ended_at
 			  FROM custom_tool_items i
 			  JOIN (
-				SELECT DISTINCT ON (tool_slug) scan_id, tool_slug, created_at
+				SELECT DISTINCT ON (tool_slug) scan_id, tool_slug, COALESCE(finished_at, created_at) AS ended_at
 				  FROM custom_tool_runs
 				 WHERE scope_target_id = $1::uuid
 				   AND gives = 'live_web_servers'
