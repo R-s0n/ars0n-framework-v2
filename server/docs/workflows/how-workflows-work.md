@@ -37,12 +37,12 @@ Bug bounty recon and web testing are not flat lists of independent tools. You ca
 - Each lesson checks whether the target already has the data its tools need (for example verified network ranges, consolidated root domains, live web servers, or consolidated attack vectors).
 - If a prerequisite is missing, the lesson displays a **locked panel** listing what data is missing and linking to the earlier lessons that produce it.
 - Locks are **fail-open** by design: if you want to inspect settings early, click **Show the tools anyway** to open the lesson for the current visit.
-- When a running scan supplies missing prerequisite data, newly ready lessons unlock automatically and a green banner notifies you that they are ready.
+- When a running scan supplies missing prerequisite data, newly ready lessons unlock automatically and a banner notifies you that they are ready.
 
 ### Overview, Lesson complete, and Understand it
 
 - Every target starts on its **Overview** showing overall progress, a segmented bar, what was found so far, an **Up next** card, and the full list of lessons.
-- Inside any lesson, steps appear in one unified list. When the last counted step finishes, a green **Lesson complete** banner summarizes what you found and points to the next open lesson.
+- Inside any lesson, steps appear in one unified list. When the last counted step finishes, a **Lesson complete** banner summarizes what you found and points to the next open lesson.
 - On the right side of a lesson, **Understand it** shows collapsible questions pulled directly from the lesson's documentation page. Reading them is optional and never changes your percentage.
 - Clicking **Help** in any lesson header (or `?` in the top bar) opens the full Help panel with tool details, known problems, and methodology guides.
 

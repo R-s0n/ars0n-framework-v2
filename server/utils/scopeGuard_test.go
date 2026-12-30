@@ -47,6 +47,7 @@ var scopeKinds = map[string]string{
 	"reflection_probe":       "runReflectionProbe",
 	"triage_run":             "runTriage",
 	"vector_scan":            "runVectorScan",
+	"custom_tool":            "loadCustomToolInputs",
 
 	"amass_intel":  "none: looks up the networks of the company by name",
 	"dnsx_company": "none: asks DNS resolvers for the records of a domain",
@@ -98,6 +99,8 @@ var scopeSenders = map[string]string{
 
 	"vectorScan.go makeContainerDir": "none: makes a folder in the container of a tool",
 	"vectorScan.go missingToolFiles": "none: looks for files in the container of a tool",
+	"customToolBroker.go defaultBrokerCustomPull": "none: pulls an admin-requested image through the docker-broker",
+	"customToolBroker.go defaultBrokerCustomRun":  "loadCustomToolInputs",
 
 	"apiPopulatorUtils.go SendRequestToBurp":         "none: a person sees each address before it is sent, without a target",
 	"burpsuiteUtils.go PopulateBurpsuiteWithContext": "none: the handler in main.go filters the list of a target, and a person types the other lists",

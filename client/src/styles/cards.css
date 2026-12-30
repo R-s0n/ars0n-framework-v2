@@ -384,9 +384,9 @@ button.af-tool-repo {
   flex: none;
 }
 .af-step-n.is-done {
-  background: var(--success-bg);
+  background: var(--done);
   border-color: transparent;
-  color: var(--success-icon);
+  color: var(--done-fg);
 }
 .af-step-n.is-now {
   border-color: var(--text);
@@ -520,6 +520,9 @@ button.af-tool-repo {
 .af-pill.is-success .af-pill-dot {
   background: var(--success-icon);
 }
+.af-pill.is-info .af-pill-dot {
+  background: var(--info-icon);
+}
 .af-pill.is-warning .af-pill-dot {
   background: var(--warning-icon);
 }
@@ -603,10 +606,10 @@ button.af-tool-repo {
   overflow: hidden;
 }
 .af-threat-item.is-validated {
-  border-color: var(--success-icon);
+  border-color: var(--done-line);
 }
 .af-threat-item.is-rejected {
-  border-color: var(--border-subtle);
+  border-color: var(--info-icon);
 }
 .af-threat-item.is-not-enough-info {
   border-color: var(--warning-icon);
@@ -888,7 +891,7 @@ button.af-tool-repo {
 
 .af-lesson-step-look b {
   font-weight: var(--font-weight-semibold);
-  color: var(--success-text);
+  color: var(--done-line);
 }
 
 .af-lesson-step-actions {

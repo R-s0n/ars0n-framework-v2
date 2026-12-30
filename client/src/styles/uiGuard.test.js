@@ -16,6 +16,7 @@ const RULES = {
   'danger-title': 'a red (text-danger) title: titles use --text',
   'raw-table': 'a raw <Table>/<table>: render rows with <DataTable>',
   'raw-color': 'a raw colour literal: use a token, or readToken() for canvas drawing',
+  'green-color': 'a green colour outside graph/syntax tokens: progress uses --done/--done-line and worked labels use neutral --success-*',
   'small-font': 'a font size below 12px: the floor is --font-size-12',
   'retired-token': 'a retired token or class: use its replacement from tokens.css',
   'bootstrap-badge': 'a Bootstrap badge: use the quiet tag (af-tag), <StatusPill> or <HttpStatusCode>',
@@ -33,6 +34,57 @@ const DESTRUCTIVE_LABEL = /^(Delete|Remove|Revoke|Disable|Discard|Demote|Cancel|
 
 const HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![-\w])/i;
 const FUNC_COLOR = /\b(?:rgba?|hsla?)\(/i;
+const HUE_ROTATE_RE = /hue-rotate\(\s*(-?[0-9]*\.?[0-9]+)\s*deg\s*\)/gi;
+
+function rgbIsGreen(r, g, b) {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d < 16) return false;
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  h *= 60;
+  if (h < 0) h += 360;
+  return h >= 75 && h <= 175;
+}
+
+function hasGreenLiteral(value) {
+  const s = String(value || '');
+  const hexRe = /#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![-\w])/gi;
+  let m;
+  while ((m = hexRe.exec(s)) !== null) {
+    const h = m[1];
+    let r; let g; let b;
+    if (h.length === 3 || h.length === 4) {
+      r = parseInt(h[0] + h[0], 16);
+      g = parseInt(h[1] + h[1], 16);
+      b = parseInt(h[2] + h[2], 16);
+    } else {
+      r = parseInt(h.slice(0, 2), 16);
+      g = parseInt(h.slice(2, 4), 16);
+      b = parseInt(h.slice(4, 6), 16);
+    }
+    if (rgbIsGreen(r, g, b)) return true;
+  }
+  const rgbRe = /\brgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)/gi;
+  while ((m = rgbRe.exec(s)) !== null) {
+    if (rgbIsGreen(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]))) return true;
+  }
+  const hslRe = /\bhsla?\(\s*(-?[0-9.]+)(?:deg)?\s*[,\s]\s*([0-9.]+)%/gi;
+  while ((m = hslRe.exec(s)) !== null) {
+    const h = ((parseFloat(m[1]) % 360) + 360) % 360;
+    const sat = parseFloat(m[2]);
+    if (sat >= 15 && h >= 75 && h <= 175) return true;
+  }
+  HUE_ROTATE_RE.lastIndex = 0;
+  while ((m = HUE_ROTATE_RE.exec(s)) !== null) {
+    const deg = ((parseFloat(m[1]) % 360) + 360) % 360;
+    if (deg >= 70 && deg <= 170) return true;
+  }
+  return false;
+}
 const RETIRED = /--af-scan-|--af-cancel-|--af-danger-solid-|--af-target-card-|--af-running-rail|--af-text-dim|\baf-btn-scan\b|\baf-btn-cancel-scan\b|\baf-scope-card\b|\baf-card-running\b|--flow-/;
 const BOOTSTRAP_COLOR = /(?<![-\w])(?:bg|text|border|badge|table|link)-(?:danger|warning|success|info|primary|dark|light|white(?:-50)?|black)(?![-\w])|(?<![-\w])(?:bg|border)-secondary(?![-\w])/;
 const BOOTSTRAP_BG = /^(?:danger|warning|success|info|primary|secondary|dark|light)$/;
@@ -232,8 +284,15 @@ function checkCss(css, rel) {
   while ((m = declRe.exec(clean)) !== null) {
     const [, prop, value] = m;
     if (RETIRED.test(prop) || RETIRED.test(value)) add('retired-token', m.index, `${prop}: ${value}`);
-    if (prop.startsWith('--')) continue; // token definitions are where literal values belong
+    if (prop.startsWith('--')) {
+      // Token definitions hold literal values, but green is reserved strictly for graph and code highlighting.
+      if (!prop.startsWith('--graph-') && !prop.startsWith('--syn-') && hasGreenLiteral(value)) {
+        add('green-color', m.index, `${prop}: ${value}`);
+      }
+      continue;
+    }
     if (HEX.test(value) || FUNC_COLOR.test(value)) add('raw-color', m.index, `${prop}: ${value}`);
+    if (hasGreenLiteral(value)) add('green-color', m.index, `${prop}: ${value}`);
     if (prop === 'text-transform' && /\buppercase\b/.test(value)) add('uppercase-text', m.index, `${prop}: ${value}`);
     if (prop === 'font-style' && /\bitalic\b/.test(value)) add('italic-text', m.index, `${prop}: ${value}`);
     if (prop === 'font-size' && value.replace('!important', '').trim().split(/\s+/).some(belowFloor)) add('small-font', m.index, `${prop}: ${value}`);
@@ -292,16 +351,16 @@ export default function X({ n }) {
   </div>);
 }`;
   const css = '.a { color: #fff; font-size: 11px; } .btn-outline-danger { color: var(--text); } '
-    + '.modal-title.text-danger { color: var(--text); } :root { --x: #fff; } '
+    + '.modal-title.text-danger { color: var(--text); } :root { --x: #fff; --bad-green: #5cc98f; --graph-ok: #28a745; --syn-ok: #4ec9b0; } '
     + '.b { background: rgba(0,0,0,.5); font-size: var(--font-size-12); } '
     + '.c { text-transform: uppercase; font-style: italic; } .d { text-transform: none; color: var(--flow-cyan); }';
   const count = (findings) => Object.fromEntries(Object.keys(RULES).map((r) => [r, findings.filter((f) => f.rule === r).length]));
   expect(count(checkJs(js, 'modals/Fixture.js'))).toEqual({
-    'outline-button': 1, 'danger-button': 3, 'danger-title': 1, 'raw-table': 2, 'raw-color': 1, 'small-font': 1, 'retired-token': 2,
+    'outline-button': 1, 'danger-button': 3, 'danger-title': 1, 'raw-table': 2, 'raw-color': 1, 'green-color': 0, 'small-font': 1, 'retired-token': 2,
     'bootstrap-badge': 3, 'bootstrap-color': 4, 'uppercase-text': 3, 'italic-text': 2,
   });
   expect(count(checkCss(css, 'styles/fixture.css'))).toEqual({
-    'outline-button': 1, 'danger-button': 0, 'danger-title': 1, 'raw-table': 0, 'raw-color': 2, 'small-font': 1, 'retired-token': 1,
+    'outline-button': 1, 'danger-button': 0, 'danger-title': 1, 'raw-table': 0, 'raw-color': 2, 'green-color': 1, 'small-font': 1, 'retired-token': 1,
     'bootstrap-badge': 0, 'bootstrap-color': 0, 'uppercase-text': 1, 'italic-text': 1,
   });
 });

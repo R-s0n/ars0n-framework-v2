@@ -136,6 +136,12 @@
               "title": "Build your own workflow",
               "type": "how-to",
               "summary": "Combine steps you use into a workflow of your own."
+            },
+            {
+              "path": "workflows/bring-your-own-tool",
+              "title": "Bring your own tool",
+              "type": "how-to",
+              "summary": "Add any public Docker image as a tool in your workflows without writing code or forking the app."
             }
           ]
         },

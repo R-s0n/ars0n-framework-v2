@@ -13,6 +13,7 @@ const defaultContext = {
   setupRequired: false,
   authenticated: true,
   publicMode: false,
+  customToolsEnabled: false,
   rpId: 'localhost',
   user: null,
   isAdmin: false,
@@ -31,6 +32,7 @@ export function AuthProvider({ children }) {
   const [setupRequired, setSetupRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [publicMode, setPublicMode] = useState(false);
+  const [customToolsEnabled, setCustomToolsEnabled] = useState(false);
   const [rpId, setRpId] = useState('localhost');
   const [user, setUser] = useState(null);
   const [authError, setAuthError] = useState(null);
@@ -60,6 +62,7 @@ export function AuthProvider({ children }) {
       setSetupRequired(Boolean(data.setup_required));
       setAuthenticated(Boolean(data.authenticated));
       setPublicMode(Boolean(data.public_mode));
+      setCustomToolsEnabled(Boolean(data.custom_tools_enabled));
       setRpId(data.rp_id || 'localhost');
       setUser(data.user || null);
       if (data.csrf_token) {
@@ -126,6 +129,7 @@ export function AuthProvider({ children }) {
       setupRequired,
       authenticated,
       publicMode,
+      customToolsEnabled,
       rpId,
       user,
       isAdmin: Boolean(user && user.role === 'admin'),
@@ -136,7 +140,7 @@ export function AuthProvider({ children }) {
       completeLogin,
       logout,
     }),
-    [loading, setupRequired, authenticated, publicMode, rpId, user, authError, databaseDown, statusKnown, refreshStatus, completeLogin, logout]
+    [loading, setupRequired, authenticated, publicMode, customToolsEnabled, rpId, user, authError, databaseDown, statusKnown, refreshStatus, completeLogin, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

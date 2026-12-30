@@ -76,6 +76,10 @@ Total services defined in `docker-compose.yml`: **59**. Named volumes: **9** (`a
 
 Only `nginx` (port 80) and `mcp-server` (loopback `127.0.0.1:3001`) publish host ports in the default local stack. All scanner containers stay on isolated Docker networks.
 
+### Custom tools network and switch
+
+When `ARS0N_CUSTOM_TOOLS=1` (the default in `docker-compose.yml`), `docker-broker` creates an isolated bridge network named `${COMPOSE_PROJECT_NAME}_custom-tools-net` (`br-ars0n-tools`, inter-container communication disabled) the first time a custom tool runs. It uses `ARS0N_TOOLS_SUBNET` if set, or selects the first free `/24` subnet in `10.201.50.0/24` through `10.201.59.0/24`. `scripts/setup-egress-firewall.sh` and `scripts/doctor.mjs` cover `br-ars0n-tools` alongside `br-ars0n-scan` and `br-ars0n-keep`. When `ARS0N_CUSTOM_TOOLS` is unset, both `api` and `docker-broker` turn custom tools off completely.
+
 ## Related pages
 
 - [How it is built](../run/how-it-is-built.md)

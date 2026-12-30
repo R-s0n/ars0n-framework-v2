@@ -59,6 +59,9 @@ services:
       ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-}
       ARS0N_BROKER_TOKEN_FILE: /run/broker/token
       BROKER_SCANNER_NETWORK: ${COMPOSE_PROJECT_NAME}_scanner-net
+      BROKER_CUSTOM_NETWORK: ${COMPOSE_PROJECT_NAME}_custom-tools-net
+      ARS0N_CUSTOM_TOOLS: ${ARS0N_CUSTOM_TOOLS:-1}
+      ARS0N_TOOLS_SUBNET: ${ARS0N_TOOLS_SUBNET:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - broker_token:/run/broker
@@ -93,6 +96,7 @@ services:
       ARS0N_CANARY_HOST: "oracle:8000"
       ARS0N_PUBLIC_MODE: ${ARS0N_PUBLIC_MODE:-false}
       ARS0N_ALLOW_PRIVATE_TARGETS: ${ARS0N_ALLOW_PRIVATE_TARGETS:-false}
+      ARS0N_CUSTOM_TOOLS: ${ARS0N_CUSTOM_TOOLS:-1}
       ARS0N_BROKER_URL: http://docker-broker:23750
       ARS0N_BROKER_TOKEN: ${ARS0N_BROKER_TOKEN:-}
       ARS0N_BROKER_TOKEN_FILE: /run/broker/token

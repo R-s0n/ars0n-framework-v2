@@ -8,6 +8,7 @@ const TONE_COMPAT = {
   off: 'off',
   neutral: 'neutral',
   warning: 'warning',
+  info: 'info',
   success: 'success',
   danger: 'danger',
 };

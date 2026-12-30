@@ -19,7 +19,7 @@ You will take an organization name (`Northwind Group`), discover its ASNs, IP ra
 1. Click **Add scope target**, pick **Company**, type `Northwind Group` (or your authorized company name), and click **Add scope target**.
 2. Open **ASN and network ranges** in the left rail.
    Run **Amass Intel** and **Metabigor** to collect ASNs and CIDR blocks owned by the organization. Click **Consolidate** inside this step to review, trim out third-party hosting ranges, and save verified network ranges.
-   A green unlock banner appears once verified ranges exist.
+   An unlock banner appears once verified ranges exist.
 3. Open **Live web servers (on-prem)** (nested under **ASN and network ranges**).
    Run **IP and port scan** to discover live web servers listening inside the verified IP blocks.
 4. Open **Root domains (no API key)** and run **CTL** (certificate transparency), **Google dorking**, and **Reverse Whois** to collect root domains belonging to the company.

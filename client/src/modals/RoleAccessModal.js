@@ -22,16 +22,16 @@ import { countOf } from '../utils/formatters';
 
 const CELL_ORDER = ['can_do', 'cannot_do', 'forbidden_to_do'];
 
-// Forbidden To Do is deliberately the loudest thing on the screen. Can Do is a muted green because
-// a permitted action is the boring case, Can Not Do is grey because it is the default, and
-// Forbidden To Do is solid red with a brighter outline because it is the only cell whose violation
-// is worth writing up.
+// Forbidden To Do is deliberately the loudest thing on the screen. Can Do uses the quiet blue info
+// tone because a permitted action is the boring case, Can Not Do is grey because it is the default,
+// and Forbidden To Do is solid red with a brighter outline because it is the only cell whose
+// violation is worth writing up.
 const VALUE_META = {
   can_do: {
     label: 'Can Do',
     short: 'CAN',
-    bg: 'var(--rbac-can-bg)',
-    color: 'var(--red-fg)',
+    bg: 'var(--info-bg)',
+    color: 'var(--info-text)',
     border: 'transparent',
     weight: 500,
   },

@@ -101,6 +101,7 @@ const READ_ACTIONS = {
   manage_wordlists: ['list'],
   manage_wildcard_tools: ['tools', 'option_reference', 'owned_flags', 'settings'],
   manage_company_tools: ['tools', 'option_reference', 'settings'],
+  manage_custom_tools: ['list', 'runs', 'get_run'],
   manage_agent_roles: ['list', 'get', 'board'],
   manage_context: ['budget'],
   manage_fuzz: ['summary', 'findings', 'finding', 'steps', 'option_reference', 'seed_endpoints', 'seed',

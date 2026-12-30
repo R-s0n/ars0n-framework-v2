@@ -44,13 +44,15 @@ var (
 // CustomWorkflowStep is one entry in custom_workflows.steps JSONB.
 // Old saved workflows have empty Kind and keep working without data migration.
 type CustomWorkflowStep struct {
-	ID         string   `json:"id"`
-	Kind       string   `json:"kind,omitempty"` // "" (built-in) | "manual" | "workflow"
-	Parent     *string  `json:"parent"`
-	Title      string   `json:"title,omitempty"`
-	Note       string   `json:"note,omitempty"`
-	OffTools   []string `json:"off_tools,omitempty"`
-	WorkflowID *string  `json:"workflow_id,omitempty"`
+	ID         string              `json:"id"`
+	Kind       string              `json:"kind,omitempty"` // "" (built-in) | "manual" | "workflow" | "custom"
+	Parent     *string             `json:"parent"`
+	Title      string              `json:"title,omitempty"`
+	Note       string              `json:"note,omitempty"`
+	OffTools   []string            `json:"off_tools,omitempty"`
+	Tools      []CustomStepToolRef `json:"tools,omitempty"`     // for kind == "custom"
+	OwnTools   []CustomStepToolRef `json:"own_tools,omitempty"` // for built-in kind == ""
+	WorkflowID *string             `json:"workflow_id,omitempty"`
 }
 
 // CustomWorkflow is the API wire representation of a saved custom workflow.
@@ -149,7 +151,7 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 		}
 
 		kind := strings.ToLower(strings.TrimSpace(raw.Kind))
-		if kind != "" && kind != "manual" && kind != "workflow" {
+		if kind != "" && kind != "manual" && kind != "workflow" && kind != "custom" {
 			return "", "", nil, "Invalid step kind on step " + id + ": " + raw.Kind
 		}
 
@@ -178,7 +180,32 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 
 		var note string
 		var offTools []string
+		var stepTools []CustomStepToolRef
+		var ownTools []CustomStepToolRef
 		var wfIDPtr *string
+
+		cleanToolRefs := func(refs []CustomStepToolRef, label string) ([]CustomStepToolRef, string) {
+			if len(refs) == 0 {
+				return nil, ""
+			}
+			if len(refs) > maxCustomStepTools {
+				return nil, fmt.Sprintf("Step %s can have at most %d %s", id, maxCustomStepTools, label)
+			}
+			out := make([]CustomStepToolRef, 0, len(refs))
+			seenRefs := map[string]bool{}
+			for _, tr := range refs {
+				tid := strings.TrimSpace(tr.ToolID)
+				if _, uerr := uuid.Parse(tid); uerr != nil {
+					return nil, fmt.Sprintf("Invalid tool_id on step %s: %s", id, tr.ToolID)
+				}
+				if seenRefs[tid] {
+					continue
+				}
+				seenRefs[tid] = true
+				out = append(out, CustomStepToolRef{ToolID: tid, Settings: tr.Settings})
+			}
+			return out, ""
+		}
 
 		switch kind {
 		case "manual":
@@ -191,6 +218,23 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			}
 			if raw.WorkflowID != nil && strings.TrimSpace(*raw.WorkflowID) != "" {
 				return "", "", nil, "Manual step cannot reference a workflow: " + id
+			}
+
+		case "custom":
+			if len([]rune(title)) < 1 {
+				return "", "", nil, "Custom step requires a title: " + id
+			}
+			note = cleanPlainText(raw.Note, true)
+			if len([]rune(note)) > maxManualStepNoteRunes {
+				return "", "", nil, fmt.Sprintf("Step note cannot exceed %d characters: %s", maxManualStepNoteRunes, id)
+			}
+			if raw.WorkflowID != nil && strings.TrimSpace(*raw.WorkflowID) != "" {
+				return "", "", nil, "Custom step cannot reference a workflow: " + id
+			}
+			var msg string
+			stepTools, msg = cleanToolRefs(raw.Tools, "tools")
+			if msg != "" {
+				return "", "", nil, msg
 			}
 
 		case "workflow":
@@ -221,6 +265,11 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 					}
 				}
 			}
+			var msg string
+			ownTools, msg = cleanToolRefs(raw.OwnTools, "own_tools")
+			if msg != "" {
+				return "", "", nil, msg
+			}
 
 			if raw.WorkflowID != nil {
 				w := strings.TrimSpace(*raw.WorkflowID)
@@ -245,6 +294,8 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 			Title:      title,
 			Note:       note,
 			OffTools:   offTools,
+			Tools:      stepTools,
+			OwnTools:   ownTools,
 			WorkflowID: wfIDPtr,
 		})
 	}
@@ -329,10 +380,65 @@ func validateWorkflowGraphTx(
 		allWfs[id] = wf
 	}
 
-	// 1. Validate every referenced workflow exists and has the right base on all overridden workflows.
+	// 1. Validate every referenced workflow and custom tool exists and matches the workflow's base.
+	var customToolsByID map[string]CustomToolRecord
+	ensureCustomToolsLoaded := func() (int, string) {
+		if customToolsByID != nil {
+			return 0, ""
+		}
+		var terr error
+		customToolsByID, terr = loadAllCustomToolsMap(ctx, tx)
+		if terr != nil {
+			log.Printf("[WORKFLOWS] load custom tools failed: %v", terr)
+			return http.StatusInternalServerError, "Failed to validate custom tools in workflow"
+		}
+		return 0, ""
+	}
+	checkStepToolRefs := func(wfBase string, refs []CustomStepToolRef) (int, string) {
+		if len(refs) == 0 {
+			return 0, ""
+		}
+		if !CustomToolsEnabled() {
+			return http.StatusForbidden, "Custom tools are disabled on this install."
+		}
+		if stCode, msg := ensureCustomToolsLoaded(); stCode != 0 {
+			return stCode, msg
+		}
+		for _, ref := range refs {
+			rec, ok := customToolsByID[ref.ToolID]
+			if !ok {
+				return http.StatusBadRequest, "Referenced custom tool was not found: " + ref.ToolID
+			}
+			fits := false
+			for _, wName := range rec.Workflows {
+				if strings.EqualFold(wName, wfBase) {
+					fits = true
+					break
+				}
+			}
+			if !fits {
+				return http.StatusBadRequest, fmt.Sprintf("Tool %q does not fit a %s workflow.", rec.Spec.Name, wfBase)
+			}
+			// The saved settings aren't checked here. The tool may have changed since, and then no other
+			// change to this workflow could be saved. A run takes only the values the tool still accepts.
+		}
+		return 0, ""
+	}
+
 	for _, wf := range overrides {
 		for _, st := range wf.Steps {
 			kind := strings.ToLower(strings.TrimSpace(st.Kind))
+			if kind == "custom" {
+				if stCode, msg := checkStepToolRefs(wf.Base, st.Tools); stCode != 0 {
+					return stCode, msg
+				}
+				continue
+			}
+			if kind == "" && len(st.OwnTools) > 0 {
+				if stCode, msg := checkStepToolRefs(wf.Base, st.OwnTools); stCode != 0 {
+					return stCode, msg
+				}
+			}
 			if st.WorkflowID == nil || strings.TrimSpace(*st.WorkflowID) == "" {
 				continue
 			}
@@ -1158,6 +1264,19 @@ func HandleImportCustomWorkflows(w http.ResponseWriter, r *http.Request) {
 			kind := strings.ToLower(strings.TrimSpace(rawStep.Kind))
 			sid := strings.TrimSpace(rawStep.ID)
 
+			// Workflow imports containing custom tools require an admin and ARS0N_CUSTOM_TOOLS=1.
+			if len(rawStep.Tools) > 0 || len(rawStep.OwnTools) > 0 || kind == "custom" {
+				if !CustomToolsEnabled() {
+					http.Error(w, "Custom tools are disabled on this installation.", http.StatusForbidden)
+					return
+				}
+				importUser := AuthUserFromContext(ctx)
+				if importUser == nil || !strings.EqualFold(importUser.Role, "admin") {
+					http.Error(w, "Only an admin can import a workflow that includes custom tools.", http.StatusForbidden)
+					return
+				}
+			}
+
 			if kind == "" && len(knownBuiltIn) > 0 && !knownBuiltIn[sid] {
 				if sid != "" {
 					droppedIDs = append(droppedIDs, sid)
@@ -1440,7 +1559,7 @@ func LoadTargetWorkflowFilter(ctx context.Context, targetID string) (*TargetWork
 		}
 		for _, s := range steps {
 			kind := strings.ToLower(strings.TrimSpace(s.Kind))
-			if kind == "manual" {
+			if kind == "manual" || kind == "custom" {
 				continue
 			}
 			if kind == "workflow" {

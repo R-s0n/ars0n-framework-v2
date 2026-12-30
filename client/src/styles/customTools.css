@@ -1,0 +1,507 @@
+/* ============================================================================
+ * Bring Your Own Steps and Tools (PR 1: Add tool, Library, Custom lesson rows)
+ * Strictly uses tokens from styles/tokens.css (zero raw colors, >= 12px floor).
+ * ============================================================================ */
+
+.af-ct-page {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-6) var(--space-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.af-ct-crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-ct-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.af-ct-head h1 {
+  margin: 0;
+  font-size: var(--font-size-28);
+  line-height: 1.2;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.af-ct-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.af-ct-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  align-items: flex-start;
+}
+
+.af-ct-main {
+  flex: 999 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.af-ct-aside {
+  flex: 1 1 340px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  position: sticky;
+  top: var(--space-4);
+}
+
+.af-ct-card {
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-ct-card h2 {
+  margin: 0;
+  font-size: var(--font-size-20);
+  line-height: 1.25;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-ct-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.af-ct-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.af-ct-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.af-ct-row > .af-ct-field,
+.af-ct-setting-row > .af-ct-field {
+  flex: 1 1 220px;
+}
+
+.af-ct-row > .af-ct-field--wide,
+.af-ct-setting-row > .af-ct-field--wide {
+  flex: 1 1 320px;
+}
+
+.af-ct-row > .af-ct-field--sm,
+.af-ct-setting-row > .af-ct-field--sm {
+  flex: 0 1 130px;
+}
+
+.af-ct-input,
+.af-ct-select,
+.af-ct-textarea {
+  min-height: 40px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+}
+
+.af-ct-input--mono,
+.af-ct-textarea {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-13);
+}
+
+.af-ct-textarea {
+  padding: 10px 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.af-ct-input:focus-visible,
+.af-ct-select:focus-visible,
+.af-ct-textarea:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.af-ct-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  color: var(--text-secondary);
+  flex: 0 0 auto;
+}
+
+.af-ct-radios {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+
+.af-ct-radios legend {
+  padding: 0 0 4px;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-ct-radio-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.af-ct-radio-label input[type="radio"],
+.af-ct-radio-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--done);
+  margin: 0;
+}
+
+.af-ct-status-note {
+  margin: 0;
+  font-size: var(--font-size-14);
+  color: var(--text-secondary);
+}
+
+.af-ct-status-note.is-ok {
+  color: var(--text);
+}
+
+.af-ct-status-note.is-error {
+  color: var(--danger-text);
+}
+
+.af-ct-setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-ct-token {
+  flex: 0 0 120px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-13);
+  color: var(--done-line);
+  overflow-wrap: anywhere;
+}
+
+.af-ct-add-dashed {
+  align-self: flex-start;
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.af-ct-add-dashed:hover {
+  background: var(--surface-raised);
+}
+
+.af-ct-try-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: var(--space-4);
+}
+
+.af-ct-pre-label {
+  display: block;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.af-ct-pre {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-hairline);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-13);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.af-ct-tabs {
+  display: flex;
+  gap: 4px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 4px;
+}
+
+.af-ct-tab {
+  flex: 1 1 0;
+  min-height: 38px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.af-ct-tab.is-active {
+  background: var(--surface-overlay);
+  color: var(--text);
+}
+
+.af-ct-yours {
+  font-size: var(--font-size-12);
+  font-weight: var(--font-weight-medium);
+  color: var(--done-line);
+  flex-shrink: 0;
+}
+
+.af-ct-safety {
+  margin: 0;
+  font-size: var(--font-size-14);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.af-ct-muted {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+/* --- Library page --- */
+.af-lib-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.af-lib-tabs {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 4px;
+}
+
+.af-lib-tab {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.af-lib-tab.is-active {
+  background: var(--surface-overlay);
+  color: var(--text);
+}
+
+.af-lib-search {
+  min-width: 240px;
+  flex: 0 1 340px;
+}
+
+.af-lib-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.af-lib-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.af-lib-section-head h2 {
+  margin: 0;
+  font-size: var(--font-size-16);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-lib-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: var(--space-3);
+}
+
+.af-lib-card {
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.af-lib-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.af-lib-card-title {
+  margin: 0;
+  font-size: var(--font-size-16);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.af-lib-card-about {
+  margin: 0;
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-lib-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--font-size-12);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.af-lib-card-actions {
+  margin-top: auto;
+  padding-top: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* --- Editor custom tool items --- */
+.af-ct-editor-tool {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+}
+
+.af-ct-editor-tool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.af-ct-editor-tool-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-ct-own-tools-section {
+  margin-top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+@media (max-width: 900px) {
+  .af-ct-page {
+    padding: var(--space-4);
+  }
+  .af-ct-aside {
+    position: static;
+  }
+}
+
+@media (max-width: 640px) {
+  .af-ct-arrow {
+    display: none;
+  }
+  .af-ct-card-head > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .af-ct-card-head button {
+    white-space: normal;
+    height: auto;
+    min-height: 40px;
+    max-width: 100%;
+    text-align: center;
+  }
+}

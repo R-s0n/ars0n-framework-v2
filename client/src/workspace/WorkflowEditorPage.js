@@ -1,9 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Callout, NestedLayersIcon, TreeGuides, useTypedForm, useUnsavedGuard } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
+import ToolOptionField from '../components/ToolOptionField';
+import { buildSettingsPayload } from '../components/toolOptionSchema';
+import { useAuth } from '../contexts/AuthContext';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { TOOL_NAMES } from '../data/toolNames';
 import { WORKFLOWS } from './sections';
+import {
+  customToolSettingsToOptionSchema,
+  toolFitsWorkflow,
+} from './shared/customToolHelpers';
 import { dataKeyMeta, sectionGivesKeys } from './sections/dataKeys';
 import { computeTreeGuides, placementsFor, providersForDataKey } from './sections/derive';
 import {
@@ -42,9 +49,22 @@ function downloadWorkflowJson(draft, allCustomWorkflows) {
  */
 export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor }) {
   const ws = useWorkspace();
+  const { customToolsEnabled } = useAuth();
   const customWorkflows = useMemo(
     () => (Array.isArray(ws.customWorkflows) ? ws.customWorkflows : []),
     [ws.customWorkflows]
+  );
+  const customTools = useMemo(
+    () => (Array.isArray(ws.customTools) ? ws.customTools : []),
+    [ws.customTools]
+  );
+  const customSteps = useMemo(
+    () => (Array.isArray(ws.customSteps) ? ws.customSteps : []),
+    [ws.customSteps]
+  );
+  const toolById = useMemo(
+    () => new Map(customTools.map((t) => [t.id, t])),
+    [customTools]
   );
 
   const isBaseView = typeof workflowId === 'string' && workflowId.startsWith('base-');
@@ -111,6 +131,23 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           title: s.title || s.id,
           note: s.note || '',
           off_tools: [],
+          tools: [],
+          own_tools: [],
+          workflow_id: null,
+          enabled: true,
+        });
+        continue;
+      }
+      if (kind === 'custom') {
+        enabledList.push({
+          id: s.id,
+          kind: 'custom',
+          parent: s.parent || null,
+          title: s.title || s.id,
+          note: s.note || '',
+          off_tools: [],
+          tools: Array.isArray(s.tools) ? s.tools.map((t) => ({ ...t, settings: { ...(t.settings || {}) } })) : [],
+          own_tools: [],
           workflow_id: null,
           enabled: true,
         });
@@ -125,6 +162,8 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           title: s.title || refWf?.name || 'Nested workflow',
           note: '',
           off_tools: [],
+          tools: [],
+          own_tools: [],
           workflow_id: s.workflow_id || null,
           enabled: true,
         });
@@ -140,6 +179,8 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         title: s.title || baseSec.title,
         note: '',
         off_tools: Array.isArray(s.off_tools) ? [...s.off_tools] : [],
+        tools: [],
+        own_tools: Array.isArray(s.own_tools) ? s.own_tools.map((t) => ({ ...t, settings: { ...(t.settings || {}) } })) : [],
         workflow_id: s.workflow_id || null,
         enabled: true,
       });
@@ -181,6 +222,8 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           title: r.title,
           note: r.note || '',
           off_tools: r.off_tools || [],
+          tools: r.tools || [],
+          own_tools: r.own_tools || [],
           workflow_id: r.workflow_id || null,
         })),
     [rows]
@@ -229,6 +272,13 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
           if (s.note && s.note.trim()) entry.note = s.note.trim();
           return entry;
         }
+        if (kind === 'custom') {
+          entry.kind = 'custom';
+          entry.title = String(s.title || '').trim();
+          if (s.note && s.note.trim()) entry.note = s.note.trim();
+          entry.tools = Array.isArray(s.tools) ? s.tools : [];
+          return entry;
+        }
         if (kind === 'workflow') {
           entry.kind = 'workflow';
           if (s.title && s.title.trim()) entry.title = s.title.trim();
@@ -241,6 +291,9 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
         }
         if (Array.isArray(s.off_tools) && s.off_tools.length > 0) {
           entry.off_tools = s.off_tools;
+        }
+        if (Array.isArray(s.own_tools) && s.own_tools.length > 0) {
+          entry.own_tools = s.own_tools;
         }
         if (s.workflow_id) {
           entry.workflow_id = s.workflow_id;
@@ -338,6 +391,91 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
     row?.scrollIntoView?.({ block: 'center' });
     row?.focus({ preventScroll: true });
   }, [selectedId, rows]);
+
+  const handleAddOwnStep = (template = null) => {
+    if (readOnly) return;
+    const baseTitle = template?.title ? String(template.title).slice(0, 36) : 'Custom step';
+    const id = generateUniqueStepId(usedStepIdsRef.current, baseTitle || 'custom');
+    usedStepIdsRef.current.add(id);
+    const copiedTools = Array.isArray(template?.tools)
+      ? template.tools
+          .filter((t) => {
+            const toolObj = toolById.get(t.tool_id);
+            return toolObj && toolFitsWorkflow(toolObj, baseKey);
+          })
+          .map((t) => ({ tool_id: t.tool_id, settings: { ...(t.settings || {}) } }))
+      : [];
+    const newRow = {
+      id,
+      kind: 'custom',
+      parent: null,
+      title: baseTitle,
+      note: template?.note || '',
+      off_tools: [],
+      tools: copiedTools,
+      own_tools: [],
+      workflow_id: null,
+      enabled: true,
+    };
+    setRows((prev) => {
+      const firstDisabled = prev.findIndex((r) => !r.enabled);
+      const next = [...prev];
+      if (firstDisabled >= 0) next.splice(firstDisabled, 0, newRow);
+      else next.push(newRow);
+      return normalizeRows(next);
+    });
+    showAddedStep(id);
+  };
+
+  const addCustomToolToStep = (stepId, toolId) => {
+    if (readOnly || !toolId) return;
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== stepId) return r;
+        const field = String(r.kind || '').toLowerCase() === 'custom' ? 'tools' : 'own_tools';
+        const list = Array.isArray(r[field]) ? r[field] : [];
+        if (list.some((t) => t.tool_id === toolId) || list.length >= 20) return r;
+        return { ...r, [field]: [...list, { tool_id: toolId, settings: {} }] };
+      })
+    );
+  };
+
+  const removeCustomToolFromStep = (stepId, toolId) => {
+    if (readOnly || !toolId) return;
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== stepId) return r;
+        const field = String(r.kind || '').toLowerCase() === 'custom' ? 'tools' : 'own_tools';
+        const list = Array.isArray(r[field]) ? r[field] : [];
+        return { ...r, [field]: list.filter((t) => t.tool_id !== toolId) };
+      })
+    );
+  };
+
+  const updateCustomToolSettingInStep = (stepId, toolId, schema, optionKey, rawVal) => {
+    if (readOnly) return;
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== stepId) return r;
+        const field = String(r.kind || '').toLowerCase() === 'custom' ? 'tools' : 'own_tools';
+        const list = Array.isArray(r[field]) ? r[field] : [];
+        return {
+          ...r,
+          [field]: list.map((ref) => {
+            if (ref.tool_id !== toolId) return ref;
+            const draftVals = {};
+            for (const [k, meta] of Object.entries(schema)) {
+              const cur = k === optionKey ? rawVal : ref.settings?.[k];
+              if (cur !== undefined && cur !== null) {
+                draftVals[k] = meta.kind === 'bool' ? String(Boolean(cur === true || cur === 'true')) : String(cur);
+              }
+            }
+            return { ...ref, settings: buildSettingsPayload(schema, draftVals) };
+          }),
+        };
+      })
+    );
+  };
 
   const handleAddManualStep = () => {
     if (readOnly) return;
@@ -709,6 +847,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                     >
                       <span className="af-erow-title">{row.title}</span>
                       {rowKind === 'manual' && <span className="af-badge">By hand</span>}
+                      {rowKind === 'custom' && <span className="af-ct-yours">Yours</span>}
                       {isNestedBox && (
                         <span className="af-badge af-badge--nested">
                           <NestedLayersIcon size={12} />
@@ -811,6 +950,15 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                 >
                   Add a step by hand
                 </Button>
+                {customToolsEnabled && (
+                  <Button
+                    tier="secondary"
+                    size="sm"
+                    onClick={() => setAddPanel((v) => (v === 'custom' ? null : 'custom'))}
+                  >
+                    Your own step
+                  </Button>
+                )}
                 <Button
                   tier="secondary"
                   size="sm"
@@ -819,6 +967,31 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                   Add another workflow
                 </Button>
               </div>
+
+              {addPanel === 'custom' && customToolsEnabled && (
+                <div className="af-wf-add-wf-list" aria-label="Add your own step">
+                  <div className="af-wf-add-wf-item">
+                    <div className="af-wf-add-wf-copy">
+                      <strong>New empty step</strong>
+                      <span>Start a custom step for your own tools</span>
+                    </div>
+                    <Button tier="secondary" size="sm" onClick={() => handleAddOwnStep(null)}>
+                      Add
+                    </Button>
+                  </div>
+                  {customSteps.map((tmpl) => (
+                    <div key={tmpl.id} className="af-wf-add-wf-item">
+                      <div className="af-wf-add-wf-copy">
+                        <strong>{tmpl.title}</strong>
+                        <span>{tmpl.note || `${Array.isArray(tmpl.tools) ? tmpl.tools.length : 0} tools (copies from Library)`}</span>
+                      </div>
+                      <Button tier="secondary" size="sm" onClick={() => handleAddOwnStep(tmpl)}>
+                        Add copy
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {addPanel === 'builtin' && disabledRegularSteps.length > 0 && (
                 <div className="af-wf-add-picker">
@@ -1043,18 +1216,18 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                 </div>
               )}
 
-              {selectedKind === 'manual' && (
+              {(selectedKind === 'manual' || selectedKind === 'custom') && (
                 <div className="af-wf-insp-field">
                   <label htmlFor="wf-step-note" className="af-wf-insp-label">
-                    Instructions (plain text)
+                    {selectedKind === 'custom' ? 'Step note (plain text)' : 'Instructions (plain text)'}
                   </label>
                   <textarea
                     id="wf-step-note"
-                    rows={5}
+                    rows={selectedKind === 'custom' ? 3 : 5}
                     maxLength={MAX_MANUAL_NOTE_LEN}
                     disabled={readOnly}
                     className="af-input af-wf-note-input"
-                    placeholder="Write what to check by hand."
+                    placeholder={selectedKind === 'custom' ? 'Optional note about what this step checks.' : 'Write what to check by hand.'}
                     value={selectedRow.note || ''}
                     onChange={(e) => setStepNote(selectedRow.id, e.target.value)}
                   />
@@ -1063,6 +1236,94 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor })
                   </span>
                 </div>
               )}
+
+              {customToolsEnabled && (selectedKind === 'custom' || selectedKind === '') && (() => {
+                const field = selectedKind === 'custom' ? 'tools' : 'own_tools';
+                const attached = Array.isArray(selectedRow[field]) ? selectedRow[field] : [];
+                const attachedIds = new Set(attached.map((t) => t.tool_id));
+                const fittingChoices = customTools.filter(
+                  (t) => toolFitsWorkflow(t, baseKey) && !attachedIds.has(t.id)
+                );
+                return (
+                  <div className="af-wf-insp-field" data-testid="editor-own-tools">
+                    <div className="af-wf-insp-label">Your own tools in this step</div>
+                    {attached.length > 0 && (
+                      <div className="d-flex flex-column gap-2">
+                        {attached.map((ref) => {
+                          const tObj = toolById.get(ref.tool_id);
+                          const schema = tObj ? customToolSettingsToOptionSchema(tObj.spec?.settings || []) : {};
+                          const schemaKeys = Object.keys(schema);
+                          return (
+                            <div key={ref.tool_id} className="af-ct-editor-tool">
+                              <div className="af-ct-editor-tool-head">
+                                <span className="af-ct-editor-tool-name">
+                                  <span>{tObj?.spec?.name || tObj?.slug || ref.tool_id}</span>
+                                  <span className="af-ct-yours">Yours</span>
+                                </span>
+                                {!readOnly && (
+                                  <Button
+                                    tier="link"
+                                    size="sm"
+                                    onClick={() => removeCustomToolFromStep(selectedRow.id, ref.tool_id)}
+                                  >
+                                    Remove
+                                  </Button>
+                                )}
+                              </div>
+                              {schemaKeys.length > 0 && (
+                                <div className="d-flex flex-column gap-2">
+                                  {schemaKeys.map((k) => {
+                                    const meta = schema[k];
+                                    const cur = ref.settings?.[k] !== undefined ? ref.settings[k] : meta.default;
+                                    const val = meta.kind === 'bool'
+                                      ? (cur === true || cur === 'true' ? 'true' : cur === false || cur === 'false' ? 'false' : '')
+                                      : String(cur ?? '');
+                                    return (
+                                      <ToolOptionField
+                                        key={k}
+                                        tool={tObj.slug}
+                                        optionKey={k}
+                                        meta={meta}
+                                        disabled={readOnly}
+                                        value={val}
+                                        onChange={(nextVal) =>
+                                          updateCustomToolSettingInStep(selectedRow.id, ref.tool_id, schema, k, nextVal)
+                                        }
+                                      />
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {!readOnly && (
+                      <select
+                        aria-label="Add your own tool"
+                        className="af-input af-wf-select"
+                        value=""
+                        disabled={fittingChoices.length === 0}
+                        onChange={(e) => {
+                          if (e.target.value) addCustomToolToStep(selectedRow.id, e.target.value);
+                        }}
+                      >
+                        <option value="">
+                          {fittingChoices.length > 0
+                            ? 'Add your own tool...'
+                            : `No more tools fit ${baseLabel} workflows`}
+                        </option>
+                        {fittingChoices.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.spec?.name || t.slug}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                );
+              })()}
 
               {selectedTools.length > 0 && (
                 <div className="af-wf-insp-field">

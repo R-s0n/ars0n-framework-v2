@@ -177,6 +177,8 @@ type progressBatchData struct {
 
 	// Per-target scan & proof summaries
 	scanDone         map[string]map[string]scanFinishSummary // targetID -> kind -> summary
+	customToolDone   map[string]map[string]time.Time         // targetID -> stepKey -> latest finished run
+	customToolsByID  map[string]CustomToolRecord             // toolID -> tool metadata
 	vectorDone       map[string]map[string]time.Time         // targetID -> "<category>|<tool>" -> latest finish
 	manualCrawlDone  map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
 	consolidateSubAt map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
@@ -201,6 +203,8 @@ func newProgressBatchData(cat *ClientCatalog) *progressBatchData {
 		globalTurnedOff:    map[string]bool{},
 		turnedOffByTarget:  map[string]map[string]bool{},
 		scanDone:           map[string]map[string]scanFinishSummary{},
+		customToolDone:     map[string]map[string]time.Time{},
+		customToolsByID:    map[string]CustomToolRecord{},
 		vectorDone:         map[string]map[string]time.Time{},
 		manualCrawlDone:    map[string]time.Time{},
 		consolidateSubAt:   map[string]time.Time{},
@@ -704,7 +708,44 @@ func loadProgressBatch(ctx context.Context, rootIDs []string, user *AuthUser) (*
 		}
 	}
 
+	// 10. Batched custom tools metadata + finished custom_tool_runs across all reachable targets.
+	if len(allTargetIDs) > 0 {
+		d.loadCustomToolsBatch(ctx, allTargetIDs)
+	}
+
 	return d, nil
+}
+
+func (d *progressBatchData) loadCustomToolsBatch(ctx context.Context, targetIDs []string) {
+	if toolsMap, err := loadAllCustomToolsMap(ctx, dbPool); err == nil {
+		d.customToolsByID = toolsMap
+	}
+	observeProgressQuery("custom_tool_runs")
+	rows, err := dbPool.Query(ctx, `
+		SELECT scope_target_id::text, step_key, COALESCE(status, ''), MAX(COALESCE(finished_at, created_at))
+		  FROM custom_tool_runs
+		 WHERE scope_target_id = ANY($1::uuid[])
+		 GROUP BY 1, 2, 3`, targetIDs)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tid, stepKey, status string
+		var finAt time.Time
+		if rows.Scan(&tid, &stepKey, &status, &finAt) != nil {
+			continue
+		}
+		if !activityStatusFinished("custom_tool", status, false, "") {
+			continue
+		}
+		if d.customToolDone[tid] == nil {
+			d.customToolDone[tid] = map[string]time.Time{}
+		}
+		if prev, ok := d.customToolDone[tid][stepKey]; !ok || finAt.After(prev) {
+			d.customToolDone[tid][stepKey] = finAt
+		}
+	}
 }
 
 func (d *progressBatchData) loadReferencedWorkflows(ctx context.Context, seedIDs map[string]bool) error {
@@ -1301,11 +1342,13 @@ func (d *progressBatchData) evaluateStepProof(targetID string, step LessonStepDe
 
 type effectiveSection struct {
 	CatalogSection
-	StepKind      string // "" (built-in) | "manual" | "workflow"
+	StepKind      string // "" (built-in) | "manual" | "workflow" | "custom"
 	TitleOverride string
 	Note          string
 	SourceWfID    string
 	OffTools      map[string]bool
+	CustomTools   []CustomStepToolRef
+	OwnTools      []CustomStepToolRef
 	ChildWfID     *string
 }
 
@@ -1346,6 +1389,20 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 				TitleOverride:  title,
 				Note:           st.Note,
 				SourceWfID:     wf.ID,
+			})
+
+		case "custom":
+			title := strings.TrimSpace(st.Title)
+			if title == "" {
+				title = st.ID
+			}
+			out = append(out, effectiveSection{
+				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "custom"},
+				StepKind:       "custom",
+				TitleOverride:  title,
+				Note:           st.Note,
+				SourceWfID:     wf.ID,
+				CustomTools:    st.Tools,
 			})
 
 		case "workflow":
@@ -1389,6 +1446,7 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 				TitleOverride:  title,
 				SourceWfID:     wf.ID,
 				OffTools:       off,
+				OwnTools:       st.OwnTools,
 				ChildWfID:      st.WorkflowID,
 			})
 		}
@@ -1524,6 +1582,69 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 			continue
 		}
 
+		// Custom step with own tools (kind: "custom"): each tool is a step keyed custom/<wf_id>/<step_id>/<tool_slug>.
+		if sec.StepKind == "custom" {
+			stepOut := make([]StepProgress, 0, len(sec.CustomTools))
+			doneCount := 0
+			countedSteps := 0
+			allSkipped := true
+			hasRealRun := false
+
+			for _, ref := range sec.CustomTools {
+				toolRec, ok := d.customToolsByID[ref.ToolID]
+				if !ok {
+					continue
+				}
+				stepKey := "custom/" + sec.SourceWfID + "/" + sec.ID + "/" + toolRec.Slug
+				if finAt, done := d.customToolDone[target.ID][stepKey]; done {
+					at := finAt
+					hasRealRun = true
+					doneCount++
+					countedSteps++
+					allSkipped = false
+					stepOut = append(stepOut, StepProgress{Key: stepKey, Type: "tool", State: "done", At: &at})
+					continue
+				}
+				if mark, ok := d.getMark(target.ID, stepKey); ok && mark.State == "skipped" {
+					stepOut = append(stepOut, StepProgress{Key: stepKey, Type: "tool", State: "skipped"})
+					continue
+				}
+				countedSteps++
+				allSkipped = false
+				stepOut = append(stepOut, StepProgress{Key: stepKey, Type: "tool", State: "todo"})
+			}
+
+			lessonHasRealRun[i] = hasRealRun
+			lp := LessonProgress{
+				Path:       sec.ID,
+				Title:      title,
+				StepsDone:  doneCount,
+				StepsTotal: countedSteps,
+				Steps:      stepOut,
+			}
+			if countedSteps == 0 {
+				if len(stepOut) > 0 && allSkipped {
+					lp.State = "skipped"
+				} else {
+					lp.State = "nothing"
+				}
+				lp.Percent = 0
+				lp.rawPercent = 0
+			} else {
+				raw := float64(doneCount) * 100.0 / float64(countedSteps)
+				lp.rawPercent = raw
+				lp.Percent = int(math.Round(raw))
+				if doneCount == countedSteps {
+					lp.State = "done"
+					lp.Percent = 100
+				} else {
+					lp.State = "open"
+				}
+			}
+			lessons[i] = lp
+			continue
+		}
+
 		// Nested custom workflow on the SAME target (kind: "workflow", over: "lessons").
 		if sec.StepKind == "workflow" && sec.ChildWfID != nil && *sec.ChildWfID != "" {
 			lessons[i], lessonHasRealRun[i] = d.evaluateNestedCustomWorkflow(
@@ -1601,6 +1722,31 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 				Type:  sd.Type,
 				State: "todo",
 			})
+		}
+
+		// Own tools attached to a built-in step: step key <base>/<section>/own-<tool_slug>.
+		for _, ref := range sec.OwnTools {
+			toolRec, ok := d.customToolsByID[ref.ToolID]
+			if !ok {
+				continue
+			}
+			stepKey := base + "/" + sec.ID + "/own-" + toolRec.Slug
+			if finAt, done := d.customToolDone[target.ID][stepKey]; done {
+				at := finAt
+				hasRealRun = true
+				doneCount++
+				countedSteps++
+				allSkipped = false
+				stepOut = append(stepOut, StepProgress{Key: stepKey, Type: "tool", State: "done", At: &at})
+				continue
+			}
+			if mark, ok := d.getMark(target.ID, stepKey); ok && mark.State == "skipped" {
+				stepOut = append(stepOut, StepProgress{Key: stepKey, Type: "tool", State: "skipped"})
+				continue
+			}
+			countedSteps++
+			allSkipped = false
+			stepOut = append(stepOut, StepProgress{Key: stepKey, Type: "tool", State: "todo"})
 		}
 
 		lessonHasRealRun[i] = hasRealRun
@@ -2123,7 +2269,7 @@ func HandlePutScopeTargetProgressMark(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		parts := strings.Split(stepKey, "/")
-		if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+		if (len(parts) != 3 && len(parts) != 4) || parts[1] == "" || parts[2] == "" {
 			WriteError(w, http.StatusBadRequest, "unknown_step", "Invalid custom step key")
 			return
 		}
@@ -2156,13 +2302,35 @@ func HandlePutScopeTargetProgressMark(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		kind := strings.ToLower(strings.TrimSpace(matched.Kind))
-		if kind == "workflow" {
+		if len(parts) == 4 {
+			if kind != "custom" || parts[3] == "" {
+				WriteError(w, http.StatusBadRequest, "unknown_step", "Custom tool step key must refer to a custom step")
+				return
+			}
+			if state == "done" {
+				WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Tool steps are finished by running the tool, not by marking done")
+				return
+			}
+		} else if kind == "workflow" {
 			if state == "done" {
 				WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Nested workflows cannot be marked done by hand")
 				return
 			}
 		} else if kind != "manual" {
 			WriteError(w, http.StatusBadRequest, "unknown_step", "Custom step key must refer to a manual or nested workflow step")
+			return
+		}
+	} else if parts := strings.Split(stepKey, "/"); len(parts) == 3 && strings.HasPrefix(parts[2], "own-") {
+		if rawItem != "" {
+			WriteError(w, http.StatusBadRequest, "unexpected_item", "item is only allowed on nested workflow target steps")
+			return
+		}
+		if !strings.EqualFold(parts[0], targetBase) || len(parts[2]) <= 4 {
+			WriteError(w, http.StatusBadRequest, "step_target_mismatch", "Step key does not belong to this target workflow")
+			return
+		}
+		if state == "done" {
+			WriteError(w, http.StatusBadRequest, "cannot_mark_done", "Tool steps are finished by running the tool, not by marking done")
 			return
 		}
 	} else {

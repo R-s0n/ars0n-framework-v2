@@ -192,7 +192,7 @@
    A validated threat is one the operator actually landed, so it should read as a win
    immediately rather than being buried in badges. */
 .threat-validated {
-  border: 2px solid var(--af-success-icon) !important;
+  border: 2px solid var(--done-line) !important;
   border-radius: var(--af-radius-md);
   background: linear-gradient(180deg, var(--af-validated-top) 0%, var(--af-validated-bottom) 100%);
   animation: threatValidatedGlow 2.4s ease-in-out infinite;
@@ -210,7 +210,7 @@
 
 .threat-validated .accordion-button:not(.collapsed) {
   box-shadow: none !important;
-  color: var(--af-success-text) !important;
+  color: var(--done-line) !important;
 }
 
 .threat-validated .accordion-button:focus {
@@ -219,7 +219,7 @@
 }
 
 .threat-validated .accordion-button::after {
-  filter: brightness(0) saturate(100%) invert(72%) sepia(45%) saturate(600%) hue-rotate(115deg);
+  filter: brightness(0) saturate(100%) invert(56%) sepia(74%) saturate(2900%) hue-rotate(326deg) brightness(102%) contrast(101%);
 }
 
 @keyframes threatValidatedGlow {

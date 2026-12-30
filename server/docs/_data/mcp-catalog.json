@@ -1,5 +1,5 @@
 {
-  "total_tools": 163,
+  "total_tools": 164,
   "total_roles": 20,
   "tools": [
     {
@@ -825,6 +825,19 @@
         "strategy"
       ],
       "summary": "Read the per-session CONTEXT BUDGET (server-output chars by tier/topic/tool, a FLOOR estimate that never gates) and record a hunting-strategy change."
+    },
+    {
+      "name": "manage_custom_tools",
+      "inputs": [
+        "action",
+        "target_id",
+        "tool_id",
+        "step_key",
+        "tool_slug",
+        "scan_id",
+        "settings"
+      ],
+      "summary": "List operator-installed custom Docker tools, inspect their runs/results on a target, and run a custom tool that is already configured in a step of the target workflow."
     },
     {
       "name": "manage_database_bundle",

@@ -148,6 +148,17 @@ module.exports = {
     derived: false,
   },
 
+  manage_custom_tools: {
+    step: S_ANY,
+    tool: 'Lists operator-installed custom Docker tools, inspects their runs and parsed results on a ' +
+      'target, and runs a custom tool that is already configured in a step of the target workflow.',
+    lies: 'run returns immediately with a scan id while the container runs in the background, and a ' +
+      'tool that exits 1 with empty stderr counts as success with zero results; read get_run to see ' +
+      'what it printed and run consolidate_data afterwards when its output feeds a shared list.',
+    next: 'check_scan_status, then consolidate_data',
+    derived: true,
+  },
+
   check_scan_status: {
     step: S_ANY,
     tool: 'The status row for one scan id: state, timing and a trimmed view of what it stored. Raw ' +

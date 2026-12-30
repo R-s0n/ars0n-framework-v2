@@ -1012,6 +1012,40 @@ func ConsolidateSubdomains(scopeTargetID string) ([]string, error) {
 		log.Printf("[INFO] Found %d new unique subdomains from %s", count, q.table)
 	}
 
+	// Include newest finished custom tool runs per tool_slug with gives = 'subdomains'
+	customSubRows, csErr := dbPool.Query(context.Background(), `
+		SELECT r.tool_slug, i.value
+		FROM custom_tool_items i
+		JOIN (
+			SELECT DISTINCT ON (tool_slug) scan_id, tool_slug
+			FROM custom_tool_runs
+			WHERE scope_target_id = $1::uuid
+			  AND gives = 'subdomains'
+			  AND status IN ('success', 'partial')
+			ORDER BY tool_slug, created_at DESC
+		) r ON i.scan_id = r.scan_id`, scopeTargetID)
+	if csErr != nil && csErr != pgx.ErrNoRows {
+		log.Printf("[ERROR] Failed to get custom tool subdomains: %v", csErr)
+	} else if csErr == nil {
+		defer customSubRows.Close()
+		for customSubRows.Next() {
+			var slug, rawSub string
+			if customSubRows.Scan(&slug, &rawSub) != nil {
+				continue
+			}
+			subdomain := strings.ToLower(strings.TrimSpace(rawSub))
+			if subdomain == "" {
+				continue
+			}
+			if hostWithinDomain(subdomain, baseDomain) {
+				if !uniqueSubdomains[subdomain] {
+					toolResults["own:"+slug]++
+				}
+				uniqueSubdomains[subdomain] = true
+			}
+		}
+	}
+
 	var consolidatedSubdomains []string
 	for subdomain := range uniqueSubdomains {
 		consolidatedSubdomains = append(consolidatedSubdomains, subdomain)
@@ -1901,6 +1935,34 @@ func CollectCompanyRootDomains(ctx context.Context, q domainSourceQuerier, scope
 				if _, exists := domainMap[domain]; !exists {
 					domainMap[domain] = source.name
 				}
+			}
+		}
+	}
+	// Include newest finished custom tool runs per tool_slug with gives = 'root_domains'.
+	customDomRows, cdErr := q.Query(ctx, `
+		SELECT r.tool_slug, i.value
+		FROM custom_tool_items i
+		JOIN (
+			SELECT DISTINCT ON (tool_slug) scan_id, tool_slug
+			FROM custom_tool_runs
+			WHERE scope_target_id = $1::uuid
+			  AND gives = 'root_domains'
+			  AND status IN ('success', 'partial')
+			ORDER BY tool_slug, created_at DESC
+		) r ON i.scan_id = r.scan_id`, scopeTargetID)
+	if cdErr == nil {
+		defer customDomRows.Close()
+		for customDomRows.Next() {
+			var slug, rawDom string
+			if customDomRows.Scan(&slug, &rawDom) != nil {
+				continue
+			}
+			domain := companyRootDomainOf(rawDom, false)
+			if domain == "" {
+				continue
+			}
+			if _, exists := domainMap[domain]; !exists {
+				domainMap[domain] = "own:" + slug
 			}
 		}
 	}

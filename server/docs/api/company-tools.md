@@ -7,7 +7,7 @@ summary: Network ranges, root domains and cloud assets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **69** (from 817 registered API bindings).
+Total endpoints in this group: **69** (from 830 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

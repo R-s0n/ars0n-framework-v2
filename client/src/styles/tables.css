@@ -648,8 +648,8 @@
 }
 
 .af-diff-line.is-add {
-  background-color: var(--success-bg);
-  color: var(--success-text);
+  background-color: var(--info-bg);
+  color: var(--info-text);
 }
 
 .af-diff-line.is-del {
@@ -2682,9 +2682,9 @@
 }
 
 .af-stepper-item.is-done .af-stepper-num {
-  border-color: var(--success-icon);
-  color: var(--success-text);
-  background-color: var(--success-bg);
+  border-color: var(--done);
+  color: var(--done-fg);
+  background-color: var(--done);
 }
 
 .af-stepper-sep {
@@ -2713,7 +2713,7 @@
 
 .af-dropzone.has-file {
   border-style: solid;
-  border-color: var(--success-icon);
+  border-color: var(--done-line);
 }
 
 .af-dropzone:focus-visible {

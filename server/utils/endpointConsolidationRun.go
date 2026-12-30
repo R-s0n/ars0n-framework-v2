@@ -372,6 +372,13 @@ func executeConsolidation(scanID, scopeTargetID string) {
 		read += n
 	}
 
+	if n, err := consolidateFromCustomTools(ctx, scopeTargetID, defaultScheme, scope, rows, skipped, excluded); err != nil {
+		log.Printf("[CONSOLIDATE] custom tools pass failed: %v", err)
+		skipped["custom_tools_error"]++
+	} else {
+		read += n
+	}
+
 	excluded.describeHosts(scope.scope)
 	if excluded.Total > 0 {
 		log.Printf("[CONSOLIDATE] %s: %d row(s) refused as out of scope: by reason %v, by host %v",
@@ -468,6 +475,58 @@ func consolidateFromDiscovered(ctx context.Context, scopeTargetID, defaultScheme
 		if status > 0 {
 			row.statusCodes[status] = true
 		}
+		touch(row, createdAt)
+		mergeURLParams(row, id)
+	}
+	return read, rows.Err()
+}
+
+// consolidateFromCustomTools reads the newest finished custom tool run per tool_slug with gives = 'endpoints'
+// so endpoint consolidation always keeps custom-tool endpoints and preserves own:<slug> in sources.
+func consolidateFromCustomTools(ctx context.Context, scopeTargetID, defaultScheme string,
+	scope *consolidationScope, out map[string]*consolidatedRow, skipped map[string]int,
+	excluded *exclusionLog) (int, error) {
+
+	rows, err := dbPool.Query(ctx, `
+		SELECT r.tool_slug, i.value, r.created_at
+		FROM custom_tool_items i
+		JOIN (
+			SELECT DISTINCT ON (tool_slug) scan_id, tool_slug, created_at
+			FROM custom_tool_runs
+			WHERE scope_target_id = $1::uuid
+			  AND gives = 'endpoints'
+			  AND status IN ('success', 'partial')
+			ORDER BY tool_slug, created_at DESC
+		) r ON i.scan_id = r.scan_id
+		ORDER BY i.id`, scopeTargetID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to read custom tool endpoints: %w", err)
+	}
+	defer rows.Close()
+
+	read := 0
+	for rows.Next() {
+		var slug, rawURL string
+		var createdAt time.Time
+		if rows.Scan(&slug, &rawURL, &createdAt) != nil {
+			continue
+		}
+		read++
+		id, ok := CanonicalizeEndpoint(rawURL, "GET", defaultScheme)
+		if !ok {
+			skipped["unusable_url"]++
+			continue
+		}
+		sourceTag := "own:" + slug
+		if admitted, reason := scope.admit(id); !admitted {
+			excluded.record(rawURL, id, sourceTag, reason)
+			skipped[reason]++
+			continue
+		}
+		row := ensureRow(out, id, false, createdAt)
+		row.observe(id.ObservedURL, 0, false)
+		row.sources[sourceTag]++
+		row.requestCount++
 		touch(row, createdAt)
 		mergeURLParams(row, id)
 	}

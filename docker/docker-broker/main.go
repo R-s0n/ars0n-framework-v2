@@ -260,6 +260,8 @@ func main() {
 	}
 	if err := checkDockerSocket(dockerSocket); err != nil {
 		log.Printf("[BROKER] Cannot use the Docker socket, so no scan can run: %v", err)
+	} else {
+		cleanupLeftoverCustomContainers(context.Background())
 	}
 	token, source, err := loadBrokerToken(secretTokenFile)
 	if err != nil {
@@ -282,6 +284,8 @@ func main() {
 	})
 	mux.HandleFunc("/v1/exec", handleExec)
 	mux.HandleFunc("/v1/cp", handleCopy)
+	mux.HandleFunc("/v1/custom/pull", handleCustomPull)
+	mux.HandleFunc("/v1/custom/run", handleCustomRun)
 
 	srv := &http.Server{
 		Addr:              addr,

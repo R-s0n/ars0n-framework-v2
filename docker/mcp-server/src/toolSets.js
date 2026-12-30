@@ -16,7 +16,7 @@ const CORE = [
   'find_subdomain_takeover', 'search_all', 'search_global',
   'manage_goals', 'manage_notes', 'whats_next', 'manage_context', 'manage_agent_roles', 'get_settings',
   'get_methodology', 'get_tool_guidance', 'get_attack_playbook', 'get_attack_vector_model',
-  'list_workflows', 'get_workflow', 'search_docs', 'read_docs',
+  'list_workflows', 'get_workflow', 'manage_custom_tools', 'search_docs', 'read_docs',
   'search_knowledge_base', 'browse_knowledge_base', 'read_knowledge_file',
 ];
 

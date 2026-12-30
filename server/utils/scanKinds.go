@@ -250,6 +250,31 @@ func vectorSectionFor(row ActivityRow) string {
 	return "url/attack-vectors"
 }
 
+func customToolSectionFor(row ActivityRow) string {
+	if row.Meta != nil {
+		if sk, ok := row.Meta["step_key"].(string); ok && strings.TrimSpace(sk) != "" {
+			parts := strings.Split(strings.TrimSpace(sk), "/")
+			// custom/<wf_id>/<step_id>/<slug> -> <base>/<step_id>
+			if len(parts) >= 3 && parts[0] == "custom" {
+				base := strings.ToLower(strings.TrimSpace(row.ScopeTargetType))
+				if base == "" {
+					base = "wildcard"
+				}
+				return base + "/" + parts[2]
+			}
+			// <base>/<section>/own-<slug> -> <base>/<section>
+			if len(parts) >= 2 {
+				return parts[0] + "/" + parts[1]
+			}
+		}
+	}
+	base := strings.ToLower(strings.TrimSpace(row.ScopeTargetType))
+	if base == "" {
+		base = "wildcard"
+	}
+	return base + "/overview"
+}
+
 var (
 	scanKindList = []ScanKind{
 		// ---- Wildcard workflow ----
@@ -1304,6 +1329,27 @@ var (
 		},
 
 		// ---- Global ----
+		{
+			Key:                 "custom_tool",
+			Aliases:             []string{"custom-tool"},
+			Tool:                "custom-tool",
+			Label:               "Custom tool",
+			Workflow:            "global",
+			Section:             "",
+			SectionFor:          customToolSectionFor,
+			Table:               "custom_tool_runs",
+			CancelRequestedExpr: "COALESCE(t.cancel_requested, false)",
+			ResultCountExpr:     "(SELECT COUNT(*) FROM custom_tool_items i WHERE i.scan_id = t.scan_id)",
+			ResultNoun:          "results",
+			UsesImage:           true,
+			Reach:               ReachActive,
+			Cancel:              CancelFlip,
+			Stops:               StopsNow,
+			OnCancel:            "keep",
+			Deletable:           true,
+			StartRoutes:         []StartRoute{{Template: "/scopetarget/{id}/custom-tools/{tool_id}/run", Method: "POST", Handler: HandleRunCustomTool}},
+			Runners:             []RunnerRef{{File: "customToolRunner.go", Func: "ExecuteCustomToolRun", HasLoop: true}},
+		},
 		{
 			Key:             "auto_scan",
 			Aliases:         []string{"auto-scan"},

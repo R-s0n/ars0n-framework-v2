@@ -166,8 +166,8 @@ func TestScanKindsCoverEveryToolScanKey(t *testing.T) {
 
 func TestScanKindRegistryIsComplete(t *testing.T) {
 	kinds := ScanKinds()
-	if len(kinds) != 53 {
-		t.Fatalf("len(ScanKinds()) = %d, want 53", len(kinds))
+	if len(kinds) != 54 {
+		t.Fatalf("len(ScanKinds()) = %d, want 54", len(kinds))
 	}
 
 	// Every PR 0c kind must keep its exact key, aliases, and table.
@@ -266,8 +266,8 @@ func TestScanKindRegistryIsComplete(t *testing.T) {
 		t.Fatal("could not find run_tables ARRAY in 0008_scan_activity.sql")
 	}
 	itemRe := regexp.MustCompile(`'([a-z0-9_]+)'`)
-	// Added later, with the same columns, trigger and indexes, by 0020_large_data.sql.
-	migTables := map[string]bool{"fqdn_investigation_runs": true}
+	// Added later, with the same columns, trigger and indexes, by 0020_large_data.sql and 0030_custom_tools.sql.
+	migTables := map[string]bool{"fqdn_investigation_runs": true, "custom_tool_runs": true}
 	for _, m := range itemRe.FindAllSubmatch(arrMatch[1], -1) {
 		tbl := string(m[1])
 		migTables[tbl] = true

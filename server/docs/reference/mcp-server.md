@@ -11,7 +11,7 @@ summary: Address, tokens and limits.
 | --- | --- | --- |
 | Streamable HTTP endpoint | `http://127.0.0.1:3001/mcp` | Primary MCP transport for modern assistants. |
 | Legacy SSE endpoint | `http://127.0.0.1:3001/sse` | Optional transport controlled by `MCP_ENABLE_LEGACY_SSE`. |
-| Registered MCP tools | **163** | Includes `search_docs` and `read_docs`. |
+| Registered MCP tools | **164** | Includes `search_docs` and `read_docs`. |
 | Registered agent roles | **20** | Managed via `manage_agent_roles`. |
 | Required authentication | Bearer token or OAuth 2.1 | Enforced by `docker/mcp-server/src/security.js` on every request. |
 <!-- /generated -->
@@ -32,11 +32,11 @@ Some assistants load the text of every tool at the start, about 100,000 tokens. 
 
 | Name | Tools | Characters | For |
 | --- | --- | --- | --- |
-| `core` | 53 | 66,000 | Targets, scans, results, goals, notes, the knowledge base and these docs. |
-| `wildcard` | 65 | 79,000 | `core` and the tools for Wildcard targets. |
-| `company` | 75 | 94,000 | `core` and the tools for Company targets. |
-| `url` | 130 | 364,000 | `core` and the tools for URL targets, such as attack vectors, logins and the repeater. |
-| `all` | 163 | 407,000 | Everything, also the tools for settings and exports. This is what you get without `?tools=`. |
+| `core` | 54 | 67,000 | Targets, scans, results, goals, notes, the knowledge base and these docs. |
+| `wildcard` | 66 | 81,000 | `core` and the tools for Wildcard targets. |
+| `company` | 76 | 95,000 | `core` and the tools for Company targets. |
+| `url` | 131 | 366,000 | `core` and the tools for URL targets, such as attack vectors, logins and the repeater. |
+| `all` | 164 | 409,000 | Everything, also the tools for settings and exports. This is what you get without `?tools=`. |
 
 Four characters are about one token. A tool outside the set cannot be called by name either. To change the set, change the address and connect again.
 

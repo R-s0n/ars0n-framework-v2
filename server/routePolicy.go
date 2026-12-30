@@ -183,6 +183,13 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scopetarget/{id}/children":                               {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/progress":                               {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/progress/marks":                         {Kind: PolicyTargetParam, ParamName: "id"},
+	"/scopetarget/{id}/custom-tools/{tool_id}/run":             {Kind: PolicyTargetParam, ParamName: "id", Write: true},
+	"/scopetarget/{id}/custom-tools/runs":                      {Kind: PolicyTargetParam, ParamName: "id"},
+	"/scopetarget/{id}/custom-tools/runs/{scan_id}":            {Kind: PolicyTargetParam, ParamName: "id"},
+	"/custom-tools/lookup":                                     {Kind: PolicyAdmin, Write: true, SessionOnly: true},
+	"/custom-tools/test":                                       {Kind: PolicyAdmin, Write: true, SessionOnly: true},
+	"/custom-tools/{id}":                                       {Kind: PolicyAdmin, Write: true, SessionOnly: true},
+	"/custom-steps/{id}":                                       {Kind: PolicyAdmin, Write: true, SessionOnly: true},
 	"/scopetarget/{id}/workflow":                               {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/access":                                 {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/members":                                {Kind: PolicyTargetParam, ParamName: "id", Write: true},
@@ -443,6 +450,11 @@ func LookupRoutePolicy(template, method string) (RoutePolicy, bool) {
 	// Method-sensitive global settings routes: members may read masked settings / wordlist names,
 	// while ONLY admins may mutate global settings, OOB webhooks, MCP config, or auto-scan config.
 	switch template {
+	case "/custom-tools", "/custom-steps":
+		if method == http.MethodGet || method == http.MethodHead {
+			return RoutePolicy{Kind: PolicyAuth}, true
+		}
+		return RoutePolicy{Kind: PolicyAdmin, Write: true, SessionOnly: true}, true
 	case "/user/settings", "/mcp-config", "/api/mcp-config", "/oob-webhook", "/api/auto-scan-config", "/ffuf-wordlists":
 		if method == http.MethodGet || method == http.MethodHead {
 			return RoutePolicy{Kind: PolicyAuth}, true

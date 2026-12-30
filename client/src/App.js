@@ -293,9 +293,10 @@ const ImportModal = lazy(() => import('./modals/ImportModal.js'));
 // The label is what the button says.
 
 // How a threat model entry's test status is shown. A threat is grey until somebody has actually run
-// it, green when the attack worked, red when it was run and did not, and amber when it was run and
-// could not be SETTLED. The point of the colour is that a model which is still entirely grey is one
-// nobody has acted on, which should be obvious at a glance without opening anything.
+// it, red with a glow when the attack worked (validated), blue when it was run and rejected, and
+// amber when it was run and could not be SETTLED. The point of the colour is that a model which is
+// still entirely grey is one nobody has acted on, which should be obvious at a glance without
+// opening anything.
 //
 // NOT ENOUGH INFO IS NOT A REJECTION, and that distinction is the whole reason it exists. A test
 // blocked by a missing precondition, an ambiguous refusal shape, or a control arm that did not pass
@@ -320,8 +321,8 @@ const ImportModal = lazy(() => import('./modals/ImportModal.js'));
 // blank to the eye, which is the same failure as rendering the wrong status.
 const THREAT_TEST_STATUS = {
   untested: { border: 'var(--border-control)', badge: 'secondary', label: 'Untested', className: '' },
-  validated: { border: 'var(--success-icon)', badge: 'success', label: 'Validated', className: 'threat-validated' },
-  rejected: { border: 'var(--danger-icon)', badge: 'danger', label: 'Rejected', className: '' },
+  validated: { border: 'var(--done-line)', badge: 'danger', label: 'Validated', className: 'threat-validated' },
+  rejected: { border: 'var(--info-icon)', badge: 'info', label: 'Rejected', className: '' },
   not_enough_info: { border: 'var(--warning-icon)', badge: 'warning', text: 'dark', label: 'Not Enough Info', className: '' },
 };
 const threatTestStatus = (status) => THREAT_TEST_STATUS[status] || THREAT_TEST_STATUS.untested;
@@ -574,10 +575,10 @@ const ROIReport = lazy(() => import('./components/ROIReport'));
 
 const URL_CRAWLER_KEYS = new Set(['waybackurls', 'gau-url', 'linkfinder-url', 'katana-url', 'gospider-url']);
 
-const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', tools: 'Tools', activity: 'Activity', ai: 'AI mode' };
+const PAGE_TITLES = { 'global-scans': 'Global scans', 'knowledge-base': 'Knowledge base', docs: 'Docs', workflows: 'Workflows', library: 'Library', tools: 'Tools', activity: 'Activity', ai: 'AI mode' };
 
 function App() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, customToolsEnabled } = useAuth();
   const [showScanHistoryModal, setShowScanHistoryModal] = useState(false);
   const [runHistoryModal, setRunHistoryModal] = useState(null);
   const [amassResultsTab, setAmassResultsTab] = useState(null);
@@ -611,6 +612,8 @@ function App() {
   const [childTargetsBySection, setChildTargetsBySection] = useState({});
   const [globalScansInitialTargetIds, setGlobalScansInitialTargetIds] = useState(null);
   const [customWorkflows, setCustomWorkflows] = useState([]);
+  const [customTools, setCustomTools] = useState([]);
+  const [customSteps, setCustomSteps] = useState([]);
 
   const fetchCustomWorkflows = useCallback(async () => {
     try {
@@ -623,9 +626,44 @@ function App() {
     }
   }, []);
 
+  const fetchCustomTools = useCallback(async () => {
+    if (!customToolsEnabled) {
+      setCustomTools([]);
+      return;
+    }
+    try {
+      const res = await fetch('/api/custom-tools');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.tools)) setCustomTools(data.tools);
+    } catch {
+      // non-fatal
+    }
+  }, [customToolsEnabled]);
+
+  const fetchCustomSteps = useCallback(async () => {
+    if (!customToolsEnabled) {
+      setCustomSteps([]);
+      return;
+    }
+    try {
+      const res = await fetch('/api/custom-steps');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.steps)) setCustomSteps(data.steps);
+    } catch {
+      // non-fatal
+    }
+  }, [customToolsEnabled]);
+
   useEffect(() => {
     fetchCustomWorkflows();
   }, [fetchCustomWorkflows]);
+
+  useEffect(() => {
+    fetchCustomTools();
+    fetchCustomSteps();
+  }, [fetchCustomTools, fetchCustomSteps]);
 
   const activeWorkflowDef = useMemo(() => {
     if (!activeTarget) return null;
@@ -1220,7 +1258,7 @@ function App() {
     () => storedChecks(THREAT_AUTH_FILTERS, STORED_THREAT_FILTERS.auth));
   // The glow on a validated threat is deliberate signal, not decoration, so it defaults ON. It is
   // also motion on a page an operator may sit in front of for an hour, which is why it can be turned
-  // off without giving up the green outline that carries the same meaning.
+  // off without giving up the red outline that carries the same meaning.
   //
   // Seeded with `!== false` rather than truthiness: an absent key must mean ON. Plain truthiness
   // would make a first load, where nothing is stored, come up with the animation off.
@@ -7763,12 +7801,16 @@ function App() {
     consolidatedNetworkRangesCount,
     consolidatedSubdomains,
     createThreatNote,
+    customSteps,
+    customTools,
     customWorkflows,
     deleteThreatNote,
     detectRun,
     detectRunLive,
     dismissUnlockedSection,
     dnsRecords,
+    fetchCustomSteps,
+    fetchCustomTools,
     fetchCustomWorkflows,
     dnsxCompanyDnsRecords,
     dnsxScannedDomainsCount,
