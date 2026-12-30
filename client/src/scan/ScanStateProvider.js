@@ -40,8 +40,10 @@ function formatToolFinishLine(tools) {
   return `${list.slice(0, 2).join(', ')} and ${list.length - 2} more just finished`;
 }
 
-function matchStepFreshCounts(stepsMap, sectionKey, toolKey) {
+function matchStepFreshCounts(stepsMap, sectionKey, scanToolKey) {
   if (!stepsMap || typeof stepsMap !== 'object') return null;
+  // CeWL collects the words, this run tries them. The lesson has one step for both.
+  const toolKey = scanToolKey === 'shufflednscustom' ? 'cewl' : scanToolKey;
   const fullKey = sectionKey && toolKey ? `${sectionKey}/${toolKey}` : '';
   if (fullKey && stepsMap[fullKey]) return { key: fullKey, ...stepsMap[fullKey] };
   const suffix = toolKey ? `/${toolKey}` : '';
