@@ -239,7 +239,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
             Each workflow is one bug bounty methodology. Use it as it is, clone it and make it yours, or place it inside another one.
           </p>
         </div>
-        <div>
+        <div className="af-wf-editor-actions">
           <input
             ref={fileInputRef}
             type="file"
