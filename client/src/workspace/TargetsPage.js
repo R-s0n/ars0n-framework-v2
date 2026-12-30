@@ -158,7 +158,6 @@ export default function TargetsPage({
 
   const [metrics, setMetrics] = useState({});
   const [definitions, setDefinitions] = useState({});
-  const [targetChanges, setTargetChanges] = useState({});
   const [latestRuns, setLatestRuns] = useState(null);
   const [hasLatestRuns, setHasLatestRuns] = useState(false);
   const [metricsLoading, setMetricsLoading] = useState(true);
@@ -186,7 +185,6 @@ export default function TargetsPage({
         const data = await res.json();
         setMetrics(data.metrics || {});
         setDefinitions(data.definitions || {});
-        setTargetChanges(data.changes || {});
         if (Object.prototype.hasOwnProperty.call(data, 'latest_runs')) {
           setHasLatestRuns(true);
           setLatestRuns(data.latest_runs || {});
@@ -546,15 +544,10 @@ export default function TargetsPage({
       sortable: false,
       label: sortHeaderButton('scope_target', 'Scope target', 'asc'),
       render: (t) => {
-        const ch = targetChanges[t.id];
-        const freshTotal = (Number(ch?.new) || 0) + (Number(ch?.back) || 0);
         return (
           <span className="af-targets-name-cell">
             <span className="af-mono af-targets-name">{t.scope_target}</span>
             {activeTarget?.id === t.id && <span className="af-badge">Active</span>}
-            {freshTotal > 0 && (
-              <span className="af-fresh-pill">{`${formatCount(freshTotal)} new`}</span>
-            )}
             {t.visibility === 'restricted' && <span className="af-badge">Restricted</span>}
           </span>
         );

@@ -5012,7 +5012,7 @@ html.af-resizing-col * {
 
 /* Target chip progress percentage */
 .af-target-pct {
-  color: var(--done-line);
+  color: var(--text-secondary);
   font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
   margin-left: var(--space-2);
@@ -5332,7 +5332,7 @@ html.af-resizing-col * {
 }
 
 .af-rail-row-pct.is-done {
-  color: var(--done-line);
+  color: var(--text-muted-strong);
 }
 
 .af-rail-row-chev {
@@ -5577,10 +5577,6 @@ html.af-resizing-col * {
   color: var(--text);
 }
 
-.af-overview-lesson-right.is-done {
-  color: var(--done-line);
-}
-
 .af-overview-lesson-right.is-muted {
   color: var(--text-secondary);
   font-weight: var(--font-weight-medium);
@@ -5633,7 +5629,6 @@ html.af-resizing-col * {
 .af-lesson-complete {
   background: var(--surface-raised);
   border: 1px solid var(--border-hairline);
-  border-left: 3px solid var(--done-line);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
   display: flex;
@@ -5876,7 +5871,7 @@ html.af-resizing-col * {
 }
 
 .af-nested-row-now.is-done {
-  color: var(--done-line);
+  color: var(--text-secondary);
 }
 
 .af-nested-row-prog {

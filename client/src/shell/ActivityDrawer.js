@@ -368,7 +368,7 @@ function FinishedJobRow({
       <div className="af-activity-row-head">
         <span className="af-activity-job-title">{job.displayTitle}</span>
         <span className="d-inline-flex align-items-center gap-2">
-          {freshLabel && <span className="af-fresh-pill">{freshLabel}</span>}
+          {freshLabel && <span className="af-fresh-note">{freshLabel}</span>}
           <StatusPill status={job.status} label={job.rawScan?.statusLabel} />
         </span>
       </div>
@@ -573,15 +573,13 @@ export function ActivityButton() {
     activeRunningCount,
     pausedCount,
     anyRunning,
-    unreadNewCount = 0,
   } = activity;
 
   let ariaLabel = 'Activity, nothing running';
-  if (liveCount > 0 || unreadNewCount > 0) {
+  if (liveCount > 0) {
     const parts = [];
     if (activeRunningCount > 0) parts.push(`${activeRunningCount} running`);
     if (pausedCount > 0) parts.push(`${pausedCount} paused`);
-    if (unreadNewCount > 0) parts.push(`${unreadNewCount} new`);
     ariaLabel = `Activity, ${parts.join(', ')}`;
   }
 
@@ -598,9 +596,6 @@ export function ActivityButton() {
       {anyRunning && <span className="af-tb-spin" aria-hidden="true" />}
       {!anyRunning && <i className="bi bi-activity af-tb-phone-ico" aria-hidden="true" />}
       <span className="af-tb-label">Activity</span>
-      {unreadNewCount > 0 && (
-        <span className="af-fresh-pill">{`${formatCount(unreadNewCount)} new`}</span>
-      )}
       {liveCount > 0 && (
         <span className="af-badge af-tb-activity-count">{formatCount(liveCount)}</span>
       )}

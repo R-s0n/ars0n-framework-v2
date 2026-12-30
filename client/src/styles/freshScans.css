@@ -3,60 +3,23 @@
  * Uses design tokens from styles/tokens.css strictly (zero raw colors, >= 12px).
  * ============================================================================ */
 
-/* ---- Tags (New / Back / Gone) ---- */
+/* ---- New / Back / Gone, and "3 new" next to a tool: quiet words, never a filled badge ---- */
 .af-fresh-tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
-  min-width: 44px;
-  padding: 2px 8px;
-  border-radius: 5px;
-  border: 1px solid transparent;
+  min-width: 36px;
+  font-family: var(--font-ui);
   font-size: var(--font-size-13);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1.3;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
-.af-fresh-tag--new {
-  background: var(--done);
-  border-color: var(--done);
-  color: var(--done-fg);
-}
-
-.af-fresh-tag--back {
-  background: transparent;
-  border-color: var(--done-line);
-  color: var(--text);
-}
-
-.af-fresh-tag--gone {
-  background: transparent;
-  border-color: var(--border-control);
-  color: var(--text-muted-strong);
-}
-
-/* Compact "3 new" pill on target chips, rail rows, Activity button, Targets page */
-.af-fresh-pill {
-  display: inline-flex;
-  align-items: center;
+.af-fresh-note {
   flex: none;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--done);
-  color: var(--done-fg);
-  font-size: var(--font-size-12);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1.3;
+  font-size: var(--font-size-14);
+  color: var(--text-secondary);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.af-fresh-pill--lg {
-  padding: 6px 14px;
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-16);
 }
 
 /* ---- Scan-ended Fresh Finds Pop-up ---- */
@@ -67,11 +30,10 @@
   right: 16px;
   width: min(420px, calc(100vw - 32px));
   box-sizing: border-box;
-  padding: 18px 20px;
-  border: 1px solid var(--done-line);
-  border-left-width: 6px;
+  padding: 16px 20px;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--done-popup-bg);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-overlay);
   color: var(--text);
   display: flex;
@@ -88,7 +50,7 @@
 
 .af-fresh-popup-title {
   display: block;
-  font-size: var(--font-size-20);
+  font-size: var(--font-size-16);
   line-height: 1.25;
   font-weight: var(--font-weight-semibold);
   letter-spacing: var(--tracking-heading);
@@ -170,7 +132,7 @@
   }
 }
 
-/* ---- Lesson Fresh Summary Banner & Gone Footer ---- */
+/* ---- What is new in a lesson, and what is gone ---- */
 .af-fresh-lesson-note {
   margin: var(--space-1) 0 0;
   max-width: 64ch;
@@ -178,12 +140,54 @@
   color: var(--text-muted-strong);
 }
 
-.af-fresh-banner {
-  border: 1px solid var(--done-line);
-  border-radius: var(--radius-lg);
-  background: var(--done-tint);
-  overflow: hidden;
+/* One line above the tools. The names open under it. */
+.af-fresh-line {
   margin-bottom: var(--space-4);
+  padding: 10px 20px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  font-size: var(--font-size-14);
+  color: var(--text-muted-strong);
+}
+
+.af-fresh-line-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.af-fresh-line-head .af-fresh-inline-link {
+  min-height: 32px;
+}
+
+.af-fresh-line-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.af-fresh-line-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.af-fresh-line-name {
+  min-width: 0;
+  font-family: var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.af-fresh-line-why {
+  color: var(--text-secondary);
 }
 
 .af-fresh-banner-head {
@@ -193,22 +197,6 @@
   justify-content: space-between;
   gap: 12px 24px;
   padding: 20px 24px 14px;
-}
-
-.af-fresh-banner-metric {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 12px;
-}
-
-.af-fresh-banner-num {
-  font-size: var(--font-size-36);
-  line-height: 1;
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: var(--tracking-display);
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
 }
 
 .af-fresh-banner-noun {
@@ -222,55 +210,10 @@
   color: var(--text-muted-strong);
 }
 
-.af-fresh-banner-cmp {
-  font-size: var(--font-size-14);
-  color: var(--text-muted-strong);
-}
-
-.af-fresh-banner-list {
-  margin: 0;
-  padding: 0 24px 10px;
-  list-style: none;
-}
-
-.af-fresh-banner-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  min-height: 46px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border-hairline);
-}
-
-.af-fresh-banner-row:first-child {
-  border-top: 0;
-}
-
-.af-fresh-banner-name {
-  flex: 1 1 240px;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-14);
-  font-weight: var(--font-weight-medium);
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
 .af-fresh-banner-why {
   flex: 0 1 auto;
   font-size: var(--font-size-14);
   color: var(--text-muted-strong);
-}
-
-.af-lesson-step-row.is-fresh-hit {
-  background: var(--done-tint);
-}
-
-.af-fresh-nothing {
-  flex: none;
-  font-size: var(--font-size-14);
-  color: var(--text-secondary);
 }
 
 .af-fresh-gone-footer {
@@ -400,10 +343,6 @@
   color: var(--text);
 }
 
-.af-asset-tab--new .af-asset-tab-num.has-hits {
-  color: var(--done-line);
-}
-
 .af-asset-tab--gone .af-asset-tab-num {
   color: var(--text-secondary);
 }
@@ -464,16 +403,6 @@
 
 .af-asset-row-wrap {
   border-top: 1px solid var(--border-hairline);
-  border-left: 4px solid transparent;
-}
-
-.af-asset-row-wrap.is-new {
-  border-left-color: var(--done-line);
-  background: var(--done-tint);
-}
-
-.af-asset-row-wrap.is-back {
-  background: var(--done-tint);
 }
 
 .af-asset-row {
@@ -621,9 +550,9 @@
 
 /* ---- Overview: New Targets & History Bar Chart ---- */
 .af-overview-new-card {
-  border: 1px solid var(--done-line);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
-  background: var(--done-tint);
+  background: var(--surface-panel);
   overflow: hidden;
 }
 

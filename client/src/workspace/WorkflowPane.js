@@ -66,6 +66,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const progress = progressCtx?.progress || ws?.targetProgress || null;
   const [overriddenKey, setOverriddenKey] = useState(null);
   const [assetChanges, setAssetChanges] = useState(null);
+  const [freshOpen, setFreshOpen] = useState(false);
   const [showAllFresh, setShowAllFresh] = useState(false);
 
   const rawSectionId = ws.route?.sectionId || 'overview';
@@ -89,7 +90,6 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     setShowAllFresh(false);
   }, [visitKey]);
 
-  const setLessonNewCount = ws.setLessonNewCount;
   const assetRefreshKey = ws.assetRefreshKey || 0;
   const sectionIdForFetch =
     section && section.id && section.kind !== 'workflow' && section.kind !== 'custom-workflow'
@@ -110,7 +110,6 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
         if (cancelled) return;
         if (data && data.kind) {
           setAssetChanges(data);
-          setLessonNewCount?.(sectionIdForFetch, (Number(data.new) || 0) + (Number(data.back) || 0));
         } else {
           setAssetChanges(null);
         }
@@ -121,7 +120,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     return () => {
       cancelled = true;
     };
-  }, [targetId, sectionIdForFetch, resolvedPath, assetRefreshKey, progress?.percent, setLessonNewCount]);
+  }, [targetId, sectionIdForFetch, resolvedPath, assetRefreshKey, progress?.percent]);
 
   const orderedSections = useMemo(
     () => (containingWorkflow ? orderSections(containingWorkflow.sections || []) : []),
@@ -688,7 +687,6 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     (freshGone > 0 || freshTotal > 0);
 
   const freshItemWhy = (it) => {
-    if (it.tag === 'new') return 'No earlier scan had it';
     if (it.removed_at) return `You took this out on ${formatFreshDate(it.removed_at, { now })}`;
     if (it.gone_since) return `Was gone since ${formatFreshDate(it.gone_since, { now })}`;
     return 'Was missing from the previous scan';
@@ -737,61 +735,64 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
           <div className="af-lesson-main">
             {showFreshBanner && (
               <section
-                className="af-fresh-banner"
+                className="af-fresh-line"
                 aria-label="New items found in this lesson"
                 data-testid="fresh-lesson-banner"
               >
-                <div className="af-fresh-banner-head">
-                  <div className="af-fresh-banner-metric">
-                    <span className="af-fresh-banner-num">
-                      {formatCount((Number(assetChanges.new) || 0) > 0 ? Number(assetChanges.new) : Number(assetChanges.back) || 0)}
-                    </span>
-                    <span className="af-fresh-banner-noun">
-                      {formatFreshCountTitle(
-                        assetChanges.kind,
-                        Number(assetChanges.new) || 0,
-                        Number(assetChanges.back) || 0
-                      ).replace(/^\d+\s+/, '')}
-                    </span>
-                  </div>
-                  <div className="d-flex flex-wrap align-items-center gap-3">
-                    {assetChanges.compared_with && (
-                      <span className="af-fresh-banner-cmp">
-                        {`Compared with ${formatFreshDate(assetChanges.compared_with, { now })}`}
-                      </span>
+                <div className="af-fresh-line-head">
+                  <span>
+                    {formatFreshCountTitle(
+                      assetChanges.kind,
+                      Number(assetChanges.new) || 0,
+                      Number(assetChanges.back) || 0
                     )}
-                    {freshInList && (
-                      <button
-                        type="button"
-                        className="af-fresh-inline-link"
-                        onClick={() =>
-                          ws.handleOpenAssetListModal({ kind: assetChanges.kind, view: 'new' })
-                        }
-                      >
-                        Show in the list
-                      </button>
-                    )}
-                  </div>
+                    {assetChanges.compared_with
+                      ? ` since ${formatFreshDate(assetChanges.compared_with, { now })}`
+                      : ''}
+                  </span>
+                  {freshBannerItems.length > 0 && (
+                    <button
+                      type="button"
+                      className="af-fresh-inline-link"
+                      aria-expanded={freshOpen}
+                      onClick={() => setFreshOpen((v) => !v)}
+                    >
+                      {freshOpen ? 'Hide' : 'Show'}
+                    </button>
+                  )}
                 </div>
-                {freshBannerItems.length > 0 && (
-                  <ul className="af-fresh-banner-list">
+                {freshOpen && freshBannerItems.length > 0 && (
+                  <ul className="af-fresh-line-list">
                     {freshShown.map((it) => (
-                      <li key={it.item} className="af-fresh-banner-row">
-                        <span className={`af-fresh-tag af-fresh-tag--${it.tag === 'back' ? 'back' : 'new'}`}>
-                          {it.tag === 'back' ? 'Back' : 'New'}
-                        </span>
-                        <span className="af-fresh-banner-name">{it.label || it.item}</span>
-                        <span className="af-fresh-banner-why">
-                          {freshItemWhy(it)}
-                          {Array.isArray(it.found_by) && it.found_by.length > 0
-                            ? ` \u00b7 ${formatFoundByList(it.found_by)}`
-                            : ''}
+                      <li key={it.item}>
+                        <span className="af-fresh-line-name">{it.label || it.item}</span>
+                        <span className="af-fresh-line-why">
+                          {[
+                            it.tag === 'new' ? '' : freshItemWhy(it),
+                            Array.isArray(it.found_by) && it.found_by.length > 0
+                              ? formatFoundByList(it.found_by)
+                              : '',
+                          ].filter(Boolean).join(' \u00b7 ')}
                         </span>
                       </li>
                     ))}
-                    {freshTotal > freshShown.length && (
-                      <li className="af-fresh-banner-row">
-                        {!freshInList && !showAllFresh && freshBannerItems.length > freshShown.length ? (
+                    {freshInList ? (
+                      <li>
+                        <button
+                          type="button"
+                          className="af-fresh-inline-link"
+                          onClick={() =>
+                            ws.handleOpenAssetListModal({ kind: assetChanges.kind, view: 'new' })
+                          }
+                        >
+                          {freshTotal > freshShown.length
+                            ? `Show all ${formatCount(freshTotal)} in the list`
+                            : 'Show in the list'}
+                        </button>
+                      </li>
+                    ) : freshTotal > freshShown.length ? (
+                      <li>
+                        {!showAllFresh && freshBannerItems.length > freshShown.length ? (
                           <button
                             type="button"
                             className="af-fresh-inline-link"
@@ -800,12 +801,12 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
                             {`Show ${formatCount(freshTotal - freshShown.length)} more`}
                           </button>
                         ) : (
-                          <span className="af-fresh-banner-why">
+                          <span className="af-fresh-line-why">
                             {`and ${formatCount(freshTotal - freshShown.length)} more`}
                           </span>
                         )}
                       </li>
-                    )}
+                    ) : null}
                   </ul>
                 )}
               </section>

@@ -19,7 +19,8 @@ const (
 	AssetKindSubdomains    = "subdomains"
 	AssetKindWebServers    = "web_servers"
 
-	assetCompareWindow = 24 * time.Hour
+	// Scans with less than this between them belong to one session of work, such as the steps of one evening.
+	assetSessionGap = 8 * time.Hour
 )
 
 // ValidAssetKind reports whether kind is one of the four tracked asset lists.
@@ -138,42 +139,48 @@ func stringSlicesEqual(a, b []string) bool {
 	return true
 }
 
-// ComparedSnapshotIndex returns the index in chronological snaps (ordered by number ASC)
-// that refIdx should be compared against: the newest snapshot at least 24 hours older than
-// snaps[refIdx], or snapshot 0 (the first snapshot) when none is 24 hours older.
-// Returns -1 when refIdx <= 0 (only one snapshot exists).
+// previousSessionIndex returns the last snapshot of the session before the one that a scan at time at
+// belongs to, looking at snaps[0..last]. It returns -1 when there is no earlier session, or when no
+// earlier session found anything: the first scan that finds something is the starting point, so nothing
+// in it is new.
+func previousSessionIndex(snaps []AssetSnapshot, last int, at time.Time) int {
+	later := at
+	for j := last; j >= 0; j-- {
+		if later.Sub(snaps[j].TakenAt) >= assetSessionGap {
+			for k := j; k >= 0; k-- {
+				if snaps[k].Total > 0 {
+					return j
+				}
+			}
+			return -1
+		}
+		later = snaps[j].TakenAt
+	}
+	return -1
+}
+
+// ComparedSnapshotIndex returns the index in chronological snaps (ordered by number ASC) that refIdx is
+// compared against: the last snapshot of the previous session, or -1 when there is nothing to compare with.
 func ComparedSnapshotIndex(snaps []AssetSnapshot, refIdx int) int {
 	if refIdx <= 0 || refIdx >= len(snaps) {
 		return -1
 	}
-	cutoff := snaps[refIdx].TakenAt.Add(-assetCompareWindow)
-	for j := refIdx - 1; j >= 0; j-- {
-		if !snaps[j].TakenAt.After(cutoff) {
-			return j
-		}
-	}
-	return 0
+	return previousSessionIndex(snaps, refIdx-1, snaps[refIdx].TakenAt)
 }
 
-// ComparedSnapshotForTime returns the snapshot in chronological snaps that a virtual snapshot
-// at virtualTime should be compared against, applying the same 24-hour rule.
+// ComparedSnapshotForTime returns the snapshot that a tool run at virtualTime, whose finds aren't
+// consolidated yet, is compared against. Same rule as ComparedSnapshotIndex.
 func ComparedSnapshotForTime(snaps []AssetSnapshot, virtualTime time.Time) *AssetSnapshot {
-	if len(snaps) == 0 {
+	idx := previousSessionIndex(snaps, len(snaps)-1, virtualTime)
+	if idx < 0 {
 		return nil
 	}
-	cutoff := virtualTime.Add(-assetCompareWindow)
-	for j := len(snaps) - 1; j >= 0; j-- {
-		if !snaps[j].TakenAt.After(cutoff) {
-			cp := snaps[j]
-			return &cp
-		}
-	}
-	cp := snaps[0]
+	cp := snaps[idx]
 	return &cp
 }
 
-// BuildSnapshotChain walks backward from the newest snapshot through each compared snapshot
-// back to the first snapshot, returning the resulting chain in chronological order.
+// BuildSnapshotChain walks backward from the newest snapshot through each compared snapshot, so it has
+// one entry per session, and returns the chain in chronological order.
 func BuildSnapshotChain(snaps []AssetSnapshot) []AssetSnapshot {
 	if len(snaps) == 0 {
 		return nil
@@ -660,7 +667,7 @@ func LoadAssetProgressBatch(ctx context.Context, targetIDs []string) (*assetProg
 		return b, nil
 	}
 
-	// Build 24h comparison numbers per (target, kind).
+	// Find the snapshot to compare with, per (target, kind).
 	comparedTargets := make([]string, 0, len(b.ByTargetKind))
 	comparedKinds := make([]string, 0, len(b.ByTargetKind))
 	comparedNums := make([]int, 0, len(b.ByTargetKind))

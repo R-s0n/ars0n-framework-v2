@@ -7,7 +7,7 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **76** (from 834 registered API bindings).
+Total endpoints in this group: **77** (from 835 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ Total endpoints in this group: **76** (from 834 registered API bindings).
 | `GET` | `/api/scope-rules/{scope_target_id}` | Target viewer, editor, owner, or admin (api:read) |
 | `PUT` | `/api/scope-rules/{scope_target_id}/whole-domain` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scope-target-metrics` | Signed-in user (api:read) |
+| `GET` | `/api/scope-target-percentages` | Signed-in user (api:read) |
 | `GET` | `/api/scope-target/{scope_target_id}/live-web-servers-count` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scope-targets/{scope_target_id}/hunt-coverage` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/scopetarget/add` | Signed-in user (api:write) |

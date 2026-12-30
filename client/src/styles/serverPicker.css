@@ -197,9 +197,9 @@
 }
 
 .af-pick-tag.is-strong {
-  border-color: var(--af-danger-border-strong);
+  border-color: var(--done-line);
   background: var(--danger-bg);
-  color: var(--done-fg);
+  color: var(--text);
 }
 
 .af-pick-progress {
@@ -466,7 +466,7 @@
   flex: none;
   font-family: var(--font-mono);
   font-size: var(--font-size-13);
-  color: var(--done-line);
+  color: var(--text-muted-strong);
 }
 
 .af-pick-goes {

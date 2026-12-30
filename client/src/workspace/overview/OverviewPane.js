@@ -738,9 +738,6 @@ export default function OverviewPane({
 
                 return (
                   <li key={rk} className="af-overview-new-row">
-                    <span className={`af-fresh-tag af-fresh-tag--${row.tag === 'back' ? 'back' : 'new'}`}>
-                      {row.tag === 'back' ? 'Back' : 'New'}
-                    </span>
                     <div className="af-overview-new-info">
                       <span className="af-asset-mono">{isWildcardGroup ? row.name : titleWithPort(row)}</span>
                       {metaParts.length > 0 && (
@@ -748,7 +745,7 @@ export default function OverviewPane({
                       )}
                     </div>
                     <Button
-                      tier="primary"
+                      tier="secondary"
                       size="sm"
                       busy={busyNewTargetKey === rk}
                       busyLabel="Opening..."

@@ -379,6 +379,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/assistant/events", utils.RecordAssistantEvent).Methods("POST", "OPTIONS")
 	// Every target's metrics in one response, with the per-type column definitions alongside them.
 	r.HandleFunc("/scope-target-metrics", utils.GetScopeTargetMetrics).Methods("GET", "OPTIONS")
+	r.HandleFunc("/scope-target-percentages", utils.HandleGetScopeTargetPercentages).Methods("GET", "OPTIONS")
 	// Per-target and global Turn off tool preferences (2.12).
 	r.HandleFunc("/tool-preferences/{scope_target_id}", utils.GetToolPreferences).Methods("GET", "OPTIONS")
 	r.HandleFunc("/tool-preferences/{scope_target_id}", utils.SetToolPreference).Methods("POST", "OPTIONS")

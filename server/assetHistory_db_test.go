@@ -767,3 +767,124 @@ func TestLessonShowsNewFindsThatAreInTheListAlready(t *testing.T) {
 		}
 	}
 }
+
+// The first scan that finds something is the starting point. Nothing in it is new, no matter how many
+// steps it took or how many empty scans came before it. From the next session on, only what the previous
+// session didn't have is new.
+func TestFirstSessionIsTheStartingPointAndMarksNothing(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	admin := &utils.AuthUser{ID: uuid.New().String(), Email: "admin@northwind.example", Role: "admin", AuthMethod: "session"}
+	id := uuid.New().String()
+	t.Cleanup(func() { _, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = $1`, id) })
+	if _, err := dbPool.Exec(ctx, `INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility)
+		VALUES ($1, 'Company', 'Passive', 'Northwind Group', false, 'workspace')`, id); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	for _, step := range []struct {
+		name     string
+		after    time.Duration
+		hosts    []string
+		news     int
+		sessions int
+	}{
+		{"an empty scan", 0, nil, 0, 1},
+		{"ten hours later the first servers", 10 * time.Hour, []string{"a", "b"}, 0, 1},
+		{"two hours later one more, still the same session", 12 * time.Hour, []string{"a", "b", "c"}, 0, 1},
+		{"next evening, 23 hours after that, one more", 35 * time.Hour, []string{"a", "b", "c", "d"}, 1, 2},
+		{"an hour later one more", 36 * time.Hour, []string{"a", "b", "c", "d", "e"}, 2, 2},
+		{"next evening nothing changed", 58 * time.Hour, []string{"a", "b", "c", "d", "e"}, 0, 3},
+	} {
+		at := start.Add(step.after)
+		var entries []utils.AssetSnapshotEntry
+		for _, h := range step.hosts {
+			u := "https://" + h + ".northwind.example"
+			entries = append(entries, utils.AssetSnapshotEntry{Item: u, Label: u, FoundBy: []string{"ip_port_scan"}})
+		}
+		tx, err := dbPool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := utils.RecordAssetSnapshotTx(ctx, tx, id, utils.AssetKindWebServers, entries, at, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		var list struct {
+			Counts struct{ New, Back int } `json:"counts"`
+		}
+		var scans struct {
+			Scans []struct{ New int } `json:"scans"`
+		}
+		for path, into := range map[string]any{"/assets?kind=web_servers&view=now": &list, "/asset-scans?kind=web_servers": &scans} {
+			rec := execAssetReq(t, r, http.MethodGet, "/scopetarget/"+id+path, admin)
+			if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("%s: %s: %d %v: %s", step.name, path, rec.Code, err, rec.Body.String())
+			}
+		}
+		if list.Counts.New != step.news || list.Counts.Back != 0 {
+			t.Errorf("%s: %d new and %d back, want %d and 0", step.name, list.Counts.New, list.Counts.Back, step.news)
+		}
+		if len(scans.Scans) != step.sessions || scans.Scans[len(scans.Scans)-1].New != step.news {
+			t.Errorf("%s: the chart shows %+v, want %d bars, the last with %d new", step.name, scans.Scans, step.sessions, step.news)
+		}
+	}
+}
+
+// The target list shows a percentage next to every target. It is the same number the target's own page
+// shows, and nobody learns about a target they can't open.
+func TestPercentagesOfAllTargetsMatchTheirPagesAndHideRestrictedOnes(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	ownerID, memberID := uuid.New().String(), uuid.New().String()
+	open, secret := uuid.New().String(), uuid.New().String()
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = ANY($1)`, []string{open, secret})
+		_, _ = dbPool.Exec(ctx, `DELETE FROM users WHERE id = ANY($1)`, []string{ownerID, memberID})
+	})
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	for id, role := range map[string]string{ownerID: "admin", memberID: "member"} {
+		exec(`INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'h', $3)`, id, id[:8]+"@northwind.example", role)
+	}
+	exec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility, created_by) VALUES
+		($1, 'Wildcard', 'Passive', '*.pct.northwind.example', false, 'workspace', $3), ($2, 'Wildcard', 'Passive', '*.secret.northwind.example', false, 'restricted', $3)`, open, secret, ownerID)
+	exec(`INSERT INTO subfinder_scans (scan_id, scope_target_id, domain, status, result, created_at, finished_at)
+		VALUES (gen_random_uuid(), $1, 'pct.northwind.example', 'success', 'www.pct.northwind.example', now(), now())`, open)
+
+	get := func(user *utils.AuthUser, path string, into any) {
+		t.Helper()
+		rec := execAssetReq(t, r, http.MethodGet, path, user)
+		if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %v: %s", path, rec.Code, err, rec.Body.String())
+		}
+	}
+	owner := &utils.AuthUser{ID: ownerID, Role: "admin", AuthMethod: "session"}
+	member := &utils.AuthUser{ID: memberID, Role: "member", AuthMethod: "session"}
+	var all, theirs struct {
+		Percent map[string]int `json:"percent"`
+	}
+	var page struct {
+		Percent int `json:"percent"`
+	}
+	get(owner, "/scope-target-percentages", &all)
+	get(member, "/scope-target-percentages", &theirs)
+	get(owner, "/scopetarget/"+open+"/progress", &page)
+
+	if page.Percent == 0 || all.Percent[open] != page.Percent {
+		t.Errorf("the list says %d%%, the target's page %d%%", all.Percent[open], page.Percent)
+	}
+	if n, there := all.Percent[secret]; !there || n != 0 {
+		t.Errorf("a target without any scan has to be in the list with 0%%: %v", all.Percent)
+	}
+	if _, there := theirs.Percent[secret]; there || theirs.Percent[open] != page.Percent {
+		t.Errorf("a member sees %v, want the open target only", theirs.Percent)
+	}
+}

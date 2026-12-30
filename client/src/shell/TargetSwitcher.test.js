@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import TargetSwitcher, { groupTargets } from './TargetSwitcher';
 
 const TARGETS = [
@@ -29,6 +29,25 @@ describe('TargetSwitcher', () => {
     ]);
     expect(screen.getByRole('option', { selected: true })).toHaveTextContent('*.northwind.example');
     expect(screen.getByRole('combobox')).toHaveFocus();
+  });
+
+  it('shows the percentage of every target, and no badge for new finds', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ percent: { u1: 0, w1: 100, w2: 12, c1: 18 } }),
+    }));
+    // The open page's own number is newer than the one from the list.
+    open({ targetProgress: { target_id: 'w2', percent: 70, changes: { new: 10, back: 0 } } });
+
+    await waitFor(() => expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Northwind Group18%',
+      '*.contoso.example100%',
+      '*.northwind.example70%',
+      'https://app.northwind.example0%',
+    ]));
+    expect(fetchMock).toHaveBeenCalledWith('/api/scope-target-percentages');
+    expect(screen.queryByText(/new/)).not.toBeInTheDocument();
+    fetchMock.mockRestore();
   });
 
   it('chooses a target with a click and closes', () => {

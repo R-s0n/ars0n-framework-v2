@@ -170,7 +170,7 @@ export default function TargetSwitcher({
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState(null);
   const [expandedParents, setExpandedParents] = useState({});
-  const [fetchedChangesById, setFetchedChangesById] = useState({});
+  const [percentById, setPercentById] = useState({});
   const rootRef = useRef(null);
   const triggerRef = useRef(null);
   const inputRef = useRef(null);
@@ -179,27 +179,9 @@ export default function TargetSwitcher({
   const optionId = (id) => `${baseId}-opt-${id}`;
   const progressCtx = useOptionalTargetProgress();
 
-  const knownChangesById = useMemo(() => {
-    const map = new Map();
-    for (const [tid, ch] of Object.entries(fetchedChangesById || {})) {
-      const total = (Number(ch?.new) || 0) + (Number(ch?.back) || 0);
-      if (total > 0) map.set(tid, total);
-    }
-    const addProg = (prog) => {
-      if (!prog?.target_id || !prog.changes) return;
-      const total = (Number(prog.changes.new) || 0) + (Number(prog.changes.back) || 0);
-      if (total > 0) map.set(prog.target_id, total);
-    };
-    addProg(targetProgress);
-    addProg(progressCtx?.progress);
-    for (const prog of Object.values(progressCtx?.childProgressMap || {})) {
-      addProg(prog);
-    }
-    return map;
-  }, [fetchedChangesById, targetProgress, progressCtx]);
-
   const knownPercentById = useMemo(() => {
-    const map = new Map();
+    // Every target's percentage comes with one request. What the open page knows is newer.
+    const map = new Map(Object.entries(percentById).filter(([, pct]) => typeof pct === 'number'));
     if (targetProgress?.target_id && typeof targetProgress.percent === 'number') {
       map.set(targetProgress.target_id, targetProgress.percent);
     }
@@ -218,7 +200,7 @@ export default function TargetSwitcher({
       }
     }
     return map;
-  }, [targetProgress, progressCtx]);
+  }, [percentById, targetProgress, progressCtx]);
 
   const hasHierarchy = useMemo(() => {
     const idSet = new Set((scopeTargets || []).map((t) => t.id));
@@ -261,12 +243,10 @@ export default function TargetSwitcher({
     };
     document.addEventListener('pointerdown', onPointerDown);
     if (typeof fetch === 'function') {
-      fetch('/api/scope-target-metrics')
+      fetch('/api/scope-target-percentages')
         .then((res) => (res && res.ok ? res.json() : null))
         .then((data) => {
-          if (data?.changes && typeof data.changes === 'object') {
-            setFetchedChangesById(data.changes);
-          }
+          if (data?.percent && typeof data.percent === 'object') setPercentById(data.percent);
         })
         .catch(() => {});
     }
@@ -341,9 +321,6 @@ export default function TargetSwitcher({
         <span className="af-target-switch-name">{activeTarget.scope_target}</span>
         {targetProgress && targetProgress.target_id === activeTarget.id && typeof targetProgress.percent === 'number' && (
           <span className="af-target-pct">{`${targetProgress.percent}%`}</span>
-        )}
-        {knownChangesById.has(activeTarget.id) && (
-          <span className="af-fresh-pill">{`${formatCount(knownChangesById.get(activeTarget.id))} new`}</span>
         )}
         <i
           className={`bi ${open ? 'bi-chevron-up' : 'bi-chevron-down'} af-target-switch-chev`}
@@ -431,9 +408,6 @@ export default function TargetSwitcher({
                     {knownPercentById.has(t.id) && (
                       <span className="af-target-pct">{`${knownPercentById.get(t.id)}%`}</span>
                     )}
-                    {knownChangesById.has(t.id) && (
-                      <span className="af-fresh-pill">{`${formatCount(knownChangesById.get(t.id))} new`}</span>
-                    )}
                     {current && <i className="bi bi-check2" aria-hidden="true" />}
                   </div>
                 );
@@ -460,9 +434,6 @@ export default function TargetSwitcher({
                         <span className="af-target-option-name">{t.scope_target}</span>
                         {knownPercentById.has(t.id) && (
                           <span className="af-target-pct">{`${knownPercentById.get(t.id)}%`}</span>
-                        )}
-                        {knownChangesById.has(t.id) && (
-                          <span className="af-fresh-pill">{`${formatCount(knownChangesById.get(t.id))} new`}</span>
                         )}
                         {current && <i className="bi bi-check2" aria-hidden="true" />}
                       </div>

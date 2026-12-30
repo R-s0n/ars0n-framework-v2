@@ -897,7 +897,7 @@ button.af-tool-repo {
 
 .af-lesson-step-look b {
   font-weight: var(--font-weight-semibold);
-  color: var(--done-line);
+  color: var(--text);
 }
 
 .af-lesson-step-actions {

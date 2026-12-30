@@ -212,7 +212,7 @@ func isWithin24Hours(ts *time.Time, now time.Time) bool {
 	if ts == nil || ts.IsZero() {
 		return false
 	}
-	return now.Sub(ts.UTC()) < assetCompareWindow
+	return now.Sub(ts.UTC()) < 24*time.Hour
 }
 
 func skippedStepKeys(lp *LessonProgress) []string {
