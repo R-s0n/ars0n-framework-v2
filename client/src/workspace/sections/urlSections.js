@@ -70,6 +70,7 @@ const ATTACK_MAP = new Map(
       {
         id: sec.key,
         workflow: 'url',
+        category: 'testing',
         title: ATTACK_SECTION_TITLES[sec.key] || sec.title,
         parent: isEndpointFed ? 'endpoints' : 'attack-vectors',
         needs: isEndpointFed || isMisc ? null : 'attack_vectors',
@@ -119,6 +120,7 @@ export const URL_SECTIONS = [
   {
     id: 'starting-point',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Starting point',
     parent: null,
     needs: null,
@@ -139,6 +141,7 @@ export const URL_SECTIONS = [
   {
     id: 'request-flows',
     workflow: 'url',
+    category: 'enumeration',
     title: 'HTTP request flows',
     parent: 'starting-point',
     needs: null,
@@ -157,6 +160,7 @@ export const URL_SECTIONS = [
   {
     id: 'authentication',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Authentication',
     parent: null,
     needs: null,
@@ -177,6 +181,7 @@ export const URL_SECTIONS = [
   {
     id: 'authorization',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Authorization',
     parent: 'authentication',
     needs: null,
@@ -197,6 +202,7 @@ export const URL_SECTIONS = [
   {
     id: 'archive-js-mining',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Archive and JavaScript mining',
     parent: null,
     needs: null,
@@ -225,6 +231,7 @@ export const URL_SECTIONS = [
   {
     id: 'live-crawling',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Live target crawling',
     parent: null,
     needs: null,
@@ -251,6 +258,7 @@ export const URL_SECTIONS = [
   {
     id: 'endpoints',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Target URL endpoints',
     parent: null,
     needs: null,
@@ -275,6 +283,7 @@ export const URL_SECTIONS = [
   {
     id: 'hidden-vectors-chunking',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Hidden vectors: chunking',
     parent: 'endpoints',
     needs: 'valid_endpoints',
@@ -298,6 +307,7 @@ export const URL_SECTIONS = [
   {
     id: 'hidden-vectors-brute-force',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Hidden vectors: brute force',
     parent: 'endpoints',
     needs: null,
@@ -319,6 +329,7 @@ export const URL_SECTIONS = [
   {
     id: 'attack-vectors',
     workflow: 'url',
+    category: 'enumeration',
     title: 'Consolidate attack vectors',
     parent: null,
     needs: null,
@@ -347,6 +358,7 @@ export const URL_SECTIONS = [
   {
     id: 'threat-modeling',
     workflow: 'url',
+    category: 'testing',
     title: 'Threat modeling',
     parent: null,
     needs: null,
@@ -369,6 +381,7 @@ export const URL_SECTIONS = [
   {
     id: 'threat-model-results',
     workflow: 'url',
+    category: 'testing',
     title: 'Threat model results',
     parent: 'threat-modeling',
     needs: null,

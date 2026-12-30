@@ -1,4 +1,5 @@
 import { WORKFLOWS } from './index';
+import { defaultCategoryForBase, isValidLessonCategory, LESSON_CATEGORY_ORDER } from '../../data/categories';
 import { dataKeyMeta, sectionGivesKeys } from './dataKeys';
 import { placementsFor, providersForDataKey } from './derive';
 
@@ -100,11 +101,15 @@ export function resolveEffectiveWorkflow(
         typeof step.title === 'string' && step.title.trim().length > 0
           ? step.title.trim().slice(0, 36)
           : step.id;
+      const category = isValidLessonCategory(step.category)
+        ? step.category
+        : defaultCategoryForBase(baseWf.workflow);
       includedIds.add(step.id);
       resolvedSections.push({
         id: step.id,
         workflow: baseWf.workflow,
         kind: 'manual',
+        category,
         parent,
         after,
         ...pos,
@@ -122,6 +127,9 @@ export function resolveEffectiveWorkflow(
         typeof step.title === 'string' && step.title.trim().length > 0
           ? step.title.trim().slice(0, 36)
           : step.id;
+      const category = isValidLessonCategory(step.category)
+        ? step.category
+        : defaultCategoryForBase(baseWf.workflow);
       const tools = Array.isArray(step.tools)
         ? step.tools.filter((t) => t && typeof t.tool_id === 'string' && t.tool_id.trim())
         : [];
@@ -130,6 +138,7 @@ export function resolveEffectiveWorkflow(
         id: step.id,
         workflow: baseWf.workflow,
         kind: 'custom',
+        category,
         parent,
         after,
         ...pos,
@@ -157,12 +166,24 @@ export function resolveEffectiveWorkflow(
           ? step.title.trim().slice(0, 36)
           : refWf.name;
       const childDef = resolveEffectiveWorkflow(key, refWf, allCustomWorkflows, depth + 1, seenWfs, budget);
+      const childCatSet = new Set();
+      for (const cs of childDef?.sections || []) {
+        if (isValidLessonCategory(cs.category)) childCatSet.add(cs.category);
+        for (const extra of cs.also || []) {
+          if (isValidLessonCategory(extra)) childCatSet.add(extra);
+        }
+      }
+      const childCats = LESSON_CATEGORY_ORDER.filter((c) => childCatSet.has(c));
+      const category = childCats[0] || defaultCategoryForBase(baseWf.workflow);
+      const also = childCats.slice(1);
       includedIds.add(step.id);
       resolvedSections.push({
         id: step.id,
         workflow: baseWf.workflow,
         kind: 'custom-workflow',
         nestedOver: 'lessons',
+        category,
+        ...(also.length > 0 ? { also } : {}),
         parent,
         after,
         ...pos,
@@ -605,6 +626,9 @@ function serializeStepForExport(s) {
     entry.y = Math.round(s.y);
   }
   if (s.title) entry.title = s.title;
+  if ((kind === 'manual' || kind === 'custom') && isValidLessonCategory(s.category)) {
+    entry.category = s.category;
+  }
   if ((kind === 'manual' || kind === 'custom') && s.note) entry.note = s.note;
   if (kind === 'custom' && Array.isArray(s.tools) && s.tools.length > 0) entry.tools = s.tools;
   if (kind === '' && Array.isArray(s.off_tools) && s.off_tools.length > 0) entry.off_tools = s.off_tools;
@@ -835,6 +859,7 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
       const title = cleanText(rawStep.title, 36) || id;
       const note = cleanText(rawStep.note, MAX_MANUAL_NOTE_LEN, true);
       const entry = { id, kind: 'manual', parent, ...pos, title };
+      if (isValidLessonCategory(rawStep.category)) entry.category = rawStep.category;
       if (after.length > 0) entry.after = after;
       if (note) entry.note = note;
       steps.push(entry);
@@ -845,6 +870,7 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
       const title = cleanText(rawStep.title, 36) || id;
       const note = cleanText(rawStep.note, MAX_MANUAL_NOTE_LEN, true);
       const entry = { id, kind: 'custom', parent, ...pos, title };
+      if (isValidLessonCategory(rawStep.category)) entry.category = rawStep.category;
       if (after.length > 0) entry.after = after;
       if (note) entry.note = note;
       if (Array.isArray(rawStep.tools) && rawStep.tools.length > 0) entry.tools = rawStep.tools;

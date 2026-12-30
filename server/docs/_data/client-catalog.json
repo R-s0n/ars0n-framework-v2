@@ -2538,6 +2538,7 @@
         {
           "id": "network-ranges",
           "title": "ASN and network ranges",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": "network_ranges",
@@ -2549,6 +2550,7 @@
         {
           "id": "live-web-servers",
           "title": "Live web servers (on-prem)",
+          "category": "recon",
           "parent": "network-ranges",
           "needs": "network_ranges",
           "gives": "onprem_live_web_servers",
@@ -2562,6 +2564,7 @@
         {
           "id": "url-workflow",
           "title": "URL workflow",
+          "category": "enumeration",
           "parent": "live-web-servers",
           "needs": "onprem_live_web_servers",
           "gives": null,
@@ -2570,11 +2573,15 @@
           "inputs": [
             "live-web-servers"
           ],
-          "helpKey": null
+          "helpKey": null,
+          "also": [
+            "testing"
+          ]
         },
         {
           "id": "root-domains-no-key",
           "title": "Root domains (no API key)",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": "root_domains",
@@ -2586,6 +2593,7 @@
         {
           "id": "root-domains-api-key",
           "title": "Root domains (API key)",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": "root_domains",
@@ -2597,6 +2605,7 @@
         {
           "id": "consolidate-root-domains",
           "title": "Consolidate root domains",
+          "category": "recon",
           "parent": null,
           "needs": "root_domains",
           "gives": "consolidated_root_domains",
@@ -2611,6 +2620,7 @@
         {
           "id": "wildcard-workflow",
           "title": "Wildcard workflow",
+          "category": "recon",
           "parent": "consolidate-root-domains",
           "needs": "consolidated_root_domains",
           "gives": null,
@@ -2624,6 +2634,7 @@
         {
           "id": "cloud-assets-dns",
           "title": "Cloud assets (DNS)",
+          "category": "recon",
           "parent": "consolidate-root-domains",
           "needs": "consolidated_root_domains",
           "gives": null,
@@ -2637,6 +2648,7 @@
         {
           "id": "cloud-assets-brute-force",
           "title": "Cloud assets (brute force and crawl)",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -2650,6 +2662,7 @@
         {
           "id": "attack-surface",
           "title": "Full attack surface",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": "attack_surface_assets",
@@ -2667,6 +2680,7 @@
         {
           "id": "nuclei",
           "title": "Nuclei scanning",
+          "category": "testing",
           "parent": "attack-surface",
           "needs": "attack_surface_assets",
           "gives": null,
@@ -2685,6 +2699,7 @@
         {
           "id": "active-enumeration",
           "title": "Active enumeration",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -2696,6 +2711,7 @@
         {
           "id": "subdomain-scraping",
           "title": "Subdomain scraping",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -2707,6 +2723,7 @@
         {
           "id": "consolidate-round-1",
           "title": "Consolidate and probe, round 1",
+          "category": "recon",
           "parent": null,
           "needs": null,
           "gives": "live_web_servers",
@@ -2721,6 +2738,7 @@
         {
           "id": "brute-force",
           "title": "Brute force",
+          "category": "recon",
           "parent": "consolidate-round-1",
           "needs": null,
           "gives": "brute_force_results",
@@ -2734,6 +2752,7 @@
         {
           "id": "consolidate-round-2",
           "title": "Consolidate and probe, round 2",
+          "category": "recon",
           "parent": "brute-force",
           "needs": "brute_force_results",
           "gives": "live_web_servers",
@@ -2748,6 +2767,7 @@
         {
           "id": "javascript-discovery",
           "title": "JavaScript and link discovery",
+          "category": "recon",
           "parent": "consolidate-round-1",
           "needs": "live_web_servers",
           "gives": "crawl_results",
@@ -2761,6 +2781,7 @@
         {
           "id": "consolidate-round-3",
           "title": "Consolidate and probe, round 3",
+          "category": "recon",
           "parent": "javascript-discovery",
           "needs": "crawl_results",
           "gives": "live_web_servers",
@@ -2775,6 +2796,7 @@
         {
           "id": "decision-point",
           "title": "Decision point",
+          "category": "recon",
           "parent": null,
           "needs": "live_web_servers",
           "gives": null,
@@ -2788,6 +2810,7 @@
         {
           "id": "url-workflow",
           "title": "URL workflow",
+          "category": "enumeration",
           "parent": "decision-point",
           "needs": "live_web_servers",
           "gives": null,
@@ -2796,11 +2819,15 @@
           "inputs": [
             "decision-point"
           ],
-          "helpKey": null
+          "helpKey": null,
+          "also": [
+            "testing"
+          ]
         },
         {
           "id": "nuclei",
           "title": "Nuclei scanning",
+          "category": "testing",
           "parent": null,
           "needs": "live_web_servers",
           "gives": null,
@@ -2819,6 +2846,7 @@
         {
           "id": "starting-point",
           "title": "Starting point",
+          "category": "enumeration",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -2830,6 +2858,7 @@
         {
           "id": "request-flows",
           "title": "HTTP request flows",
+          "category": "enumeration",
           "parent": "starting-point",
           "needs": null,
           "gives": null,
@@ -2841,6 +2870,7 @@
         {
           "id": "authentication",
           "title": "Authentication",
+          "category": "enumeration",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -2852,6 +2882,7 @@
         {
           "id": "authorization",
           "title": "Authorization",
+          "category": "enumeration",
           "parent": "authentication",
           "needs": null,
           "gives": null,
@@ -2863,6 +2894,7 @@
         {
           "id": "archive-js-mining",
           "title": "Archive and JavaScript mining",
+          "category": "enumeration",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -2874,6 +2906,7 @@
         {
           "id": "live-crawling",
           "title": "Live target crawling",
+          "category": "enumeration",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -2885,6 +2918,7 @@
         {
           "id": "endpoints",
           "title": "Target URL endpoints",
+          "category": "enumeration",
           "parent": null,
           "needs": null,
           "gives": "valid_endpoints",
@@ -2900,6 +2934,7 @@
         {
           "id": "hidden-vectors-chunking",
           "title": "Hidden vectors: chunking",
+          "category": "enumeration",
           "parent": "endpoints",
           "needs": "valid_endpoints",
           "gives": null,
@@ -2913,6 +2948,7 @@
         {
           "id": "hidden-vectors-brute-force",
           "title": "Hidden vectors: brute force",
+          "category": "enumeration",
           "parent": "endpoints",
           "needs": null,
           "gives": null,
@@ -2926,6 +2962,7 @@
         {
           "id": "access-bypass",
           "title": "403 and access bypass",
+          "category": "testing",
           "parent": "endpoints",
           "needs": null,
           "gives": null,
@@ -2939,6 +2976,7 @@
         {
           "id": "graphql",
           "title": "GraphQL",
+          "category": "testing",
           "parent": "endpoints",
           "needs": null,
           "gives": null,
@@ -2952,6 +2990,7 @@
         {
           "id": "sensitive-leak",
           "title": "Secrets and data leaks",
+          "category": "testing",
           "parent": "endpoints",
           "needs": null,
           "gives": null,
@@ -2965,6 +3004,7 @@
         {
           "id": "exposed-git",
           "title": "Exposed Git directories",
+          "category": "testing",
           "parent": "endpoints",
           "needs": null,
           "gives": null,
@@ -2978,6 +3018,7 @@
         {
           "id": "attack-vectors",
           "title": "Consolidate attack vectors",
+          "category": "enumeration",
           "parent": null,
           "needs": null,
           "gives": "attack_vectors",
@@ -2993,6 +3034,7 @@
         {
           "id": "xss",
           "title": "Cross-site scripting",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": "attack_vectors",
           "gives": null,
@@ -3006,6 +3048,7 @@
         {
           "id": "sqli",
           "title": "SQL and NoSQL injection",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": "attack_vectors",
           "gives": null,
@@ -3019,6 +3062,7 @@
         {
           "id": "cmdi",
           "title": "Command injection and SSTI",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": "attack_vectors",
           "gives": null,
@@ -3032,6 +3076,7 @@
         {
           "id": "lfi",
           "title": "Local file inclusion",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": "attack_vectors",
           "gives": null,
@@ -3045,6 +3090,7 @@
         {
           "id": "redirect-ssrf",
           "title": "Server-side request forgery",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": "attack_vectors",
           "gives": null,
@@ -3058,6 +3104,7 @@
         {
           "id": "cache",
           "title": "Web cache poisoning",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": "attack_vectors",
           "gives": null,
@@ -3071,6 +3118,7 @@
         {
           "id": "smuggling",
           "title": "Request smuggling",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": "attack_vectors",
           "gives": null,
@@ -3084,6 +3132,7 @@
         {
           "id": "misc",
           "title": "Miscellaneous",
+          "category": "testing",
           "parent": "attack-vectors",
           "needs": null,
           "gives": null,
@@ -3097,6 +3146,7 @@
         {
           "id": "threat-modeling",
           "title": "Threat modeling",
+          "category": "testing",
           "parent": null,
           "needs": null,
           "gives": null,
@@ -3108,6 +3158,7 @@
         {
           "id": "threat-model-results",
           "title": "Threat model results",
+          "category": "testing",
           "parent": "threat-modeling",
           "needs": null,
           "gives": null,

@@ -25,16 +25,49 @@ type CatalogWorkflow struct {
 	Sections []CatalogSection `json:"sections"`
 }
 
+const (
+	LessonCategoryRecon       = "recon"
+	LessonCategoryEnumeration = "enumeration"
+	LessonCategoryTesting     = "testing"
+)
+
+// LessonCategoryOrder is the canonical display and rollup order for workflow categories.
+var LessonCategoryOrder = []string{
+	LessonCategoryRecon,
+	LessonCategoryEnumeration,
+	LessonCategoryTesting,
+}
+
+// ValidLessonCategory reports whether cat is one of recon, enumeration, or testing.
+func ValidLessonCategory(cat string) bool {
+	switch cat {
+	case LessonCategoryRecon, LessonCategoryEnumeration, LessonCategoryTesting:
+		return true
+	default:
+		return false
+	}
+}
+
+// DefaultCategoryForBase returns the default category for a manual or custom step when none is set.
+func DefaultCategoryForBase(base string) string {
+	if strings.EqualFold(strings.TrimSpace(base), "url") {
+		return LessonCategoryEnumeration
+	}
+	return LessonCategoryRecon
+}
+
 type CatalogSection struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	Parent  *string  `json:"parent"`
-	Needs   *string  `json:"needs"`
-	Gives   *string  `json:"gives"`
-	Kind    string   `json:"kind"`
-	Summary string   `json:"summary"`
-	Inputs  []string `json:"inputs"`
-	HelpKey string   `json:"helpKey"`
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	Category string   `json:"category"`
+	Also     []string `json:"also,omitempty"`
+	Parent   *string  `json:"parent"`
+	Needs    *string  `json:"needs"`
+	Gives    *string  `json:"gives"`
+	Kind     string   `json:"kind"`
+	Summary  string   `json:"summary"`
+	Inputs   []string `json:"inputs"`
+	HelpKey  string   `json:"helpKey"`
 }
 
 type CatalogPlacement struct {

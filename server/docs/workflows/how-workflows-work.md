@@ -23,6 +23,24 @@ Bug bounty recon and web testing are not flat lists of independent tools. You ca
 - Every counted lesson weighs the same in the workflow percentage, so discovering hundreds of new servers cannot make your overall percentage crash.
 - Percentages show `100%` only when every counted lesson is done, and `0%` only when nothing is done yet.
 
+### Three categories: Recon, Enumeration, and Testing
+
+Every lesson belongs to one of three categories, shown by small icons in the sidebar and grouped with per-category percentages on the Overview:
+
+| Category | Meaning |
+|---|---|
+| Recon | Find what belongs to the target: networks, domains, subdomains, servers, cloud |
+| Enumeration | Take one app and map it: every page, input and login |
+| Testing | Attack what you mapped, and check each finding |
+
+| Workflow | Recon | Enumeration | Testing |
+|---|---|---|---|
+| Company | ASN and network ranges, Live web servers (on-prem), Root domains (no API key), Root domains (API key), Consolidate root domains, Wildcard workflow, Cloud assets (DNS), Cloud assets (brute force and crawl), Full attack surface | URL workflow (and Testing) | Nuclei scanning |
+| Wildcard | Active enumeration, Subdomain scraping, Consolidate and probe (rounds 1 to 3), Brute force, JavaScript and link discovery, Decision point | URL workflow (and Testing) | Nuclei scanning |
+| URL | none | Starting point, HTTP request flows, Authentication, Authorization, Archive and JavaScript mining, Live target crawling, Target URL endpoints, Hidden vectors (chunking and brute force), Consolidate attack vectors | 403 and access bypass, GraphQL, Secrets and data leaks, Exposed Git directories, XSS, SQLi, CMDi and SSTI, LFI, SSRF, Web cache poisoning, Request smuggling, Miscellaneous, Threat modeling, Threat model results |
+
+When a target reaches `100%`, the Overview switches to **Back to recon** and lists the best places to look again. See [Back to recon](./back-to-recon.md).
+
 ### Parent lessons, child lessons, and dotted numbering
 
 ![Workflows catalog showing Company, Wildcard, and URL workflows alongside custom and upcoming workflows](../images/workflows-tree.png)
@@ -48,6 +66,8 @@ Bug bounty recon and web testing are not flat lists of independent tools. You ca
 
 ## Related pages
 
+- [Back to recon](./back-to-recon.md)
+- [New and gone](./new-and-gone.md)
 - [A workflow inside a workflow](./a-workflow-inside-a-workflow.md)
 - [Build your own workflow](./build-your-own-workflow.md)
 - [Which workflow do I need?](../start/which-workflow-do-i-need.md)

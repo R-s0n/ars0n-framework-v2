@@ -19,6 +19,17 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type CategoryProgress struct {
+	Key     string `json:"key"`
+	Percent int    `json:"percent"`
+}
+
+type lessonCatContribution struct {
+	raw      float64
+	allDone  bool
+	noneDone bool
+}
+
 // TargetProgress is the authoritative progress payload returned by GET /scopetarget/{id}/progress.
 // Only the server computes these numbers so the sidebar, overview, lesson page, target chip,
 // and nested workflow tables never disagree.
@@ -29,6 +40,7 @@ type TargetProgress struct {
 	Percent           int                 `json:"percent"`
 	PercentWithoutNew *int                `json:"percent_without_new,omitempty"`
 	Changes           *TargetAssetChanges `json:"changes,omitempty"`
+	Categories        []CategoryProgress  `json:"categories,omitempty"`
 	LessonsDone       int                 `json:"lessons_done"`
 	LessonsTotal      int                 `json:"lessons_total"`
 	NextLesson        *NextLessonRef      `json:"next_lesson,omitempty"`
@@ -36,6 +48,10 @@ type TargetProgress struct {
 	rawPercent        float64
 	allDone           bool
 	noneDone          bool
+	catRaw            map[string]float64
+	catAllDone        map[string]bool
+	catNoneDone       map[string]bool
+	catCount          map[string]int
 }
 
 type NextLessonRef struct {
@@ -46,6 +62,8 @@ type NextLessonRef struct {
 type LessonProgress struct {
 	Path                 string          `json:"path"`
 	Title                string          `json:"title,omitempty"`
+	Category             string          `json:"category,omitempty"`
+	Also                 []string        `json:"also,omitempty"`
 	State                string          `json:"state"` // "open" | "done" | "skipped" | "nothing"
 	Percent              int             `json:"percent"`
 	StepsDone            int             `json:"steps_done"`
@@ -58,6 +76,7 @@ type LessonProgress struct {
 	rawPercentWithoutNew float64
 	doneWithoutNew       bool
 	countedWithoutNew    bool
+	catContrib           map[string]lessonCatContribution
 }
 
 type StepProgress struct {
@@ -1456,8 +1475,12 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 			if title == "" {
 				title = st.ID
 			}
+			cat := strings.ToLower(strings.TrimSpace(st.Category))
+			if !ValidLessonCategory(cat) {
+				cat = DefaultCategoryForBase(base)
+			}
 			out = append(out, effectiveSection{
-				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "manual"},
+				CatalogSection: CatalogSection{ID: st.ID, Title: title, Category: cat, Kind: "manual"},
 				StepKind:       "manual",
 				StepParent:     stParent,
 				StepAfter:      st.After,
@@ -1471,8 +1494,12 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 			if title == "" {
 				title = st.ID
 			}
+			cat := strings.ToLower(strings.TrimSpace(st.Category))
+			if !ValidLessonCategory(cat) {
+				cat = DefaultCategoryForBase(base)
+			}
 			out = append(out, effectiveSection{
-				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "custom"},
+				CatalogSection: CatalogSection{ID: st.ID, Title: title, Category: cat, Kind: "custom"},
 				StepKind:       "custom",
 				StepParent:     stParent,
 				StepAfter:      st.After,
@@ -1552,6 +1579,65 @@ func (d *progressBatchData) childWorkflowLessonCount(childType string, wfID *str
 		}
 	}
 	return len(d.sectionsByWf[base])
+}
+
+func (d *progressBatchData) collectWorkflowCategories(base string, wfID *string, depth int, visited map[string]bool, out map[string]bool) {
+	if depth > maxWorkflowNestingLevels {
+		return
+	}
+	baseKey := strings.ToLower(strings.TrimSpace(base))
+	idStr := ""
+	if wfID != nil {
+		idStr = strings.TrimSpace(*wfID)
+	}
+	visitKey := baseKey + ":" + idStr
+	if visited[visitKey] {
+		return
+	}
+	nextVisited := make(map[string]bool, len(visited)+1)
+	for k, v := range visited {
+		nextVisited[k] = v
+	}
+	nextVisited[visitKey] = true
+
+	secs, _ := d.effectiveSectionsForWorkflow(baseKey, idStr)
+	for _, sec := range secs {
+		if sec.StepKind == "workflow" && sec.ChildWfID != nil && *sec.ChildWfID != "" {
+			d.collectWorkflowCategories(baseKey, sec.ChildWfID, depth+1, nextVisited, out)
+			continue
+		}
+		if sec.StepKind == "" {
+			if nestedDef, isNested := LookupNestedSection(baseKey + "/" + sec.ID); isNested {
+				d.collectWorkflowCategories(nestedDef.ChildType, sec.ChildWfID, depth+1, nextVisited, out)
+				continue
+			}
+		}
+		cat := sec.Category
+		if !ValidLessonCategory(cat) {
+			cat = DefaultCategoryForBase(baseKey)
+		}
+		out[cat] = true
+		for _, extra := range sec.Also {
+			if ValidLessonCategory(extra) {
+				out[extra] = true
+			}
+		}
+	}
+}
+
+func (d *progressBatchData) childWorkflowCategories(childType string, wfID *string) []string {
+	set := map[string]bool{}
+	d.collectWorkflowCategories(childType, wfID, 1, map[string]bool{}, set)
+	out := make([]string, 0, len(set))
+	for _, c := range LessonCategoryOrder {
+		if set[c] {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return []string{DefaultCategoryForBase(childType)}
+	}
+	return out
 }
 
 func (d *progressBatchData) computeTarget(targetID string, cache map[string]*TargetProgress, visiting map[string]bool) *TargetProgress {
@@ -1676,6 +1762,10 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		// Custom step by hand (kind: "manual"): one hand step keyed custom/<wf_id>/<step_id>.
 		if sec.StepKind == "manual" {
 			stepKey := "custom/" + sec.SourceWfID + "/" + sec.ID
+			cat := sec.Category
+			if !ValidLessonCategory(cat) {
+				cat = DefaultCategoryForBase(base)
+			}
 			mark, hasMark := d.getMark(target.ID, stepKey)
 			switch {
 			case hasMark && mark.State == "done":
@@ -1683,6 +1773,7 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 				lessons[i] = LessonProgress{
 					Path:       sec.ID,
 					Title:      title,
+					Category:   cat,
 					State:      "done",
 					Percent:    100,
 					StepsDone:  1,
@@ -1695,6 +1786,7 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 				lessons[i] = LessonProgress{
 					Path:       sec.ID,
 					Title:      title,
+					Category:   cat,
 					State:      "skipped",
 					Percent:    0,
 					StepsDone:  0,
@@ -1706,6 +1798,7 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 				lessons[i] = LessonProgress{
 					Path:       sec.ID,
 					Title:      title,
+					Category:   cat,
 					State:      "open",
 					Percent:    0,
 					StepsDone:  0,
@@ -1756,9 +1849,14 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 			}
 
 			lessonHasRealRun[i] = hasRealRun
+			cat := sec.Category
+			if !ValidLessonCategory(cat) {
+				cat = DefaultCategoryForBase(base)
+			}
 			lp := LessonProgress{
 				Path:       sec.ID,
 				Title:      title,
+				Category:   cat,
 				StepsDone:  doneCount,
 				StepsTotal: countedSteps,
 				Steps:      stepOut,
@@ -1900,9 +1998,15 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		}
 
 		lessonHasRealRun[i] = hasRealRun
+		cat := sec.Category
+		if !ValidLessonCategory(cat) {
+			cat = DefaultCategoryForBase(base)
+		}
 		lp := LessonProgress{
 			Path:       sec.ID,
 			Title:      title,
+			Category:   cat,
+			Also:       slices.Clone(sec.Also),
 			StepsDone:  doneCount,
 			StepsTotal: countedSteps,
 			Steps:      stepOut,
@@ -2033,7 +2137,8 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		}
 	}
 
-	// Compute overall workflow progress (Rule 7: every counted lesson weighs the same).
+	// Compute overall workflow progress (Rule 7: every counted lesson weighs the same)
+	// and per-category progress in the same pass (Section 7).
 	var sumRaw float64
 	lessonsDone := 0
 	lessonsTotal := 0
@@ -2043,6 +2148,29 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 	lessonsTotalWithoutNew := 0
 	var firstOpenUnlocked *NextLessonRef
 	var firstOpenAny *NextLessonRef
+
+	catSum := map[string]float64{}
+	catCount := map[string]int{}
+	catAllDone := map[string]bool{}
+	catNoneDone := map[string]bool{}
+	addCat := func(cat string, raw float64, done, none bool) {
+		if !ValidLessonCategory(cat) {
+			return
+		}
+		if catCount[cat] == 0 {
+			catAllDone[cat] = true
+			catNoneDone[cat] = true
+		}
+		catCount[cat]++
+		catSum[cat] += raw
+		if !done {
+			catAllDone[cat] = false
+		}
+		if !none {
+			catNoneDone[cat] = false
+		}
+	}
+
 	for _, lp := range lessons {
 		if lp.State == "skipped" || lp.State == "nothing" {
 			continue
@@ -2059,6 +2187,13 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 			if !lp.Locked && firstOpenUnlocked == nil {
 				firstOpenUnlocked = ref
 			}
+		}
+		if len(lp.catContrib) > 0 {
+			for c, contrib := range lp.catContrib {
+				addCat(c, contrib.raw, contrib.allDone, contrib.noneDone)
+			}
+		} else if lp.Category != "" {
+			addCat(lp.Category, lp.rawPercent, lp.State == "done", lp.rawPercent == 0)
 		}
 		if lp.hasWithoutNew {
 			hasNewNested = true
@@ -2098,6 +2233,20 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		pctWithoutNew = &v
 	}
 
+	categories := make([]CategoryProgress, 0, len(LessonCategoryOrder))
+	catRaw := make(map[string]float64, len(catCount))
+	for _, c := range LessonCategoryOrder {
+		if catCount[c] <= 0 {
+			continue
+		}
+		raw := catSum[c] / float64(catCount[c])
+		catRaw[c] = raw
+		categories = append(categories, CategoryProgress{
+			Key:     c,
+			Percent: RoundProgressPercent(raw, catAllDone[c], catNoneDone[c]),
+		})
+	}
+
 	res := &TargetProgress{
 		TargetID:          target.ID,
 		Type:              target.Type,
@@ -2105,6 +2254,7 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		Percent:           RoundProgressPercent(rawTotal, allDone, noneDone),
 		PercentWithoutNew: pctWithoutNew,
 		Changes:           d.assets.TargetChanges(target.ID, target.Type),
+		Categories:        categories,
 		LessonsDone:       lessonsDone,
 		LessonsTotal:      lessonsTotal,
 		NextLesson:        nextLesson,
@@ -2112,6 +2262,10 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		rawPercent:        rawTotal,
 		allDone:           allDone,
 		noneDone:          noneDone,
+		catRaw:            catRaw,
+		catAllDone:        catAllDone,
+		catNoneDone:       catNoneDone,
+		catCount:          catCount,
 	}
 	return res
 }
@@ -2169,6 +2323,28 @@ func (d *progressBatchData) evaluateNestedCustomWorkflow(
 		nested.Percents = percents
 	}
 
+	// Derive this nested workflow step's categories from the lessons inside it.
+	innerCats := make([]string, 0, len(LessonCategoryOrder))
+	catContrib := map[string]lessonCatContribution{}
+	for _, c := range LessonCategoryOrder {
+		if sub.catCount[c] > 0 {
+			innerCats = append(innerCats, c)
+			catContrib[c] = lessonCatContribution{
+				raw:      sub.catRaw[c],
+				allDone:  sub.catAllDone[c],
+				noneDone: sub.catNoneDone[c],
+			}
+		}
+	}
+	if len(innerCats) == 0 {
+		innerCats = d.childWorkflowCategories(target.Type, childWfID)
+	}
+	lp.Category = innerCats[0]
+	if len(innerCats) > 1 {
+		lp.Also = innerCats[1:]
+	}
+	lp.catContrib = catContrib
+
 	hasRealProgress := sub.rawPercent > 0 || sub.LessonsDone > 0
 	stepKey := "custom/" + sec.SourceWfID + "/" + sec.ID
 	if m, ok := d.getMark(target.ID, stepKey); ok && m.State == "skipped" && !hasRealProgress {
@@ -2222,6 +2398,7 @@ func (d *progressBatchData) evaluateNestedLesson(
 ) (LessonProgress, bool) {
 	children := d.resolveChildrenForParent(parent, nestedDef.ChildType)
 	lessonsEach := d.childWorkflowLessonCount(nestedDef.ChildType, sec.ChildWfID)
+	defaultChildCats := d.childWorkflowCategories(nestedDef.ChildType, sec.ChildWfID)
 
 	histKind := childHistoryKindForType(nestedDef.ChildType)
 	found := 0
@@ -2236,6 +2413,28 @@ func (d *progressBatchData) evaluateNestedLesson(
 	var sumRawWN float64
 	hasRealProgress := false
 	percents := make([]int, 0, min(len(children), 40))
+
+	childCatSum := map[string]float64{}
+	childCatCount := map[string]int{}
+	childCatAllDone := map[string]bool{}
+	childCatNoneDone := map[string]bool{}
+	addChildCat := func(c string, raw float64, done, none bool) {
+		if !ValidLessonCategory(c) {
+			return
+		}
+		if childCatCount[c] == 0 {
+			childCatAllDone[c] = true
+			childCatNoneDone[c] = true
+		}
+		childCatCount[c]++
+		childCatSum[c] += raw
+		if !done {
+			childCatAllDone[c] = false
+		}
+		if !none {
+			childCatNoneDone[c] = false
+		}
+	}
 
 	for _, ch := range children {
 		hist := d.assets.ItemSummary(parent.ID, histKind, childHistoryKeyForType(nestedDef.ChildType, ch.ItemKey))
@@ -2256,14 +2455,27 @@ func (d *progressBatchData) evaluateNestedLesson(
 		var childRaw float64
 		childPct := 0
 		childDone := false
+		var cp *TargetProgress
 		if ch.TargetID != "" && depth < maxWorkflowNestingLevels {
-			if cp := d.computeTargetAtDepth(ch.TargetID, depth+1, cache, visiting); cp != nil {
+			cp = d.computeTargetAtDepth(ch.TargetID, depth+1, cache, visiting)
+			if cp != nil {
 				childRaw = cp.rawPercent
 				childPct = cp.Percent
 				childDone = cp.allDone && cp.LessonsTotal > 0
 				if childRaw > 0 {
 					hasRealProgress = true
 				}
+			}
+		}
+		if cp != nil {
+			for _, c := range LessonCategoryOrder {
+				if cp.catCount[c] > 0 {
+					addChildCat(c, cp.catRaw[c], cp.catAllDone[c], cp.catNoneDone[c])
+				}
+			}
+		} else {
+			for _, c := range defaultChildCats {
+				addChildCat(c, 0, false, true)
 			}
 		}
 		isNewOpen := hist != nil && (hist.Tag == "new" || hist.Tag == "back") && !childDone
@@ -2306,10 +2518,16 @@ func (d *progressBatchData) evaluateNestedLesson(
 		Percents:    percents,
 	}
 
+	cat := sec.Category
+	if !ValidLessonCategory(cat) {
+		cat = DefaultCategoryForBase(parent.Type)
+	}
 	lp := LessonProgress{
-		Path:   sec.ID,
-		Title:  title,
-		Nested: nested,
+		Path:     sec.ID,
+		Title:    title,
+		Category: cat,
+		Also:     slices.Clone(sec.Also),
+		Nested:   nested,
 	}
 
 	// Whole-lesson skip mark (when user explicitly skipped the nested workflow lesson).
@@ -2325,10 +2543,25 @@ func (d *progressBatchData) evaluateNestedLesson(
 			lp.State = "skipped"
 		} else {
 			lp.State = "open"
+			lp.catContrib = make(map[string]lessonCatContribution, len(defaultChildCats))
+			for _, c := range defaultChildCats {
+				lp.catContrib[c] = lessonCatContribution{raw: 0, allDone: false, noneDone: true}
+			}
 		}
 		lp.Percent = 0
 		lp.rawPercent = 0
 		return lp, hasRealProgress
+	}
+
+	lp.catContrib = make(map[string]lessonCatContribution, len(childCatCount))
+	for _, c := range LessonCategoryOrder {
+		if cnt := childCatCount[c]; cnt > 0 {
+			lp.catContrib[c] = lessonCatContribution{
+				raw:      childCatSum[c] / float64(cnt),
+				allDone:  childCatAllDone[c],
+				noneDone: childCatNoneDone[c],
+			}
+		}
 	}
 
 	avg := sumRaw / float64(counted)

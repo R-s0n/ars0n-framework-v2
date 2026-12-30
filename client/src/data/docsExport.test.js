@@ -22,17 +22,24 @@ function summarizeWorkflow(wf) {
   return {
     workflow: wf.workflow,
     label: wf.label,
-    sections: (wf.sections || []).map((s) => ({
-      id: s.id,
-      title: s.title,
-      parent: s.parent || null,
-      needs: s.needs || null,
-      gives: s.gives || null,
-      kind: s.kind || 'tools',
-      summary: s.summary || '',
-      inputs: s.inputs || [],
-      helpKey: s.helpKey || null,
-    })),
+    sections: (wf.sections || []).map((s) => {
+      const out = {
+        id: s.id,
+        title: s.title,
+        category: s.category || null,
+        parent: s.parent || null,
+        needs: s.needs || null,
+        gives: s.gives || null,
+        kind: s.kind || 'tools',
+        summary: s.summary || '',
+        inputs: s.inputs || [],
+        helpKey: s.helpKey || null,
+      };
+      if (Array.isArray(s.also) && s.also.length > 0) {
+        out.also = [...s.also];
+      }
+      return out;
+    }),
   };
 }
 
@@ -110,5 +117,20 @@ describe('Client docs catalog export', () => {
     expect(fs.existsSync(OUT_FILE)).toBe(true);
     const existing = fs.readFileSync(OUT_FILE, 'utf8').replace(/\r\n/g, '\n');
     expect(existing).toBe(json);
+  });
+
+  it('gives every built-in workflow section a valid category', () => {
+    const valid = new Set(['recon', 'enumeration', 'testing']);
+    for (const wf of [COMPANY_WORKFLOW, WILDCARD_WORKFLOW, URL_WORKFLOW]) {
+      for (const sec of wf.sections || []) {
+        expect(valid.has(sec.category), `${wf.workflow}/${sec.id} missing valid category`).toBe(true);
+        if (sec.also !== undefined) {
+          expect(Array.isArray(sec.also)).toBe(true);
+          for (const extra of sec.also) {
+            expect(valid.has(extra), `${wf.workflow}/${sec.id} has invalid also category ${extra}`).toBe(true);
+          }
+        }
+      }
+    }
   });
 });

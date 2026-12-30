@@ -284,6 +284,7 @@ func buildRouter() *mux.Router {
 	r.HandleFunc("/scopetarget/{id}/children", utils.HandleCreateScopeTargetChildren).Methods("POST", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/progress", utils.HandleGetScopeTargetProgress).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/progress/marks", utils.HandlePutScopeTargetProgressMark).Methods("PUT", "OPTIONS")
+	r.HandleFunc("/scopetarget/{id}/recommendations", utils.HandleGetScopeTargetRecommendations).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/assets", utils.HandleGetScopeTargetAssets).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/asset-scans", utils.HandleGetScopeTargetAssetScans).Methods("GET", "OPTIONS")
 	r.HandleFunc("/scopetarget/{id}/asset-changes", utils.HandleGetScopeTargetAssetChanges).Methods("GET", "OPTIONS")

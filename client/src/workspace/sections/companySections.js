@@ -22,6 +22,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'network-ranges',
     workflow: 'company',
+    category: 'recon',
     title: 'ASN and network ranges',
     parent: null,
     needs: null,
@@ -51,6 +52,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'live-web-servers',
     workflow: 'company',
+    category: 'recon',
     title: 'Live web servers (on-prem)',
     parent: 'network-ranges',
     needs: 'network_ranges',
@@ -74,6 +76,8 @@ export const COMPANY_SECTIONS = [
   {
     id: 'url-workflow',
     workflow: 'company',
+    category: 'enumeration',
+    also: ['testing'],
     title: 'URL workflow',
     parent: 'live-web-servers',
     needs: 'onprem_live_web_servers',
@@ -102,6 +106,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'root-domains-no-key',
     workflow: 'company',
+    category: 'recon',
     title: 'Root domains (no API key)',
     parent: null,
     needs: null,
@@ -128,6 +133,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'root-domains-api-key',
     workflow: 'company',
+    category: 'recon',
     title: 'Root domains (API key)',
     parent: null,
     needs: null,
@@ -160,6 +166,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'consolidate-root-domains',
     workflow: 'company',
+    category: 'recon',
     title: 'Consolidate root domains',
     parent: null,
     needs: 'root_domains',
@@ -184,6 +191,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'wildcard-workflow',
     workflow: 'company',
+    category: 'recon',
     title: 'Wildcard workflow',
     parent: 'consolidate-root-domains',
     needs: 'consolidated_root_domains',
@@ -212,6 +220,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'cloud-assets-dns',
     workflow: 'company',
+    category: 'recon',
     title: 'Cloud assets (DNS)',
     parent: 'consolidate-root-domains',
     needs: 'consolidated_root_domains',
@@ -235,6 +244,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'cloud-assets-brute-force',
     workflow: 'company',
+    category: 'recon',
     title: 'Cloud assets (brute force and crawl)',
     parent: null,
     needs: null,
@@ -260,6 +270,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'attack-surface',
     workflow: 'company',
+    category: 'recon',
     title: 'Full attack surface',
     parent: null,
     needs: null,
@@ -286,6 +297,7 @@ export const COMPANY_SECTIONS = [
   {
     id: 'nuclei',
     workflow: 'company',
+    category: 'testing',
     title: 'Nuclei scanning',
     parent: 'attack-surface',
     needs: 'attack_surface_assets',

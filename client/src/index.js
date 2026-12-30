@@ -16,6 +16,7 @@ import './styles/tables.css';
 import './styles/activity.css';
 import './styles/customTools.css';
 import './styles/freshScans.css';
+import './styles/backToRecon.css';
 import './index.css';
 
 // Configure browser to remember scroll position on refresh

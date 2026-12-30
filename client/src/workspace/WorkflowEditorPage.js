@@ -4,6 +4,12 @@ import { showToast } from '../components/ui/ToastProvider';
 import { useAuth } from '../contexts/AuthContext';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { TOOL_NAMES } from '../data/toolNames';
+import {
+  LESSON_CATEGORY_LIST,
+  categoryInfo,
+  defaultCategoryForBase,
+  isValidLessonCategory,
+} from '../data/categories';
 import { WORKFLOWS } from './sections';
 import { toolFitsWorkflow } from './shared/customToolHelpers';
 import OwnToolSettings, { ownToolSettingsPayload } from './shared/OwnToolSettings';
@@ -201,6 +207,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
         enabledList.push({
           id: s.id,
           kind: 'manual',
+          category: isValidLessonCategory(s.category) ? s.category : '',
           parent: s.parent || null,
           after,
           ...pos,
@@ -219,6 +226,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
         enabledList.push({
           id: s.id,
           kind: 'custom',
+          category: isValidLessonCategory(s.category) ? s.category : '',
           parent: s.parent || null,
           after,
           ...pos,
@@ -315,6 +323,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
           return {
             id: r.id,
             kind: r.kind || '',
+            category: isValidLessonCategory(r.category) ? r.category : '',
             parent: r.parent || null,
             after: Array.isArray(r.after) ? r.after : [],
             ...pos,
@@ -393,12 +402,14 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
         if (kind === 'manual') {
           entry.kind = 'manual';
           entry.title = String(s.title || '').trim();
+          if (isValidLessonCategory(s.category)) entry.category = s.category;
           if (s.note && s.note.trim()) entry.note = s.note.trim();
           return entry;
         }
         if (kind === 'custom') {
           entry.kind = 'custom';
           entry.title = String(s.title || '').trim();
+          if (isValidLessonCategory(s.category)) entry.category = s.category;
           if (s.note && s.note.trim()) entry.note = s.note.trim();
           entry.tools = ownRefsByStep.get(s.id).tools;
           if (Array.isArray(s.moved_tools) && s.moved_tools.length > 0) {
@@ -741,6 +752,14 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
     if (readOnly) return;
     setRows((prev) =>
       prev.map((r) => (r.id === stepId ? { ...r, note: val.slice(0, MAX_MANUAL_NOTE_LEN) } : r))
+    );
+  };
+
+  const setStepCategory = (stepId, val) => {
+    if (readOnly) return;
+    const nextCat = isValidLessonCategory(val) ? val : '';
+    setRows((prev) =>
+      prev.map((r) => (r.id === stepId ? { ...r, category: nextCat } : r))
     );
   };
 
@@ -1411,6 +1430,33 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
                   />
                 </div>
               )}
+
+              {(selectedKind === 'manual' || selectedKind === 'custom') && (() => {
+                const effCat = isValidLessonCategory(selectedRow.category)
+                  ? selectedRow.category
+                  : defaultCategoryForBase(baseKey);
+                const catMeta = categoryInfo(effCat);
+                return (
+                  <div className="af-wf-insp-field">
+                    <label htmlFor="wf-step-category" className="af-wf-insp-label">
+                      Category
+                    </label>
+                    <select
+                      id="wf-step-category"
+                      aria-label="Category"
+                      className="af-input af-wf-select"
+                      disabled={readOnly}
+                      value={effCat}
+                      onChange={(e) => setStepCategory(selectedRow.id, e.target.value)}
+                    >
+                      {LESSON_CATEGORY_LIST.map((c) => (
+                        <option key={c.key} value={c.key}>{c.name}</option>
+                      ))}
+                    </select>
+                    {catMeta && <span className="af-wf-insp-note">{catMeta.meaning}</span>}
+                  </div>
+                );
+              })()}
 
               {(selectedKind === 'manual' || selectedKind === 'custom') && (
                 <div className="af-wf-insp-field">

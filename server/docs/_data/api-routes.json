@@ -3800,6 +3800,12 @@
     },
     {
       "method": "GET",
+      "path": "/api/scopetarget/{id}/recommendations",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
       "path": "/api/scopetarget/{id}/scans",
       "policy": "target_param",
       "access": "Target viewer, editor, owner, or admin (api:read)"
@@ -4999,5 +5005,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 833
+  "total_routes": 834
 }

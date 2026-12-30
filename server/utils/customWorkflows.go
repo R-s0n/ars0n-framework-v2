@@ -50,7 +50,8 @@ var (
 // Old saved workflows have empty Kind, nil X/Y, and empty After/MovedTools and keep working without migration.
 type CustomWorkflowStep struct {
 	ID         string              `json:"id"`
-	Kind       string              `json:"kind,omitempty"` // "" (built-in) | "manual" | "workflow" | "custom"
+	Kind       string              `json:"kind,omitempty"`     // "" (built-in) | "manual" | "workflow" | "custom"
+	Category   string              `json:"category,omitempty"` // "" | "recon" | "enumeration" | "testing" (manual & custom only)
 	Parent     *string             `json:"parent"`
 	After      []string            `json:"after,omitempty"`
 	X          *float64            `json:"x,omitempty"`
@@ -195,6 +196,15 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 		kind := strings.ToLower(strings.TrimSpace(raw.Kind))
 		if kind != "" && kind != "manual" && kind != "workflow" && kind != "custom" {
 			return "", "", nil, "Invalid step kind on step " + id + ": " + raw.Kind
+		}
+
+		cat := strings.ToLower(strings.TrimSpace(raw.Category))
+		if cat != "" && !ValidLessonCategory(cat) {
+			return "", "", nil, "Invalid category on step " + id + ": " + raw.Category
+		}
+		var stepCategory string
+		if kind == "manual" || kind == "custom" {
+			stepCategory = cat
 		}
 
 		// Validate optional board coordinates: if either is present, both must be finite within +-20,000.
@@ -382,6 +392,7 @@ func validateCustomWorkflowPayload(req *customWorkflowUpsertReq) (string, string
 		cleaned = append(cleaned, CustomWorkflowStep{
 			ID:         id,
 			Kind:       kind,
+			Category:   stepCategory,
 			X:          xPtr,
 			Y:          yPtr,
 			Title:      title,

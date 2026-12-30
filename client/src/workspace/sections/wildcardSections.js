@@ -62,6 +62,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'active-enumeration',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'Active enumeration',
     parent: null,
     needs: null,
@@ -80,6 +81,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'subdomain-scraping',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'Subdomain scraping',
     parent: null,
     needs: null,
@@ -110,6 +112,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'consolidate-round-1',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'Consolidate and probe, round 1',
     parent: null,
     needs: null,
@@ -130,6 +133,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'brute-force',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'Brute force',
     parent: 'consolidate-round-1',
     needs: null,
@@ -154,6 +158,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'consolidate-round-2',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'Consolidate and probe, round 2',
     parent: 'brute-force',
     needs: 'brute_force_results',
@@ -178,6 +183,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'javascript-discovery',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'JavaScript and link discovery',
     parent: 'consolidate-round-1',
     needs: 'live_web_servers',
@@ -201,6 +207,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'consolidate-round-3',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'Consolidate and probe, round 3',
     parent: 'javascript-discovery',
     needs: 'crawl_results',
@@ -224,6 +231,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'decision-point',
     workflow: 'wildcard',
+    category: 'recon',
     title: 'Decision point',
     parent: null,
     needs: 'live_web_servers',
@@ -251,6 +259,8 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'url-workflow',
     workflow: 'wildcard',
+    category: 'enumeration',
+    also: ['testing'],
     title: 'URL workflow',
     parent: 'decision-point',
     needs: 'live_web_servers',
@@ -279,6 +289,7 @@ export const WILDCARD_SECTIONS = [
   {
     id: 'nuclei',
     workflow: 'wildcard',
+    category: 'testing',
     title: 'Nuclei scanning',
     parent: null,
     needs: 'live_web_servers',

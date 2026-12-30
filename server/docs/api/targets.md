@@ -7,7 +7,7 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **75** (from 833 registered API bindings).
+Total endpoints in this group: **76** (from 834 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -41,6 +41,7 @@ Total endpoints in this group: **75** (from 833 registered API bindings).
 | `POST` | `/api/scopetarget/{id}/nuclei-screenshot/run` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scopetarget/{id}/progress` | Target viewer, editor, owner, or admin (api:read) |
 | `PUT` | `/api/scopetarget/{id}/progress/marks` | Target editor, owner, or admin (api:write) |
+| `GET` | `/api/scopetarget/{id}/recommendations` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scopetarget/{id}/scans` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scopetarget/{id}/scans/amass` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scopetarget/{id}/scans/amass-enum-company` | Target viewer, editor, owner, or admin (api:read) |
