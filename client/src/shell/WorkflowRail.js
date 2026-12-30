@@ -1087,10 +1087,15 @@ export default function WorkflowRail({
               </span>{' '}
               <span className="af-rail-row-sub is-wf">
                 <NestedLayersIcon size={13} />
+                {nestedNewCount > 0 && mode !== 'strip' && (
+                  <>
+                    <span className="af-fresh-pill">{`${nestedNewCount} new`}</span>{' '}
+                  </>
+                )}
                 <span>{subLabel}</span>
               </span>
             </span>
-            {nestedNewCount > 0 && (
+            {nestedNewCount > 0 && mode === 'strip' && (
               <>
                 {' '}
                 <span className="af-fresh-pill">{`${nestedNewCount} new`}</span>
