@@ -4,6 +4,7 @@ These answer "where should a scanner aim, and what will make its results garbage
 cheapest tests in the probe and the ones whose absence wastes the most operator time.
 """
 
+import re
 import socket
 import time
 from urllib.parse import urljoin, urlparse
@@ -448,29 +449,28 @@ def auth_wall(ctx):
     an expired session means every measurement below describes a login form.
     """
     cfg = ctx.test_cfg("auth_wall")
-    base = ctx.state.get("baseline_body_normalised", "")
-    login_markers = ("sign in", "log in", "login", "password", "username", "authenticate",
-                     "session expired", "unauthorized")
-
-    lowered = base.lower()
-    marker_hits = [m for m in login_markers if m in lowered]
+    body = ctx.state.get("baseline_body", "")
+    login_signs = _login_signs(ctx.base_url, body)
 
     stripped = None
     if cfg.get("strip_test", True) and ctx.has_auth:
-        # Same URL, no credentials. If authenticated and unauthenticated responses are identical,
-        # our credentials are not being honoured and everything else is measuring the logged-out
-        # application.
+        # Same URL, no credentials.
         sess = ctx.rec.session("noauth-probe")
-        for h in ("Cookie", "Authorization"):
-            sess.headers.pop(h, None)
+        auth = ctx.cfg["target"].get("auth") or {}
+        for h in ["Cookie", "Authorization", *(x.get("name") for x in auth.get("headers") or [])]:
+            sess.headers.pop(h or "", None)
         r = ctx.rec.get(ctx.base_url, phase="auth", label="unauthenticated",
                         session=sess, allow_redirects=False)
         if r.status:
-            sim = similarity(normalise_body(r.body, ctx.rec.volatile_patterns), base)
+            volatile = ctx.rec.volatile_patterns
+            sim = similarity(normalise_body(r.body, volatile), normalise_body(body, volatile))
+            # On a page that is always the same, one other word is a difference, such as the name of the user.
+            steady = (ctx.results.get("preflight_baseline") or {}).get("stability") == "deterministic"
             stripped = {
                 "status": r.status,
                 "similarity_to_authenticated": round(sim, 3),
-                "credentials_effective": sim < 0.95,
+                "credentials_effective": (r.status != ctx.state.get("baseline_status")
+                                          or sim < (1.0 if steady else 0.95)),
             }
 
     protected = {}
@@ -480,36 +480,52 @@ def auth_wall(ctx):
         protected[path] = {"status": r.status, "class": r.class_,
                            "location": r.headers.get("location", "")}
 
-    behind_wall = bool(len(marker_hits) >= 2)
-    creds_ineffective = bool(stripped and not stripped.get("credentials_effective"))
-
-    if creds_ineffective:
-        verdict = "credentials_not_honoured"
-    elif behind_wall:
-        verdict = "login_page"
-    elif ctx.has_auth:
+    if stripped and stripped["credentials_effective"]:
         verdict = "authenticated"
+    elif login_signs:
+        verdict = "login_page"
+    elif stripped:
+        verdict = "same_without_credentials"
+    elif ctx.has_auth:
+        verdict = "credentials_not_checked"
     else:
         verdict = "public"
 
     return {
         "verdict": verdict,
-        "login_markers": marker_hits,
+        "login_signs": login_signs,
         "has_auth_configured": ctx.has_auth,
         "unauthenticated_comparison": stripped,
         "protected_paths": protected,
         "note": {
-            "credentials_not_honoured": (
-                "The authenticated and unauthenticated responses are identical, so the configured "
-                "credentials are not being accepted. Every finding below describes the logged-out "
-                "application. Refresh the session before trusting any of it."),
+            "authenticated": "The page changes when your credentials are left out, so they have an effect.",
             "login_page": (
-                "The control path looks like a login page. If the target is supposed to be "
-                "authenticated, refresh the saved session before scanning."),
-            "authenticated": "Credentials are configured and appear to be taking effect.",
+                "This looks like a sign-in page, so the results describe what a visitor sees before "
+                "signing in. If you expected to be signed in, refresh the saved session."),
+            "same_without_credentials": (
+                "The page is the same with and without your credentials. Either it is the same for "
+                "everyone or they are not accepted; this page cannot tell which. A page that only shows "
+                "when you are signed in can."),
+            "credentials_not_checked": (
+                "Credentials are configured, but the probe did not check whether they have an effect."),
             "public": "No authentication configured; this is the public view of the target.",
         }[verdict],
     }
+
+
+# login, log-on, SignIn, but not blog-insights or signing.
+_SIGN_IN = re.compile(r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))(?i:log|sign)[-_ ]?(?i:in|on)(?![a-z])")
+
+
+def _login_signs(url, body):
+    """Words such as "login" anywhere in the page would not do: most home pages link to theirs."""
+    title = re.search(r"<title[^>]*>(.*?)</title>", body, re.IGNORECASE | re.DOTALL)
+    signs = {
+        "password field": re.search(r"<input[^>]*type\s*=\s*[\"']?password", body, re.IGNORECASE),
+        "address": _SIGN_IN.search(urlparse(url).path),
+        "title": title and _SIGN_IN.search(title.group(1)),
+    }
+    return [name for name, found in signs.items() if found]
 
 
 def session_issuance(ctx):
@@ -596,7 +612,8 @@ def write_gate(ctx):
     always going to 403.
     """
     cfg = ctx.test_cfg("write_gate")
-    base = ctx.state.get("baseline_body_normalised", "")
+    # As it was sent: the comparisons between pages leave out exactly the tokens this looks for.
+    base = ctx.state.get("baseline_body", "")
 
     csrf_cookie = None
     for name in _cookie_names(ctx.state.get("baseline_headers", {}).get("set-cookie", "")):

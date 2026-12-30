@@ -346,7 +346,7 @@ def _assemble(ctx, status, started):
         "skipped": ctx.skipped,
         "probe_log": ctx.rec.log,
         "transcript": ctx.rec.transcript if ctx.cfg["reporting"].get("include_transcript") else [],
-        "state": {k: v for k, v in ctx.state.items() if k != "baseline_body_normalised"},
+        "state": {k: v for k, v in ctx.state.items() if k != "baseline_body"},
         "config_used": ctx.cfg,
         "notes": ctx.notes,
     }

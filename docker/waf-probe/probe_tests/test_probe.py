@@ -233,6 +233,8 @@ class TestUtil(unittest.TestCase):
         self.assertEqual(util.base_domain("app.example.co.uk"), "example.co.uk")
         self.assertEqual(util.base_domain("api.example.com"), "example.com")
         self.assertEqual(util.base_domain("example.com"), "example.com")
+        self.assertEqual(util.base_domain("192.0.2.10"), "192.0.2.10")
+        self.assertEqual(util.base_domain("2001:db8::1"), "2001:db8::1")
 
 
 class TestVerdict(unittest.TestCase):
@@ -919,6 +921,7 @@ class TestBehindAFirewall(unittest.TestCase):
         self.assertEqual(doc["results"]["post_load_health"]["verdict"], "recovered")
         self.assertNotIn("not_recovered", [f["id"] for f in doc["findings"]])
         self.assertIsNotNone(doc["verdict"]["safe_rps"])
+        self.assertNotIn("baseline_body", doc["state"])
 
     def test_the_limit_of_blocks_holds_and_leaves_the_load_tests_alone(self):
         for limit in (0, 3, 14):
@@ -967,6 +970,152 @@ class TestBehindAFirewall(unittest.TestCase):
         self.assertEqual(skipped["load_ramp"], "The target is already busy.")
         self.assertEqual(doc["run"]["tests_skipped"], 8)
         self.assertNotIn("load_ramp", doc["run"]["tests_run"])
+
+
+class TestWhatIsSaidAboutThePage(unittest.TestCase):
+    """Statements that compare something with the page's normal content, against a small server."""
+
+    def _probe(self, answer, *tests, path="/", results=None, settings=None, **auth):
+        import http.server
+        import threading
+        from unittest import mock
+        from probe import runner
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                status, page = answer(self)
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                self.wfile.write(page.encode())
+
+            do_GET = do_POST = reply
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cfg = config.default_config()
+        cfg["target"]["url"] = f"http://127.0.0.1:{server.server_port}{path}"
+        cfg["target"]["auth"] = auth
+        for test, values in (settings or {}).items():
+            cfg["tests"][test].update(values)
+        ctx = runner.Context(cfg, "scan-1")
+        ctx.results.update(results or {})
+        try:
+            with mock.patch("time.sleep"):
+                for test in ("preflight_baseline", *tests):
+                    ctx.results[test] = runner.TEST_FUNCS[test](ctx)
+                    runner._post_test_hooks(ctx, test)
+        finally:
+            ctx.rec.close()
+            server.shutdown()
+            server.server_close()
+        return ctx
+
+    def test_whether_credentials_have_an_effect(self):
+        def greets(h):
+            return 200, "<p>Welcome to the shop, " + ("Kim" if h.headers.get("Cookie") else "guest") + "</p>" * 200
+
+        def always_fails(_h):
+            return 500, "sign in first"
+
+        def wants_a_key(h):
+            return (200, "orders") if h.headers.get("X-Api-Key") else (401, "no")
+
+        key = [{"name": "X-Api-Key", "value": "k-1"}]
+        off = {"auth_wall": {"strip_test": False}}
+        for answer, settings, auth, want in (
+            (greets, None, {"cookies": "sid=1"}, "authenticated"),
+            (wants_a_key, None, {"headers": key}, "authenticated"),
+            (always_fails, None, {"cookies": "sid=1"}, "same_without_credentials"),
+            (greets, off, {"cookies": "sid=1"}, "credentials_not_checked"),
+            (greets, None, {}, "public"),
+        ):
+            ctx = self._probe(answer, "auth_wall", settings=settings, **auth)
+            self.assertEqual(ctx.results["auth_wall"]["verdict"], want)
+            titles = [f["title"] for f in verdict.build_findings(ctx)]
+            self.assertEqual("Your credentials make no difference on this page" in titles,
+                             want == "same_without_credentials", titles)
+
+    def test_what_looks_like_a_sign_in_page(self):
+        from probe.tests_routing import _login_signs
+        for path, page in (
+            ("/logon/LogonPoint/index.html", "<title>Portal</title>"),
+            ("/userLogin", ""), ("/sign-in", ""), ("/customer_login.php", ""),
+            ("/", "<title>Shop | Sign in</title>"),
+            ("/", '<form><input name="p" type="password"></form>'),
+        ):
+            self.assertTrue(_login_signs("https://shop.example.test" + path, page), (path, page))
+        for path, page in (
+            ("/", '<title>Shop</title><a href="/login">Log in</a> username password'),
+            ("/blog-insights", ""), ("/signing", ""), ("/catalog/index", ""), ("/log-info", ""),
+        ):
+            self.assertEqual(_login_signs("https://shop.example.test" + path, page), [], (path, page))
+        ctx = self._probe(lambda _h: (200, "<title>Portal</title>"), "auth_wall", path="/logon/index.html")
+        self.assertEqual(ctx.results["auth_wall"]["verdict"], "login_page")
+
+    def test_unknown_addresses_that_answer_with_the_page_itself(self):
+        ctx = self._probe(lambda _h: (200, "<div id=app>the whole app</div>"), "notfound_fingerprint")
+        self.assertEqual(ctx.results["notfound_fingerprint"]["verdict"], "soft_404_indistinguishable")
+        ctx = self._probe(lambda h: (200, "the real page" if h.path == "/" else "0123456789"), "notfound_fingerprint")
+        self.assertEqual(ctx.results["notfound_fingerprint"]["verdict"], "soft_404")
+
+    def test_a_token_field_in_the_page_is_found(self):
+        page = '<form><input type="hidden" name="csrf_token" value="abc123"></form>'
+        self.assertEqual(self._probe(lambda _h: (200, page), "write_gate").results["write_gate"]["verdict"], "csrf_gated")
+        self.assertEqual(self._probe(lambda _h: (200, "x"), "write_gate").results["write_gate"]["verdict"], "open")
+
+    def test_a_block_that_looks_like_a_normal_answer(self):
+        ctx = self._probe(lambda h: (200, "0123456789" if "q=" in h.path else "the real page of the shop"),
+                          "waf_response_mode",
+                          results={"waf_class_matrix": {"verdict": "enforcing", "classes_inspected": ["traversal"]}})
+        self.assertEqual(ctx.results["waf_response_mode"]["verdict"], "stealth_swap")
+
+    def test_an_ip_address_has_no_names_around_it(self):
+        asked = []
+
+        def answer(h):
+            asked.append(h.headers.get("Host"))
+            return 200, "page"
+
+        ctx = self._probe(answer, "wildcard_host_routing", "redirect_topology")
+        self.assertEqual(ctx.results["wildcard_host_routing"]["verdict"], "not_applicable")
+        self.assertFalse([c for c in ctx.results["redirect_topology"]["chains"] if "apex" in c])
+        self.assertEqual(len(set(asked)), 1, asked)
+        self.assertEqual(ctx.rec.out_of_scope, 0)
+
+    def test_how_many_requests_at_a_time(self):
+        from unittest import mock
+        from probe import runner
+
+        # Seconds that a request adds to the clock, by how many are sent at a time.
+        for cost, refused, tried, knee, safe, says in (
+            ({2: 6, 4: 3, 6: 2}, [], [2, 4, 6], None, 6, "most that was tried"),
+            ({2: 6, 4: 6}, [], [2, 4], 2, 2, "stopped improving beyond 2"),
+            ({2: 6, 4: 3}, [4], [2, 4], None, 2, "4 requests at a time were refused, 2 were not"),
+            ({2: 6}, [2], [2], None, 1, "2 requests at a time were refused, so they should be sent one after"),
+        ):
+            cfg = config.default_config()
+            cfg["target"]["url"] = "https://shop.example.test/"
+            self.assertEqual(cfg["global"]["max_concurrency"], 6)
+            ctx = runner.Context(cfg, "scan-1")
+            sent = []
+
+            def get(_url, label="", sent=sent, refused=refused, cost=cost, **_kw):
+                at_a_time = int(label.removeprefix("conc"))
+                sent.append(cost[at_a_time])
+                return mock.Mock(status=200, class_="blocked" if at_a_time in refused else "ok", ms=40)
+
+            ctx.rec.get = get
+            with mock.patch("time.sleep"), mock.patch("time.time", lambda sent=sent: 1000 + sum(sent)):
+                out = tests_load.load_concurrency(ctx)
+            self.assertEqual([o["concurrency"] for o in out["levels"]], tried, says)
+            self.assertEqual((out["knee_concurrency"], out["safe_concurrency"]), (knee, safe), says)
+            self.assertIn(says, out["note"])
 
 
 class TestUnreachableTarget(unittest.TestCase):

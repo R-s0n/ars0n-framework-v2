@@ -130,14 +130,14 @@ def build_findings(ctx):
             "A 200 on the configured host without a redirect would disprove this.")
 
     auth = r.get("auth_wall") or {}
-    if auth.get("verdict") == "credentials_not_honoured":
-        add("auth_dead", P0, "Configured credentials are not being accepted",
+    if auth.get("verdict") == "same_without_credentials":
+        add("auth_no_difference", P1, "Your credentials make no difference on this page",
             auth.get("note", ""), CONF_MEASURED, ["all"], "auth_wall",
             "An authenticated response differing from the unauthenticated one would disprove this.")
     elif auth.get("verdict") == "login_page":
         add("login_wall", P1, "Control path looks like a login page",
             auth.get("note", ""), CONF_INFERRED, ["all"], "auth_wall",
-            "Application content rather than login markers on the control path.")
+            "Application content rather than a sign-in form on the control path.")
 
     nf = r.get("notfound_fingerprint") or {}
     if nf.get("verdict") in ("soft_404", "soft_404_indistinguishable"):
@@ -471,9 +471,10 @@ def build_recommendations(ctx, rate):
                            or "no rate could be measured"})
 
     if safe_conc:
-        rec("ffuf", "threads", safe_conc, "Throughput stopped improving beyond this concurrency",
-            CONF_MEASURED, finding="rate_limited")
-        rec("nuclei", "concurrency", safe_conc, "Same concurrency knee", CONF_MEASURED)
+        why = ("More at a time brought no more speed" if r["load_concurrency"].get("knee_concurrency")
+               else "The most at a time that was tried without a problem")
+        rec("ffuf", "threads", safe_conc, why, CONF_MEASURED, finding="rate_limited")
+        rec("nuclei", "concurrency", safe_conc, why, CONF_MEASURED)
 
     # ---- ffuf ------------------------------------------------------------------------
     stab = r.get("response_stability") or {}

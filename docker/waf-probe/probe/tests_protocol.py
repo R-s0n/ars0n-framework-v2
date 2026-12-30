@@ -14,7 +14,7 @@ import ssl
 import time
 from urllib.parse import urljoin, urlparse
 
-from .util import base_domain, median, token, truncate
+from .util import base_domain, is_ip, median, token, truncate
 
 
 def tls_cert_alpn(ctx):
@@ -391,6 +391,8 @@ def wildcard_host_routing(ctx):
 
     parsed = urlparse(ctx.base_url)
     host = parsed.hostname or ""
+    if is_ip(host):
+        return {"verdict": "not_applicable", "reason": "the target is an IP address, so there are no names under it"}
     variants = cfg.get("host_variants", ["nonexistent_sibling"])
     out = {}
 

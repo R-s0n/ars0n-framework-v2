@@ -845,10 +845,10 @@ module.exports = {
     vuln: 'The investigation signals are findings in their own right: secrets echoed in responses, '
       + 'misconfigured CORS, exposed comments and the missing security headers that decide whether an '
       + 'XSS is exploitable.',
-    lies: 'It refuses for exactly two reasons and both mean every verdict would be wrong in the same '
-      + 'direction: the saved credentials are not honoured, so the run would fingerprint the login '
-      + 'wall and call it the application, or the probe rated the target inconclusive because its own '
-      + 'controls were blocked. acknowledge overrides the refusal and fixes neither cause.',
+    lies: 'It refuses when the probe rated the target inconclusive because its own controls were '
+      + 'blocked: every verdict would then describe the block. acknowledge overrides the refusal and '
+      + 'does not fix the cause. A saved session that is not honoured does not stop the run; the '
+      + 'result names it under assumptions.',
     next: 'get_endpoint_scan_results, manage_endpoints, manage_attack_vectors',
     learn: 'kb://checklists/web-app-checklist',
     derived: false,

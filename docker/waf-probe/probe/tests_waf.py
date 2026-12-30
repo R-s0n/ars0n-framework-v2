@@ -281,8 +281,9 @@ def waf_response_mode(ctx):
     challenge = any(r.class_ == "challenge" for r, _ in answered)
     slow = baseline_ms and (median(latencies) or 0) > baseline_ms * 3
     ok_status = all(200 <= s < 300 for s in statuses)
-    baseline_body = ctx.state.get("baseline_body_normalised", "")
-    swapped = ok_status and baseline_body and similarity(bodies[0], baseline_body) < 0.6
+    baseline_body = normalise_body(ctx.state.get("baseline_body"), ctx.rec.volatile_patterns)
+    likeness = similarity(bodies[0], baseline_body) if baseline_body else None
+    swapped = ok_status and likeness is not None and likeness < 0.6
 
     if challenge:
         mode = "challenge"
@@ -302,8 +303,7 @@ def waf_response_mode(ctx):
         "statuses": sorted(set(statuses)),
         "median_ms": median(latencies),
         "baseline_ms": baseline_ms,
-        "body_similarity_to_baseline": round(similarity(bodies[0], baseline_body), 3)
-                                        if baseline_body else None,
+        "body_similarity_to_baseline": round(likeness, 3) if likeness is not None else None,
         "note": {
             "challenge": "Blocks are served as an interactive challenge; automated tools will see "
                          "a 200 with a CAPTCHA body and must filter on content, not status.",

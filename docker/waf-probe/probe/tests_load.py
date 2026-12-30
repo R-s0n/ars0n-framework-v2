@@ -284,13 +284,16 @@ def load_concurrency(ctx):
         return _load_skipped(ctx)
 
     cfg = ctx.test_cfg("load_concurrency")
-    levels = cfg.get("levels", [2, 4, 8])
+    most = ctx.g["max_concurrency"]
+    levels = sorted({min(int(level), most) for level in cfg.get("levels", [2, 4, 8])})
     per_level = int(cfg.get("requests_per_level", 12))
 
     observations = []
     best = None
+    refused_at = None
+    knee = None
     for level in levels:
-        if level > ctx.g["max_concurrency"] or not ctx.governor.should_continue():
+        if not ctx.governor.should_continue():
             break
         workers = level
         started = time.time()
@@ -317,23 +320,34 @@ def load_concurrency(ctx):
         })
 
         if limited:
+            refused_at = level
             break
         # Throughput that stops improving means added concurrency is only adding queue depth.
         if best is None or throughput > best["throughput_rps"] * 1.15:
             best = observations[-1]
         else:
+            knee = best["concurrency"]
             break
         time.sleep(jitter(2.0, ctx.g["jitter_pct"]))
+
+    good = best["concurrency"] if best else 1 if refused_at else None
 
     return {
         "verdict": "measured" if observations else "unknown",
         "levels": observations,
-        "knee_concurrency": best["concurrency"] if best else None,
-        "safe_concurrency": max(1, (best["concurrency"] if best else 2)),
+        "knee_concurrency": knee,
+        "safe_concurrency": good,
         "note": (
-            f"Throughput stopped improving beyond {best['concurrency']} concurrent requests. "
+            f"{refused_at} requests at a time were refused, "
+            + (f"{good} were not." if best else "so they should be sent one after the other.")
+            if refused_at else
+            f"Throughput stopped improving beyond {knee} concurrent requests. "
             f"More threads than that add queueing delay, not speed."
-            if best else "Not enough levels completed to find a knee."
+            if knee else
+            f"{good} requests at a time was the most that was tried, and it still brought more speed. "
+            + (f"The max concurrency of {most} allows no more." if good == most else
+               "Higher levels in the settings of this test would show where it ends.")
+            if good else "Not enough levels completed to find a knee."
         ),
     }
 
