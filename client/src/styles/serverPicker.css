@@ -197,7 +197,7 @@
 }
 
 .af-pick-tag.is-strong {
-  border-color: var(--af-danger-border-strong);
+  border-color: var(--done-line);
   background: var(--danger-bg);
   color: var(--text);
 }
