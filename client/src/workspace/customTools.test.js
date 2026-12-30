@@ -88,13 +88,12 @@ beforeEach(() => {
   };
   global.fetch = vi.fn(async (url) => {
     const u = String(url);
-    if (u.includes('/engagement')) {
+    if (u.startsWith('/api/flow-config/') && u.endsWith('/engagement')) {
       return {
         ok: true,
         json: async () => ({
-          custom_header_name: 'X-Bug-Bounty',
-          custom_header_value: 'northwind',
-          max_requests_per_second: 10,
+          effective: { custom_header_name: 'X-Bug-Bounty', custom_header_value: 'northwind', max_rps: 10 },
+          overrides: { max_rps: 10 },
         }),
       };
     }
@@ -191,7 +190,7 @@ describe('Feature switch off hides all custom tool UI', () => {
     const wf = { id: 'wf-1', name: 'My WC', base: 'wildcard', can_edit: true, steps: [{ id: 'subdomain-scraping' }] };
     render(
       <WorkspaceContext.Provider value={{ customWorkflows: [wf], customTools: [TLSX_TOOL], customSteps: [SAMPLE_STEP_TMPL] }}>
-        <WorkflowEditorPage workflowId="wf-1" />
+        <WorkflowEditorPage workflowId="wf-1" initialView="list" />
       </WorkspaceContext.Provider>
     );
     expect(screen.queryByRole('button', { name: 'Your own step' })).not.toBeInTheDocument();
@@ -209,10 +208,13 @@ describe('AddCustomToolPage', () => {
     };
     global.fetch = vi.fn(async (url) => {
       const u = String(url);
-      if (u.includes('/engagement')) {
+      if (u.startsWith('/api/flow-config/') && u.endsWith('/engagement')) {
         return {
           ok: true,
-          json: async () => ({ custom_header_name: 'X-Scope', custom_header_value: 'nw', max_requests_per_second: 5 }),
+          json: async () => ({
+            effective: { custom_header_name: 'X-Scope', custom_header_value: 'nw', max_rps: 5 },
+            overrides: { max_rps: 5 },
+          }),
         };
       }
       if (u.includes('/custom-tools/lookup')) {
@@ -320,7 +322,7 @@ describe('LibraryPage and WorkflowEditorPage custom steps/tools', () => {
     cleanup();
     render(
       <WorkspaceContext.Provider value={ws}>
-        <WorkflowEditorPage workflowId="wf-1" />
+        <WorkflowEditorPage workflowId="wf-1" initialView="list" />
       </WorkspaceContext.Provider>
     );
 
