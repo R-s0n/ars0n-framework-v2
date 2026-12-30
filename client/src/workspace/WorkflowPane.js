@@ -4,19 +4,42 @@ import { useOptionalTargetProgress } from './useTargetProgress';
 import OverviewPane from './overview/OverviewPane';
 import SectionHeader from '../shell/SectionHeader';
 import Pager from '../shell/Pager';
-import { LessonCompleteBanner, UnderstandItPanel } from '../components/ui';
+import {
+  Button,
+  LessonCompleteBanner,
+  NestedLayersIcon,
+  ProgressRing,
+  SegmentedBar,
+  UnderstandItPanel,
+} from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { LockedStepPanel, UnlockBanner } from './shared/LockedStepPanel';
 import { SectionOffToolsProvider } from '../contexts/SectionOffToolsContext';
 import { LessonStepProvider } from '../contexts/LessonStepContext';
 import { getLessonText } from '../data/lessonText';
 import { displayIndex, headlineOf, orderSections } from './sections/derive';
-import { serializeHashRoute } from '../shell/useHashRoute';
+import { resolveSectionByPath, serializeHashRoute } from '../shell/useHashRoute';
+
+function findLessonProgressAlongTrail(progress, trail) {
+  if (!progress || !Array.isArray(trail) || trail.length === 0) return null;
+  let lessonsList = Array.isArray(progress.lessons) ? progress.lessons : [];
+  let found = null;
+  for (let i = 0; i < trail.length; i += 1) {
+    const seg = trail[i].segment;
+    found = lessonsList.find((l) => l.path === seg) || null;
+    if (!found) return null;
+    if (i < trail.length - 1) {
+      lessonsList = Array.isArray(found.nested?.lessons) ? found.nested.lessons : [];
+    }
+  }
+  return found;
+}
 
 /**
  * Renders either the workflow Overview or one routed lesson inside the shell pane.
- * Wires server-computed LessonProgress into SectionHeader, LessonStepProvider,
- * LessonCompleteBanner (role="status"), and the right-hand UnderstandItPanel.
+ * Supports built-in lessons, built-in nested target workflows, custom kind:"manual"
+ * plain-text lessons, and custom kind:"workflow" (over:"lessons") nested workflows
+ * via multi-segment hash routes up to 5 levels deep.
  */
 export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSection = null }) {
   const ws = useWorkspace();
@@ -24,29 +47,52 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const progress = progressCtx?.progress || ws?.targetProgress || null;
   const [overriddenKey, setOverriddenKey] = useState(null);
 
-  const sectionId = ws.route?.sectionId || 'overview';
+  const rawSectionId = ws.route?.sectionId || 'overview';
   const targetId = ws.activeTarget?.id || '';
-  const visitKey = `${targetId}:${sectionId}`;
   const resolvedHrefForSection = hrefForSection || ws.hrefForSection || null;
+
+  const resolvedRoute = useMemo(
+    () => resolveSectionByPath(workflow, rawSectionId),
+    [workflow, rawSectionId]
+  );
+  const section = resolvedRoute.section;
+  const trail = resolvedRoute.trail;
+  const resolvedPath = resolvedRoute.resolvedPath;
+  const containingWorkflow = resolvedRoute.parentWorkflow || workflow;
+  const pathPrefix = trail.length > 1 ? trail.slice(0, -1).map((t) => t.segment).join('/') : '';
+  const visitKey = `${targetId}:${resolvedPath}`;
 
   useEffect(() => {
     setOverriddenKey(null);
   }, [visitKey]);
 
   const orderedSections = useMemo(
-    () => (workflow ? orderSections(workflow.sections || []) : []),
-    [workflow]
+    () => (containingWorkflow ? orderSections(containingWorkflow.sections || []) : []),
+    [containingWorkflow]
   );
 
-  const section = useMemo(
-    () => (sectionId === 'overview' ? null : (workflow?.sections || []).find((s) => s.id === sectionId) || null),
-    [workflow, sectionId]
+  const lessonProgress = useMemo(
+    () => findLessonProgressAlongTrail(progress, trail),
+    [progress, trail]
   );
 
-  const lessonProgress = useMemo(() => {
-    if (!section || !progress?.lessons) return null;
-    return progress.lessons.find((l) => l.path === section.id) || null;
-  }, [section, progress]);
+  const siblingLessonsProgress = useMemo(() => {
+    if (!progress) return [];
+    if (trail.length <= 1) return Array.isArray(progress.lessons) ? progress.lessons : [];
+    const parentLp = findLessonProgressAlongTrail(progress, trail.slice(0, -1));
+    return Array.isArray(parentLp?.nested?.lessons) ? parentLp.nested.lessons : [];
+  }, [progress, trail]);
+
+  const runSetMark = async (stepKey, state) => {
+    const fn = progressCtx?.setMark || ws?.setProgressMark;
+    if (typeof fn !== 'function') return null;
+    try {
+      return await fn({ step: stepKey, item: '', state });
+    } catch (err) {
+      showToast({ variant: 'danger', title: err?.message || 'Could not update step progress' });
+      return null;
+    }
+  };
 
   const lessonStepCtxValue = useMemo(() => {
     if (!section || !workflow) return null;
@@ -70,17 +116,6 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
       }
     }
 
-    const setMark = async (stepKey, state) => {
-      const fn = progressCtx?.setMark || ws?.setProgressMark;
-      if (typeof fn !== 'function') return null;
-      try {
-        return await fn({ step: stepKey, item: '', state });
-      } catch (err) {
-        showToast({ variant: 'danger', title: err?.message || 'Could not update step progress' });
-        return null;
-      }
-    };
-
     return {
       active: true,
       workflowKey: workflow.workflow,
@@ -89,10 +124,10 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
       stepsByKey,
       stepsByTool,
       nextStepKey,
-      setMark,
+      setMark: runSetMark,
       markingStep: progressCtx?.markingStep || null,
     };
-  }, [section, workflow, lessonProgress, progressCtx, ws]);
+  }, [section, workflow, lessonProgress, progressCtx, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!workflow) return null;
 
@@ -101,13 +136,13 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     <UnlockBanner
       workflow={workflow}
       unlockedIds={unlockedIds}
-      currentSectionId={sectionId}
+      currentSectionId={resolvedPath}
       onDismiss={ws.dismissUnlockedSection}
       hrefForSection={resolvedHrefForSection}
     />
   );
 
-  if (sectionId === 'overview' || !section) {
+  if (resolvedPath === 'overview' || !section) {
     return (
       <>
         {unlockBanner}
@@ -120,6 +155,256 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     );
   }
 
+  const hrefFor = (secId) => {
+    const full = secId === 'overview' ? 'overview' : secId;
+    return typeof resolvedHrefForSection === 'function'
+      ? resolvedHrefForSection(full)
+      : `#/${workflow.workflow}/${full}`;
+  };
+
+  const hrefForSibling = (siblingId) => {
+    if (siblingId === 'overview') return hrefFor('overview');
+    const full = pathPrefix ? `${pathPrefix}/${siblingId}` : siblingId;
+    return hrefFor(full);
+  };
+
+  const ancestorCrumb = trail.length > 1 ? (
+    <nav className="af-nested-trail" aria-label="Workflow path">
+      <a className="af-inline-link" href={hrefFor('overview')}>
+        {workflow.customName || `${workflow.workflow.toUpperCase()} workflow`}
+      </a>
+      {trail.slice(0, -1).map((node) => (
+        <React.Fragment key={node.path}>
+          <span aria-hidden="true"> / </span>
+          <a className="af-inline-link" href={hrefFor(node.path)}>
+            {node.section.title}
+          </a>
+        </React.Fragment>
+      ))}
+    </nav>
+  ) : null;
+
+  // Custom nested workflow on the same target (kind: "custom-workflow", over: "lessons").
+  if (section.kind === 'custom-workflow') {
+    const nestedWf = section.nestedWorkflow;
+    const nestedSections = nestedWf ? orderSections(nestedWf.sections || []) : [];
+    const nestedLpByPath = new Map((lessonProgress?.nested?.lessons || []).map((l) => [l.path, l]));
+    const pct = lessonProgress ? lessonProgress.percent : 0;
+    const finished = lessonProgress?.nested?.finished ?? 0;
+    const total = lessonProgress?.nested?.found ?? nestedSections.length;
+    const segments = Array.isArray(lessonProgress?.nested?.percents) && lessonProgress.nested.percents.length > 0
+      ? lessonProgress.nested.percents.map((p) => ({ w: p }))
+      : nestedSections.map((s) => ({ w: nestedLpByPath.get(s.id)?.percent || 0 }));
+    const isSkipped = lessonProgress?.state === 'skipped';
+    const hasProgress = pct > 0 || finished > 0;
+
+    return (
+      <div className="af-section-pane" data-section={resolvedPath}>
+        {unlockBanner}
+        <div className="af-nested-pane">
+          <section className="af-nested-hero" aria-label={section.title}>
+            <div className="af-nested-hero-crumb">
+              <a href={hrefFor('overview')} className="af-inline-link">
+                {workflow.customName || `${workflow.workflow} workflow`}
+              </a>
+              {trail.slice(0, -1).map((node) => (
+                <React.Fragment key={node.path}>
+                  <span aria-hidden="true">/</span>
+                  <a href={hrefFor(node.path)} className="af-inline-link">
+                    {node.section.title}
+                  </a>
+                </React.Fragment>
+              ))}
+            </div>
+
+            <div className="af-nested-hero-top">
+              <div className="af-nested-hero-copy">
+                <span className="af-nested-hero-kicker">
+                  <NestedLayersIcon size={18} />
+                  <span>A whole workflow inside this one</span>
+                </span>
+                <h1 id="af-section-title" className="af-nested-hero-title" tabIndex={-1}>
+                  {section.title}
+                </h1>
+                <p className="af-nested-hero-why">
+                  {`${total} ${total === 1 ? 'lesson' : 'lessons'} worked on this same target.`}
+                </p>
+              </div>
+              <div className="af-nested-hero-stat">
+                <b className="af-nested-hero-pct">{isSkipped ? 'Skipped' : `${pct}%`}</b>
+                <span className="af-nested-hero-count">
+                  {`${finished} of ${total} ${total === 1 ? 'lesson' : 'lessons'} done`}
+                </span>
+                {section.customSkipKey && !hasProgress && (
+                  <Button
+                    tier="link"
+                    size="sm"
+                    onClick={() => runSetMark(section.customSkipKey, isSkipped ? '' : 'skipped')}
+                  >
+                    {isSkipped ? 'Bring it back' : 'Skip workflow'}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <SegmentedBar
+              tone="nested"
+              segments={segments}
+              percent={pct}
+              label={`${finished} of ${total} lessons done`}
+            />
+          </section>
+
+          <section className="af-overview-pipeline" aria-label="Lessons in this workflow">
+            <h2>Lessons</h2>
+            <div className="af-overview-lessons">
+              {nestedSections.map((childSec) => {
+                const cIdx = displayIndex(childSec, nestedWf);
+                const cLp = nestedLpByPath.get(childSec.id) || null;
+                const childHref = hrefFor(`${resolvedPath}/${childSec.id}`);
+                const cIsNested = childSec.kind === 'workflow' || childSec.kind === 'custom-workflow' || Boolean(cLp?.nested);
+                const cPct = cLp ? cLp.percent : 0;
+                const cRight = cLp?.state === 'skipped'
+                  ? 'Skipped'
+                  : cLp?.state === 'nothing'
+                    ? 'Nothing to do'
+                    : `${cPct}%`;
+                const cInfo = childSec.kind === 'manual'
+                  ? 'Step by hand'
+                  : cIsNested && cLp?.nested
+                    ? `A whole workflow: ${cLp.nested.found || 0} lessons`
+                    : cLp
+                      ? `${cLp.steps_done} of ${cLp.steps_total} steps`
+                      : '';
+                return (
+                  <a
+                    key={childSec.id}
+                    href={childHref}
+                    className={`af-overview-lesson-row${cIsNested ? ' is-nested' : ''}`}
+                  >
+                    <span className="af-overview-lesson-idx">{cIdx}</span>
+                    <span className="af-overview-lesson-copy">
+                      <span className="af-overview-lesson-title">{childSec.title}</span>
+                      {cInfo && <span className="af-overview-lesson-info">{cInfo}</span>}
+                    </span>
+                    <span className="af-overview-lesson-bar">
+                      <SegmentedBar size="sm" percent={cPct} />
+                    </span>
+                    <span className={`af-overview-lesson-right${cLp?.state === 'done' ? ' is-done' : ''}`}>
+                      {cRight}
+                    </span>
+                  </a>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        <Pager workflow={containingWorkflow} sectionId={section.id} hrefForSection={hrefForSibling} />
+      </div>
+    );
+  }
+
+  // Custom step by hand (kind: "manual"): strictly plain-text title and note (NO Markdown, NO HTML, NO links).
+  if (section.kind === 'manual') {
+    const stepKey = section.manualStepKey;
+    const stepState = lessonProgress?.steps?.[0]?.state || 'todo';
+    const isDone = stepState === 'done' || lessonProgress?.state === 'done';
+    const isSkipped = stepState === 'skipped' || lessonProgress?.state === 'skipped';
+
+    const lpByPath = new Map(siblingLessonsProgress.map((l) => [l.path, l]));
+    const curIdx = orderedSections.findIndex((s) => s.id === section.id);
+    const nextAfterManual = isDone
+      ? orderedSections.slice(curIdx + 1).find((s) => {
+          const lp = lpByPath.get(s.id);
+          return !lp || (lp.state === 'open' && !lp.locked);
+        }) || null
+      : null;
+
+    return (
+      <div className="af-section-pane" data-section={resolvedPath}>
+        {unlockBanner}
+        {ancestorCrumb}
+        <SectionHeader
+          section={section}
+          workflow={containingWorkflow}
+          ws={ws}
+          lessonProgress={lessonProgress}
+          hrefForSection={hrefForSibling}
+        />
+
+        <div className="af-lesson-layout">
+          <div className="af-lesson-main">
+            {section.note && (
+              <div className="af-manual-note-box" data-testid="manual-step-note">
+                <p className="af-manual-note-text">{section.note}</p>
+              </div>
+            )}
+
+            <div className="af-lesson-steps">
+              <article className={`af-lesson-step-row${isSkipped ? ' is-muted' : ''}`}>
+                <div className="af-lesson-step-mainline">
+                  {isDone ? (
+                    <ProgressRing percent={100} state="done" size={32} label="Done" />
+                  ) : isSkipped ? (
+                    <span className="af-lesson-step-badge is-muted" aria-label="Skipped">-</span>
+                  ) : (
+                    <span className="af-lesson-step-badge is-next">1</span>
+                  )}
+
+                  <div className="af-lesson-step-copy">
+                    <div className="af-lesson-step-title-row">
+                      <h3 className="af-lesson-step-title">{section.title}</h3>
+                    </div>
+                    <p className="af-lesson-step-line">
+                      {isSkipped
+                        ? "Skipped. It doesn't count against you."
+                        : isDone
+                          ? 'Marked as done.'
+                          : 'Do this step by hand, then mark it done.'}
+                    </p>
+                  </div>
+
+                  <div className="af-lesson-step-actions">
+                    {isSkipped ? (
+                      <Button tier="secondary" size="md" onClick={() => runSetMark(stepKey, '')}>
+                        Bring it back
+                      </Button>
+                    ) : isDone ? (
+                      <Button tier="secondary" size="md" onClick={() => runSetMark(stepKey, '')}>
+                        Mark not done
+                      </Button>
+                    ) : (
+                      <>
+                        <Button tier="link" size="sm" onClick={() => runSetMark(stepKey, 'skipped')}>
+                          Skip
+                        </Button>
+                        <Button tier="primary" size="md" onClick={() => runSetMark(stepKey, 'done')}>
+                          Mark as done
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            {isDone && (
+              <LessonCompleteBanner
+                message={`You finished ${section.title}.`}
+                nextLabel={nextAfterManual ? `Next: ${nextAfterManual.title}` : ''}
+                nextHref={nextAfterManual ? hrefForSibling(nextAfterManual.id) : ''}
+              />
+            )}
+          </div>
+        </div>
+
+        <Pager workflow={containingWorkflow} sectionId={section.id} hrefForSection={hrefForSibling} />
+      </div>
+    );
+  }
+
+  // Standard built-in lesson or built-in nested target workflow (company/url-workflow, etc.).
   const sectionLocks = ws.sectionLocks || {};
   const isLocked = Boolean(
     (lessonProgress ? lessonProgress.locked : sectionLocks[section.id]?.locked)
@@ -128,15 +413,10 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const isNested = section.kind === 'workflow' || Boolean(lessonProgress?.nested);
   const Body = section.Body;
 
-  const hrefFor = (secId) =>
-    typeof resolvedHrefForSection === 'function'
-      ? resolvedHrefForSection(secId)
-      : `#/${workflow.workflow}/${secId}`;
-
   // Determine the next open lesson after this one for the "Lesson complete" green panel.
   const nextSectionAfter = (() => {
     if (!lessonProgress || lessonProgress.state !== 'done' || isNested) return null;
-    const lpByPath = new Map((progress?.lessons || []).map((l) => [l.path, l]));
+    const lpByPath = new Map(siblingLessonsProgress.map((l) => [l.path, l]));
     const curIdx = orderedSections.findIndex((s) => s.id === section.id);
     const isCandidate = (s) => {
       const lp = lpByPath.get(s.id);
@@ -154,7 +434,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
     !isNested && lessonProgress?.state === 'done' && lessonCopy?.won
       ? lessonCopy.won(typeof hl?.value === 'number' ? hl.value : 0)
       : '';
-  const nextSectionIdx = nextSectionAfter ? displayIndex(nextSectionAfter, workflow) : '';
+  const nextSectionIdx = nextSectionAfter ? displayIndex(nextSectionAfter, containingWorkflow) : '';
   const nextLabel = nextSectionAfter
     ? `Next: ${nextSectionIdx ? `${nextSectionIdx} ` : ''}${nextSectionAfter.title}`
     : '';
@@ -175,26 +455,27 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
   const showStandardHeader = !isNested || (isLocked && !isOverridden);
 
   return (
-    <div className="af-section-pane" data-section={section.id}>
+    <div className="af-section-pane" data-section={resolvedPath}>
       {unlockBanner}
+      {ancestorCrumb}
       {showStandardHeader && (
         <SectionHeader
           section={section}
-          workflow={workflow}
+          workflow={containingWorkflow}
           ws={ws}
           lessonProgress={lessonProgress}
-          hrefForSection={resolvedHrefForSection}
+          hrefForSection={hrefForSibling}
         />
       )}
 
       {isLocked && !isOverridden ? (
         <LockedStepPanel
           section={section}
-          workflow={workflow}
+          workflow={containingWorkflow}
           ws={ws}
           sectionLocks={sectionLocks}
           onOverride={() => setOverriddenKey(visitKey)}
-          hrefForSection={resolvedHrefForSection}
+          hrefForSection={hrefForSibling}
         />
       ) : isNested ? (
         Body ? (
@@ -217,7 +498,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
               <LessonCompleteBanner
                 message={completeMessage}
                 nextLabel={nextLabel}
-                nextHref={nextSectionAfter ? hrefFor(nextSectionAfter.id) : ''}
+                nextHref={nextSectionAfter ? hrefForSibling(nextSectionAfter.id) : ''}
               />
             )}
           </div>
@@ -230,7 +511,7 @@ export default function WorkflowPane({ workflow, overviewExtra = null, hrefForSe
         </div>
       )}
 
-      <Pager workflow={workflow} sectionId={section.id} hrefForSection={resolvedHrefForSection} />
+      <Pager workflow={containingWorkflow} sectionId={section.id} hrefForSection={hrefForSibling} />
     </div>
   );
 }

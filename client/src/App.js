@@ -15,6 +15,7 @@ import {
   isValidSectionId,
   parseHashRoute,
   resolveRememberedSection,
+  resolveSectionByPath,
   serializeHashRoute,
   writeLastSection,
 } from './shell/useHashRoute.js';
@@ -632,7 +633,7 @@ function App() {
     const matched = activeTarget.workflow_id
       ? customWorkflows.find((w) => w.id === activeTarget.workflow_id && w.base === key) || null
       : null;
-    return resolveEffectiveWorkflow(key, matched);
+    return resolveEffectiveWorkflow(key, matched, customWorkflows);
   }, [activeTarget, customWorkflows]);
   const [mostRecentAmassScanStatus, setMostRecentAmassScanStatus] = useState(null);
   const [mostRecentAmassScan, setMostRecentAmassScan] = useState(null);
@@ -4288,11 +4289,11 @@ function App() {
       const isUserSwitch = userTargetSwitchRef.current;
       userTargetSwitchRef.current = false;
 
-      const nextSection = wasRouteDriven && route.workflow === wf && isValidSectionId(wf, route.sectionId)
+      const nextSection = wasRouteDriven && route.workflow === wf && isValidSectionId(wf, route.sectionId, activeWorkflowDef)
         ? route.sectionId
-        : linked.workflow === wf && isValidSectionId(wf, linked.sectionId)
+        : linked.workflow === wf && isValidSectionId(wf, linked.sectionId, activeWorkflowDef)
           ? linked.sectionId
-          : resolveRememberedSection(wf, activeTarget.id);
+          : resolveRememberedSection(wf, activeTarget.id, activeWorkflowDef);
       const nextHash = serializeHashRoute({
         view: 'workspace',
         workflow: wf,
@@ -4323,12 +4324,18 @@ function App() {
     }
 
     const secId = route.sectionId || 'overview';
-    const isOffInCustomWf =
-      secId !== 'overview' &&
-      activeWorkflowDef &&
-      activeWorkflowDef.workflow === wf &&
-      !activeWorkflowDef.sections.some((s) => s.id === secId);
-    if (!isValidSectionId(wf, secId) || isOffInCustomWf) {
+    if (secId !== 'overview' && activeWorkflowDef && activeWorkflowDef.workflow === wf) {
+      const resolved = resolveSectionByPath(activeWorkflowDef, secId);
+      if (!resolved.exact) {
+        replace(serializeHashRoute({
+          view: 'workspace',
+          workflow: wf,
+          sectionId: resolved.resolvedPath || 'overview',
+          targetId: activeTarget.id,
+        }));
+        return;
+      }
+    } else if (!isValidSectionId(wf, secId)) {
       replace(serializeHashRoute({ view: 'workspace', workflow: wf, sectionId: 'overview', targetId: activeTarget.id }));
       return;
     }
@@ -4340,7 +4347,8 @@ function App() {
     }
 
     writeLastSection(activeTarget.id, secId);
-    const sec = secId === 'overview' ? null : getSection(wf, secId);
+    const resolvedForTitle = secId === 'overview' ? null : resolveSectionByPath(activeWorkflowDef, secId);
+    const sec = resolvedForTitle?.section || (secId === 'overview' ? null : getSection(wf, secId));
     const titlePrefix = sec ? sec.title : 'Overview';
     document.title = `${titlePrefix} \u00b7 ${activeTarget.scope_target} \u00b7 Ars0n Framework`;
 

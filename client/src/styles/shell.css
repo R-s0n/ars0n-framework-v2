@@ -4885,6 +4885,24 @@ html.af-resizing-col * {
   display: block;
 }
 
+.af-rail-item > .af-ring {
+  align-self: center;
+  margin-right: var(--space-2);
+}
+
+.af-rail--collapsed .af-rail-item > .af-ring {
+  margin-right: 0;
+}
+
+.af-rail-wf-body .af-rail-wf-body {
+  padding-left: var(--space-1);
+}
+
+.af-rail-target-lessons .af-rail-target-lessons {
+  padding-left: var(--space-2);
+  margin-left: 8px;
+}
+
 .af-ring-done-fill {
   fill: var(--success-icon);
 }
@@ -5856,6 +5874,143 @@ html.af-resizing-col * {
   .af-lesson-layout.has-aside {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* PR 2: Manual plain-text notes, nested breadcrumbs, and custom workflow editor nesting */
+.af-nested-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-manual-note-box {
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.af-manual-note-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-14);
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.af-wf-level-badge {
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-erow {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.af-erow-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.af-erow--nested {
+  background: var(--surface-raised);
+  border-color: var(--nested-edge);
+  box-shadow: 0 5px 0 -3px var(--nested-stack-mid-bg), 0 6px 0 -3px var(--border-control);
+  margin-bottom: 6px;
+}
+
+.af-badge--nested {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.af-erow-nested-preview {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+  background: var(--surface-panel);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.af-erow-nested-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-13);
+  color: var(--text-secondary);
+}
+
+.af-erow-nested-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--font-size-13);
+  color: var(--text);
+}
+
+.af-wf-add-wf-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.af-wf-add-wf-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.af-wf-add-wf-item.is-disabled {
+  opacity: 0.72;
+}
+
+.af-wf-add-wf-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.af-wf-add-wf-copy strong {
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text);
+}
+
+.af-wf-add-wf-copy span {
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+}
+
+.af-wf-note-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 96px;
 }
 
 @media (prefers-reduced-motion: reduce) {

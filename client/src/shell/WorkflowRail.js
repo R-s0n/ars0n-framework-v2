@@ -437,17 +437,52 @@ export default function WorkflowRail({
     return { visibleRows: rows, guideMap: gMap };
   }, [isFiltering, orderedSections, trimmedQuery, foldableParents, storedFolds, sectionId, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-load children for any nested workflow box already remembered open in localStorage.
+  // Auto-load children and deeper remembered-open targets/nested boxes across reloads.
+  const autoHydratedRef = useRef(new Set());
   useEffect(() => {
-    if (mode !== 'expanded' || !activeTargetId || !progressCtx?.loadSectionChildren) return;
-    for (const sec of orderedSections) {
-      if (sec.kind !== 'workflow') continue;
-      const lp = lessonProgressByPath.get(sec.id);
-      const childType = lp?.nested?.child_type || (sec.id === 'wildcard-workflow' ? 'Wildcard' : 'URL');
-      const openKey = `nest:${activeTargetId}:${sec.id}`;
-      const cacheKey = `${activeTargetId}:${childType}`;
-      if (storedFolds[openKey] && !progressCtx.sectionChildrenMap?.[cacheKey]) {
-        progressCtx.loadSectionChildren(activeTargetId, childType);
+    autoHydratedRef.current = new Set();
+  }, [activeTargetId]);
+
+  useEffect(() => {
+    if (mode !== 'expanded' || !activeTargetId || !progressCtx) return;
+    if (typeof progressCtx.loadSectionChildren === 'function') {
+      for (const sec of orderedSections) {
+        if (sec.kind !== 'workflow') continue;
+        const lp = lessonProgressByPath.get(sec.id);
+        const childType = lp?.nested?.child_type || (sec.id === 'wildcard-workflow' ? 'Wildcard' : 'URL');
+        const openKey = `nest:${activeTargetId}:${sec.id}`;
+        const cacheKey = `${activeTargetId}:${childType}`;
+        if (storedFolds[openKey] && !progressCtx.sectionChildrenMap?.[cacheKey] && !autoHydratedRef.current.has(`sec:${cacheKey}`)) {
+          autoHydratedRef.current.add(`sec:${cacheKey}`);
+          progressCtx.loadSectionChildren(activeTargetId, childType);
+        }
+      }
+    }
+    if (typeof progressCtx.loadChildProgress === 'function' && progressCtx.sectionChildrenMap) {
+      for (const items of Object.values(progressCtx.sectionChildrenMap)) {
+        if (!Array.isArray(items)) continue;
+        for (const ch of items) {
+          const cid = ch?.target_id;
+          if (!cid) continue;
+          if (storedFolds[`tgt:${cid}`] && !progressCtx.childProgressMap?.[cid] && !autoHydratedRef.current.has(`tgt:${cid}`)) {
+            autoHydratedRef.current.add(`tgt:${cid}`);
+            progressCtx.loadChildProgress(cid);
+          }
+        }
+      }
+    }
+    if (typeof progressCtx.loadSectionChildren === 'function' && progressCtx.childProgressMap) {
+      for (const [cid, cp] of Object.entries(progressCtx.childProgressMap)) {
+        for (const lp of cp?.lessons || []) {
+          if (lp?.nested?.over !== 'targets' || lp.locked) continue;
+          const subChildType = lp.nested.child_type || 'URL';
+          const openKey = `nest:${cid}:${lp.path}`;
+          const subCacheKey = `${cid}:${subChildType}`;
+          if (storedFolds[openKey] && !progressCtx.sectionChildrenMap?.[subCacheKey] && !autoHydratedRef.current.has(`sec:${subCacheKey}`)) {
+            autoHydratedRef.current.add(`sec:${subCacheKey}`);
+            progressCtx.loadSectionChildren(cid, subChildType);
+          }
+        }
       }
     }
   }, [mode, activeTargetId, orderedSections, lessonProgressByPath, storedFolds, progressCtx]);
@@ -503,6 +538,72 @@ export default function WorkflowRail({
               : lp.state === 'nothing'
                 ? ''
                 : `${lp.percent}%`;
+
+          if (isNested && lp.nested?.over === 'lessons' && depth < MAX_RAIL_NEST_DEPTH) {
+            const subKey = `nestcw:${childTarget.target_id}:${lp.path}`;
+            const subOpen = Boolean(storedFolds[subKey]) && !lp.locked;
+            const subLessons = Array.isArray(lp.nested.lessons) ? lp.nested.lessons : [];
+            const subText = `Workflow, ${subLessons.length} ${subLessons.length === 1 ? 'lesson' : 'lessons'}`;
+            return (
+              <div key={lp.path} className={`af-rail-wf-box${subOpen ? ' is-open' : ''}`}>
+                {!subOpen && (
+                  <>
+                    <span className="af-rail-wf-stack-back" aria-hidden="true" />
+                    <span className="af-rail-wf-stack-mid" aria-hidden="true" />
+                  </>
+                )}
+                <div className="af-rail-wf-box-card">
+                  <button
+                    type="button"
+                    className="af-rail-row-main"
+                    onClick={() => openChildTarget(childTarget, childType, `#/${childWfKey}/${lp.path}`)}
+                  >
+                    <ProgressRing percent={lp.percent} state={ringState} size={20} />
+                    <span className="af-rail-row-copy">
+                      <span className="af-rail-row-head is-strong">
+                        <span className="af-rail-row-idx">{idx}</span>{' '}
+                        <span className="af-rail-title af-rail-title--wrap">{title}</span>
+                      </span>{' '}
+                      <span className="af-rail-row-sub is-wf">
+                        <NestedLayersIcon size={12} />
+                        <span>{subText}</span>
+                      </span>
+                    </span>
+                    {rightText && (
+                      <>
+                        {' '}
+                        <span className={`af-rail-row-pct${lp.state === 'done' ? ' is-done' : ''}`}>
+                          {rightText}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                  {subLessons.length > 0 && (
+                    <button
+                      type="button"
+                      className="af-rail-row-chev"
+                      aria-expanded={subOpen}
+                      aria-label={`${subOpen ? 'Close' : 'Open'} ${title}`}
+                      onClick={() => toggleFoldKey(subKey)}
+                    >
+                      <ChevronSvg />
+                    </button>
+                  )}
+                </div>
+                {subOpen && (
+                  <div className="af-rail-wf-body">
+                    {renderNestedLessonTree(
+                      subLessons,
+                      null,
+                      lp.path,
+                      depth + 1,
+                      (relPath) => openChildTarget(childTarget, childType, `#/${childWfKey}/${relPath}`)
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
 
           if (isNested && lp.nested?.over === 'targets' && depth < MAX_RAIL_NEST_DEPTH) {
             const subChildType = lp.nested.child_type || 'URL';
@@ -689,20 +790,215 @@ export default function WorkflowRail({
     );
   };
 
+  // Recursive renderer for a nested same-target custom workflow's lessons (over === 'lessons') up to level 5.
+  const renderNestedLessonTree = (lessonsList, nestedWfDef, basePath, depth, onOpenPath = null) => {
+    if (depth > MAX_RAIL_NEST_DEPTH) return null;
+    const defSections = nestedWfDef ? orderSections(nestedWfDef.sections || []) : [];
+    const defIdxMap = computeDisplayIndexMap(defSections);
+    const lpByPath = new Map((Array.isArray(lessonsList) ? lessonsList : []).map((l) => [l.path, l]));
+
+    const entries = defSections.length > 0
+      ? defSections.map((sec, i) => ({
+          id: sec.id,
+          sec,
+          lp: lpByPath.get(sec.id) || null,
+          idx: defIdxMap.get(sec.id) || String(i + 1),
+          title: sec.title,
+        }))
+      : (Array.isArray(lessonsList) ? lessonsList : []).map((lp, i) => ({
+          id: lp.path,
+          sec: null,
+          lp,
+          idx: String(i + 1),
+          title: lp.title || lp.path,
+        }));
+
+    return (
+      <div className="af-rail-target-lessons">
+        {entries.map((entry) => {
+          const fullPath = basePath ? `${basePath}/${entry.id}` : entry.id;
+          const isCur = sectionId === fullPath;
+          const lp = entry.lp;
+          const pct = lp ? lp.percent : 0;
+          const locked = Boolean(lp?.locked);
+          const ringState = locked ? 'locked' : (lp?.state || 'open');
+          const rightText = locked
+            ? ''
+            : lp?.state === 'skipped'
+              ? 'Skipped'
+              : lp?.state === 'nothing'
+                ? ''
+                : `${pct}%`;
+
+          const isSubCustomWf =
+            entry.sec?.kind === 'custom-workflow' || lp?.nested?.over === 'lessons';
+
+          if (isSubCustomWf && depth < MAX_RAIL_NEST_DEPTH) {
+            const subKey = `nestcw:${activeTargetId || wfKey}:${fullPath}`;
+            const subOpen = Boolean(storedFolds[subKey]);
+            const subNestedWf = entry.sec?.nestedWorkflow || null;
+            const subLpList = lp?.nested?.lessons || [];
+            const subCount = subNestedWf?.sections?.length ?? subLpList.length;
+            const subLabel = `Workflow, ${subCount} ${subCount === 1 ? 'lesson' : 'lessons'}`;
+
+            return (
+              <div key={fullPath} className={`af-rail-wf-box${subOpen ? ' is-open' : ''}`}>
+                {!subOpen && (
+                  <>
+                    <span className="af-rail-wf-stack-back" aria-hidden="true" />
+                    <span className="af-rail-wf-stack-mid" aria-hidden="true" />
+                  </>
+                )}
+                <div className={`af-rail-wf-box-card${isCur ? ' is-current' : ''}`}>
+                  {onOpenPath ? (
+                    <button
+                      type="button"
+                      className="af-rail-row-main"
+                      onClick={() => onOpenPath(fullPath)}
+                    >
+                      <ProgressRing percent={pct} state={ringState} size={18} />
+                      <span className="af-rail-row-copy">
+                        <span className="af-rail-row-head is-strong">
+                          <span className="af-rail-row-idx">{entry.idx}</span>{' '}
+                          <span className="af-rail-title af-rail-title--wrap">{entry.title}</span>
+                        </span>{' '}
+                        <span className="af-rail-row-sub is-wf">
+                          <NestedLayersIcon size={12} />
+                          <span>{subLabel}</span>
+                        </span>
+                      </span>
+                      {rightText && (
+                        <>
+                          {' '}
+                          <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>
+                            {rightText}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <a
+                      ref={isCur ? currentItemRef : null}
+                      className="af-rail-row-main"
+                      href={hrefFor(fullPath)}
+                      aria-current={isCur ? 'page' : undefined}
+                    >
+                      <ProgressRing percent={pct} state={ringState} size={18} />
+                      <span className="af-rail-row-copy">
+                        <span className="af-rail-row-head is-strong">
+                          <span className="af-rail-row-idx">{entry.idx}</span>{' '}
+                          <span className="af-rail-title af-rail-title--wrap">{entry.title}</span>
+                        </span>{' '}
+                        <span className="af-rail-row-sub is-wf">
+                          <NestedLayersIcon size={12} />
+                          <span>{subLabel}</span>
+                        </span>
+                      </span>
+                      {rightText && (
+                        <>
+                          {' '}
+                          <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>
+                            {rightText}
+                          </span>
+                        </>
+                      )}
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="af-rail-row-chev"
+                    aria-expanded={subOpen}
+                    aria-label={`${subOpen ? 'Close' : 'Open'} ${entry.title}`}
+                    onClick={() => toggleFoldKey(subKey)}
+                  >
+                    <ChevronSvg />
+                  </button>
+                </div>
+                {subOpen && (
+                  <div className="af-rail-wf-body">
+                    {renderNestedLessonTree(subLpList, subNestedWf, fullPath, depth + 1, onOpenPath)}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          if (onOpenPath) {
+            return (
+              <button
+                key={fullPath}
+                type="button"
+                className={`af-rail-row-main${locked || lp?.state === 'skipped' || lp?.state === 'nothing' ? ' is-muted' : ''}`}
+                onClick={() => onOpenPath(fullPath)}
+              >
+                <ProgressRing percent={pct} state={ringState} size={18} />
+                <span className="af-rail-row-copy">
+                  <span className="af-rail-row-head">
+                    <span className="af-rail-row-idx">{entry.idx}</span>{' '}
+                    <span className="af-rail-title af-rail-title--wrap">{entry.title}</span>
+                  </span>
+                </span>
+                {rightText && (
+                  <>
+                    {' '}
+                    <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>
+                      {rightText}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          }
+
+          return (
+            <a
+              key={fullPath}
+              ref={isCur ? currentItemRef : null}
+              className={`af-rail-row-main${isCur ? ' is-current' : ''}${locked || lp?.state === 'skipped' || lp?.state === 'nothing' ? ' is-muted' : ''}`}
+              href={hrefFor(fullPath)}
+              aria-current={isCur ? 'page' : undefined}
+            >
+              <ProgressRing percent={pct} state={ringState} size={18} />
+              <span className="af-rail-row-copy">
+                <span className="af-rail-row-head">
+                  <span className="af-rail-row-idx">{entry.idx}</span>{' '}
+                  <span className="af-rail-title af-rail-title--wrap">{entry.title}</span>
+                </span>
+              </span>
+              {rightText && (
+                <>
+                  {' '}
+                  <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>
+                    {rightText}
+                  </span>
+                </>
+              )}
+            </a>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderNestedSectionRow = (row) => {
     const sec = row.sec;
     const idx = indexMap.get(sec.id) || '';
-    const isCurrent = sectionId === sec.id;
+    const isCustomWfStep = sec.kind === 'custom-workflow';
+    const isCurrent = sectionId === sec.id || (isCustomWfStep && sectionId.startsWith(`${sec.id}/`));
     const lp = lessonProgressByPath.get(sec.id) || null;
     const locked = isSectionLocked(sec);
     const pct = lp ? lp.percent : 0;
     const ringState = locked ? 'locked' : (lp?.state || 'open');
     const childType = lp?.nested?.child_type || (sec.id === 'wildcard-workflow' ? 'Wildcard' : 'URL');
-    const lessonsEach = lp?.nested?.lessons_each || (childType === 'Wildcard' ? 10 : 24);
+    const lessonsEach = isCustomWfStep
+      ? (sec.nestedWorkflow?.sections?.length ?? lp?.nested?.found ?? 0)
+      : (lp?.nested?.lessons_each || (childType === 'Wildcard' ? 10 : 24));
     const foundCount = lp?.nested?.found ?? null;
-    const subLabel = locked || foundCount === null
-      ? `Workflow, ${lessonsEach} lessons`
-      : `Workflow, ${foundCount} ${childNounFor(childType, foundCount)}`;
+    const subLabel = isCustomWfStep
+      ? `Workflow, ${lessonsEach} ${lessonsEach === 1 ? 'lesson' : 'lessons'}`
+      : (locked || foundCount === null
+          ? `Workflow, ${lessonsEach} lessons`
+          : `Workflow, ${foundCount} ${childNounFor(childType, foundCount)}`);
 
     if (mode === 'collapsed') {
       const label = `${idx} ${sec.title}${locked ? ', locked' : `, ${pct}%`}`;
@@ -721,9 +1017,11 @@ export default function WorkflowRail({
       );
     }
 
-    const openKey = `nest:${activeTargetId || wfKey}:${sec.id}`;
-    const canExpand = !locked && mode === 'expanded' && !isFiltering && (foundCount === null || foundCount > 0);
-    const isOpen = canExpand && Boolean(storedFolds[openKey]);
+    const openKey = isCustomWfStep
+      ? `nestcw:${activeTargetId || wfKey}:${sec.id}`
+      : `nest:${activeTargetId || wfKey}:${sec.id}`;
+    const canExpand = !locked && mode === 'expanded' && !isFiltering && (isCustomWfStep || foundCount === null || foundCount > 0);
+    const isOpen = canExpand && (Boolean(storedFolds[openKey]) || (isCustomWfStep && sectionId.startsWith(`${sec.id}/`)));
     const cacheKey = `${activeTargetId}:${childType}`;
     const sectionChildren = progressCtx?.sectionChildrenMap?.[cacheKey] || ws?.childTargetsBySection?.[`${wfKey}/${sec.id}`] || null;
     const rightText = locked ? '' : lp?.state === 'skipped' ? 'Skipped' : lp?.state === 'nothing' ? '' : `${pct}%`;
@@ -751,10 +1049,10 @@ export default function WorkflowRail({
           className={`af-rail-wf-box-card${isCurrent ? ' is-current' : ''}${locked ? ' is-locked' : ''}`}
         >
           <a
-            ref={isCurrent ? currentItemRef : null}
+            ref={sectionId === sec.id ? currentItemRef : null}
             className={`af-rail-row-main${locked ? ' is-muted' : ''}`}
             href={hrefFor(sec.id)}
-            aria-current={isCurrent ? 'page' : undefined}
+            aria-current={sectionId === sec.id ? 'page' : undefined}
             title={`${sec.title}: ${subLabel}`}
           >
             <ProgressRing percent={pct} state={ringState} size={24} />
@@ -786,7 +1084,7 @@ export default function WorkflowRail({
               aria-label={`${isOpen ? 'Close' : 'Open'} ${sec.title}`}
               onClick={() =>
                 toggleFoldKey(openKey, () => {
-                  if (activeTargetId) {
+                  if (!isCustomWfStep && activeTargetId) {
                     progressCtx?.loadSectionChildren?.(activeTargetId, childType);
                   }
                 })
@@ -798,7 +1096,9 @@ export default function WorkflowRail({
         </div>
         {isOpen && (
           <div className="af-rail-wf-body">
-            {renderNestedTargetsList(sectionChildren, childType, navigateToNested, 2)}
+            {isCustomWfStep
+              ? renderNestedLessonTree(lp?.nested?.lessons || [], sec.nestedWorkflow, sec.id, 2)
+              : renderNestedTargetsList(sectionChildren, childType, navigateToNested, 2)}
           </div>
         )}
       </div>
@@ -807,7 +1107,7 @@ export default function WorkflowRail({
 
   const renderSectionRow = (row) => {
     const sec = row.sec;
-    if (sec.kind === 'workflow') {
+    if (sec.kind === 'workflow' || sec.kind === 'custom-workflow') {
       return renderNestedSectionRow(row);
     }
 

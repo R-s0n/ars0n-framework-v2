@@ -261,7 +261,7 @@ func TestChildLinkedToAnotherParentCanBeOpened(t *testing.T) {
 	}
 }
 
-func TestDeletingAWorkflowClearsItFromOtherWorkflows(t *testing.T) {
+func TestDeletingAWorkflowRefusesWhileUsedInAnotherWorkflow(t *testing.T) {
 	w := newWildcardWorkflowTest(t)
 	create := func(name, base, steps string) string {
 		var out struct {
@@ -275,21 +275,27 @@ func TestDeletingAWorkflowClearsItFromOtherWorkflows(t *testing.T) {
 	}
 	suffix := uuid.New().String()[:8]
 	urlID := create("u-"+suffix, "url", `[{"id":"endpoints"}]`)
-	wildcardID := create("w-"+suffix, "wildcard", `[{"id":"nuclei","title":"Last"},{"id":"url-workflow","workflow_id":"`+urlID+`"}]`)
+	wildcardName := "w-" + suffix
+	wildcardID := create(wildcardName, "wildcard", `[{"id":"nuclei","title":"Last"},{"id":"url-workflow","workflow_id":"`+urlID+`"}]`)
 
+	var conflict struct {
+		Error   string   `json:"error"`
+		Message string   `json:"message"`
+		Parents []string `json:"parents"`
+	}
+	if code, text := w.call(http.MethodDelete, "/workflows/"+urlID, "", &conflict); code != http.StatusConflict {
+		t.Fatalf("delete while in use answered %d %s, want 409", code, text)
+	}
+	if conflict.Error != "workflow_in_use" || len(conflict.Parents) != 1 || conflict.Parents[0] != wildcardName || !strings.Contains(conflict.Message, wildcardName) {
+		t.Fatalf("409 payload = %+v, want parent %q named", conflict, wildcardName)
+	}
+
+	// Once removed from the parent workflow, deleting succeeds.
+	if code, text := w.call(http.MethodPut, "/workflows/"+wildcardID, `{"name":"`+wildcardName+`","steps":[{"id":"nuclei","title":"Last"},{"id":"url-workflow"}]}`, nil); code != http.StatusOK {
+		t.Fatalf("remove reference answered %d %s", code, text)
+	}
 	if code, text := w.call(http.MethodDelete, "/workflows/"+urlID, "", nil); code != http.StatusOK {
-		t.Fatalf("delete answered %d %s", code, text)
-	}
-	var steps []byte
-	if err := dbPool.QueryRow(w.ctx, `SELECT steps FROM custom_workflows WHERE id = $1`, wildcardID).Scan(&steps); err != nil {
-		t.Fatal(err)
-	}
-	var kept []map[string]interface{}
-	if err := json.Unmarshal(steps, &kept); err != nil || len(kept) != 2 || kept[0]["title"] != "Last" || kept[1]["id"] != "url-workflow" {
-		t.Fatalf("steps after the delete = %s", steps)
-	}
-	if _, still := kept[1]["workflow_id"]; still {
-		t.Errorf("the deleted workflow is still named: %s", steps)
+		t.Fatalf("delete after removing reference answered %d %s", code, text)
 	}
 
 	// An install that already holds a stale id gets the default workflow, not a refusal.

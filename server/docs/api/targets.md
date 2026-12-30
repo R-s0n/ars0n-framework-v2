@@ -7,7 +7,7 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **68** (from 816 registered API bindings).
+Total endpoints in this group: **69** (from 817 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -77,6 +77,7 @@ Total endpoints in this group: **68** (from 816 registered API bindings).
 | `PUT` | `/api/scopetarget/{id}/workflow` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/workflows` | Signed-in user (api:read) |
 | `POST` | `/api/workflows` | Signed-in user (api:write) |
+| `POST` | `/api/workflows/import` | Signed-in user (api:write) |
 | `DELETE` | `/api/workflows/{id}` | Signed-in user (api:write) |
 | `PUT` | `/api/workflows/{id}` | Signed-in user (api:write) |
 <!-- /generated -->

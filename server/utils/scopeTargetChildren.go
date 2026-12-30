@@ -755,6 +755,10 @@ func HandleCreateScopeTargetChildren(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Selected workflow does not match child type", http.StatusBadRequest)
 			return
 		default:
+			if gCode, gMsg := ValidateChildWorkflowDepthTx(ctx, tx, parentID, wfID); gCode != 0 {
+				http.Error(w, gMsg, gCode)
+				return
+			}
 			workflowIDStr = wfID
 		}
 	}

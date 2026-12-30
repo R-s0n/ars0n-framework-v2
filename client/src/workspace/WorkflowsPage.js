@@ -38,8 +38,8 @@ const BASE_PREVIEWS = {
   },
 };
 
-function downloadWorkflowJson(wf) {
-  const payload = buildWorkflowExportPayload(wf);
+function downloadWorkflowJson(wf, allCustomWorkflows) {
+  const payload = buildWorkflowExportPayload(wf, allCustomWorkflows);
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const slug = String(wf.name || 'workflow')
@@ -121,8 +121,15 @@ export default function WorkflowsPage({ onOpenEditor }) {
     try {
       const res = await fetch(`/api/workflows/${wf.id}`, { method: 'DELETE' });
       if (!res.ok) {
-        const txt = await res.text().catch(() => '');
-        throw new Error(txt || `Delete failed (${res.status})`);
+        let msg = '';
+        const ct = res.headers?.get?.('content-type') || '';
+        if (ct.includes('application/json')) {
+          const errData = await res.json().catch(() => null);
+          msg = errData?.message || '';
+        } else {
+          msg = await res.text().catch(() => '');
+        }
+        throw new Error(msg || `Delete failed (${res.status})`);
       }
       await Promise.all([ws.fetchCustomWorkflows?.(), ws.fetchScopeTargets?.()]);
       showToast({ variant: 'success', title: `Deleted "${wf.name}"` });
@@ -147,24 +154,28 @@ export default function WorkflowsPage({ onOpenEditor }) {
         return;
       }
 
-      const res = await fetch('/api/workflows', {
+      const res = await fetch('/api/workflows/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(parsed.draft),
+        body: text,
       });
       if (!res.ok) {
         const msg = await res.text().catch(() => '');
         throw new Error(msg || `Import failed (${res.status})`);
       }
-      const created = await res.json();
+      const data = await res.json();
+      const created = data?.workflow || data;
+      const importedCount = Array.isArray(data?.workflows) ? data.workflows.length : 1;
       await ws.fetchCustomWorkflows?.();
 
+      const dropped = Array.isArray(data?.dropped_ids) ? data.dropped_ids : parsed.droppedIds;
+      const resetIds = Array.isArray(data?.reset_child_ids) ? data.reset_child_ids : parsed.resetChildIds;
       const changes = [];
-      if (parsed.droppedIds.length > 0) {
-        changes.push(`Dropped unknown step IDs: ${parsed.droppedIds.join(', ')}.`);
+      if (dropped.length > 0) {
+        changes.push(`Dropped unknown step IDs: ${dropped.join(', ')}.`);
       }
-      if (parsed.resetChildIds.length > 0) {
-        const titles = parsed.resetChildIds.map((id) => getSection(parsed.draft.base, id)?.title || id);
+      if (resetIds.length > 0) {
+        const titles = resetIds.map((id) => getSection(parsed.draft.base, id)?.title || id);
         changes.push(`The child workflow is not on this install, so these steps use the default: ${titles.join(', ')}.`);
       }
       if (changes.length > 0) {
@@ -172,7 +183,12 @@ export default function WorkflowsPage({ onOpenEditor }) {
         setImportNotice(notice);
         showToast({ variant: 'warning', title: notice });
       } else {
-        showToast({ variant: 'success', title: `Imported "${created.name}"` });
+        showToast({
+          variant: 'success',
+          title: importedCount > 1
+            ? `Imported "${created.name}" and ${importedCount - 1} nested ${importedCount - 1 === 1 ? 'workflow' : 'workflows'}`
+            : `Imported "${created.name}"`,
+        });
       }
       onOpenEditor?.(created.id);
     } catch (err) {
@@ -306,6 +322,9 @@ export default function WorkflowsPage({ onOpenEditor }) {
                     <div className="af-wf-row-name">{wf.name}</div>
                     <div className="af-wf-row-sub">
                       {`Cloned from ${baseLabelOf(wf.base)} · ${onCount} of ${totalBaseSteps} steps · ${usedText}`}
+                      {Array.isArray(wf.used_in) && wf.used_in.length > 0
+                        ? ` · inside ${wf.used_in.join(', ')}`
+                        : ''}
                     </div>
                   </div>
                   <div className="af-wf-row-actions">
@@ -319,7 +338,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                     <Button
                       tier="secondary"
                       size="sm"
-                      onClick={() => downloadWorkflowJson(wf)}
+                      onClick={() => downloadWorkflowJson(wf, customWorkflows)}
                     >
                       Export
                     </Button>

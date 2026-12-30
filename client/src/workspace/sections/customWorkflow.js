@@ -4,16 +4,58 @@ import { placementsFor, providersForDataKey } from './derive';
 
 const SLUG_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const VALID_BASES = new Set(['company', 'wildcard', 'url']);
+export const MAX_WORKFLOW_LEVELS = 5;
+export const MAX_MANUAL_NOTE_LEN = 2000;
+
+export function defaultBaseHeight(base) {
+  const b = String(base || '').toLowerCase();
+  if (b === 'company') return 3;
+  if (b === 'wildcard') return 2;
+  return 1;
+}
+
+export function builtInNestedChildBase(parentBase, stepId) {
+  const pair = `${String(parentBase || '').toLowerCase()}/${String(stepId || '')}`;
+  if (pair === 'company/wildcard-workflow') return 'wildcard';
+  if (pair === 'company/url-workflow' || pair === 'wildcard/url-workflow') return 'url';
+  return null;
+}
+
+/**
+ * Generates a unique lowercase slug that has never been used in this workflow.
+ */
+export function generateUniqueStepId(usedIds, prefix = 'step') {
+  const used = usedIds instanceof Set ? usedIds : new Set(usedIds || []);
+  const cleanPrefix = String(prefix || 'step')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^[^a-z]+/, '')
+    .replace(/-+$/, '')
+    .slice(0, 24) || 'step';
+  for (let i = 1; i < 10000; i += 1) {
+    const candidate = `${cleanPrefix}-${i}`;
+    if (!used.has(candidate) && SLUG_RE.test(candidate)) {
+      return candidate;
+    }
+  }
+  return `${cleanPrefix}-${Date.now().toString(36)}`;
+}
 
 /**
  * Resolves a target's effective workflow definition by applying a saved custom workflow
- * onto its base workflow.
+ * onto its base workflow, including kind:"manual" steps and nested kind:"workflow" steps
+ * up to 5 workflow levels deep (stopping safely on repeats).
  *
  * CRITICAL: Keeps the base's `workflow` key ('company' | 'wildcard' | 'url') so
  * WorkflowRail keeps matching `<workflow>/<section>` scan keys and Auto scan markers.
- * Does NOT call validateSections (which expects every base section to exist).
  */
-export function resolveEffectiveWorkflow(baseKey, customWorkflow = null) {
+export function resolveEffectiveWorkflow(
+  baseKey,
+  customWorkflow = null,
+  allCustomWorkflows = [],
+  depth = 1,
+  visited = null
+) {
   const key = String(baseKey || '').toLowerCase();
   const baseWf = WORKFLOWS[key];
   if (!baseWf) return null;
@@ -21,17 +63,75 @@ export function resolveEffectiveWorkflow(baseKey, customWorkflow = null) {
     return baseWf;
   }
 
+  const wfMap = new Map();
+  for (const w of Array.isArray(allCustomWorkflows) ? allCustomWorkflows : []) {
+    if (w?.id) wfMap.set(w.id, w);
+  }
+  if (customWorkflow.id) wfMap.set(customWorkflow.id, customWorkflow);
+
+  const seenWfs = new Set(visited || []);
+  if (customWorkflow.id) seenWfs.add(customWorkflow.id);
+
   const baseById = new Map(baseWf.sections.map((s) => [s.id, s]));
   const includedIds = new Set();
   const resolvedSections = [];
 
   for (const step of customWorkflow.steps) {
-    if (!step || !step.id) continue;
-    const baseSec = baseById.get(step.id);
-    if (!baseSec || includedIds.has(baseSec.id)) continue;
+    if (!step || !step.id || includedIds.has(step.id)) continue;
+    const kind = String(step.kind || '').toLowerCase();
+    const parent = step.parent && includedIds.has(step.parent) ? step.parent : null;
 
-    const parent =
-      step.parent && includedIds.has(step.parent) ? step.parent : null;
+    if (kind === 'manual') {
+      const title =
+        typeof step.title === 'string' && step.title.trim().length > 0
+          ? step.title.trim().slice(0, 36)
+          : step.id;
+      includedIds.add(step.id);
+      resolvedSections.push({
+        id: step.id,
+        workflow: baseWf.workflow,
+        kind: 'manual',
+        parent,
+        title,
+        note: typeof step.note === 'string' ? step.note.slice(0, MAX_MANUAL_NOTE_LEN) : '',
+        sourceWorkflowId: customWorkflow.id || null,
+        manualStepKey: customWorkflow.id ? `custom/${customWorkflow.id}/${step.id}` : null,
+        jobs: [],
+      });
+      continue;
+    }
+
+    if (kind === 'workflow') {
+      const refId = step.workflow_id || null;
+      const refWf = refId ? wfMap.get(refId) : null;
+      if (!refWf || refWf.base !== key) continue;
+      if (depth >= MAX_WORKFLOW_LEVELS || seenWfs.has(refWf.id)) continue;
+
+      const title =
+        typeof step.title === 'string' && step.title.trim().length > 0
+          ? step.title.trim().slice(0, 36)
+          : refWf.name;
+      const childDef = resolveEffectiveWorkflow(key, refWf, allCustomWorkflows, depth + 1, seenWfs);
+      includedIds.add(step.id);
+      resolvedSections.push({
+        id: step.id,
+        workflow: baseWf.workflow,
+        kind: 'custom-workflow',
+        nestedOver: 'lessons',
+        parent,
+        title,
+        workflowId: refWf.id,
+        nestedWorkflow: childDef,
+        sourceWorkflowId: customWorkflow.id || null,
+        customSkipKey: customWorkflow.id ? `custom/${customWorkflow.id}/${step.id}` : null,
+        jobs: [],
+      });
+      continue;
+    }
+
+    const baseSec = baseById.get(step.id);
+    if (!baseSec) continue;
+
     const title =
       typeof step.title === 'string' && step.title.trim().length > 0
         ? step.title.trim().slice(0, 36)
@@ -50,15 +150,27 @@ export function resolveEffectiveWorkflow(baseKey, customWorkflow = null) {
     });
   }
 
-  // Hide KPI tiles whose source sections are all turned off.
+  // Collect all included built-in section IDs (including nested same-base workflows) for KPI visibility.
+  const collectIncludedBuiltIn = (secs, out) => {
+    for (const s of secs) {
+      if (s.kind === 'custom-workflow' && s.nestedWorkflow) {
+        collectIncludedBuiltIn(s.nestedWorkflow.sections || [], out);
+      } else if (s.kind !== 'manual') {
+        out.add(s.id);
+      }
+    }
+  };
+  const allBuiltInIncluded = new Set();
+  collectIncludedBuiltIn(resolvedSections, allBuiltInIncluded);
+
   const filteredKpis = (baseWf.kpis || []).filter((tile) => {
     if (!Array.isArray(tile.from) || tile.from.length === 0) return true;
-    return tile.from.some((secId) => includedIds.has(secId));
+    return tile.from.some((secId) => allBuiltInIncluded.has(secId));
   });
 
   const filteredMoreResults = (baseWf.moreResults || []).filter((item) => {
     if (!Array.isArray(item.from) || item.from.length === 0) return true;
-    return item.from.some((secId) => includedIds.has(secId));
+    return item.from.some((secId) => allBuiltInIncluded.has(secId));
   });
 
   return {
@@ -66,6 +178,7 @@ export function resolveEffectiveWorkflow(baseKey, customWorkflow = null) {
     workflow: baseWf.workflow,
     customWorkflowId: customWorkflow.id,
     customWorkflowName: customWorkflow.name,
+    customName: customWorkflow.name,
     sections: resolvedSections,
     kpis: filteredKpis,
     moreResults: filteredMoreResults,
@@ -80,19 +193,143 @@ export function buildDefaultStepsFromBase(baseKey) {
   if (!baseWf) return [];
   return baseWf.sections.map((sec) => ({
     id: sec.id,
+    kind: '',
     parent: sec.parent || null,
     title: sec.title,
+    note: '',
     off_tools: [],
     workflow_id: null,
   }));
 }
 
 /**
- * Lightweight dependency validator for a custom workflow draft.
- * Checks that every enabled step with `needs` has an earlier enabled provider step
- * in the workflow that gives that data key.
+ * Computes workflow nesting depth metrics across all saved workflows + an optional edited draft.
+ * Returns selfHeight, maxAncestorDepth, totalLevels, and reasonForAdding(candidateWf).
  */
-export function validateCustomWorkflowDraft(baseKey, enabledSteps = [], name = '') {
+export function computeWorkflowGraphMetrics(allCustomWorkflows = [], draftWorkflow = null) {
+  const wfMap = new Map();
+  for (const w of Array.isArray(allCustomWorkflows) ? allCustomWorkflows : []) {
+    if (w?.id) wfMap.set(w.id, w);
+  }
+  const draftId = draftWorkflow?.id || '__draft__';
+  if (draftWorkflow) {
+    wfMap.set(draftId, { ...draftWorkflow, id: draftId });
+  }
+
+  const edgesOf = (wf) => {
+    const out = [];
+    for (const st of wf?.steps || []) {
+      const kind = String(st.kind || '').toLowerCase();
+      if (kind === 'workflow' && st.workflow_id) {
+        out.push({ id: st.workflow_id });
+      } else if (kind === '') {
+        const childBase = builtInNestedChildBase(wf.base, st.id);
+        if (childBase) {
+          if (st.workflow_id && wfMap.has(st.workflow_id)) out.push({ id: st.workflow_id });
+          else out.push({ defaultHeight: defaultBaseHeight(childBase) });
+        }
+      }
+    }
+    return out;
+  };
+
+  const heightOf = (id, visiting = new Set()) => {
+    if (!wfMap.has(id) || visiting.has(id)) return 1;
+    const nextVis = new Set(visiting);
+    nextVis.add(id);
+    let h = 1;
+    for (const e of edgesOf(wfMap.get(id))) {
+      if (e.defaultHeight) {
+        h = Math.max(h, 1 + e.defaultHeight);
+      } else if (e.id && wfMap.has(e.id)) {
+        h = Math.max(h, 1 + heightOf(e.id, nextVis));
+      }
+    }
+    return h;
+  };
+
+  const reaches = (fromId, targetId, visiting = new Set()) => {
+    if (fromId === targetId) return true;
+    if (!wfMap.has(fromId) || visiting.has(fromId)) return false;
+    const nextVis = new Set(visiting);
+    nextVis.add(fromId);
+    for (const e of edgesOf(wfMap.get(fromId))) {
+      if (e.id && reaches(e.id, targetId, nextVis)) return true;
+    }
+    return false;
+  };
+
+  // Max distance from any ancestor workflow down to draftId.
+  const longestPathTo = (fromId, targetId, visiting = new Set()) => {
+    if (fromId === targetId) return 0;
+    if (!wfMap.has(fromId) || visiting.has(fromId)) return -1;
+    const nextVis = new Set(visiting);
+    nextVis.add(fromId);
+    let best = -1;
+    for (const e of edgesOf(wfMap.get(fromId))) {
+      if (!e.id) continue;
+      const d = longestPathTo(e.id, targetId, nextVis);
+      if (d >= 0 && 1 + d > best) best = 1 + d;
+    }
+    return best;
+  };
+
+  let maxAncestorDepth = 0;
+  let deepestAncestorName = null;
+  for (const [id, wf] of wfMap.entries()) {
+    if (id === draftId) continue;
+    const d = longestPathTo(id, draftId);
+    if (d > maxAncestorDepth) {
+      maxAncestorDepth = d;
+      deepestAncestorName = wf.name;
+    }
+  }
+
+  const selfHeight = draftWorkflow ? heightOf(draftId) : 1;
+  const totalLevels = maxAncestorDepth + selfHeight;
+
+  const reasonForAdding = (candidate, expectedBase) => {
+    if (!candidate) return 'Workflow not found';
+    if (candidate.id === draftId) return 'This is the workflow you are editing';
+    if (String(candidate.base || '').toLowerCase() !== String(expectedBase || '').toLowerCase()) {
+      return `Built for ${candidate.base} targets, not ${expectedBase}`;
+    }
+    if (reaches(candidate.id, draftId)) {
+      return 'Would create a loop because it already contains this workflow';
+    }
+    const candHeight = heightOf(candidate.id);
+    const resulting = maxAncestorDepth + 1 + candHeight;
+    if (resulting > MAX_WORKFLOW_LEVELS) {
+      return deepestAncestorName
+        ? `${deepestAncestorName} would be ${resulting} levels deep (limit is ${MAX_WORKFLOW_LEVELS})`
+        : `Would be ${resulting} levels deep (limit is ${MAX_WORKFLOW_LEVELS})`;
+    }
+    return null;
+  };
+
+  return {
+    selfHeight,
+    maxAncestorDepth,
+    deepestAncestorName,
+    totalLevels,
+    maxAllowedLevels: MAX_WORKFLOW_LEVELS,
+    heightOf,
+    reasonForAdding,
+  };
+}
+
+/**
+ * Lightweight dependency validator for a custom workflow draft.
+ * Supports built-in steps, manual steps (title + plain-text note <= 2000 chars),
+ * and nested same-base workflow steps (checked for cycles and 5-level depth).
+ */
+export function validateCustomWorkflowDraft(
+  baseKey,
+  enabledSteps = [],
+  name = '',
+  allCustomWorkflows = [],
+  draftId = null
+) {
   const baseWf = WORKFLOWS[String(baseKey || '').toLowerCase()];
   const warnings = [];
   const errors = [];
@@ -105,31 +342,66 @@ export function validateCustomWorkflowDraft(baseKey, enabledSteps = [], name = '
     errors.push('Workflow name must be between 1 and 60 characters.');
   }
 
+  const wfMap = new Map();
+  for (const w of Array.isArray(allCustomWorkflows) ? allCustomWorkflows : []) {
+    if (w?.id) wfMap.set(w.id, w);
+  }
   const baseById = new Map(baseWf.sections.map((s) => [s.id, s]));
   const depthById = new Map();
   const givenSoFar = new Set();
 
+  const collectGivesFromNested = (wfId, visiting = new Set()) => {
+    if (!wfId || visiting.has(wfId) || !wfMap.has(wfId)) return;
+    visiting.add(wfId);
+    const w = wfMap.get(wfId);
+    for (const s of w.steps || []) {
+      const k = String(s.kind || '').toLowerCase();
+      if (k === 'workflow' && s.workflow_id) {
+        collectGivesFromNested(s.workflow_id, visiting);
+      } else if (k === '') {
+        const bs = baseById.get(s.id);
+        if (bs) {
+          for (const g of sectionGivesKeys(bs)) givenSoFar.add(g);
+        }
+      }
+    }
+  };
+
   for (const step of enabledSteps) {
-    const baseSec = baseById.get(step.id);
-    if (!baseSec) continue;
+    const kind = String(step.kind || '').toLowerCase();
+    const baseSec = kind === '' ? baseById.get(step.id) : null;
+    if (kind === '' && !baseSec) continue;
 
     let depth = 1;
     if (step.parent) {
       if (!depthById.has(step.parent)) {
-        errors.push(`"${step.title || baseSec.title}" sits under a step that is off or comes later.`);
+        errors.push(`"${step.title || baseSec?.title || step.id}" sits under a step that is off or comes later.`);
       } else {
         depth = depthById.get(step.parent) + 1;
         if (depth > 3) {
-          errors.push(`"${step.title || baseSec.title}" is nested deeper than 3 levels.`);
+          errors.push(`"${step.title || baseSec?.title || step.id}" is nested deeper than 3 levels.`);
         }
       }
     }
     depthById.set(step.id, depth);
 
-    const stepTitle = String(step.title || baseSec.title || '').trim();
+    const stepTitle = String(step.title || baseSec?.title || '').trim();
+    if (kind === 'manual' && stepTitle.length < 1) {
+      errors.push('Every step by hand needs a title.');
+    }
     if (stepTitle.length > 36) {
       errors.push(`Step title "${stepTitle}" exceeds 36 characters.`);
     }
+    if (kind === 'manual' && String(step.note || '').length > MAX_MANUAL_NOTE_LEN) {
+      errors.push(`Note on "${stepTitle}" exceeds ${MAX_MANUAL_NOTE_LEN} characters.`);
+    }
+    if (kind === 'workflow') {
+      if (step.workflow_id) {
+        collectGivesFromNested(step.workflow_id);
+      }
+      continue;
+    }
+    if (kind === 'manual') continue;
 
     if (baseSec.needs && !givenSoFar.has(baseSec.needs)) {
       const meta = dataKeyMeta(baseSec.needs);
@@ -150,6 +422,19 @@ export function validateCustomWorkflowDraft(baseKey, enabledSteps = [], name = '
     }
   }
 
+  if (Array.isArray(allCustomWorkflows) && allCustomWorkflows.length > 0 && draftId) {
+    const metrics = computeWorkflowGraphMetrics(allCustomWorkflows, {
+      id: draftId,
+      name: trimmedName || 'This workflow',
+      base: baseKey,
+      steps: enabledSteps,
+    });
+    if (metrics.totalLevels > MAX_WORKFLOW_LEVELS) {
+      const ownerName = metrics.deepestAncestorName || trimmedName || 'This workflow';
+      errors.push(`${ownerName} would be ${metrics.totalLevels} levels deep. The limit is ${MAX_WORKFLOW_LEVELS}.`);
+    }
+  }
+
   return {
     valid: errors.length === 0 && warnings.length === 0,
     errors,
@@ -157,36 +442,71 @@ export function validateCustomWorkflowDraft(baseKey, enabledSteps = [], name = '
   };
 }
 
-/**
- * Builds the portable JSON object for browser export.
- */
-export function buildWorkflowExportPayload(workflow) {
-  return {
-    format: 'ars0n-workflow',
-    version: 1,
-    name: String(workflow?.name || 'Custom workflow').trim().slice(0, 60),
-    base: String(workflow?.base || 'wildcard').toLowerCase(),
-    steps: (workflow?.steps || []).map((s) => {
-      const entry = {
-        id: s.id,
-        parent: s.parent || null,
-      };
-      if (s.title) entry.title = s.title;
-      if (Array.isArray(s.off_tools) && s.off_tools.length > 0) entry.off_tools = s.off_tools;
-      if (s.workflow_id) entry.workflow_id = s.workflow_id;
-      return entry;
-    }),
+function serializeStepForExport(s) {
+  const entry = {
+    id: s.id,
+    parent: s.parent || null,
   };
+  const kind = String(s.kind || '').toLowerCase();
+  if (kind === 'manual' || kind === 'workflow') entry.kind = kind;
+  if (s.title) entry.title = s.title;
+  if (kind === 'manual' && s.note) entry.note = s.note;
+  if (kind === '' && Array.isArray(s.off_tools) && s.off_tools.length > 0) entry.off_tools = s.off_tools;
+  if (s.workflow_id) entry.workflow_id = s.workflow_id;
+  return entry;
 }
 
 /**
- * Safely parses an untrusted imported workflow JSON file.
- * Drops step ids unknown to this version and reports them in `droppedIds`. A step keeps its child workflow
- * only when `knownWorkflows` has it with the right base. Otherwise the step is listed in `resetChildIds`.
+ * Builds the portable version 2 JSON object for browser export, carrying all nested
+ * custom workflows transitively referenced inside `steps`.
+ */
+export function buildWorkflowExportPayload(workflow, allCustomWorkflows = []) {
+  const wfMap = new Map();
+  for (const w of Array.isArray(allCustomWorkflows) ? allCustomWorkflows : []) {
+    if (w?.id) wfMap.set(w.id, w);
+  }
+  const included = [];
+  const seen = new Set();
+  if (workflow?.id) seen.add(workflow.id);
+
+  const collectRefs = (steps, depth) => {
+    if (depth > MAX_WORKFLOW_LEVELS) return;
+    for (const st of steps || []) {
+      const refId = st?.workflow_id;
+      if (!refId || seen.has(refId) || !wfMap.has(refId)) continue;
+      seen.add(refId);
+      const refWf = wfMap.get(refId);
+      included.push({
+        id: refWf.id,
+        name: String(refWf.name || 'Nested workflow').trim().slice(0, 60),
+        base: String(refWf.base || 'url').toLowerCase(),
+        steps: (refWf.steps || []).map(serializeStepForExport),
+      });
+      collectRefs(refWf.steps || [], depth + 1);
+    }
+  };
+  collectRefs(workflow?.steps || [], 1);
+
+  const payload = {
+    format: 'ars0n-workflow',
+    version: 2,
+    name: String(workflow?.name || 'Custom workflow').trim().slice(0, 60),
+    base: String(workflow?.base || 'wildcard').toLowerCase(),
+    steps: (workflow?.steps || []).map(serializeStepForExport),
+  };
+  if (included.length > 0) {
+    payload.workflows = included;
+  }
+  return payload;
+}
+
+/**
+ * Safely parses an untrusted imported workflow JSON file (version 1 or version 2).
+ * Drops built-in step ids unknown to this version and reports them in `droppedIds`.
  */
 export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
-  if (typeof rawText !== 'string' || rawText.length > 64 * 1024) {
-    return { ok: false, error: 'Workflow file must be valid JSON under 64 KB.', draft: null, droppedIds: [], resetChildIds: [] };
+  if (typeof rawText !== 'string' || rawText.length > 256 * 1024) {
+    return { ok: false, error: 'Workflow file must be valid JSON under 256 KB.', draft: null, droppedIds: [], resetChildIds: [] };
   }
 
   let parsed;
@@ -199,10 +519,10 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, error: 'Workflow file must be a JSON object.', draft: null, droppedIds: [], resetChildIds: [] };
   }
-  if (parsed.format !== 'ars0n-workflow' || parsed.version !== 1) {
+  if (parsed.format !== 'ars0n-workflow' || (parsed.version !== 1 && parsed.version !== 2)) {
     return {
       ok: false,
-      error: 'Unsupported workflow file format. Expected format "ars0n-workflow" version 1.',
+      error: 'Unsupported workflow file format. Expected format "ars0n-workflow" version 1 or 2.',
       draft: null,
       droppedIds: [],
       resetChildIds: [],
@@ -217,10 +537,9 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
   const baseWf = WORKFLOWS[base];
   const baseById = new Map(baseWf.sections.map((s) => [s.id, s]));
 
-  // Strip control characters and clamp length on untrusted name
-  const cleanText = (v, max) =>
+  const cleanText = (v, max, keepNewlines = false) =>
     String(v || '')
-      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .replace(keepNewlines ? /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g : /[\u0000-\u001F\u007F]/g, '')
       .replace(/[\u2013\u2014]/g, '-')
       .trim()
       .slice(0, max);
@@ -228,6 +547,13 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
   const name = cleanText(parsed.name, 60) || `Imported ${base} workflow`;
   if (!Array.isArray(parsed.steps)) {
     return { ok: false, error: 'Workflow file is missing a steps array.', draft: null, droppedIds: [], resetChildIds: [] };
+  }
+
+  const bundledById = new Map();
+  if (parsed.version === 2 && Array.isArray(parsed.workflows)) {
+    for (const sub of parsed.workflows) {
+      if (sub?.id) bundledById.set(String(sub.id), sub);
+    }
   }
 
   const droppedIds = [];
@@ -238,13 +564,13 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
   for (const rawStep of parsed.steps) {
     if (!rawStep || typeof rawStep !== 'object') continue;
     const id = String(rawStep.id || '').trim();
-    if (!id || !SLUG_RE.test(id) || !baseById.has(id)) {
+    const kind = String(rawStep.kind || '').trim().toLowerCase();
+    if (!id || !SLUG_RE.test(id)) {
       if (id) droppedIds.push(id);
       continue;
     }
     if (acceptedDepth.has(id)) continue;
 
-    const baseSec = baseById.get(id);
     let parent = null;
     let depth = 1;
     if (typeof rawStep.parent === 'string' && acceptedDepth.has(rawStep.parent.trim())) {
@@ -256,6 +582,33 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
       }
     }
 
+    if (kind === 'manual') {
+      const title = cleanText(rawStep.title, 36) || id;
+      const note = cleanText(rawStep.note, MAX_MANUAL_NOTE_LEN, true);
+      acceptedDepth.set(id, depth);
+      const entry = { id, kind: 'manual', parent, title };
+      if (note) entry.note = note;
+      steps.push(entry);
+      continue;
+    }
+
+    if (kind === 'workflow') {
+      const wfRef = String(rawStep.workflow_id || '').trim();
+      if (!wfRef) continue;
+      acceptedDepth.set(id, depth);
+      const entry = { id, kind: 'workflow', parent, workflow_id: wfRef };
+      const customTitle = cleanText(rawStep.title, 36);
+      if (customTitle) entry.title = customTitle;
+      steps.push(entry);
+      continue;
+    }
+
+    if (!baseById.has(id)) {
+      droppedIds.push(id);
+      continue;
+    }
+
+    const baseSec = baseById.get(id);
     const customTitle = cleanText(rawStep.title, 36);
     const knownTools = new Set(
       placementsFor(baseSec, { includeSteps: true })
@@ -279,7 +632,10 @@ export function parseImportedWorkflowJson(rawText, knownWorkflows = []) {
     }
     if (rawStep.workflow_id && baseSec.kind === 'workflow') {
       const childBase = id === 'wildcard-workflow' ? 'wildcard' : 'url';
-      const child = knownWorkflows.find((w) => w.id === rawStep.workflow_id && w.base === childBase);
+      const inBundle = bundledById.get(String(rawStep.workflow_id));
+      const child =
+        (inBundle && String(inBundle.base || '').toLowerCase() === childBase ? inBundle : null) ||
+        knownWorkflows.find((w) => w.id === rawStep.workflow_id && w.base === childBase);
       if (child) entry.workflow_id = child.id;
       else resetChildIds.push(id);
     }
