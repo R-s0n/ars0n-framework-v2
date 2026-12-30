@@ -184,15 +184,15 @@ export default function AddCustomToolPage({ toolId = null, onBack, onSaved }) {
       return;
     }
     let cancelled = false;
-    fetch(`/api/scopetarget/${encodeURIComponent(tid)}/engagement`)
+    fetch(`/api/flow-config/${encodeURIComponent(tid)}/engagement`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
-        const headerName = String(data.custom_header_name || data.header_name || '').trim();
-        const headerVal = String(data.custom_header_value || data.header_value || '').trim();
-        const rate = Number(data.max_requests_per_second || data.rate_limit || 0);
+        const http = data.effective || {};
+        // Every target has a general speed. Only one set on this target is passed to tools.
+        const rate = Number(data.overrides?.max_rps || 0);
         setTargetHttpMeta({
-          hasHeader: Boolean(headerName && headerVal),
+          hasHeader: Boolean(String(http.custom_header_name || '').trim() && String(http.custom_header_value || '').trim()),
           hasRate: Number.isFinite(rate) && rate > 0,
         });
       })
@@ -203,6 +203,14 @@ export default function AddCustomToolPage({ toolId = null, onBack, onSaved }) {
       cancelled = true;
     };
   }, [effectiveTryTarget?.id]);
+
+  const yamlPreview = useMemo(() => {
+    try {
+      return toolSpecToYaml(draft);
+    } catch {
+      return '';
+    }
+  }, [draft]);
 
   if (!customToolsEnabled) {
     return (
@@ -307,7 +315,9 @@ export default function AddCustomToolPage({ toolId = null, onBack, onSaved }) {
       if (!res.ok) {
         throw new Error(body?.message || body?.error || `Lookup failed (${res.status})`);
       }
-      const lockedImage = body.pinned_image || body.image || rawImage;
+      // The tag stays next to the digest for people to read. Only the digest runs.
+      const named = String(body.image || '').split('@')[0];
+      const lockedImage = named && body.digest ? `${named}@${body.digest}` : body.pinned_image || rawImage;
       const dig = shortDigest(body.digest || lockedImage);
       setDraft((prev) => ({
         ...prev,
@@ -436,13 +446,6 @@ export default function AddCustomToolPage({ toolId = null, onBack, onSaved }) {
     previewValues,
     draft.feed
   );
-  const yamlPreview = useMemo(() => {
-    try {
-      return toolSpecToYaml(draft);
-    } catch {
-      return '';
-    }
-  }, [draft]);
 
   const imgStatusMessage = (() => {
     if (lookupBusy) return 'Pulling the image now. You can leave this page and come back if you want.';

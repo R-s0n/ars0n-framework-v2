@@ -531,12 +531,9 @@ func validateCustomStepPayload(ctx context.Context, raw []byte) (string, string,
 		if !ok {
 			return "", "", nil, fmt.Errorf("custom tool %q was not found", tid)
 		}
-		normSettings, serr := ValidateCustomToolSettingValues(toolRec.Spec, ref.Settings)
-		if serr != nil {
-			return "", "", nil, fmt.Errorf("tool %q settings: %w", toolRec.Spec.Name, serr)
-		}
 		seen[tid] = true
-		cleaned = append(cleaned, CustomStepToolRef{ToolID: tid, Settings: normSettings})
+		// Only what was set here is stored, so a new default in the tool still reaches this step.
+		cleaned = append(cleaned, CustomStepToolRef{ToolID: tid, Settings: SavedCustomToolSettings(toolRec.Spec, ref.Settings)})
 	}
 	return title, note, cleaned, nil
 }
@@ -844,10 +841,7 @@ func HandleRunCustomTool(w http.ResponseWriter, r *http.Request) {
 		canonicalStepKey = targetBase + "/" + canonicalStepKey
 	}
 
-	mergedOverrides := map[string]interface{}{}
-	for k, v := range stepSettings {
-		mergedOverrides[k] = v
-	}
+	mergedOverrides := SavedCustomToolSettings(tool.Spec, stepSettings)
 	for k, v := range req.Settings {
 		mergedOverrides[k] = v
 	}

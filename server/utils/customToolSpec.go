@@ -14,19 +14,19 @@ import (
 )
 
 const (
-	maxCustomToolSpecBytes    = 64 * 1024
-	maxCustomToolNameRunes    = 40
-	maxCustomToolAboutRunes   = 200
-	maxCustomToolSettings     = 30
-	maxCustomCommandChars     = 4096
-	maxCustomCommandParts     = 64
-	maxCustomMinutes          = 360
-	maxCustomStepTitleRunes   = 36
-	maxCustomStepTools        = 20
-	maxCustomResultsPerRun    = 50000
-	maxCustomStdoutBytes      = 20 * 1024 * 1024
-	maxCustomStderrBytes      = 1 * 1024 * 1024
-	maxCustomLineBytes        = 64 * 1024
+	maxCustomToolSpecBytes  = 64 * 1024
+	maxCustomToolNameRunes  = 40
+	maxCustomToolAboutRunes = 200
+	maxCustomToolSettings   = 30
+	maxCustomCommandChars   = 4096
+	maxCustomCommandParts   = 64
+	maxCustomMinutes        = 360
+	maxCustomStepTitleRunes = 36
+	maxCustomStepTools      = 20
+	maxCustomResultsPerRun  = 50000
+	maxCustomStdoutBytes    = 20 * 1024 * 1024
+	maxCustomStderrBytes    = 1 * 1024 * 1024
+	maxCustomLineBytes      = 64 * 1024
 )
 
 var (
@@ -795,13 +795,29 @@ func ValidateCustomToolSettingValues(spec CustomToolSpec, overrides map[string]i
 	return out, nil
 }
 
+// SavedCustomToolSettings keeps the values saved on a step that the tool still accepts. A tool can be
+// changed after a step was set up, so a setting may be gone or have new limits by now. Those fall back to
+// the tool's default instead of blocking the run and every later save of the workflow.
+func SavedCustomToolSettings(spec CustomToolSpec, saved map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(saved))
+	for k, v := range saved {
+		if v == nil {
+			continue
+		}
+		if _, err := ValidateCustomToolSettingValues(spec, map[string]interface{}{k: v}); err == nil {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // CommandRenderVars carries per-run built-in substitution values.
 type CommandRenderVars struct {
-	TargetsFile   string // "/ars0n/targets.txt"
-	SingleTarget  string
-	HeaderLine    string // empty when no header
-	RateRPS       int    // 0 when no rate limit
-	RedactHeader  bool   // true when building stored history copy so secrets are never persisted
+	TargetsFile  string // "/ars0n/targets.txt"
+	SingleTarget string
+	HeaderLine   string // empty when no header
+	RateRPS      int    // 0 when no rate limit
+	RedactHeader bool   // true when building stored history copy so secrets are never persisted
 }
 
 // RenderCommandArgs fills placeholders inside pre-split CommandParts without ever re-splitting
@@ -1077,8 +1093,8 @@ func (r *CustomOutputReader) Flush() {
 }
 
 func (r *CustomOutputReader) emit(raw string) {
-	v := strings.TrimSpace(raw)
-	if v == "" || strings.IndexByte(v, 0) >= 0 {
+	v := strings.TrimSpace(storableText(raw))
+	if v == "" {
 		return
 	}
 	if _, dup := r.seen[v]; dup {
