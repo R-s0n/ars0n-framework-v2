@@ -1343,10 +1343,13 @@ func (d *progressBatchData) evaluateStepProof(targetID string, step LessonStepDe
 type effectiveSection struct {
 	CatalogSection
 	StepKind      string // "" (built-in) | "manual" | "workflow" | "custom"
+	StepParent    string
+	StepAfter     []string
 	TitleOverride string
 	Note          string
 	SourceWfID    string
 	OffTools      map[string]bool
+	MovedTools    []string
 	CustomTools   []CustomStepToolRef
 	OwnTools      []CustomStepToolRef
 	ChildWfID     *string
@@ -1377,6 +1380,10 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 	out := make([]effectiveSection, 0, len(wf.Steps))
 	for _, st := range wf.Steps {
 		kind := strings.ToLower(strings.TrimSpace(st.Kind))
+		stParent := ""
+		if st.Parent != nil {
+			stParent = strings.TrimSpace(*st.Parent)
+		}
 		switch kind {
 		case "manual":
 			title := strings.TrimSpace(st.Title)
@@ -1386,6 +1393,8 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 			out = append(out, effectiveSection{
 				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "manual"},
 				StepKind:       "manual",
+				StepParent:     stParent,
+				StepAfter:      st.After,
 				TitleOverride:  title,
 				Note:           st.Note,
 				SourceWfID:     wf.ID,
@@ -1399,9 +1408,12 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 			out = append(out, effectiveSection{
 				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "custom"},
 				StepKind:       "custom",
+				StepParent:     stParent,
+				StepAfter:      st.After,
 				TitleOverride:  title,
 				Note:           st.Note,
 				SourceWfID:     wf.ID,
+				MovedTools:     st.MovedTools,
 				CustomTools:    st.Tools,
 			})
 
@@ -1422,6 +1434,8 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 			out = append(out, effectiveSection{
 				CatalogSection: CatalogSection{ID: st.ID, Title: title, Kind: "workflow"},
 				StepKind:       "workflow",
+				StepParent:     stParent,
+				StepAfter:      st.After,
 				TitleOverride:  title,
 				SourceWfID:     wf.ID,
 				ChildWfID:      &refCopy,
@@ -1443,9 +1457,12 @@ func (d *progressBatchData) effectiveSectionsForWorkflow(base string, workflowID
 			out = append(out, effectiveSection{
 				CatalogSection: sec,
 				StepKind:       "",
+				StepParent:     stParent,
+				StepAfter:      st.After,
 				TitleOverride:  title,
 				SourceWfID:     wf.ID,
 				OffTools:       off,
+				MovedTools:     st.MovedTools,
 				OwnTools:       st.OwnTools,
 				ChildWfID:      st.WorkflowID,
 			})
@@ -1518,14 +1535,66 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 ) *TargetProgress {
 	base := strings.ToLower(strings.TrimSpace(target.Type))
 
-	// Map each data key to the sections in THIS workflow that give it.
+	// Map each data key to the sections in THIS workflow that give it, and track moved built-in scan keys.
 	givers := map[string][]string{}
 	sectionByID := map[string]effectiveSection{}
+	movedToSection := map[string]string{}
 	for _, sec := range sections {
 		sectionByID[sec.ID] = sec
 		if sec.Gives != nil && *sec.Gives != "" {
 			givers[*sec.Gives] = append(givers[*sec.Gives], sec.ID)
 		}
+		for _, mk := range sec.MovedTools {
+			movedToSection[mk] = sec.ID
+		}
+	}
+
+	evalMovedBuiltinStep := func(
+		cardKey string,
+		stepOut *[]StepProgress,
+		doneCount *int,
+		countedSteps *int,
+		allSkipped *bool,
+		anyNothing *bool,
+		hasRealRun *bool,
+	) {
+		sd, ok := LookupLessonStep(cardKey)
+		if !ok {
+			return
+		}
+		if d.isToolTurnedOff(target.ID, sd.ToolKey) {
+			*stepOut = append(*stepOut, StepProgress{
+				Key:       sd.Key,
+				Type:      sd.Type,
+				State:     "skipped",
+				TurnedOff: true,
+			})
+			return
+		}
+		done, at := d.evaluateStepProof(target.ID, sd)
+		if done {
+			*hasRealRun = true
+			*doneCount++
+			*countedSteps++
+			*allSkipped = false
+			*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "done", At: at})
+			return
+		}
+		if mark, ok := d.getMark(target.ID, sd.Key); ok {
+			if mark.State == "skipped" {
+				*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "skipped"})
+				return
+			}
+			if mark.State == "nothing" {
+				*anyNothing = true
+				*allSkipped = false
+				*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "nothing"})
+				return
+			}
+		}
+		*countedSteps++
+		*allSkipped = false
+		*stepOut = append(*stepOut, StepProgress{Key: sd.Key, Type: sd.Type, State: "todo"})
 	}
 
 	lessons := make([]LessonProgress, len(sections))
@@ -1583,12 +1652,18 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		}
 
 		// Custom step with own tools (kind: "custom"): each tool is a step keyed custom/<wf_id>/<step_id>/<tool_slug>.
+		// Also evaluates any built-in scan tools moved into this custom step using their original step keys.
 		if sec.StepKind == "custom" {
-			stepOut := make([]StepProgress, 0, len(sec.CustomTools))
+			stepOut := make([]StepProgress, 0, len(sec.CustomTools)+len(sec.MovedTools))
 			doneCount := 0
 			countedSteps := 0
 			allSkipped := true
+			anyNothing := false
 			hasRealRun := false
+
+			for _, mk := range sec.MovedTools {
+				evalMovedBuiltinStep(mk, &stepOut, &doneCount, &countedSteps, &allSkipped, &anyNothing, &hasRealRun)
+			}
 
 			for _, ref := range sec.CustomTools {
 				toolRec, ok := d.customToolsByID[ref.ToolID]
@@ -1668,6 +1743,10 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		hasRealRun := false
 
 		for _, sd := range stepDefs {
+			if recvSec, moved := movedToSection[sd.Key]; moved && recvSec != sec.ID {
+				// Tool was moved out of this step to another step on the board; skip here to avoid double-counting.
+				continue
+			}
 			turnedOff := d.isToolTurnedOff(target.ID, sd.ToolKey) || (sec.OffTools != nil && sec.OffTools[sd.ToolKey])
 			if turnedOff {
 				stepOut = append(stepOut, StepProgress{
@@ -1722,6 +1801,11 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 				Type:  sd.Type,
 				State: "todo",
 			})
+		}
+
+		// Built-in scan tools moved into this built-in step keep their original step key so progress is preserved.
+		for _, mk := range sec.MovedTools {
+			evalMovedBuiltinStep(mk, &stepOut, &doneCount, &countedSteps, &allSkipped, &anyNothing, &hasRealRun)
 		}
 
 		// Own tools attached to a built-in step: step key <base>/<section>/own-<tool_slug>.
@@ -1846,6 +1930,40 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		}
 		if !changed {
 			break
+		}
+	}
+
+	// Third pass (board / custom workflow incoming lines): a step is open only when EVERY incoming
+	// line (parent + after) is done or skipped (or nothing), unless the step already has a real run.
+	if activeWfID != nil {
+		for i, sec := range sections {
+			if lessonHasRealRun[i] || lessons[i].State != "open" {
+				continue
+			}
+			var incoming []string
+			if sec.StepParent != "" {
+				if _, ok := idxByPath[sec.StepParent]; ok {
+					incoming = append(incoming, sec.StepParent)
+				}
+			}
+			for _, a := range sec.StepAfter {
+				if a != "" && a != sec.StepParent {
+					if _, ok := idxByPath[a]; ok {
+						incoming = append(incoming, a)
+					}
+				}
+			}
+			if len(incoming) == 0 {
+				continue
+			}
+			for _, srcID := range incoming {
+				srcIdx := idxByPath[srcID]
+				st := lessons[srcIdx].State
+				if st != "done" && st != "skipped" && st != "nothing" {
+					lessons[i].Locked = true
+					break
+				}
+			}
 		}
 	}
 
