@@ -7,7 +7,7 @@ summary: Start, watch and stop scans.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **8** (from 834 registered API bindings).
+Total endpoints in this group: **8** (from 835 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

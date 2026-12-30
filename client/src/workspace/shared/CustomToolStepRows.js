@@ -308,7 +308,7 @@ export default function CustomToolStepRows({
           return (
             <article
               key={`${tool.id}-${idx}`}
-              className={`af-lesson-step-row${isSkipped ? ' is-muted' : ''}${isFailed ? ' is-failed' : ''}${ranInFreshRound && freshHits > 0 ? ' is-fresh-hit' : ''}`}
+              className={`af-lesson-step-row${isSkipped ? ' is-muted' : ''}${isFailed ? ' is-failed' : ''}`}
               data-custom-tool={tool.slug}
             >
               <div className="af-lesson-step-mainline">
@@ -353,11 +353,11 @@ export default function CustomToolStepRows({
                     <>
                       {ranInFreshRound && (
                         freshHits > 0 ? (
-                          <span className="af-fresh-pill">
+                          <span className="af-fresh-note">
                             {formatFreshStepBadge(stepFresh.new || 0, stepFresh.back || 0)}
                           </span>
                         ) : (
-                          <span className="af-fresh-nothing">Nothing new</span>
+                          <span className="af-fresh-note">Nothing new</span>
                         )
                       )}
                       {latestRun && (

@@ -770,11 +770,6 @@ export default function WorkflowRail({
                   <ProgressRing percent={pct} state={ringState} size={18} />
                   <span className="af-rail-row-copy">
                     <span className="af-rail-target-name">{stripProto(ch.name)}</span>{' '}
-                    {(ch.tag === 'new' || ch.tag === 'back') && (
-                      <span className={`af-fresh-tag af-fresh-tag--${ch.tag}`}>
-                        {ch.tag === 'new' ? 'New' : 'Back'}
-                      </span>
-                    )}{' '}
                     <span className="af-rail-row-sub">
                       {ch.target_id ? `${doneLessons} of ${totalLessons} lessons` : 'Not started'}
                     </span>
@@ -1023,7 +1018,6 @@ export default function WorkflowRail({
           ? `Workflow, ${lessonsEach} lessons`
           : `Workflow, ${foundCount} ${childNounFor(childType, foundCount)}`);
 
-    const nestedNewCount = Number(lp?.nested?.new) || 0;
     const rowCat = lp?.category || sec.category || defaultCategoryForBase(wfKey);
     const rowAlso = Array.isArray(lp?.also) && lp.also.length > 0
       ? lp.also
@@ -1031,7 +1025,7 @@ export default function WorkflowRail({
     const rowCatNames = [rowCat, ...rowAlso].map(categoryName).filter(Boolean).join(' and ');
 
     if (mode === 'collapsed') {
-      const label = `${idx} ${sec.title}${rowCatNames ? `, ${rowCatNames}` : ''}${locked ? ', locked' : `, ${pct}%`}${nestedNewCount > 0 ? `, ${nestedNewCount} new` : ''}`;
+      const label = `${idx} ${sec.title}${rowCatNames ? `, ${rowCatNames}` : ''}${locked ? ', locked' : `, ${pct}%`}`;
       return (
         <a
           key={row.id}
@@ -1094,20 +1088,9 @@ export default function WorkflowRail({
               </span>{' '}
               <span className="af-rail-row-sub is-wf">
                 <NestedLayersIcon size={13} />
-                {nestedNewCount > 0 && mode !== 'strip' && (
-                  <>
-                    <span className="af-fresh-pill">{`${nestedNewCount} new`}</span>{' '}
-                  </>
-                )}
                 <span>{subLabel}</span>
               </span>
             </span>
-            {nestedNewCount > 0 && mode === 'strip' && (
-              <>
-                {' '}
-                <span className="af-fresh-pill">{`${nestedNewCount} new`}</span>
-              </>
-            )}
             <span className="af-rail-cat-icons">
               <CategoryIcon category={rowCat} size={13} />
               {rowAlso.map((extra) => (
@@ -1187,7 +1170,6 @@ export default function WorkflowRail({
             ? `${pct}%`
             : '';
 
-    const lessonNewCount = Number(ws?.lessonNewCounts?.[sec.id]) || 0;
     const rowCat = lp?.category || sec.category || defaultCategoryForBase(wfKey);
     const rowAlso = Array.isArray(lp?.also) && lp.also.length > 0
       ? lp.also
@@ -1200,7 +1182,6 @@ export default function WorkflowRail({
     else if (lp?.state === 'skipped') collapsedAccessibleParts.push('Skipped.');
     else if (lp?.state === 'nothing') collapsedAccessibleParts.push('Nothing to do.');
     else if (lp) collapsedAccessibleParts.push(`${pct}%.`);
-    if (lessonNewCount > 0) collapsedAccessibleParts.push(`${lessonNewCount} new.`);
     if (stats.running) collapsedAccessibleParts.push('Running.');
     if (stats.failed > 0) {
       collapsedAccessibleParts.push(stats.failed === 1 ? '1 tool failed.' : `${stats.failed} tools failed.`);
@@ -1277,9 +1258,6 @@ export default function WorkflowRail({
                 {stats.needsSetupChosen === 1 ? '1 tool needs setup.' : `${stats.needsSetupChosen} tools need setup.`}
               </span>{' '}
             </>
-          )}
-          {mode !== 'collapsed' && lessonNewCount > 0 && (
-            <span className="af-fresh-pill">{`${lessonNewCount} new`}</span>
           )}
           {mode !== 'collapsed' && (
             <span className="af-rail-cat-icons">

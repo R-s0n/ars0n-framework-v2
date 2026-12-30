@@ -2704,6 +2704,40 @@ func HandleGetScopeTargetProgress(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(progress)
 }
 
+// HandleGetScopeTargetPercentages answers GET /scope-target-percentages with the percentage of every
+// target the user can open, so the target list can show them all with one request.
+func HandleGetScopeTargetPercentages(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	rows, err := dbPool.Query(ctx, `SELECT id::text FROM scope_targets`)
+	if err != nil {
+		log.Printf("[PROGRESS] list targets: %v", err)
+		WriteError(w, http.StatusInternalServerError, "db_error", "Failed loading scope targets")
+		return
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		log.Printf("[PROGRESS] list targets: %v", err)
+		WriteError(w, http.StatusInternalServerError, "db_error", "Failed loading scope targets")
+		return
+	}
+	// The batch leaves out every target this user can't open.
+	d, err := loadProgressBatch(ctx, ids, AuthUserFromContext(ctx))
+	if err != nil {
+		log.Printf("[PROGRESS] compute percentages: %v", err)
+		WriteError(w, http.StatusInternalServerError, "progress_error", "Failed computing target progress")
+		return
+	}
+	cache := map[string]*TargetProgress{}
+	percent := make(map[string]int, len(ids))
+	for _, id := range ids {
+		if tp := d.computeTarget(id, cache, map[string]bool{}); tp != nil {
+			percent[id] = tp.Percent
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"percent": percent})
+}
+
 type putProgressMarkRequest struct {
 	Step  string `json:"step"`
 	Item  string `json:"item"`

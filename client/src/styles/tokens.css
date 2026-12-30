@@ -37,12 +37,10 @@
   --red-hover: #b80000;
   --red-pressed: #a30000;
   --red-fg: #ffffff;
-  --red-tint: #ff5c5c;
-  --done: #a30000;
-  --done-line: #ff5c5c;
-  --done-fg: #f2f2f2;
-  --done-tint: rgba(163, 0, 0, 0.20);
-  --done-popup-bg: #2b1a1a;
+  --red-tint: #a86464;
+  --done: #4a2b2b;
+  --done-line: #a86464;
+  --done-fg: #d9b3b3;
 
   /* Focus: neutral, never red, so a focused field never looks invalid. */
   --focus-ring: #f2f2f2;

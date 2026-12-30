@@ -771,7 +771,6 @@ function App() {
   const [attackSurfaceFQDNsCount, setAttackSurfaceFQDNsCount] = useState(0);
   const [assetListModal, setAssetListModal] = useState({ open: false, kind: 'subdomains', view: 'now' });
   const [assetRefreshKey, setAssetRefreshKey] = useState(0);
-  const [lessonNewCounts, setLessonNewCounts] = useState({});
   const recordFreshFindsRef = useRef(null);
   const [showConfigureHttpxModal, setShowConfigureHttpxModal] = useState(false);
   const [httpxScanConfig, setHttpxScanConfig] = useState(null);
@@ -1374,29 +1373,14 @@ function App() {
     },
     []
   );
-  const setLessonNewCount = useCallback((sectionId, count) => {
-    if (!sectionId) return;
-    setLessonNewCounts((prev) => {
-      const nextVal = Number(count) || 0;
-      if ((prev[sectionId] || 0) === nextVal) return prev;
-      return { ...prev, [sectionId]: nextVal };
-    });
-  }, []);
   const refreshAssets = useCallback(() => setAssetRefreshKey((k) => k + 1), []);
   const handleFreshFinds = useCallback((evt) => {
     if (!evt) return;
     recordFreshFindsRef.current?.(evt);
     if (evt.targetId && evt.targetId === activeTargetRef.current?.id) {
-      if (evt.sectionId) {
-        setLessonNewCount(evt.sectionId, evt.totalLessonNew || 0);
-      }
       setAssetRefreshKey((k) => k + 1);
     }
-  }, [setLessonNewCount]);
-
-  useEffect(() => {
-    setLessonNewCounts({});
-  }, [activeTarget?.id]);
+  }, []);
   const handleCloseMetaDataModal = () => setShowMetaDataModal(false);
   
   const handleOpenConfigureMetaDataModal = () => {
@@ -8009,8 +7993,6 @@ function App() {
     handleOpenAssetListModal,
     assetRefreshKey,
     refreshAssets,
-    lessonNewCounts,
-    setLessonNewCount,
     handleOpenWAFProbeResultsModal,
     handleOpenWaybackURLsResultsModal,
     handleOpenWildcardNucleiConfigModal,

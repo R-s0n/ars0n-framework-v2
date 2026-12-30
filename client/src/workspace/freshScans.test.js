@@ -233,10 +233,10 @@ describe('AssetHistoryChart', () => {
   });
 });
 
-describe('ScanStateProvider fresh finds pop-up & Activity unread count', () => {
+describe('ScanStateProvider fresh finds pop-up', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  test('shows persistent coalescing pop-up even when card is visible and clears Activity unread on drawer open', async () => {
+  test('shows persistent coalescing pop-up even when card is visible, and nothing in the toolbar', async () => {
     let merged = false;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const s = String(url);
@@ -318,13 +318,10 @@ describe('ScanStateProvider fresh finds pop-up & Activity unread count', () => {
     expect(within(popup).getByText('Subfinder just finished')).toBeInTheDocument();
     expect(within(popup).getByText('pay-beta.northwind.example')).toBeInTheDocument();
 
-    // Activity button shows unread "2 new" until drawer opens.
-    const actBtn = screen.getByRole('button', { name: /Activity.*2 new/i });
-    expect(actBtn).toBeInTheDocument();
+    // The toolbar stays quiet: the pop-up already said it.
+    const actBtn = screen.getByRole('button', { name: /^Activity/ });
+    expect(actBtn).not.toHaveTextContent('new');
     fireEvent.click(actBtn);
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /Activity.*2 new/i })).not.toBeInTheDocument();
-    });
 
     // Not consolidated yet, so the list doesn't have them. The link goes to the lesson that shows them.
     fireEvent.click(within(popup).getByRole('button', { name: 'Show in the lesson' }));

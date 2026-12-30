@@ -145,6 +145,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/workflows/import":          {Kind: PolicyAuth},
 	"/workflows/{id}":            {Kind: PolicyAuth},
 	"/scope-target-metrics":      {Kind: PolicyAuth},
+	"/scope-target-percentages":  {Kind: PolicyAuth},
 	"/activity":                  {Kind: PolicyAuth},
 	"/activity/history":          {Kind: PolicyAuth},
 	"/assistant/events":          {Kind: PolicyAuth, ReadScope: true},

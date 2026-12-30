@@ -163,7 +163,7 @@ export default function StepList({
           return (
             <li
               key={step.key || idx}
-              className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}${ranInFreshRound && freshHits > 0 ? ' is-fresh-hit' : ''}`}
+              className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}`}
               aria-current={isNext || isLive ? 'step' : undefined}
             >
               <div className="af-lesson-step-mainline">
@@ -210,11 +210,11 @@ export default function StepList({
                 <div className="af-lesson-step-actions">
                   {ranInFreshRound && (
                     freshHits > 0 ? (
-                      <span className="af-fresh-pill">
+                      <span className="af-fresh-note">
                         {formatFreshStepBadge(stepFresh.new || 0, stepFresh.back || 0)}
                       </span>
                     ) : (
-                      <span className="af-fresh-nothing">Nothing new</span>
+                      <span className="af-fresh-note">Nothing new</span>
                     )
                   )}
 

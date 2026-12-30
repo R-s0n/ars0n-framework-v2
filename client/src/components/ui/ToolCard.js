@@ -755,7 +755,7 @@ export default function ToolCard({
     return (
       <article
         ref={effectiveToolKey ? visibilityRef : undefined}
-        className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}${isLive ? ' is-live' : ''}${ranInFreshRound && freshHits > 0 ? ' is-fresh-hit' : ''}`}
+        className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}${isLive ? ' is-live' : ''}`}
         data-card={cardKey || effectiveToolKey || undefined}
         data-status={effectiveStatus}
         aria-labelledby={displayTitle ? headingId : undefined}
@@ -850,11 +850,11 @@ export default function ToolCard({
           <div className="af-lesson-step-actions">
             {ranInFreshRound && (
               freshHits > 0 ? (
-                <span className="af-fresh-pill">
+                <span className="af-fresh-note">
                   {formatFreshStepBadge(stepFresh.new || 0, stepFresh.back || 0)}
                 </span>
               ) : (
-                <span className="af-fresh-nothing">Nothing new</span>
+                <span className="af-fresh-note">Nothing new</span>
               )
             )}
 

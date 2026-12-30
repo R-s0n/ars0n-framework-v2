@@ -625,7 +625,7 @@ func loadAccessibleChildLinksForAssets(
 }
 
 // HandleGetScopeTargetAssetScans serves GET /scopetarget/{id}/asset-scans?kind=subdomains.
-// Returns the newest 12 scans of the 24h chain with new, back, gone counts and up to 5 sample names each.
+// Returns the newest 12 sessions with new, back, gone counts and up to 5 sample names each.
 func HandleGetScopeTargetAssetScans(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	scopeTargetID := mux.Vars(r)["id"]
@@ -911,7 +911,7 @@ func customGivesToAssetKind(gives string) string {
 }
 
 // HandleGetScopeTargetAssetChanges serves GET /scopetarget/{id}/asset-changes?section=...
-// Evaluates live collected results against the 24h-compared snapshot WITHOUT writing a snapshot.
+// Evaluates live collected results against the previous session WITHOUT writing a snapshot.
 func HandleGetScopeTargetAssetChanges(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	scopeTargetID := mux.Vars(r)["id"]
