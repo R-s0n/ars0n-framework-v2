@@ -47,6 +47,9 @@ type ScanScope struct {
 	// two usually redirects to the other.
 	primary string
 	twin    string
+	// others are more addresses of the very same server: the one behind the target's name, or the name that
+	// leads to its address and nowhere else. See serverIdentity.go.
+	others []string
 	// urlTarget tells a URL target, which covers single hosts, from a Wildcard or Company target.
 	urlTarget bool
 	// Domains whose subdomains are in scope: that of a Wildcard target, or of a URL target that includes
@@ -85,7 +88,7 @@ func (s *ScanScope) denyPatternWithSignIn() string {
 	rules := slices.DeleteFunc(slices.Clone(s.rules), func(r ScopeRule) bool {
 		return r.From == fromHostList && IsAuthFlowHost(s.authHosts, r.Value)
 	})
-	_, deny, _ := (&ScanScope{primary: s.primary, twin: s.twin, domains: s.domains, extra: s.extra, rules: rules}).URLPatterns()
+	_, deny, _ := (&ScanScope{primary: s.primary, twin: s.twin, others: s.others, domains: s.domains, extra: s.extra, rules: rules}).URLPatterns()
 	return deny
 }
 
@@ -142,12 +145,14 @@ func loadScanScopeWith(scopeTargetID string, more ...ScopeRule) *ScanScope {
 	}
 	// Opening a page puts a host in scope on the target's own domain only, and not when the host is there
 	// for signing in. Elsewhere it is the page of a login or a payment service that somebody else runs.
-	domain := WholeDomainOf(host)
+	domain := ownDomain(host, known.others)
 	opened := slices.DeleteFunc(known.opened, func(h string) bool {
 		_, off := known.off[h]
 		return off || domain == "" || !hostWithinDomain(h, domain) || onlyForSigningIn(rules, h)
 	})
-	s := newScanScope(host, opened, rules)
+	s := newScanScope(host, nil, rules)
+	s.others = known.others
+	s.addOpened(opened)
 	for _, h := range known.allowed {
 		if !s.isOwnHost(h) {
 			s.extra[h] = true
@@ -211,12 +216,20 @@ func newScanScope(primaryHost string, hosts []string, rules []ScopeRule) *ScanSc
 	s.primary = primaryHost
 	s.urlTarget = true
 	s.twin = wwwTwin(primaryHost)
+	s.addOpened(hosts)
+	return s
+}
+
+// addOpened puts the hosts in scope that the user opened a page on.
+func (s *ScanScope) addOpened(hosts []string) {
+	if s.primary == "" {
+		return
+	}
 	for _, h := range hosts {
 		if h = strings.ToLower(strings.Trim(strings.TrimSpace(h), ".")); h != "" && !s.isOwnHost(h) {
 			s.extra[h] = false
 		}
 	}
-	return s
 }
 
 // coverDomain puts a domain and everything below it in scope. An address has nothing below it.
@@ -226,10 +239,13 @@ func (s *ScanScope) coverDomain(domain string) {
 	}
 }
 
-// isOwnHost reports whether host is the target itself, with or without www.
+// isOwnHost reports whether host is the target itself: with or without www, or by its other address.
 func (s *ScanScope) isOwnHost(host string) bool {
-	return host != "" && (host == s.primary || host == s.twin)
+	return host != "" && (host == s.primary || host == s.twin || slices.Contains(s.others, host))
 }
+
+// domain is the domain the target's own server belongs to.
+func (s *ScanScope) domain() string { return ownDomain(s.primary, s.others) }
 
 // wwwTwin is the same name with or without www. in front, or "" when that is somebody else's or nobody's.
 func wwwTwin(host string) string {
@@ -392,7 +408,7 @@ func (s *ScanScope) WhyNot(address string) string {
 		return "no scope rule allows it"
 	case s != nil && s.urlTarget && !s.refuseAll && len(s.domains) == 0:
 		subject, ok := s.subject(address)
-		if domain := WholeDomainOf(s.primary); ok && domain != "" && !hostWithinDomain(subject.Host, domain) {
+		if domain := s.domain(); ok && domain != "" && !hostWithinDomain(subject.Host, domain) {
 			return "it is on another domain and nobody allowed it yet"
 		}
 		return "it was not opened while recording and nobody allowed it yet"
@@ -503,7 +519,7 @@ func (s *ScanScope) KeeperHosts() (hosts keeperHosts) {
 		}
 		add(authSet, ScopeRule{Kind: kind, Value: h})
 	}
-	if domain := WholeDomainOf(s.primary); s.urlTarget && domain != "" && !s.HasAllowRules() {
+	if domain := s.domain(); s.urlTarget && domain != "" && !s.HasAllowRules() {
 		hosts.page = []string{"*." + domain, domain}
 	}
 	for h := range allowSet {
@@ -628,7 +644,7 @@ func (s *ScanScope) describeOwnBoundary() string {
 		return "everything in the lists of this company"
 	}
 	var parts, single []string
-	for _, h := range []string{s.primary, s.twin} {
+	for _, h := range append([]string{s.primary, s.twin}, s.others...) {
 		if h != "" {
 			parts = append(parts, h)
 		}

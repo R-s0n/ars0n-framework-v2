@@ -435,7 +435,7 @@ func (s *ScanScope) signsInOnceSaved(address string) bool {
 	if s.RefusesAll() || s.authHosts == nil {
 		return false
 	}
-	domain, host := WholeDomainOf(s.primary), hostOf(address)
+	domain, host := s.domain(), hostOf(address)
 	return domain != "" && hostWithinDomain(host, domain) && IsValidHostname(host) &&
 		s.Decide(address).Reason != "rule_deny"
 }
@@ -590,11 +590,11 @@ func nucleiScopeArgs(ctx context.Context, scope *ScanScope, scopeTargetID string
 
 // nucleiBrowserScopeArgs keeps the browser of Nuclei off the hosts that deny rules shut out. A browser
 // follows every redirect, whatever the redirect flags say, and loads what a page names.
-func nucleiBrowserScopeArgs(scope *ScanScope) []string {
+func nucleiBrowserScopeArgs(scope *ScanScope, more ...string) []string {
+	rules := slices.Clone(more)
 	if scope == nil {
-		return nil
+		scope = &ScanScope{}
 	}
-	var rules []string
 	for _, r := range scope.rules {
 		if !r.Enabled || r.Effect != EffectDeny || r.Port != 0 || r.Path != "" || r.Within != "" {
 			continue

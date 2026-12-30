@@ -55,14 +55,24 @@ RUN git init -q /root/nuclei-templates \
     && git -C /root/nuclei-templates checkout -q --detach FETCH_HEAD \
     && test "$(git -C /root/nuclei-templates rev-parse HEAD)" = "$NUCLEI_TEMPLATES_COMMIT" \
     && rm -rf /root/nuclei-templates/.git /root/nuclei-templates/.github
-# The screenshot template puts its own User-Agent on every request, also over one given with -H. As a
-# variable it can be replaced with -V agent=..., so screenshots carry the User-Agent of the target's settings.
-RUN cd /root/nuclei-templates/headless \
-    && sed -i 's#^          value: "\(Mozilla/5.0 .*\)"$#          value: "{{agent}}"\n\1#' screenshot.yaml \
-    && agent=$(grep '^Mozilla/5.0 ' screenshot.yaml) && sed -i '/^Mozilla\/5.0 /d' screenshot.yaml \
-    && sed -i "s#^  dir: \"screenshots\"\$#&\n  agent: \"$agent\"#" screenshot.yaml \
-    && grep -q '^  agent: "Mozilla/5.0 ' screenshot.yaml \
-    && grep -q '^          value: "{{agent}}"$' screenshot.yaml
+# The screenshot template puts its own User-Agent on every request. A template that changes requests makes
+# Nuclei fetch each page itself, not the browser, and then the browser's rules about hosts do nothing: a host
+# that a scope rule shuts out was loaded all the same. Without that step the browser loads the page, and the
+# server passes the User-Agent (server/utils/nucleiContainer.go).
+#
+# The first way is still needed for a name that is only on a certificate: Nuclei keeps the browser off a name
+# that DNS does not know, but its own client reads HOSTS_PATH. That template is kept outside the collection, so
+# that no scan picks it up. There the User-Agent is a variable, set with -V agent=...
+RUN mkdir /root/ars0n-templates && cd /root/nuclei-templates/headless \
+    && sed -i '/^# digest:/d' screenshot.yaml \
+    && sed -e 's/^id: screenshot$/id: screenshot-by-name/' \
+           -e 's#^          value: "Mozilla/5.0 .*"$#          value: "{{agent}}"#' \
+           -e 's#^  dir: "screenshots"$#&\n  agent: "Mozilla/5.0"#' screenshot.yaml > /root/ars0n-templates/screenshot-by-name.yaml \
+    && grep -q '^id: screenshot-by-name$' /root/ars0n-templates/screenshot-by-name.yaml \
+    && grep -q '^  agent: "Mozilla/5.0"$' /root/ars0n-templates/screenshot-by-name.yaml \
+    && grep -q '^          value: "{{agent}}"$' /root/ars0n-templates/screenshot-by-name.yaml \
+    && sed -i '/^      - action: setheader$/,/^          value: /d' screenshot.yaml \
+    && grep -q '^      - action: navigate$' screenshot.yaml && ! grep -q 'setheader\|User-Agent' screenshot.yaml
 
 # Shared Debian trixie + Chromium base (deduplicates ~350 MB Chromium across katana/nuclei/pphack/tinja
 # and already runs trixie-security upgrades, emSign CA checks, chromium-policy.json, and google-chrome symlink).
@@ -75,6 +85,7 @@ RUN mkdir -p /home/ars0n/.cache/rod/browser/chromium-1321438 \
 
 COPY --from=build /out/nuclei /usr/local/bin/nuclei
 COPY --from=build /root/nuclei-templates /opt/nuclei-templates
+COPY --from=build /root/ars0n-templates /opt/ars0n-templates
 
 # Preserve /root/nuclei-templates as a symlink to /opt/nuclei-templates (with /root traversable 0755)
 # so every existing absolute template path in server/utils continues to resolve under non-root USER ars0n.

@@ -41,6 +41,9 @@ type ResponsePayload struct {
 	ParentID        *string   `json:"parent_id,omitempty"`
 	WorkflowID      *string   `json:"workflow_id,omitempty"`
 	WholeDomain     bool      `json:"whole_domain"`
+	OtherHosts      []string  `json:"other_hosts,omitempty"`  // more addresses of the same server
+	AskForHost      string    `json:"ask_for_host,omitempty"` // the name the server has to be asked for
+	SignInHost      string    `json:"sign_in_host,omitempty"` // where its page sends the browser to sign in
 	AccessRole      string    `json:"access_role,omitempty"`
 	CanManageAccess bool      `json:"can_manage_access"`
 }
@@ -205,6 +208,7 @@ type newScopeTarget struct {
 	AccessFrom string // a target whose members get the same access to this one
 
 	WholeDomain bool // a URL target that covers every host of its domain
+	Addresses   targetAddresses
 }
 
 // mayIncludeWholeDomain answers the request and returns false when a URL target has no domain to include,
@@ -225,12 +229,21 @@ func mayIncludeWholeDomain(w http.ResponseWriter, r *http.Request, target, confi
 }
 
 func (t newScopeTarget) insert(ctx context.Context, tx pgx.Tx) (id string, err error) {
+	others := t.Addresses.OtherHosts
+	if others == nil {
+		others = []string{}
+	}
 	if err = tx.QueryRow(ctx, `
-		INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, parent_id, workflow_id, whole_domain)
-		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, NULLIF($7, '')::uuid, NULLIF($8, '')::uuid, $9)
+		INSERT INTO scope_targets (type, mode, scope_target, active, created_by, visibility, parent_id, workflow_id, whole_domain,
+		                           other_hosts, ask_for_host, sign_in_host)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, NULLIF($7, '')::uuid, NULLIF($8, '')::uuid, $9, $10, $11, $12)
 		RETURNING id::text`,
-		t.Type, t.Mode, t.Value, t.Active, t.CreatedBy, t.Visibility, t.ParentID, t.WorkflowID, t.WholeDomain).Scan(&id); err != nil {
+		t.Type, t.Mode, t.Value, t.Active, t.CreatedBy, t.Visibility, t.ParentID, t.WorkflowID, t.WholeDomain,
+		others, t.Addresses.AskFor, t.Addresses.SignInHost).Scan(&id); err != nil {
 		return "", err
+	}
+	if err = markSignInHost(ctx, tx, id, t.Addresses.SignInHost); err != nil {
+		return "", fmt.Errorf("mark the sign-in host: %w", err)
 	}
 	if t.AccessFrom != "" {
 		if _, err = tx.Exec(ctx, `
@@ -328,7 +341,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 			       st.created_at,
 			       st.parent_id::text,
 			       st.workflow_id::text,
-			       st.whole_domain,
+			       st.whole_domain, st.other_hosts, st.ask_for_host, st.sign_in_host,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -348,7 +361,7 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 			       st.created_at,
 			       st.parent_id::text,
 			       st.workflow_id::text,
-			       st.whole_domain,
+			       st.whole_domain, st.other_hosts, st.ask_for_host, st.sign_in_host,
 			       COALESCE(m.access_role, '')
 			  FROM scope_targets st
 			  LEFT JOIN scope_target_members m ON m.scope_target_id = st.id AND m.user_id = $1
@@ -368,7 +381,8 @@ func ReadScopeTarget(w http.ResponseWriter, r *http.Request) {
 		var parentID sql.NullString
 		var workflowID sql.NullString
 		var memberRole string
-		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &parentID, &workflowID, &res.WholeDomain, &memberRole); err != nil {
+		if err := rows.Scan(&res.ID, &res.Type, &res.ScopeTarget, &res.Active, &res.Visibility, &res.CreatedBy, &res.CreatedAt, &parentID, &workflowID, &res.WholeDomain,
+			&res.OtherHosts, &res.AskForHost, &res.SignInHost, &memberRole); err != nil {
 			log.Printf("Error scanning row: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return

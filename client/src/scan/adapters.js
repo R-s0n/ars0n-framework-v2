@@ -11,6 +11,7 @@ import { triageCardLine } from '../utils/triageCardHelpers';
 
 export const METADATA_STEP_LABELS = Object.freeze({
   initializing: 'Starting',
+  names: 'Finding out who each server is',
   screenshots: 'Capturing screenshots',
   katana: 'Crawling with Katana',
   ssl: 'Checking TLS certificates',

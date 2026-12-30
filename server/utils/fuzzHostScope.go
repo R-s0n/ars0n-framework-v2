@@ -95,7 +95,7 @@ type checkedFuzzLists struct {
 
 // howToAllowNames is HowToAllow for a wordlist that tries many host names.
 func (s *ScanScope) howToAllowNames() string {
-	switch domain := WholeDomainOf(s.primary); {
+	switch domain := s.domain(); {
 	case s.HasAllowRules():
 		return "Change the scope rules if your program covers them."
 	case domain != "":

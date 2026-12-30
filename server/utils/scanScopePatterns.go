@@ -58,6 +58,9 @@ func (s *ScanScope) ownBoundaryRules() []ScopeRule {
 	}
 	allow(KindHost, s.primary)
 	allow(KindHost, s.twin)
+	for _, h := range s.others {
+		allow(KindHost, h)
+	}
 	for _, d := range slices.Sorted(maps.Keys(s.domains)) {
 		allow(KindSubtree, d)
 	}

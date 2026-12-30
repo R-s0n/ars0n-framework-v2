@@ -27,7 +27,7 @@ Pairing codes are short-lived and single-use. Sign in to Ars0n Framework, open *
 1. Confirm you selected the right **URL** scope target in the extension popup.
 2. Check that the page belongs to the domain of that target. Requests to other sites and to hosts you excluded are dropped before they leave Chrome.
 3. Check the target's [Scope rules](../guides/set-scope-rules.md). What a deny rule names is not recorded. If there is an allow rule, only what the rules allow is recorded.
-4. Make sure you clicked **Start Capture** before browsing.
+4. Make sure you clicked **Start recording** before browsing.
 
 ### Requests are recorded, but no tool uses the host
 

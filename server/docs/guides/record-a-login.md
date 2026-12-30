@@ -14,9 +14,9 @@ summary: Turn a real sign-in into steps that can be replayed.
 
 1. Click the Ars0n extension icon in Chrome and open **Record Auth Flow**.
 2. Enter a clear label for the flow (for example `Northwind Standard User` or `Northwind Admin`).
-3. Click **Start Recording**.
+3. Click **Record this flow**.
 4. Sign in to the target application normally in your browser, completing any redirects, SSO hops, CSRF token fetches, and post-login landing requests until the app finishes loading your authenticated session.
-5. Click **Stop Recording** in the extension popup.
+5. Click **Stop and save the flow** in the extension popup.
 6. Return to Ars0n Framework, open the **Authentication** step on your URL target and choose **Record auth flows**.
 7. Select the new flow in the list. It shows every recorded step in order, with the answer each one got.
 8. Click **Replay**. The steps are sent to the target again, in order. Each step then shows its new answer, how long it took, what it gave out and what it kept for later steps. Above the steps you see which session the login produced, or the step where it stopped.
