@@ -1941,12 +1941,18 @@ func HandleSetScopeTargetWorkflow(w http.ResponseWriter, r *http.Request) {
 type TargetWorkflowFilter struct {
 	IncludedSections  map[string]bool
 	OffToolsBySection map[string]map[string]bool
+	// MovedTools are built-in tools that sit in another step now. They run even when the step they come
+	// from is not in the workflow, and that step lists them as off.
+	MovedTools map[string]map[string]bool
 }
 
 // ShouldSkip reports whether an Auto scan step belonging to sectionID (and optional toolKey)
 // is excluded by the target's custom workflow.
 func (f *TargetWorkflowFilter) ShouldSkip(sectionID, toolKey string) bool {
 	if f == nil || sectionID == "" {
+		return false
+	}
+	if toolKey != "" && f.MovedTools[sectionID][toolKey] {
 		return false
 	}
 	if !f.IncludedSections[sectionID] {
@@ -1989,6 +1995,7 @@ func LoadTargetWorkflowFilter(ctx context.Context, targetID string) (*TargetWork
 	filter := &TargetWorkflowFilter{
 		IncludedSections:  map[string]bool{},
 		OffToolsBySection: map[string]map[string]bool{},
+		MovedTools:        map[string]map[string]bool{},
 	}
 
 	visited := map[string]bool{rootWfID: true}
@@ -2002,13 +2009,12 @@ func LoadTargetWorkflowFilter(ctx context.Context, targetID string) (*TargetWork
 			if kind == "manual" {
 				continue
 			}
-			// Keep moved built-in scan tools enabled for Auto scan even if moved into another step.
 			for _, mk := range s.MovedTools {
-				if sd, ok := LookupLessonStep(mk); ok && sd.Section != "" {
-					filter.IncludedSections[sd.Section] = true
-					if off := filter.OffToolsBySection[sd.Section]; off != nil {
-						delete(off, sd.ToolKey)
+				if sd, ok := LookupLessonStep(mk); ok && sd.Section != "" && sd.ToolKey != "" {
+					if filter.MovedTools[sd.Section] == nil {
+						filter.MovedTools[sd.Section] = map[string]bool{}
 					}
+					filter.MovedTools[sd.Section][sd.ToolKey] = true
 				}
 			}
 			if kind == "custom" {

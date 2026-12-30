@@ -6,17 +6,18 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useNodesState,
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import '../styles/workflowBoard.css';
 import { Button } from '../components/ui';
-import ToolOptionField from '../components/ToolOptionField';
 import { useAuth } from '../contexts/AuthContext';
 import { TOOL_NAMES } from '../data/toolNames';
 import { movableScanCardsForWorkflow } from './sections/cardRegistry';
 import { generateUniqueStepId, MAX_MANUAL_NOTE_LEN } from './sections/customWorkflow';
-import { customToolSettingsToOptionSchema, toolFitsWorkflow } from './shared/customToolHelpers';
+import { toolFitsWorkflow } from './shared/customToolHelpers';
+import OwnToolSettings from './shared/OwnToolSettings';
 import {
   BOARD_NODE_WIDTH,
   addConnectionToRows,
@@ -451,18 +452,13 @@ function BoardInner({
       let newSelToolKey = null;
 
       if (toolItem.kind === 'custom') {
-        const rec = toolById.get(toolItem.toolId);
-        const defaults = {};
-        for (const s of rec?.spec?.settings || []) {
-          defaults[s.key] = s.default ?? '';
-        }
         newSelToolKey = `ct:${toolItem.toolId}`;
         nextRows = rows.map((r) => {
           if (r.id !== targetStepId) return r;
           if (r.kind === 'custom') {
-            return { ...r, tools: [...(r.tools || []), { tool_id: toolItem.toolId, settings: defaults }] };
+            return { ...r, tools: [...(r.tools || []), { tool_id: toolItem.toolId, settings: {} }] };
           }
-          return { ...r, own_tools: [...(r.own_tools || []), { tool_id: toolItem.toolId, settings: defaults }] };
+          return { ...r, own_tools: [...(r.own_tools || []), { tool_id: toolItem.toolId, settings: {} }] };
         });
       } else {
         // Built-in movable kind:"scan" card: move it cleanly from its origin or prior step into targetStepId.
@@ -490,7 +486,7 @@ function BoardInner({
       setSelectedToolKey(newSelToolKey);
       setStatusNote(`${toolItem.name} added to ${targetStep.title}.`);
     },
-    [readOnly, enabledSteps, boardCtx, toolById, rows, onCommitRows, onSelectId]
+    [readOnly, enabledSteps, boardCtx, rows, onCommitRows, onSelectId]
   );
 
   const handleRemoveToolFromStep = useCallback(
@@ -733,6 +729,25 @@ function BoardInner({
     handleRemoveStep,
   ]);
 
+  // React Flow draws only the nodes it is given. While a step is dragged its place lives here, and the
+  // rows get it once on drop.
+  const [nodes, setNodes, onNodesChange] = useNodesState(rfNodes);
+  useEffect(() => {
+    setNodes((prev) => {
+      const before = new Map(prev.map((n) => [n.id, n]));
+      return rfNodes.map((n) => {
+        const old = before.get(n.id);
+        if (!old) return n;
+        return {
+          ...n,
+          measured: old.measured,
+          dragging: old.dragging,
+          position: old.dragging ? old.position : n.position,
+        };
+      });
+    });
+  }, [rfNodes, setNodes]);
+
   const rfEdges = useMemo(() => {
     return collectBoardEdges(enabledSteps).map((e) => {
       const hot = e.from === selectedId || e.to === selectedId;
@@ -827,7 +842,10 @@ function BoardInner({
 
   const updateSelectedStepField = (patch) => {
     if (readOnly || !selectedStep) return;
-    onCommitRows(rows.map((r) => (r.id === selectedStep.id ? { ...r, ...patch } : r)));
+    onCommitRows(
+      rows.map((r) => (r.id === selectedStep.id ? { ...r, ...patch } : r)),
+      `${selectedStep.id}/${Object.keys(patch).join()}`
+    );
   };
 
   const updateCustomToolSetting = (toolId, key, val) => {
@@ -842,7 +860,8 @@ function BoardInner({
             ref.tool_id === toolId ? { ...ref, settings: { ...(ref.settings || {}), [key]: val } } : ref
           ),
         };
-      })
+      }),
+      `${selectedStep.id}/${toolId}/${key}`
     );
   };
 
@@ -998,8 +1017,15 @@ function BoardInner({
           onDrop={handleCanvasDrop}
         >
           <ReactFlow
-            nodes={rfNodes}
+            nodes={nodes}
             edges={rfEdges}
+            onNodesChange={onNodesChange}
+            deleteKeyCode={null}
+            selectionKeyCode={null}
+            multiSelectionKeyCode={null}
+            disableKeyboardA11y
+            nodesFocusable={false}
+            edgesFocusable={false}
             nodeTypes={NODE_TYPES}
             fitView
             fitViewOptions={{ padding: 0.14 }}
@@ -1069,29 +1095,12 @@ function BoardInner({
 
               {selectedToolObj.kind === 'custom' && selectedToolObj.toolRecord && (
                 <>
-                  {Object.entries(
-                    customToolSettingsToOptionSchema(selectedToolObj.toolRecord.spec?.settings || [])
-                  ).map(([optKey, meta]) => {
-                    const cur =
-                      selectedToolObj.settings?.[optKey] !== undefined
-                        ? selectedToolObj.settings[optKey]
-                        : meta.default;
-                    const strVal =
-                      meta.kind === 'bool'
-                        ? String(Boolean(cur === true || cur === 'true'))
-                        : String(cur ?? '');
-                    return (
-                      <ToolOptionField
-                        key={optKey}
-                        tool={selectedToolObj.toolRecord.slug}
-                        optionKey={optKey}
-                        meta={meta}
-                        value={strVal}
-                        disabled={readOnly}
-                        onChange={(val) => updateCustomToolSetting(selectedToolObj.toolId, optKey, val)}
-                      />
-                    );
-                  })}
+                  <OwnToolSettings
+                    tool={selectedToolObj.toolRecord}
+                    settings={selectedToolObj.settings}
+                    readOnly={readOnly}
+                    onChange={(key, val) => updateCustomToolSetting(selectedToolObj.toolId, key, val)}
+                  />
                   {isAdmin && (
                     <a
                       href={`#/library/tools/${encodeURIComponent(selectedToolObj.toolId)}`}

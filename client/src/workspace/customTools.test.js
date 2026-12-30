@@ -88,13 +88,12 @@ beforeEach(() => {
   };
   global.fetch = vi.fn(async (url) => {
     const u = String(url);
-    if (u.includes('/engagement')) {
+    if (u.startsWith('/api/flow-config/') && u.endsWith('/engagement')) {
       return {
         ok: true,
         json: async () => ({
-          custom_header_name: 'X-Bug-Bounty',
-          custom_header_value: 'northwind',
-          max_requests_per_second: 10,
+          effective: { custom_header_name: 'X-Bug-Bounty', custom_header_value: 'northwind', max_rps: 10 },
+          overrides: { max_rps: 10 },
         }),
       };
     }
@@ -209,10 +208,13 @@ describe('AddCustomToolPage', () => {
     };
     global.fetch = vi.fn(async (url) => {
       const u = String(url);
-      if (u.includes('/engagement')) {
+      if (u.startsWith('/api/flow-config/') && u.endsWith('/engagement')) {
         return {
           ok: true,
-          json: async () => ({ custom_header_name: 'X-Scope', custom_header_value: 'nw', max_requests_per_second: 5 }),
+          json: async () => ({
+            effective: { custom_header_name: 'X-Scope', custom_header_value: 'nw', max_rps: 5 },
+            overrides: { max_rps: 5 },
+          }),
         };
       }
       if (u.includes('/custom-tools/lookup')) {

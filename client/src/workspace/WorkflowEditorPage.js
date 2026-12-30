@@ -1,16 +1,12 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Callout, LoadingState, NestedLayersIcon, TreeGuides, useTypedForm, useUnsavedGuard } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
-import ToolOptionField from '../components/ToolOptionField';
-import { buildSettingsPayload } from '../components/toolOptionSchema';
 import { useAuth } from '../contexts/AuthContext';
 import { TARGET_TYPES } from '../data/targetTypes';
 import { TOOL_NAMES } from '../data/toolNames';
 import { WORKFLOWS } from './sections';
-import {
-  customToolSettingsToOptionSchema,
-  toolFitsWorkflow,
-} from './shared/customToolHelpers';
+import { toolFitsWorkflow } from './shared/customToolHelpers';
+import OwnToolSettings, { ownToolSettingsPayload } from './shared/OwnToolSettings';
 import { dataKeyMeta, sectionGivesKeys } from './sections/dataKeys';
 import { computeTreeGuides, placementsFor, providersForDataKey } from './sections/derive';
 import {
@@ -108,44 +104,46 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
 
   const effectiveView = isNarrowViewport ? 'list' : preferredView;
 
+  // typing names the field a change was typed into. A word typed in one go is one change to undo, not
+  // one per letter.
+  const typingRef = useRef({ field: '', at: 0 });
   const commitRows = useCallback(
-    (nextOrFn) => {
-      setRows((prev) => {
-        const next = typeof nextOrFn === 'function' ? nextOrFn(prev) : nextOrFn;
-        if (next === prev) return prev;
-        setHistory((h) => ({
-          past: [...h.past.slice(-(MAX_BOARD_HISTORY - 1)), prev],
-          future: [],
-        }));
-        return next;
-      });
+    (next, typing = '') => {
+      if (next === rows) return;
+      const last = typingRef.current;
+      const now = Date.now();
+      typingRef.current = { field: typing, at: now };
+      setRows(next);
+      if (typing && last.field === typing && now - last.at < 1500) return;
+      setHistory((h) => ({ past: [...h.past.slice(-(MAX_BOARD_HISTORY - 1)), rows], future: [] }));
     },
-    [setRows]
+    [rows, setRows]
   );
 
   const handleUndo = useCallback(() => {
-    setHistory((h) => {
-      if (h.past.length === 0) return h;
-      const previous = h.past[h.past.length - 1];
-      setRows(previous);
-      return {
-        past: h.past.slice(0, -1),
-        future: [rows, ...h.future.slice(0, MAX_BOARD_HISTORY - 1)],
-      };
+    if (history.past.length === 0) return;
+    typingRef.current = { field: '', at: 0 };
+    setRows(history.past[history.past.length - 1]);
+    setHistory({
+      past: history.past.slice(0, -1),
+      future: [rows, ...history.future.slice(0, MAX_BOARD_HISTORY - 1)],
     });
-  }, [rows, setRows]);
+  }, [history, rows, setRows]);
 
   const handleRedo = useCallback(() => {
-    setHistory((h) => {
-      if (h.future.length === 0) return h;
-      const next = h.future[0];
-      setRows(next);
-      return {
-        past: [...h.past.slice(-(MAX_BOARD_HISTORY - 1)), rows],
-        future: h.future.slice(1),
-      };
+    if (history.future.length === 0) return;
+    typingRef.current = { field: '', at: 0 };
+    setRows(history.future[0]);
+    setHistory({
+      past: [...history.past.slice(-(MAX_BOARD_HISTORY - 1)), rows],
+      future: history.future.slice(1),
     });
-  }, [rows, setRows]);
+  }, [history, rows, setRows]);
+
+  // The list editor doesn't record its changes, so an undo from before would take them back unseen.
+  useEffect(() => {
+    setHistory({ past: [], future: [] });
+  }, [effectiveView]);
 
   const handleResetToLoaded = useCallback(() => {
     if (readOnly || initialRowsRef.current.length === 0) return;
@@ -361,6 +359,22 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
 
   const handleSave = async () => {
     if (readOnly || !validation.valid || saving || !savedWf) return false;
+    let settingsError = '';
+    const toolRefsPayload = (refs) =>
+      (Array.isArray(refs) ? refs : []).map((ref) => {
+        const tool = toolById.get(ref.tool_id);
+        if (!tool) return ref;
+        const { settings, error } = ownToolSettingsPayload(tool, ref.settings);
+        if (error && !settingsError) settingsError = error;
+        return { ...ref, settings: settings || {} };
+      });
+    const ownRefsByStep = new Map(
+      enabledSteps.map((s) => [s.id, { tools: toolRefsPayload(s.tools), own: toolRefsPayload(s.own_tools) }])
+    );
+    if (settingsError) {
+      setSaveError(settingsError);
+      return false;
+    }
     setSaving(true);
     setSaveError('');
     try {
@@ -384,7 +398,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
           entry.kind = 'custom';
           entry.title = String(s.title || '').trim();
           if (s.note && s.note.trim()) entry.note = s.note.trim();
-          entry.tools = Array.isArray(s.tools) ? s.tools : [];
+          entry.tools = ownRefsByStep.get(s.id).tools;
           if (Array.isArray(s.moved_tools) && s.moved_tools.length > 0) {
             entry.moved_tools = s.moved_tools;
           }
@@ -407,7 +421,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
           entry.moved_tools = s.moved_tools;
         }
         if (Array.isArray(s.own_tools) && s.own_tools.length > 0) {
-          entry.own_tools = s.own_tools;
+          entry.own_tools = ownRefsByStep.get(s.id).own;
         }
         if (s.workflow_id) {
           entry.workflow_id = s.workflow_id;
@@ -566,7 +580,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
     );
   };
 
-  const updateCustomToolSettingInStep = (stepId, toolId, schema, optionKey, rawVal) => {
+  const updateCustomToolSettingInStep = (stepId, toolId, optionKey, rawVal) => {
     if (readOnly) return;
     setRows((prev) =>
       prev.map((r) => {
@@ -575,17 +589,11 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
         const list = Array.isArray(r[field]) ? r[field] : [];
         return {
           ...r,
-          [field]: list.map((ref) => {
-            if (ref.tool_id !== toolId) return ref;
-            const draftVals = {};
-            for (const [k, meta] of Object.entries(schema)) {
-              const cur = k === optionKey ? rawVal : ref.settings?.[k];
-              if (cur !== undefined && cur !== null) {
-                draftVals[k] = meta.kind === 'bool' ? String(Boolean(cur === true || cur === 'true')) : String(cur);
-              }
-            }
-            return { ...ref, settings: buildSettingsPayload(schema, draftVals) };
-          }),
+          [field]: list.map((ref) =>
+            ref.tool_id === toolId
+              ? { ...ref, settings: { ...(ref.settings || {}), [optionKey]: rawVal } }
+              : ref
+          ),
         };
       })
     );
@@ -1408,8 +1416,6 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
                       <div className="d-flex flex-column gap-2">
                         {attached.map((ref) => {
                           const tObj = toolById.get(ref.tool_id);
-                          const schema = tObj ? customToolSettingsToOptionSchema(tObj.spec?.settings || []) : {};
-                          const schemaKeys = Object.keys(schema);
                           return (
                             <div key={ref.tool_id} className="af-ct-editor-tool">
                               <div className="af-ct-editor-tool-head">
@@ -1427,30 +1433,14 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
                                   </Button>
                                 )}
                               </div>
-                              {schemaKeys.length > 0 && (
-                                <div className="d-flex flex-column gap-2">
-                                  {schemaKeys.map((k) => {
-                                    const meta = schema[k];
-                                    const cur = ref.settings?.[k] !== undefined ? ref.settings[k] : meta.default;
-                                    const val = meta.kind === 'bool'
-                                      ? (cur === true || cur === 'true' ? 'true' : cur === false || cur === 'false' ? 'false' : '')
-                                      : String(cur ?? '');
-                                    return (
-                                      <ToolOptionField
-                                        key={k}
-                                        tool={tObj.slug}
-                                        optionKey={k}
-                                        meta={meta}
-                                        disabled={readOnly}
-                                        value={val}
-                                        onChange={(nextVal) =>
-                                          updateCustomToolSettingInStep(selectedRow.id, ref.tool_id, schema, k, nextVal)
-                                        }
-                                      />
-                                    );
-                                  })}
-                                </div>
-                              )}
+                              <OwnToolSettings
+                                tool={tObj}
+                                settings={ref.settings}
+                                readOnly={readOnly}
+                                onChange={(key, val) =>
+                                  updateCustomToolSettingInStep(selectedRow.id, ref.tool_id, key, val)
+                                }
+                              />
                             </div>
                           );
                         })}

@@ -19,22 +19,13 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  min-height: calc(100vh - 180px);
+  /* The whole board fits in the window under the page head, so nothing lands below the fold. */
+  height: calc(100vh - 262px);
+  min-height: 520px;
   background: var(--surface-canvas);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
   overflow: hidden;
-}
-
-@media (max-width: 1180px) {
-  .af-board-lib {
-    flex: 0 0 212px;
-    width: 212px;
-  }
-  .af-board-inspector {
-    flex: 0 0 248px;
-    width: 248px;
-  }
 }
 
 .af-board-topbar {
@@ -65,7 +56,7 @@
 .af-board-grid {
   display: flex;
   flex: 1 1 auto;
-  min-height: 620px;
+  min-height: 0;
   align-items: stretch;
 }
 
@@ -87,7 +78,7 @@
   flex-direction: column;
   gap: 6px;
   flex: 1 1 auto;
-  max-height: 560px;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -165,7 +156,12 @@
 }
 
 .af-board-canvas .react-flow {
+  --xy-attribution-background-color: transparent;
   background: var(--surface-canvas);
+}
+
+.af-board-canvas .react-flow__attribution a {
+  color: var(--text-tertiary);
 }
 
 .af-board-canvas .react-flow__controls {
@@ -489,4 +485,15 @@
   font-size: var(--font-size-12);
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 1180px) {
+  .af-board-lib {
+    flex: 0 0 212px;
+    width: 212px;
+  }
+  .af-board-inspector {
+    flex: 0 0 248px;
+    width: 248px;
+  }
 }

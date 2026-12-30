@@ -25,6 +25,7 @@ import { isMovableScanCard, MOVABLE_SCAN_CARDS } from './sections/cardRegistry';
 vi.mock('@xyflow/react', () => {
   const ReactLib = require('react');
   return {
+    useNodesState: (initial) => [...ReactLib.useState(initial), () => {}],
     ReactFlowProvider: ({ children }) => ReactLib.createElement('div', { 'data-testid': 'rf-provider' }, children),
     useReactFlow: () => ({
       fitView: vi.fn(),

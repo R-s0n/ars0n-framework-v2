@@ -184,3 +184,47 @@ func TestCustomToolChangeKeepsStepsWorking(t *testing.T) {
 		t.Errorf("a bad value in the run request was accepted: %d", code)
 	}
 }
+
+// A built-in tool can move into another step. Auto scan then runs that tool, and not the rest of the
+// step it came from.
+func TestAutoScanFollowsMovedTool(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	t.Setenv("ARS0N_CUSTOM_TOOLS", "1")
+	router := buildRouter()
+	admin := createCustomTestUser(t, ctx, "admin", "session", nil)
+	filterFor := func(steps string) *utils.TargetWorkflowFilter {
+		var wf struct {
+			ID string `json:"id"`
+		}
+		code, txt := doCustomReq(t, router, "POST", "/workflows", admin,
+			fmt.Sprintf(`{"name":"moved %s","base":"wildcard","steps":%s}`, uuid.New().String()[:8], steps), &wf)
+		if code >= 300 {
+			t.Fatalf("create workflow: %d %s", code, txt)
+		}
+		id := uuid.New().String()
+		mustExec(t, ctx, `INSERT INTO scope_targets (id, type, mode, scope_target, active, workflow_id) VALUES ($1::uuid,'Wildcard','Passive','*.northwind.example',false,$2::uuid)`, id, wf.ID)
+		t.Cleanup(func() { _, _ = dbPool.Exec(context.Background(), `DELETE FROM scope_targets WHERE id=$1::uuid`, id) })
+		f, err := utils.LoadTargetWorkflowFilter(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	const mine = `{"id":"mine","kind":"custom","title":"Mine","parent":null,"moved_tools":["wildcard/subdomain-scraping/gau"]}`
+
+	f := filterFor("[" + mine + "]")
+	if f.ShouldSkip("subdomain-scraping", "gau") {
+		t.Error("the moved tool is skipped although a step of this workflow has it")
+	}
+	if !f.ShouldSkip("subdomain-scraping", "subfinder") {
+		t.Error("a tool the workflow doesn't have would run")
+	}
+
+	const origin = `{"id":"subdomain-scraping","parent":null,"off_tools":["gau"]}`
+	for _, steps := range []string{"[" + mine + "," + origin + "]", "[" + origin + "," + mine + "]"} {
+		f = filterFor(steps)
+		if f.ShouldSkip("subdomain-scraping", "gau") || f.ShouldSkip("subdomain-scraping", "subfinder") {
+			t.Errorf("a tool of the workflow is skipped with the steps %s", steps)
+		}
+	}
+}
