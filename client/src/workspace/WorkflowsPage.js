@@ -252,19 +252,15 @@ export default function WorkflowsPage({ onOpenEditor }) {
             tier="secondary"
             size="lg"
             busy={importing}
-            busyLabel="Importing\u2026"
+            busyLabel="Importing…"
             onClick={() => fileInputRef.current?.click()}
           >
             Import a workflow
           </Button>
           {customToolsEnabled && (
-            <Button
-              tier="secondary"
-              size="lg"
-              href="#/library"
-            >
+            <a className="af-ui-btn af-ui-btn--secondary af-ui-btn--lg" href="#/library">
               Library
-            </Button>
+            </a>
           )}
         </div>
       </header>
@@ -323,7 +319,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                     tier="secondary"
                     size="sm"
                     busy={cloningBase === wfKey}
-                    busyLabel="Cloning\u2026"
+                    busyLabel="Cloning…"
                     onClick={() => handleClone(wfKey, rec.label)}
                   >
                     Clone

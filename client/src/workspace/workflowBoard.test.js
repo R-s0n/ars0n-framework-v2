@@ -445,4 +445,15 @@ describe('Version 3 workflow sharing and import preview modal', () => {
       );
     });
   });
+
+  it('opens the Library from the Workflows page', () => {
+    render(
+      <WorkspaceContext.Provider
+        value={{ customWorkflows: [], customTools: [], fetchCustomWorkflows: vi.fn(), fetchCustomTools: vi.fn() }}
+      >
+        <WorkflowsPage onOpenEditor={vi.fn()} />
+      </WorkspaceContext.Provider>
+    );
+    expect(screen.getByRole('link', { name: 'Library' }).getAttribute('href')).toBe('#/library');
+  });
 });

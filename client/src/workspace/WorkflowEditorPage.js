@@ -909,7 +909,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
               tier="primary"
               size="lg"
               busy={saving}
-              busyLabel="Cloning\u2026"
+              busyLabel="Cloning…"
               onClick={handleCloneFromBaseView}
             >
               Clone
@@ -919,7 +919,7 @@ export default function WorkflowEditorPage({ workflowId, onBack, onOpenEditor, i
               tier="primary"
               size="lg"
               busy={saving}
-              busyLabel="Saving\u2026"
+              busyLabel="Saving…"
               disabled={readOnly || !validation.valid}
               onClick={handleSave}
             >
