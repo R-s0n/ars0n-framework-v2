@@ -22,6 +22,8 @@ summary: Screenshots of every live web server.
 2. On the **Metadata reconnaissance** card, press **Configure** if this tool exposes per-target options.
 3. Press **Capture** to start the run and monitor progress on the card or in **Activity**.
 
+In the Company workflow this step has no settings. It always does everything: screenshots, a crawl with Katana, certificates, technologies, and last a search for hidden paths with ffuf. The settings below are for the Wildcard workflow.
+
 ## Settings
 
 This table is generated directly from the application registries so names, defaults, and ranges stay aligned with the UI.
