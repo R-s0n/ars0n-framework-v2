@@ -38,6 +38,8 @@ Press **Results** or the count on the **Routing and WAF probe** card when the ru
 > [!WARNING]
 > Routing and WAF probe sends active requests to the target. Set conservative rate limits in [Rate limits](../reference/rate-limits.md) or the tool's **Configure** dialog before running against production systems.
 
+The request budget and the wall clock count for each endpoint, the trip budget (deliberate blocks) for the whole run. A limit never keeps the probe from starting: it stops there, and the results list every test it left out under **Skipped**.
+
 ## Problems
 
 - [A scan fails or finds nothing](../fix/a-scan-fails-or-finds-nothing.md)

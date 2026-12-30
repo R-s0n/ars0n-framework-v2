@@ -410,6 +410,25 @@ function listenForFrameworkPage() {
   });
 }
 
+// A link on the framework page to the target, such as the arrow next to its name. While Deep Capture records,
+// the worker opens it, because it has to be connected to the tab before the page is requested.
+function openRecordedLink(event) {
+  const state = lastState;
+  if (!state || !state.active || !state.deepCapture || !state.deepCapture.enabled) return;
+  if (new URL(state.apiBase).origin !== window.location.origin) return;
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest && event.target.closest('a[target="_blank"]');
+  if (!link || !/^https?:$/.test(link.protocol) || link.origin === window.location.origin) return;
+  event.preventDefault();
+  const url = link.href;
+  chrome.runtime
+    .sendMessage({ action: 'openTarget', url, scopeTargetId: state.scopeTargetId, until: Date.now() + 3000 })
+    .catch(() => null)
+    .then((response) => {
+      if (!response || !response.opened) window.open(url, '_blank', 'noopener,noreferrer');
+    });
+}
+
 function initialize() {
   // Bind the private MessageChannel immediately at document_start before page scripts execute.
   establishPageBridge(null);
@@ -428,6 +447,7 @@ function initialize() {
   }
 
   listenForFrameworkPage();
+  document.addEventListener('click', openRecordedLink);
 
   // The overlay cannot be drawn before the document root exists, so redraw once it does.
   document.addEventListener('DOMContentLoaded', () => renderState(lastState));

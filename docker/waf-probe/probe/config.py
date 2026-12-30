@@ -229,8 +229,7 @@ def default_config():
         },
         "global": {
             "enforce_budget": True,
-            # Sized so the full test set fits with roughly a third in reserve. Every test is on by
-            # default, and a default that cannot afford its own defaults is a refusal, not a run.
+            # Sized so the full test set fits with roughly a third in reserve.
             "request_budget": 900,
             "wall_clock_seconds": 660,
             "go_context_timeout_seconds": 780,
@@ -634,17 +633,7 @@ def validate_config(cfg):
         problems.append("global.max_rps and global.max_concurrency must be positive")
 
     enabled = [t for t in TEST_REGISTRY if cfg["tests"].get(t["id"], {}).get("enabled")]
-    estimate = estimate_cost(cfg)
-    if g["enforce_budget"] and estimate["requests"] > g["request_budget"]:
-        problems.append(
-            f"enabled tests need about {estimate['requests']} requests but the budget is "
-            f"{g['request_budget']}; raise the budget or disable tests"
-        )
-    if g["enforce_budget"] and estimate["seconds"] > g["wall_clock_seconds"]:
-        problems.append(
-            f"enabled tests need about {estimate['seconds']}s but the deadline is "
-            f"{g['wall_clock_seconds']}s; raise the deadline or disable tests"
-        )
+    # Limits that are lower than the estimate are not a problem: a limit ends a run, see runner.py.
     if not enabled:
         problems.append("no tests are enabled")
 
@@ -662,17 +651,16 @@ def estimate_cost(cfg):
         block = cfg["tests"].get(meta["id"], {})
         if not block.get("enabled"):
             continue
-        scale = _knob_scale(meta["id"], block)
-        requests += int(round(meta["cost"] * scale))
-        seconds += int(round(meta["seconds"] * scale))
-        counted.append(meta["id"])
-        # A test that calls governor.take_trip() cannot do its job with a trip budget of zero: the
-        # governor refuses the trip, the test skips itself, and the run reports it as skipped rather
-        # than as unaffordable. Counted here so the caller can tell "no deliberate blocks wanted"
-        # apart from "deliberate blocks wanted but not affordable", which look identical from a
-        # trip_budget of 0 alone. TestTripFlagMatchesTakeTripCallers keeps this list honest.
+        # A test that calls governor.take_trip() has to be blocked to measure anything, so the runner
+        # leaves it out when no deliberate block is allowed. test_trips_flag_matches_take_trip_callers
+        # keeps the flag honest.
         if meta.get("trips"):
             trips_required.append(meta["id"])
+            if cfg["global"]["trip_budget"] <= 0:
+                continue
+        requests += test_requests(meta["id"], cfg)
+        seconds += int(round(_test_seconds(meta["id"], cfg)))
+        counted.append(meta["id"])
 
     # Phase 3 runs as one concurrent pool, so summing its tests serially overestimates wall clock
     # by roughly the concurrency factor. Every other phase is sequential by design.
@@ -696,13 +684,15 @@ def estimate_cost(cfg):
         "tests_total": len(TEST_REGISTRY),
         "peak_concurrency": cfg["global"]["max_concurrency"],
         "trip_budget": cfg["global"]["trip_budget"],
-        # How many of the ENABLED tests deliberately provoke a block. Zero means a trip_budget of 0 is
-        # a perfectly coherent config with nothing to skip, which is exactly what the passive and safe
-        # presets ship. Non-zero with a budget of 0 means this run is configured to measure something
-        # it has not been authorised to measure.
+        # How many of the ENABLED tests deliberately provoke a block. With a trip_budget of 0 these are
+        # left out. The passive and safe presets have none.
         "trips_required": len(trips_required),
         "trips_required_tests": trips_required,
     }
+
+
+def test_requests(test_id, cfg):
+    return int(round(TEST_BY_ID[test_id]["cost"] * _knob_scale(test_id, cfg["tests"].get(test_id, {}))))
 
 
 def _test_seconds(test_id, cfg):

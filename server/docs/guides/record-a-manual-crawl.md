@@ -13,7 +13,7 @@ summary: Use the app yourself while the requests are saved.
 
 1. Open the **Starting point** step of your URL target in Ars0n Framework and click the Ars0n extension icon. Under **Testing** the popup shows this target. If it is another one, click **Switch target**. You can also start on a tab of the target: the popup finds it by its name or its IP address.
 2. Optional: if you want full response bodies captured (HTML, JSON API payloads, JavaScript responses), toggle **Deep Capture** on in the popup. Chrome shows a banner while it runs. Leave it off if you only want request/response metadata and headers.
-3. Click **Start recording**, then **Open target** on the **Manual crawling** card. The target opens in a new tab and is recorded from the first request on, with every redirect in scope. A small recording indicator appears inside an isolated Shadow DOM badge so it does not interfere with the target page's CSS or DOM.
+3. Click **Start recording**, then **Open target** on the **Manual crawling** card, or the arrow next to the target's name at the top. The target opens in a new tab and is recorded from the first request on, with every redirect in scope. A small recording indicator appears inside an isolated Shadow DOM badge so it does not interfere with the target page's CSS or DOM.
 4. Browse the target application like a real user:
    - Open navigation menus, dashboards, settings pages, search forms, and modals.
    - Submit forms, trigger client-side API calls, edit records, and visit error states.

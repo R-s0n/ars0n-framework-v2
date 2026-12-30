@@ -866,16 +866,16 @@ module.exports = {
     step: S_PROBE,
     tool: 'Reads and writes the saved probe config for a target, expanding a preset into its full '
       + 'config before saving and carrying the endpoint list across a preset change.',
-    lies: 'Budgets under "global" are TOTALS divided across the endpoint list, so a request_budget '
-      + 'that suits one endpoint gets every scan in a six-endpoint run refused. Saving a preset by '
+    lies: 'request_budget and wall_clock_seconds count for EACH endpoint, trip_budget is shared by the '
+      + 'whole run. A scan that reaches a limit stops there: its status is partial, and the tests it '
+      + 'left out are listed as skipped, not as clean. Saving a preset by '
       + 'NAME stores no budgets at all, because the backend merges the saved config over an empty '
       + 'map and never looks a preset up, which is why this expands it first.',
     next: 'dry_run_waf_probe, list_waf_probe_targets, run_waf_probe',
     derived: true,
     actions: {
       save: {
-        lies: 'wall_clock_seconds is NOT divided, since each sequential scan needs its full '
-          + 'deadline, and the right profile for a bounty target is "safe" with the six waf_* tests '
+        lies: 'The right profile for a bounty target is "safe" with the six waf_* tests '
           + 're-enabled, which needs that ceiling raised above the safe default of 240.',
         next: 'dry_run_waf_probe',
       },
@@ -886,9 +886,8 @@ module.exports = {
     step: S_PROBE,
     tool: 'Prices a run without sending anything: the request and second estimates, the trip budget '
       + 'and every problem the probe already knows about the config.',
-    lies: 'The estimate is PER ENDPOINT, so check it against the per-endpoint share of a divided '
-      + 'budget: a 600 request budget across 3 endpoints gave each 200 while the Standard preset '
-      + 'needs 667, and the container refused all three after the rows had been created.',
+    lies: 'The estimate is PER ENDPOINT, like request_budget. An estimate above the budget is not a '
+      + 'problem in the answer: the run starts, stops at the budget and leaves the last tests out.',
     next: 'run_waf_probe, configure_waf_probe',
     derived: false,
   },

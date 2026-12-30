@@ -42,6 +42,7 @@ function bindListeners() {
   chrome.debugger.onEvent.addListener(handleDebuggerEvent);
   chrome.debugger.onDetach.addListener((source, reason) => {
     if (source.tabId === undefined) return;
+    void finishPages(source.tabId);
     attached.delete(source.tabId);
     console.log('[MANUAL-CRAWL] Deep capture detached from tab', source.tabId, reason);
   });
@@ -180,6 +181,15 @@ export async function syncAttachments(inScopeFor, staysFor = () => false) {
 function handleDebuggerEvent(source, method, params) {
   const tabId = source.tabId;
   if (tabId === undefined || !attached.has(tabId)) return;
+  if (method === 'Network.dataReceived') {
+    const record = params.data ? inflight.get(`${tabId}:${params.requestId}`) : null;
+    if (record && record.received) record.received.push(params.data);
+    return;
+  }
+  // At once, not after the scope was read: a page that sends itself on is gone a few milliseconds later.
+  if (method === 'Network.responseReceived' && params.type === 'Document') {
+    keepAsItArrives(tabId, params, inflight.get(`${tabId}:${params.requestId}`));
+  }
   void routeEvent(tabId, method, params).catch(() => {});
 }
 
@@ -208,11 +218,13 @@ async function routeEvent(tabId, method, params) {
       frameId: params.frameId || '',
       initiator: params.initiator && params.initiator.type ? params.initiator.type : '',
       startedAt: Date.now(),
+      wanted: (mimeType) => config.captureResponseBodies && config.isTextualMime(mimeType),
     });
     return;
   }
 
   if (method === 'Network.responseReceived') {
+    if (params.type === 'Document') void finishPages(tabId, params);
     const record = inflight.get(key);
     if (!record) return;
     const response = params.response || {};
@@ -221,6 +233,7 @@ async function routeEvent(tabId, method, params) {
     record.mimeType = response.mimeType || '';
     record.resourceType = (params.type || record.resourceType || '').toLowerCase();
     inflight.set(key, record);
+    if (params.type === 'Document') keepAsItArrives(tabId, params, record);
     return;
   }
 
@@ -261,6 +274,49 @@ async function routeEvent(tabId, method, params) {
       error: '',
     });
   }
+}
+
+// Chrome forgets the content of a page as soon as the tab moves on. The page that a sign-in answers with
+// sends itself on at once, so asking for its content afterwards comes too late. This reads along while the
+// page loads. The page itself is not held up or changed.
+function keepAsItArrives(tabId, { requestId, response = {} }, record) {
+  if (!record || record.received || !record.wanted(response.mimeType || '')) return;
+  record.received = [];
+  record.charset = response.charset || 'utf-8';
+  const ask = (command) => chrome.debugger.sendCommand({ tabId }, command, { requestId });
+  // Both at once: Chrome answers the first for a page that is still loading and the second for one that has
+  // loaded already. Asking again after a refusal can be too late.
+  const whole = ask('Network.getResponseBody').catch(() => null);
+  record.reading = ask('Network.streamResourceContent').then(
+    (result) => { record.before = (result && result.bufferedData) || ''; },
+    async () => { record.loaded = await whole; }
+  );
+}
+
+async function contentThatArrived(record, config) {
+  if (!record.received) return '';
+  await record.reading;
+  if (record.loaded) return record.loaded.base64Encoded ? BASE64_BODY_PREFIX + record.loaded.body : record.loaded.body;
+  const parts = [record.before || '', ...record.received].filter(Boolean).map((part) => config.base64ToBytes(part));
+  let decoder;
+  try {
+    decoder = new TextDecoder(record.charset);
+  } catch (error) {
+    decoder = new TextDecoder();
+  }
+  return parts.map((part) => decoder.decode(part, { stream: true })).join('') + decoder.decode();
+}
+
+// Chrome does not report the end of a page that the tab left while it was still loading. When the next page
+// arrives in the same frame, or the recording ends, it is stored with what had arrived.
+export async function finishPages(tabId, next) {
+  const config = getConfig ? await getConfig() : null;
+  if (!config || !config.active) return;
+  const left = Array.from(inflight).filter(([key, record]) => record.received
+    && (tabId === undefined || record.tabId === tabId)
+    && (!next || (record.frameId === next.frameId && key !== `${tabId}:${next.requestId}`)));
+  left.forEach(([key]) => inflight.delete(key));
+  await Promise.all(left.map(([key, record]) => emitRecord(record.tabId, key.slice(key.indexOf(':') + 1), record, config, null)));
 }
 
 // A page inside a frame has the type Document too, so the frame is compared with the one of the tab.
@@ -322,7 +378,9 @@ async function emitRecord(tabId, requestId, record, config, errorText) {
         }
       }
     } catch (error) {
-      /* body evicted from the debugger buffer before we asked */
+      const trimmed = config.truncate(await contentThatArrived(record, config));
+      responseBody = trimmed.body;
+      responseBodyTruncated = trimmed.truncated;
     }
   }
 

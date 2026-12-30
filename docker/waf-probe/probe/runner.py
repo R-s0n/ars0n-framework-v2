@@ -17,7 +17,7 @@ import traceback
 from urllib.parse import urljoin, urlparse
 
 from . import PROBE_VERSION, SCHEMA_VERSION
-from .config import TEST_BY_ID, TEST_REGISTRY, estimate_cost
+from .config import TEST_BY_ID, TEST_REGISTRY, estimate_cost, test_requests
 from .governor import AbortSignal, Canary, Governor
 from .http import Recorder
 from .util import normalise_body, token
@@ -89,6 +89,8 @@ class Context:
         self.state = {}
         self.skipped = []
         self.notes = []
+        self.limit_reached = ""   # why the run ended before its last test
+        self.cut_short = ""       # the test that was running when a limit was reached
 
         url = cfg["target"]["url"]
         if "://" not in url:
@@ -140,7 +142,7 @@ def run(cfg, scan_id, checkpoint_path=None):
     if status == "complete":
         if ctx.governor.aborted:
             status = "aborted"
-        elif not ctx.governor.should_continue() and ctx.governor.stop_reason():
+        elif ctx.limit_reached or ctx.cut_short:
             status = "partial"
         elif (ctx.results.get("waf_control_arm") or {}).get("verdict") == "blocks_benign_traffic":
             status = "inconclusive"
@@ -168,15 +170,19 @@ def _run_phases(ctx, checkpoint_path):
     phases = sorted({m["phase"] for m in TEST_REGISTRY})
 
     for phase in phases:
-        if not ctx.governor.should_continue():
+        if ctx.governor.aborted:
             break
         ctx.governor.current_phase = f"phase{phase}"
 
         for meta in [m for m in TEST_REGISTRY if m["phase"] == phase]:
             if not _should_run(ctx, meta):
                 continue
-            if not ctx.governor.should_continue():
+            if ctx.governor.aborted:
                 ctx.skip(meta["id"], f"stopped: {ctx.governor.stop_reason()}")
+                continue
+            ctx.limit_reached = ctx.limit_reached or _limit_reached(ctx, meta)
+            if ctx.limit_reached:
+                ctx.skip(meta["id"], ctx.limit_reached)
                 continue
 
             func = TEST_FUNCS[meta["id"]]   # _should_run has already rejected anything missing
@@ -192,14 +198,44 @@ def _run_phases(ctx, checkpoint_path):
                 }
                 ctx.notes.append(f"{meta['id']} raised {type(e).__name__}")
 
+            if not ctx.governor.should_continue() and not ctx.governor.aborted:
+                ctx.cut_short = meta["name"]
+
             _post_test_hooks(ctx, meta["id"])
 
             if ctx.canary:
                 ctx.canary.tick(in_load_phase=(phase == 5))
 
         _checkpoint(ctx, checkpoint_path)
-        if phase < max(phases):
+        if phase < max(phases) and not ctx.limit_reached:
             ctx.governor.cooldown()
+
+
+def _limit_reached(ctx, meta):
+    """Why the run ends before this test, or "". A limit ends a run, it never keeps one from starting.
+
+    A test only starts when the requests that are left cover it: half a load test looks like a target
+    that throttles. The tests after it are left out too, because they build on the earlier ones.
+    """
+    if not ctx.g.get("enforce_budget", True):
+        return ""
+    if ctx.governor.elapsed >= ctx.g["wall_clock_seconds"]:
+        return f"The limit of {ctx.g['wall_clock_seconds']} seconds was reached"
+    need = test_requests(meta["id"], ctx.cfg)
+    if need > ctx.governor.remaining_requests:
+        return (f"The limit of {ctx.g['request_budget']} requests was reached "
+                f"({ctx.governor.requests_sent} sent, {meta['name']} needs about {need})")
+    return ""
+
+
+def _why_partial(ctx):
+    text = ""
+    if ctx.limit_reached:
+        left_out = sum(1 for s in ctx.skipped if s["reason"] == ctx.limit_reached)
+        text = f"{ctx.limit_reached}. Tests left out: {left_out}, listed under Skipped."
+    if ctx.cut_short:
+        text += f" {ctx.cut_short} was still running when the limit was reached and can be incomplete."
+    return text.strip()
 
 
 def _should_run(ctx, meta):
@@ -221,6 +257,10 @@ def _should_run(ctx, meta):
 
     if not block.get("enabled", False):
         ctx.skip(tid, "disabled")
+        return False
+
+    if meta.get("trips") and ctx.g["trip_budget"] <= 0:
+        ctx.skip(tid, "It has to be blocked to measure anything, and the limit of deliberate blocks is 0")
         return False
 
     if meta["phase"] == 5 and ctx.governor.phase_stopped("phase5"):
@@ -283,6 +323,7 @@ def _assemble(ctx, status, started):
         "run": {
             "status": status,
             "abort_reason": ctx.governor.aborted,
+            "limit_reached": _why_partial(ctx),
             "stopped_phases": ctx.governor.stopped_phases,
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
             "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

@@ -122,14 +122,18 @@ class TestConfig(unittest.TestCase):
         off = [t["id"] for t in config.TEST_REGISTRY if not cfg["tests"][t["id"]]["enabled"]]
         self.assertEqual(off, [], f"these tests are off by default: {off}")
 
-    def test_every_preset_can_afford_its_own_defaults(self):
-        # A preset whose enabled tests cost more than its own budget refuses to run, which reads
-        # to the operator as the probe being broken rather than as a configuration they chose.
+    def test_every_preset_covers_its_own_tests(self):
         for name in config.PRESET_NAMES:
             cfg = config.preset_config(name)
-            cfg["target"]["url"] = "https://example.com/"
-            self.assertEqual(config.validate_config(cfg), [],
-                             f"preset {name} cannot afford its own test selection")
+            estimate = config.estimate_cost(cfg)
+            self.assertLessEqual(estimate["requests"], cfg["global"]["request_budget"], name)
+            self.assertLessEqual(estimate["seconds"], cfg["global"]["wall_clock_seconds"], name)
+
+    def test_a_low_limit_never_keeps_the_probe_from_starting(self):
+        cfg = config.default_config()
+        cfg["target"]["url"] = "https://example.com/"
+        cfg["global"].update({"request_budget": 25, "wall_clock_seconds": 30, "trip_budget": 0})
+        self.assertEqual(config.validate_config(cfg), [])
 
     def test_deadline_must_fit_inside_the_backend_timeout(self):
         cfg = config.default_config()
@@ -775,6 +779,67 @@ class TestNewCharacterisationTests(unittest.TestCase):
         self.assertEqual(ctx.sent, [], "attributing a limit that does not exist must cost nothing")
 
 
+class TestLimits(unittest.TestCase):
+    """A limit ends a run. The run says so, and names every test it left out."""
+
+    def _run(self, fake=None, **limits):
+        from unittest import mock
+        from probe import runner
+        cfg = config.default_config()
+        cfg["target"]["url"] = "https://shop.example.test"
+        cfg["global"].update({"cooldown_between_phases_ms": 0, "pin_resolved_ip": False, **limits})
+        ran = []
+
+        def test_named(test_id):
+            def body(ctx):
+                ran.append(test_id)
+                ctx.governor.requests_sent += config.test_requests(test_id, ctx.cfg)
+                if fake:
+                    fake(test_id, ctx)
+                return {}
+            return body
+
+        with mock.patch.dict(runner.TEST_FUNCS, {t: test_named(t) for t in runner.TEST_FUNCS}), \
+                mock.patch.object(runner, "_post_test_hooks"):
+            return runner.run(cfg, "scan-1"), ran
+
+    def test_the_default_limits_cover_every_test(self):
+        doc, ran = self._run()
+        self.assertEqual((doc["run"]["status"], doc["run"]["limit_reached"], doc["skipped"]), ("complete", "", []))
+        self.assertIn("post_load_health", ran)
+
+    def test_the_run_ends_before_a_test_that_the_requests_do_not_cover(self):
+        doc, ran = self._run(request_budget=450)
+        self.assertEqual(ran[-1], "load_burst")
+        self.assertLessEqual(doc["budget"]["requests_sent"], 450)
+        self.assertEqual(doc["run"]["status"], "partial")
+        left_out = [s["test"] for s in doc["skipped"]]
+        self.assertEqual(left_out[0], "load_concurrency")
+        self.assertIn("post_load_health", left_out, "a cheap test must not run after a gap")
+        self.assertIn("limit of 450 requests", doc["run"]["limit_reached"])
+        self.assertIn(f"Tests left out: {len(left_out)}", doc["run"]["limit_reached"])
+
+    def test_the_time_limit_ends_the_run_and_names_the_test_it_cut_short(self):
+        def slow(test_id, ctx):
+            if test_id == "auth_wall":
+                ctx.governor.started -= 1000
+        doc, ran = self._run(slow)
+        self.assertEqual((ran[-1], doc["run"]["status"]), ("auth_wall", "partial"))
+        self.assertIn("660 seconds", doc["run"]["limit_reached"])
+        self.assertIn(config.TEST_BY_ID["auth_wall"]["name"] + " was still running", doc["run"]["limit_reached"])
+
+    def test_no_deliberate_blocks_leaves_out_the_tests_that_need_one(self):
+        doc, ran = self._run(trip_budget=0)
+        needs_block = {t["id"] for t in config.TEST_REGISTRY if t.get("trips")}
+        self.assertEqual({s["test"] for s in doc["skipped"]}, needs_block)
+        self.assertFalse(needs_block & set(ran))
+        self.assertEqual(doc["run"]["status"], "complete")
+        cfg = config.default_config()
+        whole = config.estimate_cost(cfg)
+        cfg["global"]["trip_budget"] = 0
+        self.assertLess(config.estimate_cost(cfg)["requests"], whole["requests"])
+
+
 class TestUnreachableTarget(unittest.TestCase):
     """A host that never answers used to cost four minutes and come back as partially defended."""
 
@@ -964,11 +1029,10 @@ class TestRegistryIntegrity(unittest.TestCase):
         self.assertEqual(orphans, [], f"implemented but not in the registry, so unreachable: {orphans}")
 
     def test_trips_flag_matches_take_trip_callers(self):
-        # trips=True is what estimate_cost reports as trips_required, and the server refuses a run
-        # whose enabled tests need a deliberate block it has no budget for. A hand-maintained list
-        # would rot the first time somebody added or removed a take_trip() call, and the failure would
-        # be silent in the worst direction: a test that provokes blocks without being counted, or a
-        # run refused for a trip nothing actually takes.
+        # trips=True is what estimate_cost reports as trips_required, and the runner leaves these tests
+        # out when no deliberate block is allowed. A hand-maintained list would rot the first time
+        # somebody added or removed a take_trip() call, and the failure would be silent in the worst
+        # direction: a test that provokes blocks although none is allowed.
         #
         # So the flag is checked against the source rather than trusted. Parsed with ast rather than
         # grepped so that a mention of take_trip in a comment or a docstring does not count.

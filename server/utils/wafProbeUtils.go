@@ -90,26 +90,13 @@ func RunWAFProbeScan(w http.ResponseWriter, r *http.Request) {
 // resolveProbeConfig merges, in order: probe defaults, the target's saved config, an inline
 // override from the request, and the target's saved FFUF auth material.
 func resolveProbeConfig(scopeTargetID, url string, inline json.RawMessage) ([]byte, error) {
-	return resolveProbeConfigForRun(scopeTargetID, url, inline, 1)
+	return resolveProbeConfigForRun(scopeTargetID, url, inline, 0, 1)
 }
 
-// resolveProbeConfigForRun is resolveProbeConfig with the run's endpoint count, so the budgets can be
-// divided before the config reaches the container.
-//
-// WHY THE DIVISION EXISTS. request_budget and trip_budget are enforced only inside the probe
-// container, by a Governor constructed fresh for each `docker exec`. Nothing in Go reads them. So
-// before fan-out, one configured budget meant one scan's worth of cost and the numbers in the modal
-// were true. After fan-out they would silently mean "per endpoint": a 10-endpoint run on the Standard
-// preset would spend 9000 requests and 40 deliberate blocks rather than 900 and 4.
-//
-// Trips are the half that actually matters. A deliberate block is charged against the egress IP's
-// reputation across EVERY target, not just this one, and that cost outlives the run. Multiplying it
-// by the number of endpoints without saying so would spend something the operator cannot get back.
-//
-// So the configured budget is treated as a budget for the RUN and sliced between the endpoints. That
-// matches what an operator means when they type a number into a box marked "budget", and it keeps the
-// figure on screen honest without asking them to do arithmetic.
-func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage, endpointCount int) ([]byte, error) {
+// resolveProbeConfigForRun is resolveProbeConfig for one of the endpoints of a run. The limits of requests
+// and seconds count for each endpoint: every scan needs all of its tests' requests. The limit of deliberate
+// blocks counts for the whole run, because all of them are held against the same IP address.
+func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage, endpoint, endpointCount int) ([]byte, error) {
 	cfg := map[string]interface{}{}
 
 	var saved []byte
@@ -135,8 +122,10 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 	allow, deny := LoadScanScope(scopeTargetID).requestPatterns(url)
 	target["scope"] = map[string]interface{}{"allow": allow, "deny": deny}
 
-	if endpointCount > 1 {
-		divideRunBudgets(cfg, endpointCount)
+	if global, _ := cfg["global"].(map[string]interface{}); global != nil {
+		if total, ok := numberFromConfig(global["trip_budget"]); ok {
+			global["trip_budget"] = shareOfBlocks(total, endpoint, endpointCount)
+		}
 	}
 
 	attachFFUFAuth(scopeTargetID, target)
@@ -156,20 +145,14 @@ func resolveProbeConfigForRun(scopeTargetID, url string, inline json.RawMessage,
 	return json.Marshal(cfg)
 }
 
-// divideRunBudgets slices the run-level budgets into one endpoint's share. Integer division floors,
-// which is the direction that errs towards spending less than the operator authorised rather than
-// more. planProbeRun refuses the run outright when a share would floor to something unusable, so this
-// never has to invent a minimum of its own.
-func divideRunBudgets(cfg map[string]interface{}, endpointCount int) {
-	global, _ := cfg["global"].(map[string]interface{})
-	if global == nil {
-		return
+// shareOfBlocks is how many of the run's deliberate blocks one endpoint may use. The first endpoints get
+// what does not divide evenly. With a share of 0 the probe leaves out the tests that have to be blocked.
+func shareOfBlocks(total, endpoint, endpointCount int) int {
+	share := total / endpointCount
+	if endpoint < total%endpointCount {
+		share++
 	}
-	for _, key := range []string{"request_budget", "trip_budget"} {
-		if n, ok := numberFromConfig(global[key]); ok {
-			global[key] = n / endpointCount
-		}
-	}
+	return share
 }
 
 // numberFromConfig reads a config number that may have arrived as a JSON float, an int, or a string.
@@ -205,30 +188,18 @@ type probeEstimate struct {
 	Requests     int `json:"requests"`
 	Seconds      int `json:"seconds"`
 	TestsEnabled int `json:"tests_enabled"`
-	// How many of the enabled tests deliberately provoke a block, reported by the container because
-	// that is where the knowledge lives: a test needs a trip when its implementation calls
-	// governor.take_trip(), and re-deriving that list in Go is exactly the mistake that made an
-	// earlier version of planProbeRun invent a request floor the container disagreed with.
-	//
-	// Zero is the common and correct case. The passive and safe presets both ship trip_budget 0 AND
-	// disable every trip-taking test, so for them a budget of zero has nothing to skip.
-	TripsRequired int `json:"trips_required"`
 }
 
 // estimateProbeCost asks the probe container what one scan of this config would cost, and whether
 // it would accept it at all.
 //
 // The server deliberately does not reimplement these rules. The container's validate_config refuses
-// a run for reasons that live entirely in its own schema: the request estimate exceeding
-// request_budget, the seconds estimate exceeding wall_clock_seconds, wall clock not fitting inside
-// the backend timeout, no tests enabled, an enabled-but-empty attribution header. An earlier version
-// of this function guessed a flat floor of 60 requests per endpoint; the Standard preset actually
-// needs 667, so every scan in a divided run was refused with "enabled tests need about 667 requests
-// but the budget is 200" while the planner reported the run as fine. Asking the component that
+// a run for reasons that live entirely in its own schema: wall clock not fitting inside the backend
+// timeout, no tests enabled, an enabled-but-empty attribution header. Asking the component that
 // enforces the rules is the only version of this check that cannot drift from them.
 //
-// Pass the config exactly as the scan will receive it, budget division included, or this validates
-// something the run will not use.
+// A limit that is lower than the estimate is not one of them. The probe stops when it reaches a limit
+// and lists the tests it left out.
 func estimateProbeCost(cfgJSON []byte) (probeEstimate, []string, error) {
 	var est struct {
 		Estimate probeEstimate `json:"estimate"`
@@ -251,69 +222,14 @@ func estimateProbeCost(cfgJSON []byte) (probeEstimate, []string, error) {
 	return est.Estimate, est.Problems, nil
 }
 
-// tripBudgetProblem decides whether a run's trip budget leaves it unable to do what it was
-// configured to do, returning the operator-facing reason or "" when the run is fine.
-//
-// Pure, and separated from planProbeRun for the same reason BuildFlowEndpointList is: the alternative
-// is a rule that can only be exercised by starting a real probe against a live bug bounty target,
-// which is a rule nobody will ever check. Its whole test matrix is in wafProbeUtils_test.go.
-//
-// perScanTrips is the share ONE scan receives, already divided. totalTrips is the operator's
-// undivided figure, needed only so the message can quote what they actually typed.
-//
-// A BUDGET OF ZERO IS NOT AN ERROR BY ITSELF, and treating it as one was a bug that made the two
-// presets most appropriate for a live bug bounty target impossible to run at all. Zero is a
-// deliberate instruction to provoke no blocks, which is the correct posture when a block is charged
-// against the egress IP's reputation across every target and outlives the run. It is also exactly
-// what the passive and safe presets ship: each sets trip_budget 0 AND disables every trip-taking
-// test, so nothing is skipped and the config is entirely coherent. The container agrees, returning no
-// problems and running the scan happily. The old guard refused all of it, and on a single endpoint it
-// did so while claiming the budget had been "split across 1 endpoints" and advising the operator to
-// select fewer than one endpoint.
-func tripBudgetProblem(perScanTrips, totalTrips, endpointCount, tripsRequired, testsEnabled int) string {
-	if perScanTrips >= 1 {
-		return ""
-	}
-
-	// The division surprise: deliberate blocks were authorised and the split floored the share to
-	// nothing. Only reachable above one endpoint, because with a single endpoint nothing is divided
-	// and the share IS the total, so the "split across" wording is always true when it prints.
-	if totalTrips >= 1 {
-		return fmt.Sprintf(
-			"the limit of %d blocked requests for %d endpoints gives 0 each, so some tests would be "+
-				"skipped. Raise it to at least %d or select fewer endpoints",
-			totalTrips, endpointCount, endpointCount)
-	}
-
-	// The incoherent config: no blocks authorised, yet tests enabled whose entire purpose is to
-	// provoke one. Each would skip itself and the run would report them as untested rather than as
-	// unaffordable, which is the silent-nothing result worth refusing. Kept separate from the case
-	// above because the remedy differs: raise the budget, or turn those tests off and accept that this
-	// run cannot classify the WAF.
-	if tripsRequired > 0 {
-		return fmt.Sprintf(
-			"the limit of blocked requests is 0, but %d of the %d selected tests need to be blocked to "+
-				"measure anything. Raise it to at least %d, or turn these tests off. The firewall then "+
-				"cannot be identified",
-			tripsRequired, testsEnabled, endpointCount)
-	}
-
-	return ""
-}
-
 // planProbeRun validates the selected endpoints and works out what the run will cost.
 //
-// Two checks, both of which exist because the failure they prevent is expensive and silent.
-//
-// FIRST, every endpoint must be one the manual crawl actually recorded returning 200. This replaces the
+// Every endpoint must be one the manual crawl actually recorded returning 200. This replaces the
 // old guard, which required the url to equal the scope target's own url exactly and therefore made
 // adjacent hosts unprobeable - the single thing this feature is for. Sourcing from the crawl is a
 // stronger check than the one it replaces, not a weaker one: an arbitrary url can no longer be posted to
 // this endpoint at all. Endpoints that are not in scope are left out, as in the picker, which does not
 // show them: a saved selection can hold one whose host was in scope when it was chosen.
-//
-// SECOND, the run-level budget has to divide into shares that can still do something. Refusing here
-// with a number the operator can act on is better than running ten scans that each give up early.
 func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline json.RawMessage) ([]probeRunEndpoint, probeEstimate, error) {
 	var est probeEstimate
 	if len(requested) == 0 {
@@ -369,82 +285,16 @@ func planProbeRun(scopeTargetID string, requested []probeRunEndpoint, inline jso
 		return nil, est, fmt.Errorf("none of the selected endpoints can be used")
 	}
 
-	n := len(planned)
-
-	// Resolve the config exactly as the first scan will receive it, budget division included, and
-	// let the container rule on that. Validating an undivided config would pass a run whose scans
-	// are then refused one by one, which is the failure this replaced.
-	effective, err := resolveProbeConfigForRun(scopeTargetID, planned[0].URL, inline, n)
+	effective, err := resolveProbeConfigForRun(scopeTargetID, planned[0].URL, inline, 0, len(planned))
 	if err != nil {
 		return nil, est, err
 	}
-	var probe struct {
-		Global map[string]interface{} `json:"global"`
-	}
-	_ = json.Unmarshal(effective, &probe)
-
-	// The undivided config, read only so the error messages can quote the totals the operator
-	// actually set. Multiplying a share back up does not recover them: integer division floors, so
-	// a trip_budget of 3 across 6 endpoints is a share of 0, and 0*6 would report the total as 0.
-	totals := map[string]interface{}{}
-	if undivided, err := resolveProbeConfigForRun(scopeTargetID, planned[0].URL, inline, 1); err == nil {
-		var whole struct {
-			Global map[string]interface{} `json:"global"`
-		}
-		if json.Unmarshal(undivided, &whole) == nil {
-			totals = whole.Global
-		}
-	}
-
 	est, problems, err := estimateProbeCost(effective)
 	if err != nil {
 		return nil, est, err
 	}
 	if len(problems) > 0 {
-		// The container's own words, which name the failing knob and its numbers. What the operator
-		// still cannot see from those is that the number being complained about is a share: they set
-		// a total and the run divided it. So name the division and the total that would clear it.
-		msg := strings.Join(problems, "; ")
-		if n == 1 {
-			return nil, est, fmt.Errorf("the probe cannot start: %s", msg)
-		}
-		detail := fmt.Sprintf(
-			"the request limit is shared by the %d selected endpoints, so each one gets 1/%d of it",
-			n, n)
-		perScan, okShare := numberFromConfig(probe.Global["request_budget"])
-		if total, ok := numberFromConfig(totals["request_budget"]); ok && okShare && est.Requests > 0 {
-			detail = fmt.Sprintf(
-				"the request limit of %d is shared by the %d selected endpoints, so each one gets %d. The %d "+
-					"selected tests need about %d each, so set the limit to at least %d",
-				total, n, perScan, est.TestsEnabled, est.Requests, est.Requests*n)
-		}
-		return nil, est, fmt.Errorf("the probe cannot start: %s. %s. Raise the limit, turn tests off or select fewer endpoints", msg, detail)
-	}
-
-	// Not a container rule: trip_budget is not one of the things validate_config refuses over, and the
-	// container handles a budget of zero perfectly well - take_trip returns False, the test skips
-	// itself, and the run reports it as skipped. This is a framework guard against a run that would
-	// come back having measured nothing it was asked to measure.
-	//
-	// A TRIP BUDGET OF ZERO IS NOT BY ITSELF AN ERROR, and treating it as one was a bug that made the
-	// two presets most appropriate for a live bug bounty target impossible to run at all. Zero is a
-	// deliberate instruction to provoke no blocks, which is the right posture when a block is charged
-	// against the egress IP's reputation across every target and outlives the run. It is also what
-	// passive and safe both ship: each sets trip_budget 0 and disables every trip-taking test, so
-	// there is nothing left to skip and the config is entirely coherent. The old guard refused all of
-	// them, and on a single endpoint it did so while claiming the budget had been "split across 1
-	// endpoints" and advising the operator to select fewer than one.
-	//
-	// probe.Global is the resolved config for ONE scan, so its value is already the per-scan share.
-	// Dividing by n here would divide a second time.
-	if perScanTrips, ok := numberFromConfig(probe.Global["trip_budget"]); ok {
-		totalTrips, hasTotal := numberFromConfig(totals["trip_budget"])
-		if !hasTotal {
-			totalTrips = perScanTrips
-		}
-		if problem := tripBudgetProblem(perScanTrips, totalTrips, n, est.TripsRequired, est.TestsEnabled); problem != "" {
-			return nil, est, fmt.Errorf("%s", problem)
-		}
+		return nil, est, fmt.Errorf("the probe cannot start: %s", strings.Join(problems, "; "))
 	}
 
 	return planned, est, nil
@@ -497,8 +347,8 @@ func RunWAFProbeMultiScan(w http.ResponseWriter, r *http.Request) {
 	}
 	batch := make([]queued, 0, len(planned))
 
-	for _, ep := range planned {
-		cfgJSON, err := resolveProbeConfigForRun(payload.ScopeTargetID, ep.URL, payload.Config, len(planned))
+	for i, ep := range planned {
+		cfgJSON, err := resolveProbeConfigForRun(payload.ScopeTargetID, ep.URL, payload.Config, i, len(planned))
 		if err != nil {
 			http.Error(w, "The settings of the probe could not be read: "+err.Error(), http.StatusInternalServerError)
 			return
