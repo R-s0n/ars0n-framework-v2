@@ -6,7 +6,7 @@ summary: The last merge before you choose targets.
 
 ## What this step is for
 
-The final merge and probe before you choose targets.
+The final merge and probe before you choose targets. Consolidate builds the list from the newest finished run of each tool and records a snapshot so new, returned and gone subdomains stay tracked in history (see [New and gone](../new-and-gone.md)).
 
 ## What it needs
 

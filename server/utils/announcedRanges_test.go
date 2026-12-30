@@ -105,11 +105,6 @@ func TestAnnouncedRangesJoinTheRangesOfTheTools(t *testing.T) {
 		"203.0.113.0/28 AS64501 Example Shop NL net",
 	}, "Metabigor")
 
-	// A second scan in which RIPEstat is the only one left to list a range that Metabigor found before.
-	again := uuid.New().String()
-	companyMustExec(t, ctx, `INSERT INTO metabigor_company_scans (scan_id, scope_target_id, company_name, status, created_at) VALUES ($1, $2, 'Example', 'success', now() + interval '1 hour')`, again, target)
-	companyMustExec(t, ctx, `INSERT INTO metabigor_network_ranges (scan_id, cidr_block, asn, scan_type) VALUES
-		($1, '203.0.113.0/28', 'AS64501', 'ripestat'), ($1, '198.51.100.0/24', 'AS64502', 'net')`, again)
 	if _, err := ConsolidateNetworkRanges(target); err != nil {
 		t.Fatal(err)
 	}
@@ -142,4 +137,18 @@ func TestAnnouncedRangesJoinTheRangesOfTheTools(t *testing.T) {
 	if got := sources(); len(got) != 5 || strings.HasPrefix(got[0], "192.0.2.0/24") {
 		t.Errorf("the range is gone from both scans: %q", got)
 	}
+
+	// A newer Metabigor scan replaces the older Metabigor scan's share in Consolidate (section 2b).
+	again := uuid.New().String()
+	companyMustExec(t, ctx, `INSERT INTO metabigor_company_scans (scan_id, scope_target_id, company_name, status, created_at) VALUES ($1, $2, 'Example', 'success', now() + interval '1 hour')`, again, target)
+	companyMustExec(t, ctx, `INSERT INTO metabigor_network_ranges (scan_id, cidr_block, asn, scan_type) VALUES
+		($1, '203.0.113.0/28', 'AS64501', 'ripestat'), ($1, '198.51.100.0/24', 'AS64502', 'net')`, again)
+	if _, err := ConsolidateNetworkRanges(target); err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, sources(), []string{
+		"192.0.2.0/25 amass_intel",
+		"198.51.100.0/24 metabigor",
+		"203.0.113.0/28 ripestat",
+	}, "consolidated after newer Metabigor scan")
 }

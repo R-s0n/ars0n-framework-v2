@@ -20,6 +20,11 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useOptionalHelpPanel } from '../../contexts/HelpPanelContext';
 import { useLessonStepContext } from '../../contexts/LessonStepContext';
 import { formatCount, formatElapsedClock, normalizeScanStatus } from '../../utils/formatters';
+import {
+  formatFreshDate,
+  formatFreshStepBadge,
+  isAtLeast24HoursAgo,
+} from '../../utils/freshDates';
 
 const PLACEMENT_BY_ID = new Map(WORKFLOW_CARDS.map((p) => [p.id, p]));
 
@@ -653,6 +658,16 @@ export default function ToolCard({
           deprecation)
     );
 
+    const stepFresh = resolvedStepKey ? lessonCtx.assetChanges?.steps?.[resolvedStepKey] : null;
+    const ranInFreshRound = Boolean(stepFresh) && !isLive;
+    const freshHits = (Number(stepFresh?.new) || 0) + (Number(stepFresh?.back) || 0);
+    const isStaleDone =
+      isDone &&
+      !isLive &&
+      !ranInFreshRound &&
+      Boolean(stepProg?.at) &&
+      isAtLeast24HoursAgo(stepProg.at);
+
     let lineText = '';
     if (turnedOff) {
       lineText = '';
@@ -660,6 +675,17 @@ export default function ToolCard({
       lineText = "Skipped. It doesn't count against you.";
     } else if (isNothing) {
       lineText = 'Nothing to test here.';
+    } else if (isDone && !isLive && ranInFreshRound) {
+      lineText =
+        doneResultLine && doneResultLine !== 'Completed'
+          ? `Just now. ${doneResultLine}.`
+          : 'Just now.';
+    } else if (isStaleDone) {
+      const whenStr = formatFreshDate(stepProg.at);
+      lineText =
+        doneResultLine && doneResultLine !== 'Completed'
+          ? `Last run ${whenStr}. ${doneResultLine}.`
+          : `Last run ${whenStr}.`;
     } else if (isDone && !isLive) {
       lineText = doneResultLine;
     } else {
@@ -671,7 +697,7 @@ export default function ToolCard({
         ? structuredActions.views[0]
         : null;
     const overflowItems = [];
-    if (isDone && !isHand && structuredActions?.primary) {
+    if (isDone && !isHand && !isStaleDone && structuredActions?.primary) {
       overflowItems.push({
         id: 'row-run-again',
         group: 'actions',
@@ -729,7 +755,7 @@ export default function ToolCard({
     return (
       <article
         ref={effectiveToolKey ? visibilityRef : undefined}
-        className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}${isLive ? ' is-live' : ''}`}
+        className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}${isLive ? ' is-live' : ''}${ranInFreshRound && freshHits > 0 ? ' is-fresh-hit' : ''}`}
         data-card={cardKey || effectiveToolKey || undefined}
         data-status={effectiveStatus}
         aria-labelledby={displayTitle ? headingId : undefined}
@@ -822,6 +848,16 @@ export default function ToolCard({
           </div>
 
           <div className="af-lesson-step-actions">
+            {ranInFreshRound && (
+              freshHits > 0 ? (
+                <span className="af-fresh-pill">
+                  {formatFreshStepBadge(stepFresh.new || 0, stepFresh.back || 0)}
+                </span>
+              ) : (
+                <span className="af-fresh-nothing">Nothing new</span>
+              )
+            )}
+
             {resolvedStepKey && !isDone && !isLive && !turnedOff && !isNothing && (
               <Button
                 tier="link"
@@ -832,7 +868,7 @@ export default function ToolCard({
               </Button>
             )}
 
-            {!isSkipped && !turnedOff && structuredActions?.primary && (!isDone || isHand) && (
+            {!isSkipped && !turnedOff && structuredActions?.primary && (!isDone || isHand || isStaleDone) && (
               <Button
                 tier={!isHand && isNext ? 'primary' : 'secondary'}
                 size="md"
@@ -842,13 +878,13 @@ export default function ToolCard({
                 title={structuredActions.primary.title}
                 onClick={structuredActions.primary.onClick}
               >
-                {structuredActions.primary.label}
+                {isStaleDone ? (isHand ? 'Do it again' : 'Run again') : structuredActions.primary.label}
               </Button>
             )}
 
-            {isHand && resolvedStepKey && !isDone && !isSkipped && !turnedOff && (
+            {isHand && resolvedStepKey && (!isDone || isStaleDone) && !isSkipped && !turnedOff && (
               <Button
-                tier={isNext ? 'primary' : 'secondary'}
+                tier={isNext && !isDone ? 'primary' : 'secondary'}
                 size="md"
                 onClick={() => lessonCtx.setMark(resolvedStepKey, 'done')}
               >

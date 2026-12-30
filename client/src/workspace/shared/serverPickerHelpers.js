@@ -70,6 +70,12 @@ export function titleOf(row) {
   return row?.server?.name || ipOf(row) || row?.name || '';
 }
 
+// For places that show the title alone: one name can answer on two ports.
+export function titleWithPort(row) {
+  const port = row?.server?.name || ipOf(row) ? portOf(row) : '';
+  return port ? `${titleOf(row)}:${port}` : titleOf(row);
+}
+
 function ipParts(ip) {
   const text = String(ip || '').toLowerCase();
   if (!text) return null;

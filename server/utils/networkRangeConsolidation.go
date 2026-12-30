@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5"
@@ -25,22 +26,46 @@ type ConsolidatedNetworkRange struct {
 	ScanType     string `json:"scan_type,omitempty"`
 }
 
-// ConsolidateNetworkRanges consolidates network ranges from Amass Intel and Metabigor sources
-func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange, error) {
-	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Starting network range consolidation for scope target: %s", scopeTargetID)
-
-	// Start a transaction
-	tx, err := dbPool.Begin(context.Background())
-	if err != nil {
-		return nil, fmt.Errorf("failed to start transaction: %v", err)
-	}
-	defer tx.Rollback(context.Background())
-
-	// Unique network ranges by CIDR and ASN
+// CollectNetworkRangesWithSources collects network ranges from the newest finished run of each
+// tool (Amass Intel, Metabigor, and custom tools with gives = 'network_ranges') without writing
+// anything. Returns sorted ConsolidatedNetworkRange rows, canonical CIDR -> sorted unique sources,
+// latest finished tool timestamp, and per-tool finished timestamps.
+func CollectNetworkRangesWithSources(
+	ctx context.Context,
+	q domainSourceQuerier,
+	scopeTargetID string,
+) ([]ConsolidatedNetworkRange, map[string][]string, time.Time, map[string]time.Time, error) {
 	rangeMap := make(map[string]ConsolidatedNetworkRange)
+	sourcesByCIDR := make(map[string]map[string]bool)
+	toolRunAt := make(map[string]time.Time)
+	var latestToolAt time.Time
+
+	recordRunAt := func(tool string, at time.Time) {
+		if at.IsZero() {
+			return
+		}
+		at = at.UTC()
+		if prev, ok := toolRunAt[tool]; !ok || at.After(prev) {
+			toolRunAt[tool] = at
+		}
+		if at.After(latestToolAt) {
+			latestToolAt = at
+		}
+	}
 	add := func(found ConsolidatedNetworkRange) {
+		srcTag := found.Source
 		if found.ScanType == announcedRangesSource {
 			found.Source = announcedRangesSource
+			srcTag = announcedRangesSource
+		}
+		canon := CanonicalAssetKey(AssetKindNetworkRanges, found.CIDRBlock)
+		if canon != "" {
+			if sourcesByCIDR[canon] == nil {
+				sourcesByCIDR[canon] = make(map[string]bool)
+			}
+			if srcTag != "" {
+				sourcesByCIDR[canon][srcTag] = true
+			}
 		}
 		key := found.CIDRBlock + "|" + found.ASN
 		if earlier, seen := rangeMap[key]; seen {
@@ -50,116 +75,187 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 		}
 	}
 
-	// 1. Get network ranges from every successful Amass Intel scan. The Trim window lists the same
-	// scans, so a range that is scanned can always be seen and removed there.
-	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Fetching Amass Intel network ranges...")
-	amassRows, err := tx.Query(context.Background(), `
-		SELECT inr.id, inr.cidr_block, COALESCE(inr.asn, ''), COALESCE(inr.organization, ''),
-			COALESCE(inr.description, ''), COALESCE(inr.country, ''), inr.scan_type
-		FROM intel_network_ranges inr
-		JOIN amass_intel_scans ais ON inr.scan_id = ais.scan_id
-		WHERE ais.scope_target_id = $1 AND ais.status = 'success'
-		ORDER BY ais.created_at DESC`, scopeTargetID)
-
-	if err != nil {
-		log.Printf("[NETWORK-CONSOLIDATION] [ERROR] Failed to get Amass Intel network ranges: %v", err)
-	} else {
-		defer amassRows.Close()
-		for amassRows.Next() {
-			found := ConsolidatedNetworkRange{Source: "amass_intel"}
-			if err := amassRows.Scan(&found.ID, &found.CIDRBlock, &found.ASN, &found.Organization,
-				&found.Description, &found.Country, &found.ScanType); err == nil {
-				add(found)
-			}
+	// 1. Newest finished Amass Intel scan ('success' or 'completed').
+	var amassScanID string
+	var amassAt *time.Time
+	aMeta, aErr := q.Query(ctx, `
+		SELECT scan_id::text, COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+		FROM amass_intel_scans
+		WHERE scope_target_id = $1 AND status IN ('success', 'completed')
+		ORDER BY created_at DESC, scan_id DESC
+		LIMIT 1`, scopeTargetID)
+	if aErr == nil {
+		if aMeta.Next() {
+			_ = aMeta.Scan(&amassScanID, &amassAt)
 		}
+		aMeta.Close()
 	}
-
-	// 2. Get network ranges from every successful Metabigor scan
-	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Fetching Metabigor network ranges...")
-	metabigorRows, err := tx.Query(context.Background(), `
-		SELECT mnr.id, mnr.cidr_block, COALESCE(mnr.asn, ''), COALESCE(mnr.organization, ''),
-			COALESCE(mnr.country, ''), mnr.scan_type
-		FROM metabigor_network_ranges mnr
-		JOIN metabigor_company_scans mcs ON mnr.scan_id = mcs.scan_id
-		WHERE mcs.scope_target_id = $1 AND mcs.status = 'success'
-		ORDER BY mcs.created_at DESC`, scopeTargetID)
-
-	if err != nil {
-		log.Printf("[NETWORK-CONSOLIDATION] [ERROR] Failed to get Metabigor network ranges: %v", err)
-	} else {
-		defer metabigorRows.Close()
-		for metabigorRows.Next() {
-			found := ConsolidatedNetworkRange{Source: "metabigor"}
-			if err := metabigorRows.Scan(&found.ID, &found.CIDRBlock, &found.ASN, &found.Organization,
-				&found.Country, &found.ScanType); err == nil {
-				add(found)
-			}
+	if amassScanID != "" {
+		if amassAt != nil {
+			recordRunAt("amass_intel", *amassAt)
 		}
-	}
-
-	// 3. Get network ranges from the newest finished custom tool run per tool_slug with gives = 'network_ranges'
-	customRangeRows, cerr := tx.Query(context.Background(), `
-		SELECT r.tool_slug, i.value
-		FROM custom_tool_items i
-		JOIN (
-			SELECT DISTINCT ON (tool_slug) scan_id, tool_slug
-			FROM custom_tool_runs
-			WHERE scope_target_id = $1::uuid
-			  AND gives = 'network_ranges'
-			  AND status IN ('success', 'partial')
-			ORDER BY tool_slug, created_at DESC
-		) r ON i.scan_id = r.scan_id`, scopeTargetID)
-	if cerr != nil {
-		log.Printf("[NETWORK-CONSOLIDATION] [ERROR] Failed to get custom tool network ranges: %v", cerr)
-	} else {
-		defer customRangeRows.Close()
-		for customRangeRows.Next() {
-			var slug, rawVal string
-			if customRangeRows.Scan(&slug, &rawVal) == nil {
-				_, ipNet, perr := net.ParseCIDR(rawVal)
-				if perr != nil || ipNet == nil {
-					continue
+		amassRows, err := q.Query(ctx, `
+			SELECT id, cidr_block, COALESCE(asn, ''), COALESCE(organization, ''),
+				COALESCE(description, ''), COALESCE(country, ''), COALESCE(scan_type, '')
+			FROM intel_network_ranges
+			WHERE scan_id = $1::uuid`, amassScanID)
+		if err != nil {
+			log.Printf("[NETWORK-CONSOLIDATION] [ERROR] Failed to get Amass Intel network ranges: %v", err)
+		} else {
+			for amassRows.Next() {
+				found := ConsolidatedNetworkRange{Source: "amass_intel"}
+				if err := amassRows.Scan(&found.ID, &found.CIDRBlock, &found.ASN, &found.Organization,
+					&found.Description, &found.Country, &found.ScanType); err == nil {
+					add(found)
 				}
-				add(ConsolidatedNetworkRange{
-					CIDRBlock: ipNet.String(),
-					Source:    "own:" + slug,
-				})
+			}
+			amassRows.Close()
+		}
+	}
+
+	// 2. Newest finished Metabigor scan ('success' or 'completed').
+	var metaScanID string
+	var metaAt *time.Time
+	mMeta, mErr := q.Query(ctx, `
+		SELECT scan_id::text, COALESCE(finished_at, created_at AT TIME ZONE 'UTC')
+		FROM metabigor_company_scans
+		WHERE scope_target_id = $1 AND status IN ('success', 'completed')
+		ORDER BY created_at DESC, scan_id DESC
+		LIMIT 1`, scopeTargetID)
+	if mErr == nil {
+		if mMeta.Next() {
+			_ = mMeta.Scan(&metaScanID, &metaAt)
+		}
+		mMeta.Close()
+	}
+	if metaScanID != "" {
+		if metaAt != nil {
+			recordRunAt("metabigor", *metaAt)
+		}
+		metabigorRows, err := q.Query(ctx, `
+			SELECT id, cidr_block, COALESCE(asn, ''), COALESCE(organization, ''),
+				COALESCE(country, ''), COALESCE(scan_type, '')
+			FROM metabigor_network_ranges
+			WHERE scan_id = $1::uuid`, metaScanID)
+		if err != nil {
+			log.Printf("[NETWORK-CONSOLIDATION] [ERROR] Failed to get Metabigor network ranges: %v", err)
+		} else {
+			for metabigorRows.Next() {
+				found := ConsolidatedNetworkRange{Source: "metabigor"}
+				if err := metabigorRows.Scan(&found.ID, &found.CIDRBlock, &found.ASN, &found.Organization,
+					&found.Country, &found.ScanType); err == nil {
+					add(found)
+				}
+			}
+			metabigorRows.Close()
+		}
+	}
+
+	// 3. Newest finished custom tool run per tool_slug with gives = 'network_ranges'.
+	customRunRows, crErr := q.Query(ctx, `
+		SELECT DISTINCT ON (tool_slug) scan_id::text, tool_slug, COALESCE(finished_at, created_at)
+		FROM custom_tool_runs
+		WHERE scope_target_id = $1::uuid
+		  AND gives = 'network_ranges'
+		  AND status IN ('success', 'partial')
+		ORDER BY tool_slug, created_at DESC, scan_id DESC`, scopeTargetID)
+	if crErr == nil {
+		type crInfo struct {
+			scanID string
+			slug   string
+		}
+		var runs []crInfo
+		for customRunRows.Next() {
+			var sid, slug string
+			var createdAt time.Time
+			if customRunRows.Scan(&sid, &slug, &createdAt) == nil {
+				recordRunAt("own:"+slug, createdAt)
+				runs = append(runs, crInfo{scanID: sid, slug: slug})
+			}
+		}
+		customRunRows.Close()
+		if len(runs) > 0 {
+			scanIDs := make([]string, len(runs))
+			slugByScan := make(map[string]string, len(runs))
+			for i, r := range runs {
+				scanIDs[i] = r.scanID
+				slugByScan[r.scanID] = "own:" + r.slug
+			}
+			itemRows, iErr := q.Query(ctx, `
+				SELECT scan_id::text, value
+				FROM custom_tool_items
+				WHERE scan_id = ANY($1::uuid[])`, scanIDs)
+			if iErr == nil {
+				for itemRows.Next() {
+					var sid, rawVal string
+					if itemRows.Scan(&sid, &rawVal) == nil {
+						_, ipNet, perr := net.ParseCIDR(rawVal)
+						if perr != nil || ipNet == nil {
+							continue
+						}
+						add(ConsolidatedNetworkRange{
+							CIDRBlock: ipNet.String(),
+							Source:    slugByScan[sid],
+						})
+					}
+				}
+				itemRows.Close()
 			}
 		}
 	}
 
-	// Convert to sorted slice
-	var consolidatedRanges []ConsolidatedNetworkRange
+	consolidatedRanges := make([]ConsolidatedNetworkRange, 0, len(rangeMap))
 	for _, networkRange := range rangeMap {
 		consolidatedRanges = append(consolidatedRanges, networkRange)
 	}
-
-	// Sort by CIDR block for consistent ordering
 	sort.Slice(consolidatedRanges, func(i, j int) bool {
-		// Try to parse as IP networks for proper sorting
 		_, netA, errA := net.ParseCIDR(consolidatedRanges[i].CIDRBlock)
 		_, netB, errB := net.ParseCIDR(consolidatedRanges[j].CIDRBlock)
-
 		if errA != nil || errB != nil {
-			// Fall back to string comparison if parsing fails
 			return consolidatedRanges[i].CIDRBlock < consolidatedRanges[j].CIDRBlock
 		}
-
-		// Compare by network address
 		return netA.String() < netB.String()
 	})
 
+	srcOut := make(map[string][]string, len(sourcesByCIDR))
+	for cidr, set := range sourcesByCIDR {
+		srcs := make([]string, 0, len(set))
+		for s := range set {
+			srcs = append(srcs, s)
+		}
+		sort.Strings(srcs)
+		srcOut[cidr] = srcs
+	}
+	return consolidatedRanges, srcOut, latestToolAt, toolRunAt, nil
+}
+
+// ConsolidateNetworkRanges consolidates network ranges from the newest finished run of each
+// source and records an asset snapshot in the same transaction.
+func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange, error) {
+	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Starting network range consolidation for scope target: %s", scopeTargetID)
+	ctx := context.Background()
+
+	tx, err := dbPool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to start transaction: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	consolidatedRanges, sourcesByCIDR, latestToolAt, _, err := CollectNetworkRangesWithSources(ctx, tx, scopeTargetID)
+	if err != nil {
+		return nil, err
+	}
+
 	log.Printf("[NETWORK-CONSOLIDATION] [INFO] Total unique network ranges found: %d", len(consolidatedRanges))
 
-	// Clear old consolidated network ranges and insert new ones
-	_, err = tx.Exec(context.Background(), `DELETE FROM consolidated_network_ranges WHERE scope_target_id = $1`, scopeTargetID)
+	_, err = tx.Exec(ctx, `DELETE FROM consolidated_network_ranges WHERE scope_target_id = $1`, scopeTargetID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete old consolidated network ranges: %v", err)
 	}
 
 	for _, networkRange := range consolidatedRanges {
-		_, err = tx.Exec(context.Background(), `
-			INSERT INTO consolidated_network_ranges (scope_target_id, cidr_block, asn, organization, description, country, source, scan_type) 
+		_, err = tx.Exec(ctx, `
+			INSERT INTO consolidated_network_ranges (scope_target_id, cidr_block, asn, organization, description, country, source, scan_type)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (scope_target_id, cidr_block, source) DO UPDATE SET
 				asn = EXCLUDED.asn,
@@ -174,10 +270,22 @@ func ConsolidateNetworkRanges(scopeTargetID string) ([]ConsolidatedNetworkRange,
 		}
 	}
 
-	if err = tx.Commit(context.Background()); err != nil {
+	snapEntries := make([]AssetSnapshotEntry, 0, len(sourcesByCIDR))
+	for cidr, srcs := range sourcesByCIDR {
+		snapEntries = append(snapEntries, AssetSnapshotEntry{
+			Item:    cidr,
+			Label:   cidr,
+			FoundBy: srcs,
+		})
+	}
+	if _, _, err := RecordAssetSnapshotTx(ctx, tx, scopeTargetID, AssetKindNetworkRanges, snapEntries, time.Now().UTC(), latestToolAt); err != nil {
+		return nil, fmt.Errorf("failed to record network ranges snapshot: %v", err)
+	}
+
+	if err = tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %v", err)
 	}
-	RecordServerStepDone(context.Background(), scopeTargetID, "company/network-ranges/consolidate")
+	RecordServerStepDone(ctx, scopeTargetID, "company/network-ranges/consolidate")
 
 	return consolidatedRanges, nil
 }
@@ -280,20 +388,31 @@ func trimNetworkRangesOfScan(ctx context.Context, src networkRangeSource, scanID
 }
 
 // dropTrimmedConsolidatedRanges takes the given ranges out of the consolidated list, which is what
-// the port scan reads, unless a scan still holds them.
+// the port scan reads, unless the newest finished scan of another tool still holds them.
+// Any range that leaves the consolidated list is also closed with removed_at in asset_history.
 func dropTrimmedConsolidatedRanges(ctx context.Context, tx pgx.Tx, scopeTargetID string, cidrs []string) error {
-	_, err := tx.Exec(ctx, `
+	rows, err := tx.Query(ctx, `
 		DELETE FROM consolidated_network_ranges c
 		WHERE c.scope_target_id = $1 AND c.cidr_block = ANY($2)
 		AND NOT EXISTS (
 			SELECT 1 FROM intel_network_ranges r JOIN amass_intel_scans s ON r.scan_id = s.scan_id
-			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block)
+			WHERE s.scope_target_id = $1 AND `+LatestFinishedScanFilter("amass_intel_scans", "s")+` AND r.cidr_block = c.cidr_block)
 		AND NOT EXISTS (
 			SELECT 1 FROM metabigor_network_ranges r JOIN metabigor_company_scans s ON r.scan_id = s.scan_id
-			WHERE s.scope_target_id = $1 AND s.status = 'success' AND r.cidr_block = c.cidr_block)`,
+			WHERE s.scope_target_id = $1 AND `+LatestFinishedScanFilter("metabigor_company_scans", "s")+` AND r.cidr_block = c.cidr_block)
+		RETURNING c.cidr_block`,
 		scopeTargetID, cidrs)
 	if err != nil {
 		return fmt.Errorf("remove the trimmed ranges from the consolidated list: %w", err)
+	}
+	removed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("collect removed ranges: %w", err)
+	}
+	if len(removed) > 0 {
+		if merr := MarkAssetHistoryRemovedTx(ctx, tx, scopeTargetID, AssetKindNetworkRanges, removed); merr != nil {
+			return fmt.Errorf("mark trimmed ranges removed in history: %w", merr)
+		}
 	}
 	return nil
 }

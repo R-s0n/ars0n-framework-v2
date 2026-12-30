@@ -7,7 +7,7 @@ summary: Questions, mechanisms, objects and threats.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **13** (from 830 registered API bindings).
+Total endpoints in this group: **13** (from 833 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |

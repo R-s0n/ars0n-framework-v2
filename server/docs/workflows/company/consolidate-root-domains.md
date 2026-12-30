@@ -6,7 +6,7 @@ summary: Merge every domain and keep the ones that belong to the company.
 
 ## What this step is for
 
-Merge every root domain from [Root domains (no API key)](./root-domains-no-key.md) and [Root domains (API key)](./root-domains-api-key.md), investigate them and create wildcard targets.
+Merge every root domain from [Root domains (no API key)](./root-domains-no-key.md) and [Root domains (API key)](./root-domains-api-key.md), investigate them and create wildcard targets. The consolidated list holds what the newest finished run of each source found; items that leave stay in the target's history (see [New and gone](../new-and-gone.md)).
 
 ## What it needs
 

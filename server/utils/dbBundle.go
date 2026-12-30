@@ -1496,6 +1496,21 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 	seenTables := map[string]bool{}
 	deferred := map[string][]json.RawMessage{}
 
+	// Capture targets that ALREADY have asset snapshots before this import starts so re-importing
+	// a bundle never overwrites or mixes two asset histories for the same target.
+	existingSnapshotTargets := map[string]bool{}
+	if schema.importableTables["asset_snapshots"] {
+		if sRows, serr := tx.Query(ctx, `SELECT DISTINCT scope_target_id::text FROM asset_snapshots`); serr == nil {
+			for sRows.Next() {
+				var tid string
+				if sRows.Scan(&tid) == nil && tid != "" {
+					existingSnapshotTargets[tid] = true
+				}
+			}
+			sRows.Close()
+		}
+	}
+
 	dec := json.NewDecoder(jsonStream)
 	if t, terr := dec.Token(); terr != nil || t != json.Delim('{') {
 		return 0, 0, 0, 0, 0, fmt.Errorf("bundle is not a JSON object")
@@ -1564,7 +1579,7 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 					continue
 				}
 
-				n, fail, skip, ferr := streamImportTable(ctx, tx, schema, table, dec, read)
+				n, fail, skip, ferr := streamImportTable(ctx, tx, schema, table, dec, read, existingSnapshotTargets)
 				records += n
 				failed += fail
 				skipped += skip
@@ -1614,7 +1629,11 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 			defNames = append(defNames, t)
 		}
 		for _, table := range topologicalSortTables(schema, defNames) {
-			n, fail, skip, ferr := importBundleTableWithMode(ctx, tx, schema, table, deferred[table], replicaMode)
+			rowsToLoad := deferred[table]
+			if (table == "asset_snapshots" || table == "asset_history") && len(existingSnapshotTargets) > 0 {
+				rowsToLoad, _ = filterOutExistingAssetHistoryRows(rowsToLoad, existingSnapshotTargets)
+			}
+			n, fail, skip, ferr := importBundleTableWithMode(ctx, tx, schema, table, rowsToLoad, replicaMode)
 			records += n
 			failed += fail
 			skipped += skip
@@ -1636,13 +1655,40 @@ func importBundleStreamV2(ctx context.Context, jsonStream io.Reader) (scopeTarge
 // streamImportTable reads one table's JSON array element by element from the decoder and imports it
 // in byte-bounded batches using schema-aware column intersection, so a table of any size costs one
 // batch of memory and omitted NOT NULL DEFAULT columns stay intact across schema upgrades.
-func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, dec *json.Decoder, read map[string]int) (imported int, failed int, skipped int, fatal error) {
+func bundleRowScopeTargetID(raw json.RawMessage) string {
+	var row struct {
+		ScopeTargetID string `json:"scope_target_id"`
+	}
+	if json.Unmarshal(raw, &row) == nil {
+		return row.ScopeTargetID
+	}
+	return ""
+}
+
+func filterOutExistingAssetHistoryRows(rows []json.RawMessage, existing map[string]bool) ([]json.RawMessage, int) {
+	if len(rows) == 0 || len(existing) == 0 {
+		return rows, 0
+	}
+	kept := make([]json.RawMessage, 0, len(rows))
+	skipped := 0
+	for _, r := range rows {
+		if tid := bundleRowScopeTargetID(r); tid != "" && existing[tid] {
+			skipped++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept, skipped
+}
+
+func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, table string, dec *json.Decoder, read map[string]int, existingSnapshotTargets map[string]bool) (imported int, failed int, skipped int, fatal error) {
 	if t, terr := dec.Token(); terr != nil {
 		return 0, 0, 0, brokenOff(terr)
 	} else if t != json.Delim('[') {
 		return 0, 0, 0, fmt.Errorf("table %s is not a JSON array", table)
 	}
 	known := schema != nil && schema.importableTables[table] && !isBundleDeniedTable(table)
+	checkExistingHistory := (table == "asset_snapshots" || table == "asset_history") && len(existingSnapshotTargets) > 0
 
 	batch := make([]json.RawMessage, 0, 256)
 	batchBytes := 0
@@ -1670,6 +1716,11 @@ func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 			skipped++
 			continue
 		}
+		if checkExistingHistory {
+			if tid := bundleRowScopeTargetID(row); tid != "" && existingSnapshotTargets[tid] {
+				continue
+			}
+		}
 		batch = append(batch, row)
 		batchBytes += len(row)
 		if len(batch) >= bundleMaxBatchRows || batchBytes >= bundleMaxBatchBytes {
@@ -1694,7 +1745,7 @@ func streamImportTable(ctx context.Context, tx pgx.Tx, schema *bundleSchema, tab
 	} else {
 		log.Printf("[BUNDLE] imported %d rows into %s", imported, table)
 	}
-	return imported, failed, 0, nil
+	return imported, failed, skipped, nil
 }
 
 // peekBundleVersion reads only export_metadata.version from the front of a bundle stream, so a

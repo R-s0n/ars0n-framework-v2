@@ -70,7 +70,7 @@ func reconSteps(targetType string) []reconStep {
 			{Axis: scanTableAxis("ip_port_scan", "IP and port scan of the network ranges",
 				`run_company_workflow phase:"ip_port_scan"`,
 				[]string{"ip_port_scans"},
-				`SELECT count(*) FROM live_web_servers l JOIN ip_port_scans s ON s.scan_id = l.scan_id WHERE s.scope_target_id = $1`),
+				`SELECT count(*) FROM live_web_servers l JOIN ip_port_scans s ON s.scan_id = l.scan_id WHERE s.scope_target_id = $1 AND `+LatestIPPortScanFilter("s")),
 				Missing: "Web servers that have an address but no known name stay unseen."},
 			{Axis: scanTableAxis("domain_discovery", "Domain discovery",
 				`run_scan tool:"ctl_company" (or securitytrails_company, censys_company, shodan_company, github_recon), then run_company_workflow phase:"consolidate_domains"`,

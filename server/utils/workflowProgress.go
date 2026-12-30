@@ -23,17 +23,19 @@ import (
 // Only the server computes these numbers so the sidebar, overview, lesson page, target chip,
 // and nested workflow tables never disagree.
 type TargetProgress struct {
-	TargetID     string           `json:"target_id"`
-	Type         string           `json:"type"`
-	WorkflowID   *string          `json:"workflow_id"`
-	Percent      int              `json:"percent"`
-	LessonsDone  int              `json:"lessons_done"`
-	LessonsTotal int              `json:"lessons_total"`
-	NextLesson   *NextLessonRef   `json:"next_lesson,omitempty"`
-	Lessons      []LessonProgress `json:"lessons"`
-	rawPercent   float64
-	allDone      bool
-	noneDone     bool
+	TargetID          string              `json:"target_id"`
+	Type              string              `json:"type"`
+	WorkflowID        *string             `json:"workflow_id"`
+	Percent           int                 `json:"percent"`
+	PercentWithoutNew *int                `json:"percent_without_new,omitempty"`
+	Changes           *TargetAssetChanges `json:"changes,omitempty"`
+	LessonsDone       int                 `json:"lessons_done"`
+	LessonsTotal      int                 `json:"lessons_total"`
+	NextLesson        *NextLessonRef      `json:"next_lesson,omitempty"`
+	Lessons           []LessonProgress    `json:"lessons"`
+	rawPercent        float64
+	allDone           bool
+	noneDone          bool
 }
 
 type NextLessonRef struct {
@@ -42,16 +44,20 @@ type NextLessonRef struct {
 }
 
 type LessonProgress struct {
-	Path       string          `json:"path"`
-	Title      string          `json:"title,omitempty"`
-	State      string          `json:"state"` // "open" | "done" | "skipped" | "nothing"
-	Percent    int             `json:"percent"`
-	StepsDone  int             `json:"steps_done"`
-	StepsTotal int             `json:"steps_total"`
-	Steps      []StepProgress  `json:"steps,omitempty"`
-	Nested     *NestedProgress `json:"nested,omitempty"`
-	Locked     bool            `json:"locked,omitempty"`
-	rawPercent float64
+	Path                 string          `json:"path"`
+	Title                string          `json:"title,omitempty"`
+	State                string          `json:"state"` // "open" | "done" | "skipped" | "nothing"
+	Percent              int             `json:"percent"`
+	StepsDone            int             `json:"steps_done"`
+	StepsTotal           int             `json:"steps_total"`
+	Steps                []StepProgress  `json:"steps,omitempty"`
+	Nested               *NestedProgress `json:"nested,omitempty"`
+	Locked               bool            `json:"locked,omitempty"`
+	rawPercent           float64
+	hasWithoutNew        bool
+	rawPercentWithoutNew float64
+	doneWithoutNew       bool
+	countedWithoutNew    bool
 }
 
 type StepProgress struct {
@@ -69,6 +75,8 @@ type NestedProgress struct {
 	Found       int              `json:"found"`
 	Finished    int              `json:"finished"`
 	LeftOut     int              `json:"left_out"`
+	New         int              `json:"new,omitempty"`
+	Gone        int              `json:"gone,omitempty"`
 	WorkflowID  *string          `json:"workflow_id,omitempty"`
 	Percents    []int            `json:"percents,omitempty"`
 	Lessons     []LessonProgress `json:"lessons,omitempty"`
@@ -81,6 +89,12 @@ type ChildProgressSummary struct {
 	LessonsTotal int
 	NextLesson   *NextLessonRef
 	LeftOut      bool
+	Tag          string
+	Gone         bool
+	FirstFound   *time.Time
+	LastFound    *time.Time
+	RemovedAt    *time.Time
+	GoneSince    *time.Time
 }
 
 // Optional test hook that counts SQL queries issued by progress computation.
@@ -189,6 +203,9 @@ type progressBatchData struct {
 	manualCrawlDone  map[string]time.Time                    // targetID -> latest finished crawl with >=1 req
 	consolidateSubAt map[string]time.Time                    // wildcard targetID -> max created_at in consolidated_subdomains
 	dataPresent      map[string]map[string]bool              // targetID -> dataKey -> exists
+
+	// Asset history batch loaded in O(1) grouped queries across all reachable targets.
+	assets *assetProgressBatch
 
 	// Lessons that nested workflows may still unfold on the target being computed. Saving refuses a
 	// workflow past the limit, but an imported database was not saved through that check.
@@ -352,9 +369,10 @@ func (d *progressBatchData) loadServerNames(ctx context.Context, parentIDs []str
 }
 
 type resolvedChildEntry struct {
-	Name     string
-	ItemKey  string
-	TargetID string // empty when discovered candidate not yet added as a scope_target
+	Name         string
+	ItemKey      string
+	TargetID     string // empty when discovered candidate not yet added as a scope_target
+	InCandidates bool
 }
 
 // resolveChildrenForParent matches linked children and discovered candidates using the exact
@@ -429,9 +447,10 @@ func (d *progressBatchData) resolveChildrenForParent(parent targetRowInfo, child
 			continue
 		}
 		mk := d.itemKey(parent.ID, childType, t.ScopeTarget)
+		_, inCand := candKeyToName[mk]
 		seenIDs[t.ID] = true
 		seenKeys[mk] = true
-		out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID})
+		out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID, InCandidates: inCand})
 	}
 	for _, mk := range candKeys {
 		if seenKeys[mk] {
@@ -440,18 +459,19 @@ func (d *progressBatchData) resolveChildrenForParent(parent targetRowInfo, child
 		seenKeys[mk] = true
 		if t, ok := matchedByKey[mk]; ok && !seenIDs[t.ID] {
 			seenIDs[t.ID] = true
-			out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID})
+			out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID, InCandidates: true})
 		} else {
-			out = append(out, resolvedChildEntry{Name: candKeyToName[mk], ItemKey: mk})
+			out = append(out, resolvedChildEntry{Name: candKeyToName[mk], ItemKey: mk, InCandidates: true})
 		}
 	}
 	for mk, t := range matchedByKey {
 		if seenIDs[t.ID] {
 			continue
 		}
+		_, inCand := candKeyToName[mk]
 		seenIDs[t.ID] = true
 		seenKeys[mk] = true
-		out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID})
+		out = append(out, resolvedChildEntry{Name: t.ScopeTarget, ItemKey: mk, TargetID: t.ID, InCandidates: inCand})
 	}
 	return out
 }
@@ -564,7 +584,7 @@ func loadProgressBatch(ctx context.Context, rootIDs []string, user *AuthUser) (*
 			SELECT DISTINCT ips.scope_target_id::text, lws.url
 			  FROM live_web_servers lws
 			  JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-			 WHERE ips.scope_target_id = ANY($1::uuid[]) AND lws.url IS NOT NULL AND lws.url <> ''
+			 WHERE ips.scope_target_id = ANY($1::uuid[]) AND `+LatestIPPortScanFilter("ips")+` AND lws.url IS NOT NULL AND lws.url <> ''
 			 ORDER BY lws.url ASC`, companyIDs)
 		if qerr2 != nil {
 			return nil, qerr2
@@ -658,7 +678,13 @@ func loadProgressBatch(ctx context.Context, rootIDs []string, user *AuthUser) (*
 		return d, nil
 	}
 
-	// 4. Load custom workflows referenced by any reachable target (plus nested workflow_ids).
+	// 4. Load asset history metadata & counts for all reachable targets in O(1) grouped queries.
+	d.assets, err = LoadAssetProgressBatch(ctx, allTargetIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	// 4b. Load custom workflows referenced by any reachable target (plus nested workflow_ids).
 	wfIDSet := map[string]bool{}
 	for _, tid := range allTargetIDs {
 		if wfID := d.targetsByID[tid].WorkflowID; wfID != "" {
@@ -913,7 +939,7 @@ func (d *progressBatchData) loadCompanyBatch(ctx context.Context, companyIDs []s
 		UNION ALL
 		SELECT 'onprem_live_web_servers', ips.scope_target_id::text, MAX(ips.created_at)
 		  FROM live_web_servers lws JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		 WHERE ips.scope_target_id = ANY($1::uuid[]) GROUP BY 2
+		 WHERE ips.scope_target_id = ANY($1::uuid[]) AND `+LatestIPPortScanFilter("ips")+` GROUP BY 2
 		UNION ALL
 		SELECT 'consolidated_root_domains', scope_target_id::text, MAX(created_at)
 		  FROM consolidated_company_domains WHERE scope_target_id = ANY($1::uuid[]) GROUP BY 2
@@ -2011,6 +2037,10 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 	var sumRaw float64
 	lessonsDone := 0
 	lessonsTotal := 0
+	hasNewNested := false
+	var sumRawWithoutNew float64
+	lessonsDoneWithoutNew := 0
+	lessonsTotalWithoutNew := 0
 	var firstOpenUnlocked *NextLessonRef
 	var firstOpenAny *NextLessonRef
 	for _, lp := range lessons {
@@ -2030,6 +2060,22 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 				firstOpenUnlocked = ref
 			}
 		}
+		if lp.hasWithoutNew {
+			hasNewNested = true
+			if lp.countedWithoutNew {
+				lessonsTotalWithoutNew++
+				sumRawWithoutNew += lp.rawPercentWithoutNew
+				if lp.doneWithoutNew {
+					lessonsDoneWithoutNew++
+				}
+			}
+		} else {
+			lessonsTotalWithoutNew++
+			sumRawWithoutNew += lp.rawPercent
+			if lp.State == "done" {
+				lessonsDoneWithoutNew++
+			}
+		}
 	}
 
 	var rawTotal float64
@@ -2045,18 +2091,27 @@ func (d *progressBatchData) evaluateWorkflowOnTarget(
 		nextLesson = firstOpenAny
 	}
 
+	var pctWithoutNew *int
+	if hasNewNested && lessonsTotalWithoutNew > 0 {
+		rawWN := sumRawWithoutNew / float64(lessonsTotalWithoutNew)
+		v := RoundProgressPercent(rawWN, lessonsDoneWithoutNew == lessonsTotalWithoutNew, sumRawWithoutNew == 0)
+		pctWithoutNew = &v
+	}
+
 	res := &TargetProgress{
-		TargetID:     target.ID,
-		Type:         target.Type,
-		WorkflowID:   activeWfID,
-		Percent:      RoundProgressPercent(rawTotal, allDone, noneDone),
-		LessonsDone:  lessonsDone,
-		LessonsTotal: lessonsTotal,
-		NextLesson:   nextLesson,
-		Lessons:      lessons,
-		rawPercent:   rawTotal,
-		allDone:      allDone,
-		noneDone:     noneDone,
+		TargetID:          target.ID,
+		Type:              target.Type,
+		WorkflowID:        activeWfID,
+		Percent:           RoundProgressPercent(rawTotal, allDone, noneDone),
+		PercentWithoutNew: pctWithoutNew,
+		Changes:           d.assets.TargetChanges(target.ID, target.Type),
+		LessonsDone:       lessonsDone,
+		LessonsTotal:      lessonsTotal,
+		NextLesson:        nextLesson,
+		Lessons:           lessons,
+		rawPercent:        rawTotal,
+		allDone:           allDone,
+		noneDone:          noneDone,
 	}
 	return res
 }
@@ -2142,6 +2197,20 @@ func (d *progressBatchData) evaluateNestedCustomWorkflow(
 	return lp, hasRealProgress
 }
 
+func childHistoryKindForType(childType string) string {
+	if strings.EqualFold(childType, "Wildcard") {
+		return AssetKindRootDomains
+	}
+	return AssetKindWebServers
+}
+
+func childHistoryKeyForType(childType, itemKey string) string {
+	if strings.EqualFold(childType, "Wildcard") {
+		return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(itemKey)), "*.")
+	}
+	return itemKey
+}
+
 func (d *progressBatchData) evaluateNestedLesson(
 	parent targetRowInfo,
 	sec effectiveSection,
@@ -2154,15 +2223,31 @@ func (d *progressBatchData) evaluateNestedLesson(
 	children := d.resolveChildrenForParent(parent, nestedDef.ChildType)
 	lessonsEach := d.childWorkflowLessonCount(nestedDef.ChildType, sec.ChildWfID)
 
-	found := len(children)
+	histKind := childHistoryKindForType(nestedDef.ChildType)
+	found := 0
 	finished := 0
 	leftOut := 0
+	goneCount := 0
+	newOpenCount := 0
 	counted := 0
+	countedWN := 0
+	finishedWN := 0
 	var sumRaw float64
+	var sumRawWN float64
 	hasRealProgress := false
-	percents := make([]int, 0, min(found, 40))
+	percents := make([]int, 0, min(len(children), 40))
 
 	for _, ch := range children {
+		hist := d.assets.ItemSummary(parent.ID, histKind, childHistoryKeyForType(nestedDef.ChildType, ch.ItemKey))
+		// Section 5: a linked target whose last stay in history ended and that is no longer a
+		// candidate is gone. It stays openable with its notes/results, but does not count in
+		// found, finished, percent, or percents. A target never seen in history (added by hand)
+		// keeps counting.
+		if !ch.InCandidates && hist != nil && (hist.Gone || hist.Removed) {
+			goneCount++
+			continue
+		}
+		found++
 		if d.isItemLeftOut(parent.ID, nestedDef.StepKey, ch.ItemKey) {
 			leftOut++
 			continue
@@ -2179,6 +2264,18 @@ func (d *progressBatchData) evaluateNestedLesson(
 				if childRaw > 0 {
 					hasRealProgress = true
 				}
+			}
+		}
+		isNewOpen := hist != nil && (hist.Tag == "new" || hist.Tag == "back") && !childDone
+		if isNewOpen {
+			newOpenCount++
+		} else {
+			countedWN++
+			if childDone {
+				finishedWN++
+				sumRawWN += 100.0
+			} else {
+				sumRawWN += childRaw
 			}
 		}
 		if childDone {
@@ -2203,6 +2300,8 @@ func (d *progressBatchData) evaluateNestedLesson(
 		Found:       found,
 		Finished:    finished,
 		LeftOut:     leftOut,
+		New:         newOpenCount,
+		Gone:        goneCount,
 		WorkflowID:  sec.ChildWfID,
 		Percents:    percents,
 	}
@@ -2222,7 +2321,7 @@ func (d *progressBatchData) evaluateNestedLesson(
 	}
 
 	if counted == 0 {
-		if leftOut > 0 {
+		if leftOut > 0 || goneCount > 0 {
 			lp.State = "skipped"
 		} else {
 			lp.State = "open"
@@ -2241,6 +2340,14 @@ func (d *progressBatchData) evaluateNestedLesson(
 		lp.State = "done"
 	} else {
 		lp.State = "open"
+	}
+	if newOpenCount > 0 {
+		lp.hasWithoutNew = true
+		if countedWN > 0 {
+			lp.countedWithoutNew = true
+			lp.rawPercentWithoutNew = sumRawWN / float64(countedWN)
+			lp.doneWithoutNew = finishedWN == countedWN
+		}
 	}
 	return lp, hasRealProgress
 }
@@ -2277,12 +2384,32 @@ func ComputeChildProgressSummaries(
 	out := make(map[string]ChildProgressSummary, len(items))
 
 	defaultLessonsTotal := len(d.sectionsByWf[strings.ToLower(strings.TrimSpace(childType))])
+	histKind := childHistoryKindForType(childType)
+	candSet := map[string]bool{}
+	for _, norm := range d.candidatesByParent[parentID+"|"+childType] {
+		if mk := d.itemKey(parentID, childType, norm); mk != "" {
+			candSet[mk] = true
+		}
+	}
 
 	for _, it := range items {
-		leftOut := d.isItemLeftOut(parentID, stepKey, d.itemKey(parentID, childType, it.Name))
+		mk := d.itemKey(parentID, childType, it.Name)
+		leftOut := d.isItemLeftOut(parentID, stepKey, mk)
 		summary := ChildProgressSummary{
 			LessonsTotal: defaultLessonsTotal,
 			LeftOut:      leftOut,
+		}
+		if hist := d.assets.ItemSummary(parentID, histKind, childHistoryKeyForType(childType, mk)); hist != nil {
+			summary.FirstFound = hist.FirstFound
+			summary.LastFound = hist.LastFound
+			summary.RemovedAt = hist.RemovedAt
+			summary.GoneSince = hist.GoneSince
+			if !candSet[mk] && (hist.Gone || hist.Removed) {
+				summary.Gone = true
+				summary.Tag = "gone"
+			} else if hist.Tag != "gone" {
+				summary.Tag = hist.Tag
+			}
 		}
 		if it.TargetID != nil && *it.TargetID != "" {
 			if cp := d.computeTarget(*it.TargetID, cache, map[string]bool{}); cp != nil {

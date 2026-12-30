@@ -216,6 +216,9 @@ function workflowLabelFor(workflow, ws) {
 function sortChildrenStartedFirst(items) {
   return [...items].sort((a, b) => {
     if (Boolean(a.left_out) !== Boolean(b.left_out)) return a.left_out ? 1 : -1;
+    const freshA = a.tag === 'new' || a.tag === 'back' ? 1 : 0;
+    const freshB = b.tag === 'new' || b.tag === 'back' ? 1 : 0;
+    if (freshA !== freshB) return freshB - freshA;
     const pa = Number(a.percent) || 0;
     const pb = Number(b.percent) || 0;
     if (pa !== pb) return pb - pa;
@@ -726,7 +729,7 @@ export default function WorkflowRail({
     if (!Array.isArray(rawItems)) {
       return <div className="af-rail-more-row">Loading targets…</div>;
     }
-    const activeItems = rawItems.filter((it) => !it.left_out);
+    const activeItems = rawItems.filter((it) => !it.left_out && !it.gone);
     if (activeItems.length === 0) {
       return (
         <button type="button" className="af-rail-more-row" onClick={onOpenFullList}>
@@ -765,6 +768,11 @@ export default function WorkflowRail({
                   <ProgressRing percent={pct} state={ringState} size={18} />
                   <span className="af-rail-row-copy">
                     <span className="af-rail-target-name">{stripProto(ch.name)}</span>{' '}
+                    {(ch.tag === 'new' || ch.tag === 'back') && (
+                      <span className={`af-fresh-tag af-fresh-tag--${ch.tag}`}>
+                        {ch.tag === 'new' ? 'New' : 'Back'}
+                      </span>
+                    )}{' '}
                     <span className="af-rail-row-sub">
                       {ch.target_id ? `${doneLessons} of ${totalLessons} lessons` : 'Not started'}
                     </span>
@@ -1013,8 +1021,10 @@ export default function WorkflowRail({
           ? `Workflow, ${lessonsEach} lessons`
           : `Workflow, ${foundCount} ${childNounFor(childType, foundCount)}`);
 
+    const nestedNewCount = Number(lp?.nested?.new) || 0;
+
     if (mode === 'collapsed') {
-      const label = `${idx} ${sec.title}${locked ? ', locked' : `, ${pct}%`}`;
+      const label = `${idx} ${sec.title}${locked ? ', locked' : `, ${pct}%`}${nestedNewCount > 0 ? `, ${nestedNewCount} new` : ''}`;
       return (
         <a
           key={row.id}
@@ -1077,9 +1087,20 @@ export default function WorkflowRail({
               </span>{' '}
               <span className="af-rail-row-sub is-wf">
                 <NestedLayersIcon size={13} />
+                {nestedNewCount > 0 && mode !== 'strip' && (
+                  <>
+                    <span className="af-fresh-pill">{`${nestedNewCount} new`}</span>{' '}
+                  </>
+                )}
                 <span>{subLabel}</span>
               </span>
             </span>
+            {nestedNewCount > 0 && mode === 'strip' && (
+              <>
+                {' '}
+                <span className="af-fresh-pill">{`${nestedNewCount} new`}</span>
+              </>
+            )}
             {rightText && (
               <>
                 {' '}
@@ -1153,11 +1174,14 @@ export default function WorkflowRail({
             ? `${pct}%`
             : '';
 
+    const lessonNewCount = Number(ws?.lessonNewCounts?.[sec.id]) || 0;
+
     const collapsedAccessibleParts = [idx, sec.title];
     if (locked && needsMeta) collapsedAccessibleParts.push(`locked, ${needsMeta.railHint.toLowerCase()}.`);
     else if (lp?.state === 'skipped') collapsedAccessibleParts.push('Skipped.');
     else if (lp?.state === 'nothing') collapsedAccessibleParts.push('Nothing to do.');
     else if (lp) collapsedAccessibleParts.push(`${pct}%.`);
+    if (lessonNewCount > 0) collapsedAccessibleParts.push(`${lessonNewCount} new.`);
     if (stats.running) collapsedAccessibleParts.push('Running.');
     if (stats.failed > 0) {
       collapsedAccessibleParts.push(stats.failed === 1 ? '1 tool failed.' : `${stats.failed} tools failed.`);
@@ -1234,6 +1258,9 @@ export default function WorkflowRail({
                 {stats.needsSetupChosen === 1 ? '1 tool needs setup.' : `${stats.needsSetupChosen} tools need setup.`}
               </span>{' '}
             </>
+          )}
+          {mode !== 'collapsed' && lessonNewCount > 0 && (
+            <span className="af-fresh-pill">{`${lessonNewCount} new`}</span>
           )}
           {mode !== 'collapsed' && rightText && (
             <span className={`af-rail-row-pct${lp?.state === 'done' ? ' is-done' : ''}`}>

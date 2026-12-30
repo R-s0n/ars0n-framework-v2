@@ -13,6 +13,7 @@ import { useElapsed, useScanActions } from '../scan/useScanState';
 import { buildCancelConfirm, shouldConfirmCancel } from '../scan/cancelRoutes';
 import { formatActivityCancelledLine } from '../scan/activityMapper';
 import { cancelDiscards } from '../data/toolNames';
+import { formatFreshStepBadge } from '../utils/freshDates';
 import {
   countOf,
   formatCount,
@@ -333,6 +334,7 @@ function FinishedJobRow({
   onNavigateHash,
   onSelectTarget,
   onCloseDrawer,
+  freshCounts = null,
 }) {
   const metaParts = [];
   // The reason of a failure can take several lines, so it gets its own line above the time.
@@ -359,12 +361,16 @@ function FinishedJobRow({
   const locationText = [job.scopeTargetLabel, job.sectionLabel].filter(Boolean).join(' \u00b7 ');
   const linkHref = hasSectionRoutes && job.sectionHash ? job.sectionHash : null;
   const isOtherTarget = Boolean(job.scopeTargetId && activeTargetId && job.scopeTargetId !== activeTargetId);
+  const freshLabel = freshCounts ? formatFreshStepBadge(freshCounts.new || 0, freshCounts.back || 0) : '';
 
   return (
     <div className="af-activity-fin" data-finished-key={job.jobKey}>
       <div className="af-activity-row-head">
         <span className="af-activity-job-title">{job.displayTitle}</span>
-        <StatusPill status={job.status} label={job.rawScan?.statusLabel} />
+        <span className="d-inline-flex align-items-center gap-2">
+          {freshLabel && <span className="af-fresh-pill">{freshLabel}</span>}
+          <StatusPill status={job.status} label={job.rawScan?.statusLabel} />
+        </span>
       </div>
       {locationText && (
         linkHref ? (
@@ -567,13 +573,15 @@ export function ActivityButton() {
     activeRunningCount,
     pausedCount,
     anyRunning,
+    unreadNewCount = 0,
   } = activity;
 
   let ariaLabel = 'Activity, nothing running';
-  if (liveCount > 0) {
+  if (liveCount > 0 || unreadNewCount > 0) {
     const parts = [];
     if (activeRunningCount > 0) parts.push(`${activeRunningCount} running`);
     if (pausedCount > 0) parts.push(`${pausedCount} paused`);
+    if (unreadNewCount > 0) parts.push(`${unreadNewCount} new`);
     ariaLabel = `Activity, ${parts.join(', ')}`;
   }
 
@@ -590,6 +598,9 @@ export function ActivityButton() {
       {anyRunning && <span className="af-tb-spin" aria-hidden="true" />}
       {!anyRunning && <i className="bi bi-activity af-tb-phone-ico" aria-hidden="true" />}
       <span className="af-tb-label">Activity</span>
+      {unreadNewCount > 0 && (
+        <span className="af-fresh-pill">{`${formatCount(unreadNewCount)} new`}</span>
+      )}
       {liveCount > 0 && (
         <span className="af-badge af-tb-activity-count">{formatCount(liveCount)}</span>
       )}
@@ -701,12 +712,24 @@ export default function ActivityDrawer() {
     refreshActivity,
     activeRunningCount,
     pausedCount,
+    freshByRun = {},
     activeTarget,
     autoScan,
     onNavigateHash,
     onSelectTarget,
     hasSectionRoutes,
   } = activity;
+
+  const freshCountsForJob = (job) => {
+    if (!job) return null;
+    if (job.runId && freshByRun[`${job.jobKey}:${job.runId}`]) {
+      return freshByRun[`${job.jobKey}:${job.runId}`];
+    }
+    if (job.jobKey && freshByRun[`${job.jobKey}:latest`]) {
+      return freshByRun[`${job.jobKey}:latest`];
+    }
+    return null;
+  };
 
   const headParts = [`${activeRunningCount} running`];
   if (pausedCount > 0) headParts.push(`${pausedCount} paused`);
@@ -857,6 +880,7 @@ export default function ActivityDrawer() {
                       onNavigateHash={onNavigateHash}
                       onSelectTarget={onSelectTarget}
                       onCloseDrawer={closeDrawer}
+                      freshCounts={freshCountsForJob(entry.job)}
                     />
                   )
                 )}

@@ -8,6 +8,11 @@ import { busyLabelFor } from './ActionBar';
 import { toolName } from '../../data/toolNames';
 import { getStepText } from '../../data/lessonText';
 import { useLessonStepContext } from '../../contexts/LessonStepContext';
+import {
+  formatFreshDate,
+  formatFreshStepBadge,
+  isAtLeast24HoursAgo,
+} from '../../utils/freshDates';
 
 function deriveStepState(step) {
   if (step.state) return step.state;
@@ -111,12 +116,26 @@ export default function StepList({
 
           const displayNum = stepProg?.displayNum || idx + 1;
           const resultFound = hasPositiveCountInMeta(step.meta);
+          const stepFresh = stepKey ? lessonCtx.assetChanges?.steps?.[stepKey] : null;
+          const ranInFreshRound = Boolean(stepFresh) && !isLive;
+          const freshHits = (Number(stepFresh?.new) || 0) + (Number(stepFresh?.back) || 0);
+          const isStaleDone =
+            isDone &&
+            !isLive &&
+            !ranInFreshRound &&
+            Boolean(stepProg?.at) &&
+            isAtLeast24HoursAgo(stepProg.at);
 
           let lineText = '';
           if (isSkipped) {
             lineText = "Skipped. It doesn't count against you.";
           } else if (isNothing) {
             lineText = 'Nothing to test here.';
+          } else if (isDone && ranInFreshRound) {
+            lineText = step.meta ? `Just now. ${step.meta}.` : 'Just now.';
+          } else if (isStaleDone) {
+            const whenStr = formatFreshDate(stepProg.at);
+            lineText = step.meta ? `Last run ${whenStr}. ${step.meta}.` : `Last run ${whenStr}.`;
           } else if (isDone && step.meta) {
             lineText = step.meta;
           } else if (step.optional) {
@@ -126,7 +145,7 @@ export default function StepList({
           }
 
           const menuItems = [];
-          if (isDone && !isLive && !isHand && step.action && !step.action.disabled) {
+          if (isDone && !isLive && !isHand && !isStaleDone && step.action && !step.action.disabled) {
             menuItems.push({
               id: 'run-again',
               label: 'Run again',
@@ -144,7 +163,7 @@ export default function StepList({
           return (
             <li
               key={step.key || idx}
-              className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}`}
+              className={`af-lesson-step-row${isMuted ? ' is-muted' : ''}${ranInFreshRound && freshHits > 0 ? ' is-fresh-hit' : ''}`}
               aria-current={isNext || isLive ? 'step' : undefined}
             >
               <div className="af-lesson-step-mainline">
@@ -189,6 +208,16 @@ export default function StepList({
                 </div>
 
                 <div className="af-lesson-step-actions">
+                  {ranInFreshRound && (
+                    freshHits > 0 ? (
+                      <span className="af-fresh-pill">
+                        {formatFreshStepBadge(stepFresh.new || 0, stepFresh.back || 0)}
+                      </span>
+                    ) : (
+                      <span className="af-fresh-nothing">Nothing new</span>
+                    )
+                  )}
+
                   {stepKey && !isDone && !isLive && !isNothing && (
                     <Button
                       tier="link"
@@ -199,7 +228,7 @@ export default function StepList({
                     </Button>
                   )}
 
-                  {!isSkipped && step.action && (!isDone || isHand) && (
+                  {!isSkipped && step.action && (!isDone || isHand || isStaleDone) && (
                     <Button
                       tier={!isHand && isNext ? 'primary' : 'secondary'}
                       size="md"
@@ -209,13 +238,13 @@ export default function StepList({
                       title={step.action.title}
                       onClick={step.action.onClick}
                     >
-                      {actionLabel}
+                      {isStaleDone ? (isHand ? 'Do it again' : 'Run again') : actionLabel}
                     </Button>
                   )}
 
-                  {isHand && stepKey && !isDone && !isSkipped && (
+                  {isHand && stepKey && (!isDone || isStaleDone) && !isSkipped && (
                     <Button
-                      tier={isNext ? 'primary' : 'secondary'}
+                      tier={isNext && !isDone ? 'primary' : 'secondary'}
                       size="md"
                       onClick={() => lessonCtx.setMark(stepKey, 'done')}
                     >

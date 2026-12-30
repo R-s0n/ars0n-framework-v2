@@ -1,11 +1,15 @@
-import React, { useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   Button,
   Callout,
   InlineConfirm,
   SegmentedBar,
+  showToast,
 } from '../../components/ui';
 import Pager from '../../shell/Pager';
+import AssetHistoryChart from './AssetHistoryChart';
+import { cluesOf, titleWithPort } from '../shared/serverPickerHelpers';
+import { formatFreshDate } from '../../utils/freshDates';
 import { useScanStoreContext } from '../../scan/ScanStateProvider';
 import { useScanActions, useScanActivity } from '../../scan/useScanState';
 import { useNow } from '../../scan/useNow';
@@ -158,6 +162,8 @@ export default function OverviewPane({
   const { running: activeRunningList } = useScanActivity();
   const [moreOpen, setMoreOpen] = useState(false);
   const [showAllProblems, setShowAllProblems] = useState(false);
+  const [freshNewTargets, setFreshNewTargets] = useState([]);
+  const [busyNewTargetKey, setBusyNewTargetKey] = useState('');
 
   const orderedSections = useMemo(
     () => (workflow ? orderSections(workflow.sections || []) : []),
@@ -175,6 +181,112 @@ export default function OverviewPane({
     }
     return map;
   }, [progress]);
+
+  // Nested sections that currently have newly discovered or returned targets still open.
+  const nestedWithNew = useMemo(() => {
+    const list = [];
+    for (const lp of progress?.lessons || []) {
+      if (lp?.nested?.over === 'targets' && (Number(lp.nested.new) || 0) > 0) {
+        list.push({
+          sectionId: lp.path,
+          childType: lp.nested.child_type || (lp.path === 'wildcard-workflow' ? 'Wildcard' : 'URL'),
+          count: Number(lp.nested.new) || 0,
+        });
+      }
+    }
+    return list;
+  }, [progress]);
+
+  const nestedWithNewSig = nestedWithNew.map((n) => `${n.sectionId}:${n.childType}:${n.count}`).join('|');
+
+  useEffect(() => {
+    if (!targetId || nestedWithNew.length === 0 || typeof fetch !== 'function') {
+      setFreshNewTargets([]);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all(
+      nestedWithNew.map(async (entry) => {
+        try {
+          const res = await fetch(
+            `/api/scopetarget/${encodeURIComponent(targetId)}/children?type=${encodeURIComponent(entry.childType)}`
+          );
+          if (!res || !res.ok) return { ...entry, items: [] };
+          const data = await res.json();
+          const all = Array.isArray(data?.items) ? data.items : [];
+          const openNew = all
+            .filter(
+              (it) =>
+                (it.tag === 'new' || it.tag === 'back') &&
+                !it.gone &&
+                !it.left_out &&
+                it.status !== 'finished' &&
+                (Number(it.percent) || 0) < 100
+            )
+            .sort((a, b) => {
+              const pa = a.server ? Number(a.server.points) || 0 : -1;
+              const pb = b.server ? Number(b.server.points) || 0 : -1;
+              if (pa !== pb) return pb - pa;
+              return String(a.name || '').localeCompare(String(b.name || ''));
+            });
+          return { ...entry, items: openNew };
+        } catch {
+          return { ...entry, items: [] };
+        }
+      })
+    ).then((groups) => {
+      if (!cancelled) {
+        setFreshNewTargets(groups.filter((g) => g.items.length > 0));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetId, nestedWithNewSig, ws.assetRefreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleOpenNewNestedRow = async (group, row) => {
+    if (!targetId || !row?.name || busyNewTargetKey) return;
+    const rk = `${group.childType}:${row.item_key || row.name}`;
+    setBusyNewTargetKey(rk);
+    try {
+      let childId = row.target_id || null;
+      let address = row.name;
+      if (!childId || !row.linked) {
+        const res = await fetch(`/api/scopetarget/${encodeURIComponent(targetId)}/children`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: group.childType, values: [row.name] }),
+        });
+        if (!res.ok) {
+          const msg = await res.text().catch(() => '');
+          throw new Error(msg || `Could not add ${row.name}`);
+        }
+        const data = await res.json();
+        await ws.fetchScopeTargets?.();
+        const created = (data?.items || data?.targets || []).find((t) => t?.id);
+        if (created?.id) {
+          childId = created.id;
+          address = created.scope_target || row.name;
+        } else if (Array.isArray(data?.created) && data.created.length > 0) {
+          childId = data.created[0];
+        } else if (Array.isArray(data?.reused) && data.reused.length > 0) {
+          childId = data.reused[0];
+        }
+      }
+      if (!childId) return;
+      const found = (ws.scopeTargets || []).find((t) => t.id === childId) || {
+        id: childId,
+        type: group.childType,
+        scope_target: address,
+        parent_id: targetId,
+      };
+      ws.selectTarget?.(found);
+    } catch (err) {
+      showToast({ variant: 'danger', title: err?.message || `Could not open ${row.name}` });
+    } finally {
+      setBusyNewTargetKey('');
+    }
+  };
 
   const targetRunningJobs = useMemo(
     () =>
@@ -371,6 +483,85 @@ export default function OverviewPane({
           </div>
         </header>
       </div>
+
+      {freshNewTargets.map((group) => {
+        const isWildcardGroup = group.childType === 'Wildcard';
+        const totalNew = group.items.length;
+        const shown = group.items.slice(0, 5);
+        const remaining = totalNew - shown.length;
+        const heading = isWildcardGroup
+          ? `${formatCount(totalNew)} new ${totalNew === 1 ? 'root domain' : 'root domains'} to open`
+          : `${formatCount(totalNew)} new ${totalNew === 1 ? 'web server' : 'web servers'} to test`;
+        const showDroppedNote =
+          progress?.percent_without_new === 100 && totalPct < 100;
+
+        return (
+          <section
+            key={`${group.sectionId}:${group.childType}`}
+            className="af-overview-new-card"
+            aria-label={heading}
+            data-testid="overview-new-targets-card"
+          >
+            <div className="af-fresh-banner-head">
+              <div>
+                <h2 className="af-fresh-banner-noun" style={{ margin: 0 }}>
+                  {heading}
+                </h2>
+                {showDroppedNote && (
+                  <p className="af-fresh-banner-sub" style={{ margin: '4px 0 0' }}>
+                    {`That's why this target went from 100% to ${totalPct}%.`}
+                  </p>
+                )}
+              </div>
+              <a href={hrefFor(group.sectionId)} className="af-inline-link">
+                {remaining > 0 ? `See all ${formatCount(totalNew)}` : 'Open list'}
+              </a>
+            </div>
+            <ul className="af-overview-new-list">
+              {shown.map((row) => {
+                const rk = `${group.childType}:${row.item_key || row.name}`;
+                const s = row.server;
+                const clues = cluesOf(row).slice(0, 3).map((c) => c.label);
+                const metaParts = [];
+                if (s?.status) metaParts.push(`HTTP ${s.status}`);
+                if (s?.title) metaParts.push(s.title);
+                if (clues.length > 0) metaParts.push(clues.join(', '));
+                if (metaParts.length === 0 && row.first_found) {
+                  metaParts.push(`Found ${formatFreshDate(row.first_found)}`);
+                }
+                const actionLabel = row.target_id
+                  ? (Number(row.percent) > 0 ? 'Continue' : 'Open')
+                  : isWildcardGroup
+                    ? 'Open'
+                    : 'Test';
+
+                return (
+                  <li key={rk} className="af-overview-new-row">
+                    <span className={`af-fresh-tag af-fresh-tag--${row.tag === 'back' ? 'back' : 'new'}`}>
+                      {row.tag === 'back' ? 'Back' : 'New'}
+                    </span>
+                    <div className="af-overview-new-info">
+                      <span className="af-asset-mono">{isWildcardGroup ? row.name : titleWithPort(row)}</span>
+                      {metaParts.length > 0 && (
+                        <span className="af-fresh-banner-why">{metaParts.join(' \u00b7 ')}</span>
+                      )}
+                    </div>
+                    <Button
+                      tier="primary"
+                      size="sm"
+                      busy={busyNewTargetKey === rk}
+                      busyLabel="Opening..."
+                      onClick={() => handleOpenNewNestedRow(group, row)}
+                    >
+                      {actionLabel}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
 
       {matchingCustomWorkflows.length > 0 && ws.activeTarget && typeof ws.assignTargetWorkflow === 'function' && (
         <div className="af-overview-wf-bar">
@@ -650,6 +841,13 @@ export default function OverviewPane({
           })}
         </div>
       </section>
+
+      <AssetHistoryChart
+        targetId={targetId}
+        targetType={ws.activeTarget?.type}
+        onOpenAssetList={ws.handleOpenAssetListModal}
+        refreshKey={ws.assetRefreshKey || 0}
+      />
 
       <Pager workflow={workflow} sectionId="overview" hrefForSection={ws.hrefForSection} />
     </div>

@@ -7,7 +7,7 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **72** (from 830 registered API bindings).
+Total endpoints in this group: **75** (from 833 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -27,6 +27,9 @@ Total endpoints in this group: **72** (from 830 registered API bindings).
 | `GET` | `/api/scopetarget/{id}/access` | Target viewer, editor, owner, or admin (api:read) |
 | `PUT` | `/api/scopetarget/{id}/access` | Target editor, owner, or admin (api:write) |
 | `POST` | `/api/scopetarget/{id}/activate` | Target editor, owner, or admin (api:write) |
+| `GET` | `/api/scopetarget/{id}/asset-changes` | Target viewer, editor, owner, or admin (api:read) |
+| `GET` | `/api/scopetarget/{id}/asset-scans` | Target viewer, editor, owner, or admin (api:read) |
+| `GET` | `/api/scopetarget/{id}/assets` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scopetarget/{id}/children` | Target viewer, editor, owner, or admin (api:read) |
 | `POST` | `/api/scopetarget/{id}/children` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/scopetarget/{id}/custom-tools/runs` | Target viewer, editor, owner, or admin (api:read) |

@@ -116,13 +116,13 @@ func TestConsolidationReadsSublist3rSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?s)FROM sublist3r_scans\s+WHERE scope_target_id = \$1\s+AND status = '([a-z]+)'`).
+	m := regexp.MustCompile(`(?s)FROM sublist3r_scans\s+WHERE scope_target_id = \$1\s+AND status (?:= '([a-z]+)'|IN \(([^)]+)\))`).
 		FindStringSubmatch(string(src))
 	if m == nil {
 		t.Fatal("could not find the sublist3r query in ConsolidateSubdomains")
 	}
-	if m[1] != "success" {
-		t.Fatalf("ConsolidateSubdomains reads sublist3r rows with status %q; the runner writes 'success'", m[1])
+	if m[1] != "success" && !strings.Contains(m[2], "'success'") {
+		t.Fatalf("ConsolidateSubdomains reads sublist3r rows with %q/%q; the runner writes 'success'", m[1], m[2])
 	}
 	runner, err := os.ReadFile("subdomainScrapingUtils.go")
 	if err != nil {

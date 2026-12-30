@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Google Dorking domain functions
@@ -680,12 +682,12 @@ func clearJSONScanResults(scopeTargetID, tableName string) (int64, error) {
 
 // Live Web Server domain functions
 func GetLiveWebServerDomainsForTool(scopeTargetID string) ([]string, error) {
-	// Get all IP port scans for this scope target
+	// Get live web servers from the newest finished port scan plus any later stopped/partial runs.
 	rows, err := dbPool.Query(context.Background(),
 		`SELECT DISTINCT lws.hostname, lws.url 
 		 FROM live_web_servers lws
 		 JOIN ip_port_scans ips ON lws.scan_id = ips.scan_id
-		 WHERE ips.scope_target_id = $1 AND ips.status = 'success' 
+		 WHERE ips.scope_target_id = $1 AND `+LatestIPPortScanFilter("ips")+`
 		 AND (lws.hostname IS NOT NULL AND lws.hostname != '')
 		 ORDER BY lws.hostname`,
 		scopeTargetID)
@@ -735,26 +737,36 @@ func DeleteLiveWebServerDomainFromTool(scopeTargetID, domainToDelete string) (bo
 
 	// Delete the live web servers on exactly this host. A part of the URL is not enough: trimming
 	// example.com must not take notexample.com or shop.example.com with it.
-	result, err := tx.Exec(context.Background(),
+	delRows, err := tx.Query(context.Background(),
 		`DELETE FROM live_web_servers 
 		 WHERE scan_id IN (
 			 SELECT scan_id FROM ip_port_scans WHERE scope_target_id = $1
 		 ) AND (
 			 hostname = $2 OR
 			 substring(url from '^(?:https?://)?([^/:]+)') = $2
-		 )`,
+		 )
+		 RETURNING url`,
 		scopeTargetID, domainToDelete)
 
 	if err != nil {
 		log.Printf("[DOMAIN-MANAGER] [ERROR] Failed to delete Live Web Server domain: %v", err)
 		return false, err
 	}
+	deletedURLs, err := pgx.CollectRows(delRows, pgx.RowTo[string])
+	if err != nil {
+		log.Printf("[DOMAIN-MANAGER] [ERROR] Failed to collect deleted Live Web Server URLs: %v", err)
+		return false, err
+	}
 
-	rowsAffected := result.RowsAffected()
+	rowsAffected := int64(len(deletedURLs))
 
 	if rowsAffected == 0 {
 		log.Printf("[DOMAIN-MANAGER] [WARNING] Live Web Server domain '%s' not found", domainToDelete)
 		return false, nil
+	}
+
+	if err := MarkAssetHistoryRemovedTx(context.Background(), tx, scopeTargetID, AssetKindWebServers, deletedURLs); err != nil {
+		log.Printf("[DOMAIN-MANAGER] [WARN] Failed to mark deleted Live Web Server URLs removed in history: %v", err)
 	}
 
 	// Commit the transaction
@@ -768,16 +780,35 @@ func DeleteLiveWebServerDomainFromTool(scopeTargetID, domainToDelete string) (bo
 }
 
 func DeleteAllLiveWebServerDomainsFromTool(scopeTargetID string) (int64, error) {
-	result, err := dbPool.Exec(context.Background(),
+	tx, err := dbPool.Begin(context.Background())
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(context.Background())
+
+	delRows, err := tx.Query(context.Background(),
 		`DELETE FROM live_web_servers 
 		 WHERE scan_id IN (
 			 SELECT scan_id FROM ip_port_scans WHERE scope_target_id = $1
-		 )`,
+		 )
+		 RETURNING url`,
 		scopeTargetID)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	deletedURLs, err := pgx.CollectRows(delRows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	if len(deletedURLs) > 0 {
+		if err := MarkAssetHistoryRemovedTx(context.Background(), tx, scopeTargetID, AssetKindWebServers, deletedURLs); err != nil {
+			log.Printf("[DOMAIN-MANAGER] [WARN] Failed to mark deleted Live Web Server URLs removed in history: %v", err)
+		}
+	}
+	if err := tx.Commit(context.Background()); err != nil {
+		return 0, err
+	}
+	return int64(len(deletedURLs)), nil
 }
 
 // Helper functions for live web server domain extraction

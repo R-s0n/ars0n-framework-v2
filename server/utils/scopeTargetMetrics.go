@@ -237,10 +237,41 @@ func GetScopeTargetMetrics(w http.ResponseWriter, r *http.Request) {
 
 	latestRuns := QueryLatestRunsByTarget(ctx, allowedIDs)
 
+	changes := map[string]*TargetAssetChanges{}
+	if rows, err := dbPool.Query(ctx, `SELECT id::text, type FROM scope_targets WHERE type IN ('Company', 'Wildcard')`); err == nil {
+		var changeIDs []string
+		changeTypes := make(map[string]string)
+		for rows.Next() {
+			var id, typ string
+			if rows.Scan(&id, &typ) == nil {
+				if allowedIDs != nil && !allowedIDs[id] {
+					continue
+				}
+				changeIDs = append(changeIDs, id)
+				changeTypes[id] = typ
+			}
+		}
+		rows.Close()
+		if len(changeIDs) > 0 {
+			if batch, berr := LoadAssetProgressBatch(ctx, changeIDs); berr == nil {
+				for _, id := range changeIDs {
+					if ch := batch.TargetChanges(id, changeTypes[id]); ch != nil {
+						changes[id] = ch
+					}
+				}
+			} else {
+				log.Printf("[WARN] scope target metrics (asset changes): %v", berr)
+			}
+		}
+	} else {
+		log.Printf("[WARN] scope target metrics (asset change targets): %v", err)
+	}
+
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"metrics":     metrics,
 		"definitions": scopeMetricDefinitions,
 		"latest_runs": latestRuns,
+		"changes":     changes,
 	})
 }
 
