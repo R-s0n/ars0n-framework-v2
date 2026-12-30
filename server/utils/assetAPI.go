@@ -1048,6 +1048,7 @@ func computeAssetChangesForMapping(
 	}
 
 	// Query compact per-item summary from asset_history in SQL.
+	// found_by goes through text: ARRAY_AGG of arrays makes one array with two dimensions, and [1] of that is NULL.
 	type histInfo struct {
 		label         string
 		minFrom       int
@@ -1072,7 +1073,7 @@ func computeAssetChangesForMapping(
 		       BOOL_OR(to_number IS NOT NULL AND removed_at IS NOT NULL) AS had_rem_close,
 		       MAX(removed_at) AS last_rem_at,
 		       COALESCE(MAX(to_number) FILTER (WHERE to_number IS NOT NULL AND to_number < $4::int), COALESCE(MAX(to_number) FILTER (WHERE to_number IS NOT NULL), 0)) AS last_closed_to,
-		       (ARRAY_AGG(found_by ORDER BY from_number DESC))[1] AS latest_found_by
+		       (ARRAY_AGG(found_by::text ORDER BY from_number DESC))[1]::text[] AS latest_found_by
 		  FROM asset_history
 		 WHERE scope_target_id = $1::uuid AND kind = $2
 		 GROUP BY item`,

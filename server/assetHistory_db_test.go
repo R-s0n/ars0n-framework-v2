@@ -696,3 +696,74 @@ func TestStoppedPortScanAddsItsServersToTheHistory(t *testing.T) {
 		t.Errorf("after a stopped scan %d servers are there and %d gone, want 3 and 0", now, gone)
 	}
 }
+
+// The list knows which tool found what, so a lesson still shows its new finds after they are in the
+// list. Port scans are in it right away: without this nobody would hear of a new web server.
+func TestLessonShowsNewFindsThatAreInTheListAlready(t *testing.T) {
+	ctx := openToolScanTestDB(t)
+	r := buildRouter()
+	admin := &utils.AuthUser{ID: uuid.New().String(), Email: "admin@northwind.example", Role: "admin", AuthMethod: "session"}
+	coID, wcID := uuid.New().String(), uuid.New().String()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := dbPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = dbPool.Exec(ctx, `DELETE FROM scope_targets WHERE id = ANY($1)`, []string{coID, wcID})
+	})
+	exec(`INSERT INTO scope_targets (id, type, mode, scope_target, active, visibility) VALUES
+		($1, 'Company', 'Passive', 'Northwind Group', false, 'workspace'), ($2, 'Wildcard', 'Passive', '*.northwind.example', false, 'workspace')`, coID, wcID)
+
+	portScan := func(age string, hosts ...int) {
+		t.Helper()
+		id := uuid.New().String()
+		exec(`INSERT INTO ip_port_scans (scan_id, scope_target_id, status, created_at) VALUES ($1, $2, 'success', now() - $3::interval)`, id, coID, age)
+		for _, h := range hosts {
+			ip := fmt.Sprintf("203.0.113.%d", h)
+			exec(`INSERT INTO live_web_servers (scan_id, ip_address, port, protocol, url) VALUES ($1, $2, 443, 'https', $3)`, id, ip, "https://"+ip)
+		}
+		if err := utils.RecordWebServersSnapshot(ctx, coID, "Company", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		exec(`UPDATE asset_snapshots SET taken_at = now() - $2::interval WHERE scope_target_id = $1 AND number = (SELECT MAX(number) FROM asset_snapshots WHERE scope_target_id = $1)`, coID, age)
+	}
+	portScan("20 days", 1, 2)
+	portScan("1 minute", 2, 3, 4)
+
+	subfinder := func(age, names string) {
+		t.Helper()
+		exec(`INSERT INTO subfinder_scans (scan_id, scope_target_id, domain, status, result, created_at, finished_at)
+			VALUES (gen_random_uuid(), $1, 'northwind.example', 'success', $2, now() - $3::interval, now() - $3::interval)`, wcID, names, age)
+		if _, err := utils.ConsolidateSubdomains(wcID); err != nil {
+			t.Fatal(err)
+		}
+		exec(`UPDATE asset_snapshots SET taken_at = now() - $2::interval WHERE scope_target_id = $1 AND number = (SELECT MAX(number) FROM asset_snapshots WHERE scope_target_id = $1)`, wcID, age)
+	}
+	subfinder("20 days", "www.northwind.example")
+	subfinder("1 minute", "www.northwind.example\npay-beta.northwind.example")
+
+	for _, tc := range []struct {
+		target, section, step string
+		news                  int
+	}{
+		{coID, "live-web-servers", "company/live-web-servers/ip-port", 2},
+		{wcID, "subdomain-scraping", "wildcard/subdomain-scraping/subfinder", 1},
+	} {
+		rec := execAssetReq(t, r, http.MethodGet, "/scopetarget/"+tc.target+"/asset-changes?section="+tc.section, admin)
+		var res struct {
+			Merged bool `json:"merged"`
+			New    int  `json:"new"`
+			Steps  map[string]struct {
+				New int `json:"new"`
+			} `json:"steps"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %v: %s", tc.section, rec.Code, err, rec.Body.String())
+		}
+		if !res.Merged || res.New != tc.news || res.Steps[tc.step].New != tc.news {
+			t.Errorf("%s: want %d new, in the list and on the step: %s", tc.section, tc.news, rec.Body.String())
+		}
+	}
+}
