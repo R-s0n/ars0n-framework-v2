@@ -128,10 +128,42 @@ export function computeLockedStepCopy({
   store = null,
   ws = {},
 }) {
+  const displayTarget = targetName || 'this target';
+
+  // If this step is locked by incoming workflow lines (parent / after) rather than missing data:
+  const needsMissing = Boolean(section?.needs && targetData && targetData[section.needs] === false);
+  const incomingIds = [];
+  if (section?.parent) incomingIds.push(section.parent);
+  for (const a of section?.after || []) {
+    if (a && !incomingIds.includes(a)) incomingIds.push(a);
+  }
+  if (!needsMissing && incomingIds.length > 0 && workflow?.sections) {
+    const byId = new Map(workflow.sections.map((s) => [s.id, s]));
+    const lpList = ws?.targetProgress?.lessons || [];
+    const lpByPath = new Map(lpList.map((l) => [l.path, l]));
+    const unfinished = incomingIds
+      .map((id) => byId.get(id))
+      .filter((s) => {
+        if (!s) return false;
+        const st = lpByPath.get(s.id)?.state;
+        return st !== 'done' && st !== 'skipped' && st !== 'nothing';
+      });
+    const firstUp = unfinished[0] || byId.get(incomingIds[0]) || null;
+    const names = (unfinished.length > 0 ? unfinished : [firstUp].filter(Boolean)).map((s) => s.title);
+    return {
+      heading: 'Locked until earlier steps finish',
+      body: names.length > 0
+        ? `Finish or skip ${names.join(', ')} first. This step opens by itself once every incoming line is done or skipped.`
+        : 'Finish or skip every step feeding this one to open it.',
+      ctaLabel: firstUp ? `Open ${firstUp.title}` : 'Open Overview',
+      ctaSectionId: firstUp ? firstUp.id : 'overview',
+      waitingTools: [],
+    };
+  }
+
   const meta = dataKeyMeta(section?.needs);
   const label = meta?.label || section?.needs || 'required data';
   const heading = `Locked until there are ${label}`;
-  const displayTarget = targetName || 'this target';
 
   const { immediateProviders, runnableProvider } = resolveRunnableProvider(
     section,

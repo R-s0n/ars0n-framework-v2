@@ -191,7 +191,7 @@ describe('Feature switch off hides all custom tool UI', () => {
     const wf = { id: 'wf-1', name: 'My WC', base: 'wildcard', can_edit: true, steps: [{ id: 'subdomain-scraping' }] };
     render(
       <WorkspaceContext.Provider value={{ customWorkflows: [wf], customTools: [TLSX_TOOL], customSteps: [SAMPLE_STEP_TMPL] }}>
-        <WorkflowEditorPage workflowId="wf-1" />
+        <WorkflowEditorPage workflowId="wf-1" initialView="list" />
       </WorkspaceContext.Provider>
     );
     expect(screen.queryByRole('button', { name: 'Your own step' })).not.toBeInTheDocument();
@@ -320,7 +320,7 @@ describe('LibraryPage and WorkflowEditorPage custom steps/tools', () => {
     cleanup();
     render(
       <WorkspaceContext.Provider value={ws}>
-        <WorkflowEditorPage workflowId="wf-1" />
+        <WorkflowEditorPage workflowId="wf-1" initialView="list" />
       </WorkspaceContext.Provider>
     );
 

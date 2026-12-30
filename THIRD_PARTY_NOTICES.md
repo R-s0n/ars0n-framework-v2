@@ -11,7 +11,7 @@ This repository orchestrates and packages independent open-source security tools
 | Database | PostgreSQL (`postgres:18.6-trixie`) | PostgreSQL License |
 | Web Edge | nginx (`nginx:1.31.9-alpine3.24-slim`), Caddy (`caddy:2.10-alpine`) | BSD-2-Clause / Apache-2.0 |
 | Go API | Go standard library, `gorilla/mux`, `jackc/pgx`, `go-webauthn/webauthn`, `pquerna/otp`, `golang.org/x/crypto` | BSD-3-Clause / MIT / Apache-2.0 |
-| Web UI | React 19, Vite, Bootstrap 5, React-Bootstrap, Bootstrap Icons, TanStack Query, Fontsource Quantico, `react-force-graph-2d`, `js-yaml`, `react-window` | MIT / SIL OFL 1.1 |
+| Web UI | React 19, Vite, Bootstrap 5, React-Bootstrap, Bootstrap Icons, TanStack Query, Fontsource Quantico, `react-force-graph-2d`, `js-yaml`, `react-window`, `@xyflow/react` (13.1.0) | MIT / SIL OFL 1.1 |
 | MCP Server | `@modelcontextprotocol/sdk`, Express 5, `pg`, `zod` | MIT |
 | Session Keeper | Node.js 24, Puppeteer, Debian Chromium | MIT / Apache-2.0 / BSD-3-Clause |
 

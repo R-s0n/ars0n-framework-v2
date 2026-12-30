@@ -21,7 +21,7 @@ function App({ start }) {
   return (
     <WorkspaceContext.Provider value={{ customWorkflows, fetchCustomWorkflows }}>
       <button type="button" onClick={fetchCustomWorkflows}>Load</button>
-      {route.view === 'workflows' ? <WorkflowEditorPage workflowId={ID} /> : <p>Page {route.view}</p>}
+      {route.view === 'workflows' ? <WorkflowEditorPage workflowId={ID} initialView="list" /> : <p>Page {route.view}</p>}
     </WorkspaceContext.Provider>
   );
 }

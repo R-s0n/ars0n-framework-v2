@@ -151,7 +151,7 @@ describe('Custom workflows engine and UI (Nested Workflows Section 5)', () => {
 
     render(
       <WorkspaceContext.Provider value={{ customWorkflows: [customWf] }}>
-        <WorkflowEditorPage workflowId="cw-1" onBack={vi.fn()} onOpenEditor={vi.fn()} />
+        <WorkflowEditorPage workflowId="cw-1" initialView="list" onBack={vi.fn()} onOpenEditor={vi.fn()} />
       </WorkspaceContext.Provider>
     );
 

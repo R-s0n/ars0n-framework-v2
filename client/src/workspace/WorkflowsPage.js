@@ -1,10 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Button, Callout, TreeGuides, confirmDialog } from '../components/ui';
+import { AppModal, Button, Callout, TreeGuides, confirmDialog } from '../components/ui';
 import { showToast } from '../components/ui/ToastProvider';
 import { useAuth } from '../contexts/AuthContext';
 import { PLANNED_TARGET_TYPES, TARGET_TYPES } from '../data/targetTypes';
 import { countOf, formatCount } from '../utils/formatters';
 import { WORKFLOWS, getSection } from './sections';
+import { givesLabel } from './shared/customToolHelpers';
 import {
   buildDefaultStepsFromBase,
   buildWorkflowExportPayload,
@@ -39,8 +40,8 @@ const BASE_PREVIEWS = {
   },
 };
 
-function downloadWorkflowJson(wf, allCustomWorkflows) {
-  const payload = buildWorkflowExportPayload(wf, allCustomWorkflows);
+function downloadWorkflowJson(wf, allCustomWorkflows, allCustomTools = []) {
+  const payload = buildWorkflowExportPayload(wf, allCustomWorkflows, allCustomTools);
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const slug = String(wf.name || 'workflow')
@@ -63,10 +64,14 @@ function downloadWorkflowJson(wf, allCustomWorkflows) {
  */
 export default function WorkflowsPage({ onOpenEditor }) {
   const ws = useWorkspace();
-  const { customToolsEnabled } = useAuth();
+  const { isAdmin, customToolsEnabled } = useAuth();
   const customWorkflows = useMemo(
     () => (Array.isArray(ws.customWorkflows) ? ws.customWorkflows : []),
     [ws.customWorkflows]
+  );
+  const customTools = useMemo(
+    () => (Array.isArray(ws.customTools) ? ws.customTools : []),
+    [ws.customTools]
   );
 
   const fileInputRef = useRef(null);
@@ -74,6 +79,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
   const [importing, setImporting] = useState(false);
   const [importNotice, setImportNotice] = useState('');
   const [importError, setImportError] = useState('');
+  const [pendingV3Import, setPendingV3Import] = useState(null); // { text, parsed }
 
   const handleClone = async (baseKey, baseLabel) => {
     if (cloningBase) return;
@@ -140,22 +146,11 @@ export default function WorkflowsPage({ onOpenEditor }) {
     }
   };
 
-  const handleImportFile = async (e) => {
-    const file = e.target.files?.[0];
-    if (e.target) e.target.value = '';
-    if (!file) return;
-
+  const executeImportRequest = async (text, parsed) => {
     setImporting(true);
     setImportError('');
     setImportNotice('');
     try {
-      const text = await file.text();
-      const parsed = parseImportedWorkflowJson(text, customWorkflows);
-      if (!parsed.ok) {
-        setImportError(parsed.error);
-        return;
-      }
-
       const res = await fetch('/api/workflows/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -168,7 +163,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
       const data = await res.json();
       const created = data?.workflow || data;
       const importedCount = Array.isArray(data?.workflows) ? data.workflows.length : 1;
-      await ws.fetchCustomWorkflows?.();
+      await Promise.all([ws.fetchCustomWorkflows?.(), ws.fetchCustomTools?.()]);
 
       const dropped = Array.isArray(data?.dropped_ids) ? data.dropped_ids : parsed.droppedIds;
       const resetIds = Array.isArray(data?.reset_child_ids) ? data.reset_child_ids : parsed.resetChildIds;
@@ -192,11 +187,39 @@ export default function WorkflowsPage({ onOpenEditor }) {
             : `Imported "${created.name}"`,
         });
       }
+      setPendingV3Import(null);
       onOpenEditor?.(created.id);
     } catch (err) {
       setImportError(err?.message || 'Could not import workflow.');
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
+    if (!file) return;
+
+    setImportError('');
+    setImportNotice('');
+    try {
+      const text = await file.text();
+      const parsed = parseImportedWorkflowJson(text, customWorkflows);
+      if (!parsed.ok) {
+        setImportError(parsed.error);
+        return;
+      }
+
+      // Version 3 files carrying custom tools show every image, command, and gives BEFORE anything is saved or pulled.
+      if (Array.isArray(parsed.bundledTools) && parsed.bundledTools.length > 0) {
+        setPendingV3Import({ text, parsed });
+        return;
+      }
+
+      await executeImportRequest(text, parsed);
+    } catch (err) {
+      setImportError(err?.message || 'Could not import workflow.');
     }
   };
 
@@ -353,7 +376,7 @@ export default function WorkflowsPage({ onOpenEditor }) {
                     <Button
                       tier="secondary"
                       size="sm"
-                      onClick={() => downloadWorkflowJson(wf, customWorkflows)}
+                      onClick={() => downloadWorkflowJson(wf, customWorkflows, customTools)}
                     >
                       Export
                     </Button>
@@ -388,6 +411,57 @@ export default function WorkflowsPage({ onOpenEditor }) {
           ))}
         </div>
       </section>
+
+      <AppModal
+        show={Boolean(pendingV3Import)}
+        onHide={() => !importing && setPendingV3Import(null)}
+        title={`Review tools in "${pendingV3Import?.parsed?.draft?.name || 'workflow'}"`}
+        size="lg"
+        footer={
+          <div className="d-flex gap-2 justify-content-end">
+            <Button tier="secondary" size="md" disabled={importing} onClick={() => setPendingV3Import(null)}>
+              Cancel
+            </Button>
+            <Button
+              tier="primary"
+              size="md"
+              busy={importing}
+              busyLabel="Importing..."
+              disabled={importing || !customToolsEnabled || !isAdmin}
+              onClick={() => pendingV3Import && executeImportRequest(pendingV3Import.text, pendingV3Import.parsed)}
+            >
+              Import workflow
+            </Button>
+          </div>
+        }
+      >
+        {pendingV3Import && (
+          <div className="d-flex flex-column gap-3">
+            <p className="af-ct-muted">
+              Nothing has been saved or pulled yet. Check every image, command, and output below before importing. Existing tools with different settings are never overwritten.
+            </p>
+            {(!customToolsEnabled || !isAdmin) && (
+              <Callout tone="danger" compact>
+                {!customToolsEnabled
+                  ? 'Custom tools are disabled on this installation (ARS0N_CUSTOM_TOOLS=1 is required).'
+                  : 'Only an admin can import a workflow that includes custom tools.'}
+              </Callout>
+            )}
+            <div className="af-v3-tool-list" data-testid="v3-import-tool-preview">
+              {pendingV3Import.parsed.bundledTools.map((tool) => (
+                <div key={tool.id || tool.name} className="af-v3-tool-card">
+                  <div className="af-v3-tool-card-head">
+                    <span>{tool.name}</span>
+                    <span className="af-ct-yours">{`Gives: ${givesLabel(tool.gives)}`}</span>
+                  </div>
+                  <div className="af-v3-tool-kv">{`Image: ${tool.image || '(missing)'}`}</div>
+                  <div className="af-v3-tool-kv">{`Command: ${tool.command || '(missing)'}`}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </AppModal>
     </div>
   );
 }

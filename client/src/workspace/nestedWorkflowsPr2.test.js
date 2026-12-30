@@ -219,7 +219,7 @@ describe('PR 2: Any workflow inside any workflow', () => {
     const onOpenEditor = vi.fn();
     render(
       <WorkspaceContext.Provider value={{ customWorkflows: [OUTER_URL_WF, TOKEN_WF, COMPANY_WF] }}>
-        <WorkflowEditorPage workflowId="wf-outer" onBack={vi.fn()} onOpenEditor={onOpenEditor} />
+        <WorkflowEditorPage workflowId="wf-outer" initialView="list" onBack={vi.fn()} onOpenEditor={onOpenEditor} />
       </WorkspaceContext.Provider>
     );
 

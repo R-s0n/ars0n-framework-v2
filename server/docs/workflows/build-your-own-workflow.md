@@ -43,11 +43,11 @@ summary: Combine built-in lessons, steps by hand, and other workflows into a reu
 - **For a new target:** Pick your custom workflow in the **Workflow** dropdown inside **Add scope target**.
 - **For an existing target:** Switch the target's workflow in the Overview workflow selector or the **Scope targets** table. Switching workflows keeps all saved scan results and marks.
 
-### 4. Share workflows via version 2 JSON export and import
+### 4. Share workflows via version 3 JSON export and import
 
-- Click **Export** on any custom workflow to download a `<slug>.workflow.json` file (`ars0n-workflow` format version 2). If the workflow contains other custom workflows, the export bundles them automatically.
-- On the **Workflows** catalog page, click **Import a workflow** to upload a version 1 or version 2 workflow file (up to 20 workflows and 256 KB).
-- Imports run on the server in one locked transaction (`POST /api/workflows/import`), validate every cycle, depth, and size rule, remap internal workflow references, and always create new workflows owned by you without overwriting existing ones.
+- Click **Export** on any custom workflow to download a `<slug>.workflow.json` file (`ars0n-workflow` format version 3). If the workflow contains other custom workflows or custom tools, the export bundles them automatically alongside board positions (`x`, `y`), extra lines (`after`), and moved scan tools (`moved_tools`).
+- On the **Workflows** catalog page, click **Import a workflow** to upload a version 1, version 2, or version 3 workflow file (up to 20 workflows, 50 custom tools, and 256 KB). Files carrying custom tools show every image, command, and output for review before anything is saved or pulled.
+- Imports run on the server in one locked transaction (`POST /api/workflows/import`), validate every cycle, depth, and size rule, remap internal workflow and tool references, reuse identical tools without overwriting existing ones, and always create new workflows owned by you.
 
 ## Check that it worked
 
@@ -59,11 +59,12 @@ summary: Combine built-in lessons, steps by hand, and other workflows into a reu
 
 - **Save is refused with a depth or cycle error:** The server checks both what is inside your workflow and every parent workflow that contains it. If adding a nested workflow pushes a parent past 5 levels, the error names that parent workflow.
 - **Deleting a workflow returns an in-use error (`409`):** A workflow referenced inside another workflow cannot be deleted until you remove it from the named parent workflows first. Deleting an unreferenced workflow never deletes scan results; any targets using it switch back to the default workflow.
-- **The import is refused:** Confirm the file is valid JSON under 256 KB, contains at most 20 workflows, uses `ars0n-workflow` version 1 or 2, has no cycles, and stays within 5 nesting levels.
+- **The import is refused:** Confirm the file is valid JSON under 256 KB, contains at most 20 workflows and 50 custom tools, uses `ars0n-workflow` version 1, 2, or 3, has no cycles, and stays within 5 nesting levels.
 
 ## Related pages
 
 - [How workflows work](./how-workflows-work.md)
+- [The workflow board](./the-workflow-board.md)
 - [Bring your own tool](./bring-your-own-tool.md)
 - [A workflow inside a workflow](./a-workflow-inside-a-workflow.md)
 - [Scan a wildcard automatically](../guides/scan-a-wildcard-automatically.md)

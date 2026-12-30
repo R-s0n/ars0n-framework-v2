@@ -16,9 +16,9 @@ import { useLessonStepContext } from '../../contexts/LessonStepContext';
 import { getStepText } from '../../data/lessonText';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { unprovenRun } from '../../scan/unprovenRun';
-import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
-import { normalizeScanStatus, parseServerTime } from '../../utils/formatters';
+import { SectionRegistryCardGrid, VectorScanCard } from '../sections/cardRegistry';
+export { VectorScanCard };
 import {
   THREAT_AUTH_FILTERS,
   THREAT_SEVERITY_FILTERS,
@@ -34,185 +34,8 @@ import {
   visibleThreats,
 } from '../shared/threatHelpers';
 
-const SCAN_UNIT_META = {
-  vector: { singular: 'Vector', plural: 'Vectors' },
-  URL: { singular: 'URL', plural: 'URLs' },
-  url: { singular: 'URL', plural: 'URLs' },
-  endpoint: { singular: 'Endpoint', plural: 'Endpoints' },
-  repository: { singular: 'Repository', plural: 'Repositories' },
-  request: { singular: 'Request', plural: 'Requests' },
-  token: { singular: 'Token', plural: 'Tokens' },
-};
-
-function scanUnitMeta(rawUnit) {
-  return SCAN_UNIT_META[rawUnit] || SCAN_UNIT_META.vector;
-}
-
-function buildStandaloneScanState(tool, status) {
-  const s = status?.scan;
-  const unitInfo = scanUnitMeta(status?.eligibility?.scan_unit);
-  if (!s) {
-    return {
-      toolKey: tool.key,
-      name: TOOL_NAMES[tool.key]?.name || tool.name,
-      status: 'not_run',
-      label: 'Not run',
-      tone: 'off',
-      isLive: false,
-      isBusy: false,
-      hasEverRun: false,
-      runCount: 0,
-      canCancel: false,
-    };
-  }
-  const norm = normalizeScanStatus(s.status, { pendingMeans: 'running' });
-  const isLive = norm.key === 'running' || norm.key === 'queued' || norm.key === 'cancelling';
-  const hasEverRun = !isLive && norm.key !== 'not_run';
-  const unproven = unprovenRun(s);
-  const shown = unproven ? normalizeScanStatus(unproven.status) : norm;
-  return {
-    toolKey: tool.key,
-    name: TOOL_NAMES[tool.key]?.name || tool.name,
-    status: shown.key,
-    label: unproven?.label || shown.label,
-    statusLabel: unproven?.label || null,
-    partialReason: unproven?.summary || null,
-    tone: shown.tone,
-    isLive,
-    isBusy: isLive,
-    hasEverRun: hasEverRun || Boolean(s.finding_count > 0),
-    runCount: hasEverRun ? 1 : 0,
-    canCancel: isLive,
-    progress:
-      isLive && typeof s.eligible_vectors === 'number' && s.eligible_vectors > 0
-        ? { done: s.completed_vectors || 0, total: s.eligible_vectors, noun: unitInfo.singular }
-        : null,
-    currentItem: s.current_host || null,
-    startedAt: parseServerTime(s.created_at),
-    finishedAt: parseServerTime(s.completed_at),
-    error: s.error || unproven
-      ? { summary: s.error || unproven.summary, detail: s.error || unproven.reason }
-      : null,
-  };
-}
-
-/**
- * Single URL Attack tool card built on ToolCard (BUILD-SPEC 2.16.4).
- * Works inside ScanStateProvider and standalone in unit tests.
- */
-export function VectorScanCard({
-  tool,
-  sectionKey = null,
-  status = null,
-  disabled = false,
-  onConfig = null,
-  onScan = null,
-  onResults = null,
-  onHistory = null,
-}) {
-  const storeScan = useScanState(tool.key);
-  const { isTurnedOff } = useToolPreferences();
-  const { start } = useScanActions(tool.key, { sectionKey, isTurnedOff });
-
-  const standaloneScan = useMemo(() => buildStandaloneScanState(tool, status), [tool, status]);
-  const effectiveScan =
-    storeScan && (storeScan.status !== 'not_run' || storeScan.hasEverRun || storeScan.startError)
-      ? storeScan
-      : standaloneScan;
-
-  const eligibility = status?.eligibility || null;
-  const rawUnit = eligibility?.scan_unit || 'vector';
-  const unitInfo = scanUnitMeta(rawUnit);
-  const scanCount = eligibility?.scan_count;
-  const dedupes =
-    rawUnit !== 'vector' &&
-    scanCount !== undefined &&
-    scanCount !== null &&
-    scanCount !== eligibility?.eligible;
-
-  let eligibilityMetric;
-  if (!eligibility) {
-    eligibilityMetric = {
-      label: 'Eligible vectors',
-      value: null,
-      emptyReason: 'Not read yet',
-    };
-  } else if (rawUnit === 'vector') {
-    eligibilityMetric = {
-      label: 'Eligible vectors',
-      value: eligibility.eligible,
-      of: eligibility.total,
-    };
-  } else if (dedupes) {
-    eligibilityMetric = {
-      label: `${unitInfo.plural} to scan`,
-      value: scanCount,
-    };
-  } else {
-    eligibilityMetric = {
-      label: `Eligible ${unitInfo.plural.toLowerCase()}`,
-      value: eligibility.eligible,
-      of: eligibility.total,
-    };
-  }
-
-  const findingsCount = status?.scan?.finding_count ?? effectiveScan.resultCount ?? 0;
-  const severityCounts = status?.scan?.severity_counts || null;
-  const cardKey = sectionKey ? `${sectionKey}/${tool.key}` : `url/attack-tools/${tool.key}`;
-
-  const handlePrimaryClick = () => {
-    if (!onScan) return;
-    if (storeScan && storeScan.targetId) {
-      start(() => onScan(tool));
-    } else {
-      onScan(tool);
-    }
-  };
-
-  return (
-    <ToolCard
-      cardKey={cardKey}
-      toolKey={TOOL_NAMES[tool.key] ? tool.key : null}
-      title={TOOL_NAMES[tool.key] ? undefined : tool.name}
-      titleHref={TOOL_NAMES[tool.key] ? undefined : (tool.url || null)}
-      description={TOOL_NAMES[tool.key] ? undefined : (tool.oneLine || tool.description)}
-      kind="scan"
-      scan={effectiveScan}
-      metrics={[
-        eligibilityMetric,
-        { label: 'Findings', value: findingsCount },
-      ]}
-      severity={findingsCount > 0 ? severityCounts : null}
-      actions={{
-        primary: {
-          label: 'Scan',
-          disabled,
-          onClick: handlePrimaryClick,
-        },
-        views: [
-          {
-            label: 'Results',
-            disabled: disabled || (!effectiveScan.hasEverRun && Boolean(status && !status.scan)),
-            onClick: () => onResults?.(tool),
-          },
-        ],
-        ...(onHistory ? { history: { onClick: () => onHistory(tool) } } : {}),
-        configure: {
-          disabled,
-          onClick: () => onConfig?.(tool),
-        },
-      }}
-    />
-  );
-}
-
 export function URLAttackToolSectionBody({ ws, section }) {
-  const { isTurnedOff } = useToolPreferences();
-  const {
-    activeTarget,
-    handleAttackToolAction,
-    vectorToolStatus = {},
-  } = ws;
+  const { vectorToolStatus = {} } = ws;
   const sectionKey = `url/${section.key}`;
 
   const pointTotals = useMemo(() => {
@@ -231,29 +54,10 @@ export function URLAttackToolSectionBody({ ws, section }) {
 
   return (
     <>
-      <CardGrid
+      <SectionRegistryCardGrid
         sectionKey={sectionKey}
-        cards={(section.tools || []).map((tool) => ({
-          cardKey: `${sectionKey}/${tool.key}`,
-          toolKey: tool.key,
-          turnedOff: isTurnedOff(tool.key),
-          element: (
-            <VectorScanCard
-              tool={tool}
-              sectionKey={sectionKey}
-              status={vectorToolStatus[tool.key]}
-              disabled={!activeTarget}
-              onConfig={(t) => handleAttackToolAction('Config', t)}
-              onScan={(t) => handleAttackToolAction('Scan', t)}
-              onResults={(t) => handleAttackToolAction('Results', t)}
-              onHistory={
-                ws.openRunHistory
-                  ? (t) => ws.openRunHistory(t.key, { category: section.key, sectionTitle: section.title })
-                  : null
-              }
-            />
-          ),
-        }))}
+        ws={ws}
+        cards={(section.tools || []).map((tool) => `${sectionKey}/${tool.key}`)}
       />
 
       <section className="af-eligible-panel" aria-label="Eligible vectors for this section">
