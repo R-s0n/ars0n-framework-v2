@@ -2,14 +2,26 @@ package utils
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,26 +29,46 @@ import (
 )
 
 type InvestigateStatus struct {
-	ID            string    `json:"id"`
-	ScanID        string    `json:"scan_id"`
-	ScopeTargetID string    `json:"scope_target_id"`
-	Status        string    `json:"status"`
-	Result        *string   `json:"result"`
-	Error         *string   `json:"error"`
-	StdOut        *string   `json:"stdout"`
-	StdErr        *string   `json:"stderr"`
-	Command       *string   `json:"command"`
-	ExecTime      *string   `json:"execution_time"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            string           `json:"id"`
+	ScanID        string           `json:"scan_id"`
+	ScopeTargetID string           `json:"scope_target_id"`
+	Status        string           `json:"status"`
+	Result        *string          `json:"result"`
+	Confirmed     *json.RawMessage `json:"confirmed,omitempty"`
+	Error         *string          `json:"error"`
+	StdOut        *string          `json:"stdout"`
+	StdErr        *string          `json:"stderr"`
+	Command       *string          `json:"command"`
+	ExecTime      *string          `json:"execution_time"`
+	ProgressDone  int              `json:"progress_done,omitempty"`
+	ProgressTotal int              `json:"progress_total,omitempty"`
+	ProgressLabel string           `json:"progress_label,omitempty"`
+	ProgressItem  string           `json:"progress_item,omitempty"`
+	FinishedAt    *time.Time       `json:"finished_at,omitempty"`
+	CreatedAt     time.Time        `json:"created_at"`
 }
 
+// InvestigateConfirmed is the reference domain confirmed for an Investigate run and its
+// public registration details, persisted on investigate_scans.confirmed.
+type InvestigateConfirmed struct {
+	Domain    string `json:"domain"`
+	ByUser    bool   `json:"by_user"`
+	Owner     string `json:"owner"`
+	Registrar string `json:"registrar"`
+	Since     string `json:"since"`
+}
+
+// InvestigateResult keeps all legacy fields intact for older readers (including
+// consolidateAttackSurface.go) and adds public records and visit facts alongside them.
 type InvestigateResult struct {
-	Domain       string          `json:"domain"`
-	IPAddress    string          `json:"ip_address"`
-	SSL          *SSLInfo        `json:"ssl"`
-	ASN          *InvestigateASN `json:"asn"`
-	HTTP         *HTTPInfo       `json:"http"`
-	CompanyMatch bool            `json:"company_match"`
+	Domain       string              `json:"domain"`
+	IPAddress    string              `json:"ip_address"`
+	SSL          *SSLInfo            `json:"ssl"`
+	ASN          *InvestigateASN     `json:"asn"`
+	HTTP         *HTTPInfo           `json:"http"`
+	CompanyMatch bool                `json:"company_match"`
+	Records      *InvestigateRecords `json:"records,omitempty"`
+	Visit        *InvestigateVisit   `json:"visit,omitempty"`
 }
 
 type SSLInfo struct {
@@ -59,18 +91,119 @@ type HTTPInfo struct {
 	Server     string `json:"server"`
 }
 
+type InvestigateVisit struct {
+	Answer        string                `json:"answer"`
+	GoesTo        string                `json:"goes_to"`
+	SignIn        bool                  `json:"sign_in"`
+	CopyrightYear int                   `json:"copyright_year"`
+	Tracking      []string              `json:"tracking"`
+	Icon          string                `json:"icon"`
+	Page          string                `json:"page"`
+	Empty         bool                  `json:"empty"`
+	Certificate   *InvestigateVisitCert `json:"certificate,omitempty"`
+}
+
+type InvestigateVisitCert struct {
+	Org   string   `json:"org"`
+	Names []string `json:"names"`
+	Since string   `json:"since"`
+}
+
+const (
+	investigateVisitWorkers = 10
+	investigateVisitTimeout = 10 * time.Second
+	investigatePageMaxBytes = 512 * 1024
+	investigateIconMaxBytes = 100 * 1024
+	investigateMaxRedirects = 3
+)
+
+// Test-only hooks (nil in production).
+var (
+	investigateVisitTransportOverride func() http.RoundTripper
+	investigateASNBaseOverride        func(provider, ip string) string
+)
+
+func normalizeConfirmedDomain(raw string) (string, error) {
+	host, err := NormalizeCompanyDomain(raw)
+	if err != nil {
+		return "", err
+	}
+	root := companyRegistrableDomain(host)
+	if root == "" {
+		return "", fmt.Errorf("%q could not be reduced to a root domain.", strings.TrimSpace(raw))
+	}
+	return root, nil
+}
+
+func resolveDefaultConfirmedDomain(ctx context.Context, scopeTargetID string) *InvestigateConfirmed {
+	if dbPool == nil {
+		return nil
+	}
+	var rawConfirmed []byte
+	err := dbPool.QueryRow(ctx, `
+		SELECT confirmed
+		FROM investigate_scans
+		WHERE scope_target_id = $1::uuid AND confirmed IS NOT NULL
+		ORDER BY created_at DESC
+		LIMIT 1`, scopeTargetID).Scan(&rawConfirmed)
+	if err == nil && len(rawConfirmed) > 0 {
+		var prev InvestigateConfirmed
+		if json.Unmarshal(rawConfirmed, &prev) == nil && strings.TrimSpace(prev.Domain) != "" {
+			if norm, nerr := normalizeConfirmedDomain(prev.Domain); nerr == nil {
+				return &InvestigateConfirmed{Domain: norm, ByUser: prev.ByUser}
+			}
+		}
+	}
+
+	var ctlResult sql.NullString
+	var ctlCerts []byte
+	err = dbPool.QueryRow(ctx, `
+		SELECT result, certificates
+		FROM ctl_company_scans
+		WHERE scope_target_id = $1::uuid AND status IN ('success', 'completed')
+		ORDER BY created_at DESC
+		LIMIT 1`, scopeTargetID).Scan(&ctlResult, &ctlCerts)
+	if err == nil {
+		suggestions := ctlDomainSuggestions(ctlResult.String, ctlCerts)
+		if len(suggestions) > 0 {
+			return &InvestigateConfirmed{Domain: suggestions[0].Domain, ByUser: false}
+		}
+	}
+	return nil
+}
+
 func RunInvestigateScan(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		ScopeTargetID string `json:"scope_target_id" binding:"required"`
+		ScopeTargetID   string `json:"scope_target_id" binding:"required"`
+		ConfirmedDomain string `json:"confirmed_domain,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.ScopeTargetID == "" {
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || strings.TrimSpace(payload.ScopeTargetID) == "" {
 		http.Error(w, "Invalid request body. `scope_target_id` is required.", http.StatusBadRequest)
 		return
 	}
 
+	var confirmed *InvestigateConfirmed
+	if trimmed := strings.TrimSpace(payload.ConfirmedDomain); trimmed != "" {
+		root, err := normalizeConfirmedDomain(trimmed)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		confirmed = &InvestigateConfirmed{Domain: root, ByUser: true}
+	} else {
+		confirmed = resolveDefaultConfirmedDomain(r.Context(), payload.ScopeTargetID)
+	}
+
+	var confirmedParam interface{}
+	if confirmed != nil {
+		if raw, err := json.Marshal(confirmed); err == nil {
+			confirmedParam = string(raw)
+		}
+	}
+
 	scanID := uuid.New().String()
-	insertQuery := `INSERT INTO investigate_scans (scan_id, scope_target_id, status) VALUES ($1, $2, $3)`
-	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, payload.ScopeTargetID, "pending")
+	insertQuery := `INSERT INTO investigate_scans (scan_id, scope_target_id, status, confirmed) VALUES ($1, $2, $3, $4::jsonb)`
+	_, err := dbPool.Exec(context.Background(), insertQuery, scanID, payload.ScopeTargetID, "pending", confirmedParam)
 	if err != nil {
 		log.Printf("[ERROR] Failed to create investigate scan record: %v", err)
 		http.Error(w, "Failed to create scan record.", http.StatusInternalServerError)
@@ -83,6 +216,28 @@ func RunInvestigateScan(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"scan_id": scanID})
 }
 
+func formatActiveDomains(active map[string]bool) string {
+	if len(active) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(active))
+	for d := range active {
+		names = append(names, d)
+	}
+	slices.Sort(names)
+	if len(names) <= 3 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:3], ", "), len(names)-3)
+}
+
+func scopeAllowsDomain(scope *ScanScope, domain string) bool {
+	if scope == nil {
+		return true
+	}
+	return scope.AllowsURL("https://"+domain) || scope.AllowsURL("http://"+domain)
+}
+
 func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 	log.Printf("[INFO] Starting investigate scan for scope target %s (scan ID: %s)", scopeTargetID, scanID)
 	startTime := time.Now()
@@ -92,11 +247,11 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		return
 	}
 
-	// Get consolidated company domains for this scope target
+	// Read consolidated company domains for this scope target.
 	var domains []string
 	rows, err := dbPool.Query(context.Background(), `
-		SELECT domain FROM consolidated_company_domains 
-		WHERE scope_target_id = $1 
+		SELECT domain FROM consolidated_company_domains
+		WHERE scope_target_id = $1
 		ORDER BY domain`, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get consolidated domains: %v", err)
@@ -111,7 +266,9 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 			log.Printf("[ERROR] Failed to scan domain: %v", err)
 			continue
 		}
-		domains = append(domains, domain)
+		if trimmed := strings.TrimSpace(domain); trimmed != "" {
+			domains = append(domains, trimmed)
+		}
 	}
 
 	if len(domains) == 0 {
@@ -121,79 +278,162 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 	}
 
 	scope := LoadScanScope(scopeTargetID)
-	domains, leftOut := scope.Keep(domains)
-	if len(domains) == 0 {
-		UpdateInvestigateScanStatus(scanID, "error", "[]", scope.NothingInScope(), "", time.Since(startTime).String())
-		return
+	leftOut := 0
+	for _, domain := range domains {
+		if !scopeAllowsDomain(scope, domain) {
+			leftOut++
+		}
 	}
-	defer NoteLeftOut("investigate", scanID, leftOut)
+	if leftOut > 0 {
+		defer NoteLeftOut("investigate", scanID, leftOut)
+	}
 
-	// Get company name from scope target
+	// Load the confirmed domain saved on this scan row (or resolve the default).
+	var confirmed *InvestigateConfirmed
+	var rawConfirmed []byte
+	if err := dbPool.QueryRow(context.Background(),
+		`SELECT confirmed FROM investigate_scans WHERE scan_id = $1`, scanID).Scan(&rawConfirmed); err == nil && len(rawConfirmed) > 0 {
+		var parsed InvestigateConfirmed
+		if json.Unmarshal(rawConfirmed, &parsed) == nil && parsed.Domain != "" {
+			confirmed = &parsed
+		}
+	}
+	if confirmed == nil {
+		confirmed = resolveDefaultConfirmedDomain(context.Background(), scopeTargetID)
+	}
+
+	// Get company name from scope target (still stored on legacy company_match field).
 	var companyName string
-	err = dbPool.QueryRow(context.Background(), `
-		SELECT scope_target FROM scope_targets 
-		WHERE id = $1`, scopeTargetID).Scan(&companyName)
-	if err != nil {
+	if err := dbPool.QueryRow(context.Background(),
+		`SELECT scope_target FROM scope_targets WHERE id = $1`, scopeTargetID).Scan(&companyName); err != nil {
 		log.Printf("[ERROR] Failed to get company name: %v", err)
 		companyName = ""
 	}
 
-	results := make([]InvestigateResult, 0, len(domains))
-	cancelled := false
-	for i, domain := range domains {
-		if ScanStopped(ctx, "investigate", scanID) {
-			cancelled = true
-			break
-		}
-		ReportScanProgress(ctx, "investigate", scanID, i, len(domains), "Domain", domain)
-		log.Printf("[INFO] Investigating domain: %s", domain)
-		result := InvestigateResult{Domain: domain}
-
-		// Get IP address
-		if ips, err := net.DefaultResolver.LookupIPAddr(ctx, domain); err == nil && len(ips) > 0 {
-			result.IPAddress = ips[0].IP.String()
-		} else {
-			if ScanStopped(ctx, "investigate", scanID) {
-				cancelled = true
-				break
-			}
-			log.Printf("[WARN] Failed to resolve IP for %s: %v", domain, err)
-			result.IPAddress = "N/A"
-		}
-
-		// Get SSL info
-		if sslInfo := getSSLInfo(ctx, domain); sslInfo != nil {
-			result.SSL = sslInfo
-		}
-		if ScanStopped(ctx, "investigate", scanID) {
-			cancelled = true
-			break
-		}
-
-		// Get ASN info
-		if asnInfo := getASNInfo(ctx, domain); asnInfo != nil {
-			result.ASN = asnInfo
-		}
-		if ScanStopped(ctx, "investigate", scanID) {
-			cancelled = true
-			break
-		}
-
-		// Get HTTP info and check for company match
-		if httpInfo, companyMatch := getHTTPInfo(ctx, scope, domain, companyName); httpInfo != nil {
-			result.HTTP = httpInfo
-			result.CompanyMatch = companyMatch
-		}
-		if ScanStopped(ctx, "investigate", scanID) {
-			cancelled = true
-			break
-		}
-
-		results = append(results, result)
-		ReportScanProgress(ctx, "investigate", scanID, i+1, len(domains), "Domain", domain)
+	confirmedDomain := ""
+	if confirmed != nil {
+		confirmedDomain = confirmed.Domain
 	}
 
-	// Convert results to JSON
+	// Phase 1: public records (RDAP, DNS NS, IP, and unique-IP ASN). Sends nothing to target sites.
+	ReportScanStep(ctx, "investigate", scanID, 0, len(domains), "Public records", "")
+	phase1, recordsMissing := fetchPublicRecordsForDomains(ctx, domains, confirmedDomain, func(done int, domain string) {
+		ReportScanProgress(ctx, "investigate", scanID, done, len(domains), "Public records", domain)
+	})
+
+	if confirmed != nil && confirmed.Domain != "" {
+		if p1, ok := phase1[confirmed.Domain]; ok {
+			if !p1.Records.OwnerHidden {
+				confirmed.Owner = p1.Records.Owner
+			}
+			confirmed.Registrar = p1.Records.Registrar
+			confirmed.Since = p1.Records.Since
+		}
+		if raw, merr := json.Marshal(confirmed); merr == nil {
+			_, _ = dbPool.Exec(context.Background(),
+				`UPDATE investigate_scans SET confirmed = $1::jsonb WHERE scan_id = $2`,
+				string(raw), scanID)
+		}
+	}
+
+	if ScanStopped(ctx, "investigate", scanID) {
+		partial := make([]InvestigateResult, 0, len(phase1))
+		for _, domain := range domains {
+			if p1, ok := phase1[domain]; ok {
+				ip := p1.IPAddress
+				if ip == "" {
+					ip = "N/A"
+				}
+				rec := p1.Records
+				partial = append(partial, InvestigateResult{
+					Domain:    domain,
+					IPAddress: ip,
+					ASN:       p1.ASN,
+					Records:   &rec,
+				})
+			}
+		}
+		raw, _ := json.Marshal(partial)
+		UpdateInvestigateScanStatus(scanID, "cancelled", string(raw), "", "", time.Since(startTime).String())
+		return
+	}
+
+	ReportScanStep(ctx, "investigate", scanID, len(domains), len(domains), "Public records", "")
+
+	// Phase 2: one visit to each site, at most 10 at once.
+	ReportScanStep(ctx, "investigate", scanID, 0, len(domains), "Visits", "")
+	slotResults := make([]*InvestigateResult, len(domains))
+	indices := make([]int, len(domains))
+	for i := range domains {
+		indices[i] = i
+	}
+
+	var mu sync.Mutex
+	active := make(map[string]bool)
+	doneVisits := 0
+
+	eachAtOnce(ctx, indices, investigateVisitWorkers, func(i int) {
+		if ScanStopped(ctx, "investigate", scanID) {
+			return
+		}
+		domain := domains[i]
+		p1 := phase1[domain]
+		ip := p1.IPAddress
+		if ip == "" {
+			ip = "N/A"
+		}
+		rec := p1.Records
+
+		mu.Lock()
+		active[domain] = true
+		activeLine := formatActiveDomains(active)
+		doneSoFar := doneVisits
+		mu.Unlock()
+		ReportScanProgress(ctx, "investigate", scanID, doneSoFar, len(domains), "Visits", activeLine)
+
+		res := InvestigateResult{
+			Domain:    domain,
+			IPAddress: ip,
+			ASN:       p1.ASN,
+			Records:   &rec,
+		}
+
+		if !scopeAllowsDomain(scope, domain) {
+			res.Visit = &InvestigateVisit{Answer: "left_out", Tracking: []string{}}
+		} else if p1.IPAddress == "" && isDNSNotFound(p1.IPErr) && investigateVisitTransportOverride == nil {
+			res.Visit = &InvestigateVisit{Answer: "no_address", Tracking: []string{}}
+		} else {
+			sslInfo, httpInfo, companyMatch, visit := visitDomain(ctx, scope, domain, companyName)
+			res.SSL = sslInfo
+			res.HTTP = httpInfo
+			res.CompanyMatch = companyMatch
+			res.Visit = visit
+		}
+
+		mu.Lock()
+		if !ScanStopped(ctx, "investigate", scanID) || res.Visit != nil {
+			slotResults[i] = &res
+		}
+		delete(active, domain)
+		doneVisits++
+		nextDone := doneVisits
+		nextActive := formatActiveDomains(active)
+		mu.Unlock()
+
+		ReportScanProgress(ctx, "investigate", scanID, nextDone, len(domains), "Visits", nextActive)
+	})
+
+	results := make([]InvestigateResult, 0, len(domains))
+	cancelled := false
+	for _, r := range slotResults {
+		if ScanStopped(ctx, "investigate", scanID) {
+			cancelled = true
+		}
+		if r != nil {
+			results = append(results, *r)
+		}
+	}
+
 	resultJSON, err := json.Marshal(results)
 	if err != nil {
 		log.Printf("[ERROR] Failed to marshal results: %v", err)
@@ -201,137 +441,412 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		return
 	}
 
+	var note string
+	if recordsMissing > 0 {
+		note = fmt.Sprintf("Public registration records could not be read for %d of %d domains.", recordsMissing, len(domains))
+	}
+
 	if cancelled || ScanStopped(ctx, "investigate", scanID) {
-		UpdateInvestigateScanStatus(scanID, "cancelled", string(resultJSON), "", "", time.Since(startTime).String())
+		UpdateInvestigateScanStatus(scanID, "cancelled", string(resultJSON), note, "", time.Since(startTime).String())
 		log.Printf("[INFO] Investigate scan cancelled for scope target %s (%d partial results saved)", scopeTargetID, len(results))
 		return
 	}
 
-	UpdateInvestigateScanStatus(scanID, "success", string(resultJSON), "", "", time.Since(startTime).String())
-	log.Printf("[INFO] Investigate scan completed for scope target %s", scopeTargetID)
+	UpdateInvestigateScanStatus(scanID, "success", string(resultJSON), note, "", time.Since(startTime).String())
+	log.Printf("[INFO] Investigate scan completed for scope target %s (%d domains)", scopeTargetID, len(results))
 }
 
-func getSSLInfo(ctx context.Context, domain string) *SSLInfo {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	conn, err := dialTargetTLS(ctx, domain+":443", 10*time.Second)
-	if err != nil {
-		log.Printf("[WARN] Failed to connect to %s for SSL info: %v", domain, err)
-		return nil
-	}
-	defer conn.Close()
-
-	certs := conn.ConnectionState().PeerCertificates
-	if len(certs) == 0 {
-		return nil
-	}
-
-	cert := certs[0]
-	sslInfo := &SSLInfo{
-		Domain:       domain,
-		Issuer:       cert.Issuer.String(),
-		Expiration:   cert.NotAfter,
-		IsExpired:    time.Now().After(cert.NotAfter),
-		IsSelfSigned: cert.Issuer.String() == cert.Subject.String(),
-	}
-
-	// Check for domain mismatch
-	sslInfo.IsMismatched = true
-	for _, name := range cert.DNSNames {
-		if name == domain || (strings.HasPrefix(name, "*.") && strings.HasSuffix(domain, name[1:])) {
-			sslInfo.IsMismatched = false
-			break
-		}
-	}
-
-	return sslInfo
-}
-
+// getASNInfo looks up the ASN/provider of a domain by resolving its first IP and querying
+// ipapi.co (falling back to ip-api.com).
 func getASNInfo(ctx context.Context, domain string) *InvestigateASN {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, domain)
+	ips, err := lookupDomainIPs(ctx, domain)
 	if err != nil || len(ips) == 0 {
 		log.Printf("[WARN] Failed to resolve IP for %s: %v", domain, err)
 		return nil
 	}
+	return getASNInfoForIP(ctx, ips[0].IP.String())
+}
 
-	ip := ips[0].IP.String()
+// getASNInfoForIP queries public ASN APIs once per IP without target headers or cookies.
+func getASNInfoForIP(ctx context.Context, ip string) *InvestigateASN {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ip = strings.TrimSpace(ip)
+	if ip == "" || ip == "N/A" {
+		return nil
+	}
 
-	// Try multiple APIs for better reliability
 	client := &http.Client{Timeout: 10 * time.Second}
 
-	// Try ipapi.co first
-	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://ipapi.co/%s/json/", ip), nil)
-	var resp *http.Response
-	if reqErr == nil {
-		resp, err = client.Do(req)
-	} else {
-		err = reqErr
+	ipapiURL := fmt.Sprintf("https://ipapi.co/%s/json/", url.PathEscape(ip))
+	if investigateASNBaseOverride != nil {
+		ipapiURL = investigateASNBaseOverride("ipapi", ip)
 	}
-	if err == nil && resp.StatusCode == 200 {
-		defer resp.Body.Close()
-		var result struct {
-			ASN string `json:"asn"`
-			Org string `json:"org"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err == nil && result.Org != "" {
-			return &InvestigateASN{
-				ASN:      result.ASN,
-				Provider: result.Org,
+	if ipapiURL != "" {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, ipapiURL, nil)
+		if reqErr == nil {
+			resp, err := client.Do(req)
+			if err == nil {
+				if resp.StatusCode == http.StatusOK {
+					var result struct {
+						ASN string `json:"asn"`
+						Org string `json:"org"`
+					}
+					if derr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); derr == nil && result.Org != "" {
+						resp.Body.Close()
+						return &InvestigateASN{ASN: result.ASN, Provider: result.Org}
+					}
+				}
+				resp.Body.Close()
 			}
 		}
-	}
-	if resp != nil {
-		resp.Body.Close()
 	}
 	if ctx.Err() != nil {
 		return nil
 	}
 
-	// Fallback to ip-api.com
-	req, reqErr = http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://ip-api.com/json/%s?fields=as,org", ip), nil)
-	resp = nil
-	if reqErr == nil {
-		resp, err = client.Do(req)
-	} else {
-		err = reqErr
+	ipApiComURL := fmt.Sprintf("http://ip-api.com/json/%s?fields=as,org", url.PathEscape(ip))
+	if investigateASNBaseOverride != nil {
+		ipApiComURL = investigateASNBaseOverride("ip-api", ip)
 	}
-	if err == nil && resp.StatusCode == 200 {
-		defer resp.Body.Close()
-		var result struct {
-			AS  string `json:"as"`
-			Org string `json:"org"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err == nil && result.Org != "" {
-			return &InvestigateASN{
-				ASN:      result.AS,
-				Provider: result.Org,
+	if ipApiComURL != "" {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, ipApiComURL, nil)
+		if reqErr == nil {
+			resp, err := client.Do(req)
+			if err == nil {
+				if resp.StatusCode == http.StatusOK {
+					var result struct {
+						AS  string `json:"as"`
+						Org string `json:"org"`
+					}
+					if derr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); derr == nil && result.Org != "" {
+						resp.Body.Close()
+						return &InvestigateASN{ASN: result.AS, Provider: result.Org}
+					}
+				}
+				resp.Body.Close()
 			}
 		}
-	}
-	if resp != nil {
-		resp.Body.Close()
 	}
 
 	log.Printf("[WARN] Failed to get ASN info for %s", ip)
 	return nil
 }
 
+// getHTTPInfo preserves the legacy signature used by engagementTools_test.go while delegating to
+// visitDomain.
 func getHTTPInfo(ctx context.Context, scope *ScanScope, domain, companyName string) (*HTTPInfo, bool) {
+	_, httpInfo, companyMatch, _ := visitDomain(ctx, scope, domain, companyName)
+	return httpInfo, companyMatch
+}
+
+func isDNSNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
+}
+
+func isErrnoCode(err error, want uintptr) bool {
+	var errno syscall.Errno
+	return errors.As(err, &errno) && uintptr(errno) == want
+}
+
+func isHTTP2ResetError(err error) bool {
+	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
+		typeName := fmt.Sprintf("%T", cur)
+		if strings.Contains(typeName, "http2StreamError") ||
+			strings.Contains(typeName, "http2GoAwayError") ||
+			strings.Contains(typeName, "http2ConnectionError") {
+			return true
+		}
+	}
+	return false
+}
+
+// classifyVisitError maps a network/HTTP error to one of the documented visit.answer codes using
+// typed errors wherever Go provides a type.
+func classifyVisitError(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		if dnsErr.IsNotFound {
+			return "no_address"
+		}
+		if dnsErr.IsTimeout {
+			return "no_answer"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+		return "no_answer"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "no_answer"
+	}
+	// ECONNREFUSED (POSIX) and WSAECONNREFUSED (10061 on Windows).
+	if errors.Is(err, syscall.ECONNREFUSED) || isErrnoCode(err, 10061) {
+		return "refused"
+	}
+	// EOF, reset, aborted, broken pipe (POSIX + Windows 10054/10053) and HTTP/2 stream/GOAWAY errors.
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.EPIPE) ||
+		isErrnoCode(err, 10054) || isErrnoCode(err, 10053) ||
+		isHTTP2ResetError(err) {
+		return "cut_off"
+	}
+	return "failed"
+}
+
+func preferVisitFailureAnswer(httpsAnswer, httpAnswer string) string {
+	rank := func(code string) int {
+		switch code {
+		case "no_address":
+			return 0
+		case "cut_off":
+			return 1
+		case "refused":
+			return 2
+		case "no_answer":
+			return 3
+		default:
+			return 4
+		}
+	}
+	if rank(httpsAnswer) <= rank(httpAnswer) {
+		return httpsAnswer
+	}
+	return httpAnswer
+}
+
+var (
+	visitStripBlockRe = regexp.MustCompile(`(?is)<(script|style|noscript|svg)[^>]*>.*?</(script|style|noscript|svg)>|<!--.*?-->`)
+	visitStripTagRe   = regexp.MustCompile(`<[^>]+>`)
+	visitCopyrightRe  = regexp.MustCompile(`(?i)(?:©|\(c\)|copyright)\D{0,25}((?:199\d|20[0-3]\d)(?:\s*[-/]\s*(?:199\d|20[0-3]\d))?)`)
+	visitYearRe       = regexp.MustCompile(`(?:199\d|20[0-3]\d)`)
+	visitLinkTagRe    = regexp.MustCompile(`(?is)<link\b[^>]*>`)
+	visitAttrRe       = regexp.MustCompile(`(?is)\b([a-z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
+	visitGA4Re        = regexp.MustCompile(`\bG-[A-Z0-9]{6,14}\b`)
+	visitUARe         = regexp.MustCompile(`\bUA-\d{4,10}-\d{1,4}\b`)
+	visitGTMRe        = regexp.MustCompile(`\bGTM-[A-Z0-9]{5,10}\b`)
+	visitAWRe         = regexp.MustCompile(`\bAW-\d{7,12}\b`)
+	visitFBQRe        = regexp.MustCompile(`(?i)fbq\(\s*['"]init['"]\s*,\s*['"](\d{10,20})['"]`)
+	visitHubSpotRe    = regexp.MustCompile(`(?i)js\.hs-scripts\.com/(\d{5,12})\.js`)
+)
+
+func cleanVisibleText(rawHTML string) string {
+	cleaned := visitStripBlockRe.ReplaceAllString(rawHTML, " ")
+	cleaned = visitStripTagRe.ReplaceAllString(cleaned, " ")
+	cleaned = html.UnescapeString(cleaned)
+	return strings.Join(strings.Fields(cleaned), " ")
+}
+
+func extractCopyrightYear(visibleText string) int {
+	maxYear := time.Now().UTC().Year() + 1
+	best := 0
+	for _, match := range visitCopyrightRe.FindAllStringSubmatch(visibleText, -1) {
+		if len(match) < 2 {
+			continue
+		}
+		for _, ys := range visitYearRe.FindAllString(match[1], -1) {
+			y, err := strconv.Atoi(ys)
+			if err == nil && y >= 1995 && y <= maxYear && y > best {
+				best = y
+			}
+		}
+	}
+	return best
+}
+
+func extractTrackingIDs(rawHTML string) []string {
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+		}
+	}
+	for _, m := range visitGA4Re.FindAllString(rawHTML, -1) {
+		// Require at least one digit so plain words like G-FORCE are not treated as GA4 IDs.
+		hasDigit := false
+		for _, r := range m[2:] {
+			if r >= '0' && r <= '9' {
+				hasDigit = true
+				break
+			}
+		}
+		if hasDigit {
+			add(m)
+		}
+	}
+	for _, m := range visitUARe.FindAllString(rawHTML, -1) {
+		add(m)
+	}
+	for _, m := range visitGTMRe.FindAllString(rawHTML, -1) {
+		add(m)
+	}
+	for _, m := range visitAWRe.FindAllString(rawHTML, -1) {
+		add(m)
+	}
+	for _, m := range visitFBQRe.FindAllStringSubmatch(rawHTML, -1) {
+		if len(m) > 1 {
+			add("FB-" + m[1])
+		}
+	}
+	for _, m := range visitHubSpotRe.FindAllStringSubmatch(rawHTML, -1) {
+		if len(m) > 1 {
+			add("HS-" + m[1])
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func extractIconHref(rawHTML string) string {
+	for _, tag := range visitLinkTagRe.FindAllString(rawHTML, -1) {
+		var rel, href string
+		for _, m := range visitAttrRe.FindAllStringSubmatch(tag, -1) {
+			name := strings.ToLower(m[1])
+			val := m[2]
+			if val == "" {
+				val = m[3]
+			}
+			if val == "" {
+				val = m[4]
+			}
+			switch name {
+			case "rel":
+				rel = strings.ToLower(val)
+			case "href":
+				href = strings.TrimSpace(html.UnescapeString(val))
+			}
+		}
+		if href == "" || strings.HasPrefix(strings.ToLower(href), "data:") {
+			continue
+		}
+		for _, token := range strings.Fields(rel) {
+			if token == "icon" || token == "shortcut" || token == "apple-touch-icon" {
+				return href
+			}
+		}
+	}
+	return ""
+}
+
+func sha256Label(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func sameRootHost(domain, host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	orig := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if i := strings.IndexByte(orig, ':'); i >= 0 && !strings.HasPrefix(orig, "[") {
+		orig = orig[:i]
+	}
+	if h == "" || orig == "" {
+		return false
+	}
+	if h == orig {
+		return true
+	}
+	origRoot := companyRegistrableDomain(orig)
+	nextRoot := companyRegistrableDomain(h)
+	return origRoot != "" && nextRoot != "" && origRoot == nextRoot
+}
+
+func sslAndVisitCertFromLeaf(domain string, cert *x509.Certificate, names []string) (*SSLInfo, *InvestigateVisitCert) {
+	if cert == nil {
+		return nil, nil
+	}
+	sslInfo := &SSLInfo{
+		Domain:       domain,
+		Issuer:       cert.Issuer.String(),
+		Expiration:   cert.NotAfter,
+		IsExpired:    time.Now().After(cert.NotAfter),
+		IsSelfSigned: cert.Issuer.String() == cert.Subject.String(),
+		IsMismatched: !certificateCovers(names, strings.ToLower(domain)),
+	}
+	var org string
+	for _, o := range cert.Subject.Organization {
+		if trimmed := strings.TrimSpace(o); trimmed != "" {
+			org = trimmed
+			break
+		}
+	}
+	visitCert := &InvestigateVisitCert{
+		Org:   org,
+		Names: names,
+		Since: cert.NotBefore.UTC().Format("2006-01-02"),
+	}
+	return sslInfo, visitCert
+}
+
+// visitDomain opens a domain once (HTTPS first, then HTTP), keeping scope, custom headers,
+// redirect pacing, 512 KB page cap, 100 KB icon cap, and same-root redirect limit (max 3).
+// A redirect to a different root domain is recorded in visit.goes_to and never followed.
+func visitDomain(ctx context.Context, scope *ScanScope, domain, companyName string) (*SSLInfo, *HTTPInfo, bool, *InvestigateVisit) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	visit := &InvestigateVisit{
+		Tracking: []string{},
+	}
+
+	if !scopeAllowsDomain(scope, domain) {
+		visit.Answer = "left_out"
+		return nil, nil, false, visit
+	}
+
+	transport := anyCertificateTransport()
+	if investigateVisitTransportOverride != nil {
+		transport = investigateVisitTransportOverride()
+	}
+
+	var goesTo string
+	checkRedirect := func(next *http.Request, via []*http.Request) error {
+		nextHost := strings.ToLower(strings.TrimSuffix(next.URL.Hostname(), "."))
+		if !sameRootHost(domain, nextHost) {
+			if nextRoot := companyRegistrableDomain(nextHost); nextRoot != "" {
+				goesTo = strings.TrimPrefix(nextHost, "www.")
+			} else {
+				goesTo = nextHost
+			}
+			return http.ErrUseLastResponse
+		}
+		if scope != nil && !scope.AllowsURL(next.URL.String()) {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= investigateMaxRedirects {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+
 	client := paceRedirects(ctx, &http.Client{
-		Timeout:       10 * time.Second,
-		Transport:     anyCertificateTransport(),
-		CheckRedirect: scope.FollowInScope(3),
+		Timeout:       investigateVisitTimeout,
+		Transport:     transport,
+		CheckRedirect: checkRedirect,
 	})
-	get := func(url string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+
+	doGet := func(targetURL string) (*http.Response, error) {
+		if scope != nil && !scope.AllowsURL(targetURL) {
+			return nil, errors.New("out of scope")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err == nil {
+			req.Header.Set("User-Agent", browserUserAgent)
+			req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
 			err = labelRequest(ctx, req)
 		}
 		if err != nil {
@@ -340,53 +855,139 @@ func getHTTPInfo(ctx context.Context, scope *ScanScope, domain, companyName stri
 		return DoFollowing(client, req)
 	}
 
-	// DoFollowing, not client.Get: this client follows up to three hops, and net/http throws the
-	// whole response away when any hop carries a Location it cannot parse. Falling through to the
-	// http:// attempt on that error would report the host as HTTPS-less when it answered fine.
-	resp, err := get("https://" + domain)
-	if err != nil {
+	resp, httpsErr := doGet("https://" + domain)
+	if httpsErr != nil {
 		if ctx.Err() != nil {
-			return nil, false
+			visit.Answer = classifyVisitError(httpsErr)
+			return nil, nil, false, visit
 		}
-		// Try HTTP if HTTPS fails
-		resp, err = get("http://" + domain)
-		if err != nil {
-			log.Printf("[WARN] Failed to get HTTP info for %s: %v", domain, err)
-			return nil, false
+		httpsAnswer := classifyVisitError(httpsErr)
+		if httpsAnswer == "no_address" {
+			visit.Answer = "no_address"
+			return nil, nil, false, visit
+		}
+		goesTo = ""
+		var httpErr error
+		resp, httpErr = doGet("http://" + domain)
+		if httpErr != nil {
+			log.Printf("[WARN] Failed to get HTTP info for %s: https=%v http=%v", domain, httpsErr, httpErr)
+			visit.Answer = preferVisitFailureAnswer(httpsAnswer, classifyVisitError(httpErr))
+			return nil, nil, false, visit
 		}
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Printf("[WARN] Failed to read response body for %s: %v", domain, err)
-		return &HTTPInfo{StatusCode: resp.StatusCode, Server: resp.Header.Get("Server")}, false
+	visit.Answer = "ok"
+	visit.GoesTo = goesTo
+
+	var sslInfo *SSLInfo
+	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		certNames := certificateNames(resp.TLS)
+		sslInfo, visit.Certificate = sslAndVisitCertFromLeaf(domain, resp.TLS.PeerCertificates[0], certNames)
 	}
 
-	bodyStr := string(body)
+	bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, investigatePageMaxBytes))
+	if readErr != nil && len(bodyBytes) == 0 {
+		log.Printf("[WARN] Failed to read response body for %s: %v", domain, readErr)
+		httpInfo := &HTTPInfo{StatusCode: resp.StatusCode, Server: resp.Header.Get("Server")}
+		return sslInfo, httpInfo, false, visit
+	}
 
-	// Extract title
-	title := ""
-	if start := strings.Index(bodyStr, "<title>"); start != -1 {
-		start += 7
-		if end := strings.Index(bodyStr[start:], "</title>"); end != -1 {
-			title = strings.TrimSpace(bodyStr[start : start+end])
+	bodyStr := SanitizeResponse(bodyBytes)
+	title := extractTitle(bodyStr)
+	visible := cleanVisibleText(bodyStr)
+
+	visit.Empty = len([]rune(visible)) < 200
+	if visible != "" {
+		visit.Page = sha256Label([]byte(visible))
+	} else {
+		visit.Page = sha256Label([]byte(fmt.Sprintf("empty:%d", resp.StatusCode)))
+	}
+	visit.CopyrightYear = extractCopyrightYear(visible)
+	visit.Tracking = extractTrackingIDs(bodyStr)
+
+	// Reuse serverIdentity.go's sign-in checks on the fetched front page.
+	reqPath := "/"
+	if resp.Request != nil && resp.Request.URL != nil {
+		reqPath = resp.Request.URL.EscapedPath()
+	}
+	sp := serverPage{
+		status:  resp.StatusCode,
+		title:   title,
+		path:    reqPath,
+		headers: resp.Header,
+		body:    bodyStr,
+		cookies: resp.Header.Values("Set-Cookie"),
+	}
+	visit.SignIn = sp.signsIn()
+
+	// Fetch the site icon when the page stayed on this domain (max 100 KB, same root domain, in scope).
+	if visit.GoesTo == "" && resp.Request != nil && resp.Request.URL != nil && ctx.Err() == nil {
+		iconURL := resolveSameRootIconURL(domain, resp.Request.URL, bodyStr)
+		if iconURL != "" && (scope == nil || scope.AllowsURL(iconURL)) {
+			if iconHash := fetchVisitIconHash(ctx, client, iconURL); iconHash != "" {
+				visit.Icon = iconHash
+			}
 		}
 	}
 
-	// Check for company name match
 	companyMatch := false
 	if companyName != "" {
-		companyLower := strings.ToLower(companyName)
-		bodyLower := strings.ToLower(bodyStr)
-		companyMatch = strings.Contains(bodyLower, companyLower)
+		companyMatch = strings.Contains(strings.ToLower(bodyStr), strings.ToLower(companyName))
 	}
 
-	return &HTTPInfo{
+	httpInfo := &HTTPInfo{
 		StatusCode: resp.StatusCode,
 		Title:      title,
 		Server:     resp.Header.Get("Server"),
-	}, companyMatch
+	}
+	return sslInfo, httpInfo, companyMatch, visit
+}
+
+func resolveSameRootIconURL(domain string, pageURL *url.URL, rawHTML string) string {
+	href := extractIconHref(rawHTML)
+	if href == "" {
+		href = "/favicon.ico"
+	}
+	ref, err := pageURL.Parse(href)
+	if err != nil {
+		return ""
+	}
+	if ref.Scheme != "http" && ref.Scheme != "https" {
+		return ""
+	}
+	if !sameRootHost(domain, ref.Hostname()) {
+		return ""
+	}
+	return ref.String()
+}
+
+func fetchVisitIconHash(ctx context.Context, client *http.Client, iconURL string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, iconURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", browserUserAgent)
+	if err := labelRequest(ctx, req); err != nil {
+		return ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(ct, "text/html") {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, investigateIconMaxBytes))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	return sha256Label(data)
 }
 
 func UpdateInvestigateScanStatus(scanID, status, result, stderr, command, execTime string) {
@@ -401,13 +1002,15 @@ func GetInvestigateScanStatus(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scanID := vars["scan_id"]
 
-	query := `SELECT id, scan_id, scope_target_id, status, result, error, stdout, stderr, command, execution_time, created_at FROM investigate_scans WHERE scan_id = $1`
+	query := `SELECT id, scan_id, scope_target_id, status, result, confirmed, error, stdout, stderr, command, execution_time, progress_done, progress_total, progress_label, progress_item, finished_at, created_at FROM investigate_scans WHERE scan_id = $1`
 	var scan InvestigateStatus
-	var result, error, stdout, stderr, command, execTime sql.NullString
+	var result, errCol, stdout, stderr, command, execTime, progLabel, progItem sql.NullString
+	var progDone, progTotal sql.NullInt32
+	var confirmedRaw []byte
 
 	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
-		&scan.ID, &scan.ScanID, &scan.ScopeTargetID, &scan.Status, &result, &error,
-		&stdout, &stderr, &command, &execTime, &scan.CreatedAt,
+		&scan.ID, &scan.ScanID, &scan.ScopeTargetID, &scan.Status, &result, &confirmedRaw, &errCol,
+		&stdout, &stderr, &command, &execTime, &progDone, &progTotal, &progLabel, &progItem, &scan.FinishedAt, &scan.CreatedAt,
 	)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get investigate scan status: %v", err)
@@ -415,12 +1018,15 @@ func GetInvestigateScanStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Convert sql.NullString to *string
 	if result.Valid {
 		scan.Result = &result.String
 	}
-	if error.Valid {
-		scan.Error = &error.String
+	if len(confirmedRaw) > 0 {
+		raw := json.RawMessage(confirmedRaw)
+		scan.Confirmed = &raw
+	}
+	if errCol.Valid {
+		scan.Error = &errCol.String
 	}
 	if stdout.Valid {
 		scan.StdOut = &stdout.String
@@ -434,6 +1040,18 @@ func GetInvestigateScanStatus(w http.ResponseWriter, r *http.Request) {
 	if execTime.Valid {
 		scan.ExecTime = &execTime.String
 	}
+	if progDone.Valid {
+		scan.ProgressDone = int(progDone.Int32)
+	}
+	if progTotal.Valid {
+		scan.ProgressTotal = int(progTotal.Int32)
+	}
+	if progLabel.Valid {
+		scan.ProgressLabel = progLabel.String
+	}
+	if progItem.Valid {
+		scan.ProgressItem = progItem.String
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(scan)
@@ -443,21 +1061,19 @@ func GetInvestigateScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scopeTargetID := vars["id"]
 
-	// Validate scope target ID
 	if scopeTargetID == "" {
 		log.Printf("[ERROR] Empty scope target ID provided")
 		http.Error(w, "Invalid scope target ID", http.StatusBadRequest)
 		return
 	}
 
-	// Validate UUID format
 	if _, err := uuid.Parse(scopeTargetID); err != nil {
 		log.Printf("[ERROR] Invalid UUID format: %s, error: %v", scopeTargetID, err)
 		http.Error(w, "Invalid UUID format", http.StatusBadRequest)
 		return
 	}
 
-	query := `SELECT id, scan_id, scope_target_id, status, result, error, stdout, stderr, command, execution_time, created_at FROM investigate_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, scan_id, scope_target_id, status, result, confirmed, error, stdout, stderr, command, execution_time, progress_done, progress_total, progress_label, progress_item, finished_at, created_at FROM investigate_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
 	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to get investigate scans for target %s: %v", scopeTargetID, err)
@@ -469,23 +1085,28 @@ func GetInvestigateScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 	var scans = []InvestigateStatus{}
 	for rows.Next() {
 		var scan InvestigateStatus
-		var result, error, stdout, stderr, command, execTime sql.NullString
+		var result, errCol, stdout, stderr, command, execTime, progLabel, progItem sql.NullString
+		var progDone, progTotal sql.NullInt32
+		var confirmedRaw []byte
 
 		err := rows.Scan(
-			&scan.ID, &scan.ScanID, &scan.ScopeTargetID, &scan.Status, &result, &error,
-			&stdout, &stderr, &command, &execTime, &scan.CreatedAt,
+			&scan.ID, &scan.ScanID, &scan.ScopeTargetID, &scan.Status, &result, &confirmedRaw, &errCol,
+			&stdout, &stderr, &command, &execTime, &progDone, &progTotal, &progLabel, &progItem, &scan.FinishedAt, &scan.CreatedAt,
 		)
 		if err != nil {
 			log.Printf("[ERROR] Failed to scan investigate row: %v", err)
 			continue
 		}
 
-		// Convert sql.NullString to *string
 		if result.Valid {
 			scan.Result = &result.String
 		}
-		if error.Valid {
-			scan.Error = &error.String
+		if len(confirmedRaw) > 0 {
+			raw := json.RawMessage(confirmedRaw)
+			scan.Confirmed = &raw
+		}
+		if errCol.Valid {
+			scan.Error = &errCol.String
 		}
 		if stdout.Valid {
 			scan.StdOut = &stdout.String
@@ -498,6 +1119,18 @@ func GetInvestigateScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		}
 		if execTime.Valid {
 			scan.ExecTime = &execTime.String
+		}
+		if progDone.Valid {
+			scan.ProgressDone = int(progDone.Int32)
+		}
+		if progTotal.Valid {
+			scan.ProgressTotal = int(progTotal.Int32)
+		}
+		if progLabel.Valid {
+			scan.ProgressLabel = progLabel.String
+		}
+		if progItem.Valid {
+			scan.ProgressItem = progItem.String
 		}
 
 		scans = append(scans, scan)

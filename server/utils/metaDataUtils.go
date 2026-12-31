@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"maps"
@@ -115,12 +116,17 @@ func SanitizeResponse(input []byte) string {
 	return sanitizeForPostgres(string(input))
 }
 
+var (
+	htmlTitleTagRe   = regexp.MustCompile(`(?is)<title(?:\s[^>]*)?>(.*?)</title>`)
+	htmlInnerTagRe   = regexp.MustCompile(`<[^>]+>`)
+)
+
 func extractTitle(htmlContent string) string {
-	// Simple regex to extract title from HTML
-	titleRegex := regexp.MustCompile(`<title[^>]*>([^<]*)</title>`)
-	matches := titleRegex.FindStringSubmatch(htmlContent)
+	matches := htmlTitleTagRe.FindStringSubmatch(htmlContent)
 	if len(matches) > 1 {
-		title := strings.TrimSpace(matches[1])
+		title := htmlInnerTagRe.ReplaceAllString(matches[1], " ")
+		title = html.UnescapeString(title)
+		title = strings.Join(strings.Fields(title), " ")
 		return cutText(title, 255)
 	}
 	return ""
