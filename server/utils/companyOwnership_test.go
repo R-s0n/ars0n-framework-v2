@@ -551,3 +551,135 @@ func TestPrivacyServicesAreNotOwners(t *testing.T) {
 		}
 	}
 }
+
+// evaluateNextToNorthwind judges domains next to a confirmed northwind.example whose certificates teach
+// "Northwind Traders Co., Inc.". certs nil means that no certificate search was stored.
+func evaluateNextToNorthwind(domains []InvestigateResult, certs map[string][]CTLCertificateSummary) WildcardCandidatesComputed {
+	confirmed := InvestigateResult{
+		Domain: "northwind.example", IPAddress: "198.51.100.7",
+		Records: &InvestigateRecords{State: "registered", Owner: "NWT Holdings, Inc.", Registrar: "MarkMonitor Inc.", Since: "2004-05-01",
+			NameServers: []string{"ns-1.awsdns-01.com", "ns-2.awsdns-02.net", "ns-3.awsdns-03.org", "ns-4.awsdns-04.co.uk"}},
+		Visit: &InvestigateVisit{Answer: "ok"},
+	}
+	if certs != nil {
+		certs["northwind.example"] = []CTLCertificateSummary{{Org: "Northwind Traders Co., Inc.", First: "2011-08-03", Last: "2026-08-17", Count: 55}}
+	}
+	all := append([]InvestigateResult{confirmed}, domains...)
+	var names []string
+	for _, r := range all {
+		names = append(names, r.Domain)
+	}
+	return EvaluateWildcardCandidates(WildcardCandidatesInput{
+		CompanyName: "Northwind Traders", Consolidated: names, InvestigateResults: all, CTLCertificates: certs, NowYear: 2026,
+		Confirmed: &InvestigateConfirmed{Domain: "northwind.example", Owner: "NWT Holdings, Inc.", Registrar: "MarkMonitor Inc.", Since: "2004-05-01", ByUser: true},
+	})
+}
+
+func hiddenOwner(registrar, since string, nameServers ...string) *InvestigateRecords {
+	return &InvestigateRecords{State: "registered", OwnerHidden: true, Registrar: registrar, Since: since, NameServers: nameServers}
+}
+
+func TestOnlyFreshProofProvesAndWeakHintsNeedAStrongOne(t *testing.T) {
+	theirs := func(last string) []CTLCertificateSummary {
+		return []CTLCertificateSummary{{Org: "Northwind Traders Co., Inc.", First: "2009-01-01", Last: last, Count: 1}}
+	}
+	ok := func() *InvestigateVisit { return &InvestigateVisit{Answer: "ok"} }
+	const mm, mmCanada, shop = "MarkMonitor Inc.", "MarkMonitor International Canada Ltd.", "Example Registrar"
+
+	cases := []struct {
+		name  string
+		res   InvestigateResult
+		certs []CTLCertificateSummary
+		whose string
+		signs []string
+	}{
+		{"a recent certificate proves", InvestigateResult{Records: hiddenOwner(shop, "2008-01-01"), Visit: ok()}, theirs("2023-02-01"), "proven", []string{"certificate"}},
+		{"an old certificate is one hint", InvestigateResult{Records: hiddenOwner(shop, "2008-01-01"), Visit: ok()}, theirs("2022-12-31"), "maybe", []string{"old_certificate"}},
+		{"the same corporate registrar supports it, under its name in another country", InvestigateResult{Records: hiddenOwner(mmCanada, "2008-01-01"), Visit: ok()}, theirs("2015-01-01"), "likely", []string{"old_certificate", "same_registrar"}},
+		{"a sold domain sends its visitors elsewhere", InvestigateResult{IPAddress: "198.51.100.7", Records: hiddenOwner(mm, "2008-01-01"), Visit: &InvestigateVisit{Answer: "ok", GoesTo: "gamesite.example"}}, theirs("2011-01-01"), "maybe", []string{"old_certificate", "same_ip", "same_registrar", "goes_elsewhere"}},
+		{"address and registrar alone say nothing", InvestigateResult{IPAddress: "198.51.100.7", Records: hiddenOwner(mm, "2015-01-01"), Visit: ok()}, nil, "none", nil},
+		{"one shared name server of four is chance", InvestigateResult{Records: hiddenOwner(shop, "2015-01-01", "ns-1.awsdns-01.com", "ns-20.awsdns-20.net", "ns-30.awsdns-30.org", "ns-40.awsdns-40.co.uk"), Visit: ok()}, nil, "none", nil},
+		{"the whole set of name servers is a hint", InvestigateResult{Records: hiddenOwner(shop, "2015-01-01", "NS-4.awsdns-04.co.uk.", "ns-3.awsdns-03.org", "ns-2.awsdns-02.net", "ns-1.awsdns-01.com"), Visit: ok()}, nil, "maybe", []string{"same_ns"}},
+		{"its own live certificate beats another owner in the record", InvestigateResult{Records: &InvestigateRecords{State: "registered", Owner: "Brand Keeper Ltd.", Since: "2015-01-01"}, Visit: &InvestigateVisit{Answer: "ok", Certificate: &InvestigateVisitCert{Org: "Northwind Traders Co., Inc.", Names: []string{"case.example"}}}}, nil, "likely", []string{"site_certificate", "registered_other"}},
+		{"a similar name on a certificate from before the registration is somebody else's past", InvestigateResult{Records: hiddenOwner(shop, "2025-03-01"), Visit: ok()}, []CTLCertificateSummary{{Org: "Northwind Traders Construction", First: "2020-01-01", Last: "2021-01-01", Count: 1}}, "none", nil},
+		{"the registrar did not answer", InvestigateResult{Records: &InvestigateRecords{State: "registered", Since: "2015-01-01", OwnerUnread: true}, Visit: ok()}, nil, "none", []string{"owner_unread"}},
+	}
+	for _, c := range cases {
+		c.res.Domain = "case.example"
+		certs := map[string][]CTLCertificateSummary{}
+		if c.certs != nil {
+			certs["case.example"] = c.certs
+		}
+		got := evaluateNextToNorthwind([]InvestigateResult{c.res}, certs)
+		row := got.Domains[slices.IndexFunc(got.Domains, func(d WildcardCandidateDomain) bool { return d.Domain == "case.example" })]
+		var codes []string
+		for _, s := range row.Signs {
+			if s.Code != "owner_hidden" {
+				codes = append(codes, s.Code)
+			}
+		}
+		if row.Whose != c.whose || !slices.Equal(codes, c.signs) {
+			t.Errorf("%s: %s %v, want %s %v", c.name, row.Whose, codes, c.whose, c.signs)
+		}
+		wantMissing := 0
+		if c.res.Records.OwnerUnread {
+			wantMissing = 1
+		}
+		if got.RecordsMissing != wantMissing {
+			t.Errorf("%s: records missing = %d, want %d", c.name, got.RecordsMissing, wantMissing)
+		}
+	}
+}
+
+func TestASimilarOwnerStaysOpenUntilTheCertificateSearchRan(t *testing.T) {
+	subsidiary := InvestigateResult{Domain: "case.example", Visit: &InvestigateVisit{Answer: "ok"},
+		Records: &InvestigateRecords{State: "registered", Owner: "Northwind Traders Canada Ltd.", Since: "2010-01-01", Registrar: "Example Registrar"}}
+	stranger := InvestigateResult{Domain: "stranger.example", Visit: &InvestigateVisit{Answer: "ok"},
+		Records: &InvestigateRecords{State: "registered", Owner: "Fabrikam Ltd.", Since: "2010-01-01"}}
+	for _, c := range []struct {
+		certs map[string][]CTLCertificateSummary
+		whose string
+		code  string
+	}{{nil, "maybe", "similar_owner"}, {map[string][]CTLCertificateSummary{}, "other", "registered_other"}} {
+		got := evaluateNextToNorthwind([]InvestigateResult{subsidiary, stranger}, c.certs)
+		for _, d := range got.Domains {
+			if d.Domain == "case.example" && (d.Whose != c.whose || d.Signs[0].Code != c.code) {
+				t.Errorf("certificates %v: subsidiary = %s %+v, want %s %s", c.certs != nil, d.Whose, d.Signs, c.whose, c.code)
+			}
+			if d.Domain == "stranger.example" && d.Whose != "other" {
+				t.Errorf("certificates %v: stranger = %s, want other", c.certs != nil, d.Whose)
+			}
+		}
+	}
+}
+
+func TestTheConfirmedSiteTeachesItsNameButNeverItsCDN(t *testing.T) {
+	for org, want := range map[string]bool{"Northwind Traders Co., Inc.": true, "Example CDN Inc.": false} {
+		known, _ := buildKnownCompanyNames("Northwind Traders", &InvestigateConfirmed{Domain: "northwind.example"}, map[string]*InvestigateResult{
+			"northwind.example": {Domain: "northwind.example", Visit: &InvestigateVisit{Certificate: &InvestigateVisitCert{Org: org, Names: []string{"*.northwind.example", "northwind.example"}}}},
+		}, nil, 2026)
+		if got := known[normalizeOwnerName(org)] != ""; got != want {
+			t.Errorf("%s learned = %v, want %v", org, got, want)
+		}
+	}
+}
+
+func TestSimilarCompanyNames(t *testing.T) {
+	for _, c := range []struct {
+		org, company string
+		want         bool
+	}{
+		{"Blue Harbor Canada Ltd.", "Blue Harbor", true},
+		{"BLUE HARBOR EUROPE LIMITED", "Blue Harbor", true},
+		{"Blue Garden Harbor", "Blue Harbor", false},
+		{"Old Town Blue Harbor, Inc", "Blue Harbor", false},
+		{"Garden Blue Harbor", "Blue Harbor", false},
+		{"Contoso Health", "Contoso Pharmaceuticals", true},
+		{"United Bakery", "United Widgets", false},
+		{"Domains By Proxy, LLC", "Domains", false},
+	} {
+		if got := isSimilarCompanyName(c.org, c.company, nil); got != c.want {
+			t.Errorf("isSimilarCompanyName(%q, %q) = %v, want %v", c.org, c.company, got, c.want)
+		}
+	}
+}

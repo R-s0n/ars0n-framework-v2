@@ -39,6 +39,11 @@ describe('investigateWords', () => {
       { says: 'neutral', code: 'owner_hidden', value: '' },
       { says: 'neutral', code: 'no_record', value: '' },
       { says: 'neutral', code: 'no_owner_in_record', value: '' },
+      { says: 'yes', code: 'old_certificate', value: 'Northwind Traders Co., Inc., last in 2017' },
+      { says: 'yes', code: 'same_registrar', value: 'northwind.example' },
+      { says: 'yes', code: 'similar_owner', value: 'Northwind Canada Ltd.' },
+      { says: 'no', code: 'goes_elsewhere', value: 'gamesite.example' },
+      { says: 'neutral', code: 'owner_unread', value: '' },
     ];
 
     for (const sign of codes) {
@@ -48,6 +53,11 @@ describe('investigateWords', () => {
       expect(text.endsWith('..')).toBe(false);
     }
     expect(signSentence(codes[8], 'Northwind')).toContain('2024');
+    // Every code has words of its own, and does not fall back to the code itself.
+    for (const sign of codes.filter((s) => s.code.includes('_'))) {
+      expect(signSentence(sign, 'Northwind')).not.toContain(sign.code);
+      expect(primaryProofLine({ whose: 'maybe', signs: [sign] }, 'Northwind')).not.toContain(sign.code);
+    }
   });
 
   test('formats all visit answers and front page states', () => {

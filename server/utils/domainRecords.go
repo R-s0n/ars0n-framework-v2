@@ -26,6 +26,8 @@ type InvestigateRecords struct {
 	Registrar   string   `json:"registrar"`
 	Since       string   `json:"since"` // YYYY-MM-DD
 	NameServers []string `json:"name_servers"`
+	// OwnerUnread is set when the registrar that knows the owner did not answer.
+	OwnerUnread bool `json:"owner_unread,omitempty"`
 }
 
 const (
@@ -41,6 +43,10 @@ const (
 var (
 	ianaRDAPBootstrapURL = "https://data.iana.org/rdap/dns.json"
 	rdapRetryWait        = 2 * time.Second
+	// Measured: GoDaddy answers 6 lookups a minute and Tucows 1, both with "Retry-After: 60" or less.
+	rdapCooldownDefault  = 30 * time.Second
+	rdapCooldownMax      = 75 * time.Second
+	rdapWaitAtMost       = 6 * time.Minute
 	rdapTestAllowedHosts map[string]bool
 	rdapTestTransport    http.RoundTripper
 
@@ -234,13 +240,44 @@ func rdapHTTPClient() *http.Client {
 	}
 }
 
+var errRDAPRateLimited = errors.New("RDAP rate limited (429)")
+
 type rdapHostLimiter struct {
 	mu    sync.Mutex
 	hosts map[string]chan struct{}
+	until map[string]time.Time // when a service that refused us may be asked again
+}
+
+// rdapServiceOf names the service behind a host: Tucows gives each of its registrars a host of its own
+// and counts them together.
+func rdapServiceOf(host string) string {
+	service := strings.ToLower(strings.TrimSpace(host))
+	name := service
+	if h, _, err := net.SplitHostPort(service); err == nil {
+		name = h
+	}
+	if root := companyRegistrableDomain(name); root != "" && net.ParseIP(name) == nil {
+		return root
+	}
+	return service
+}
+
+func (l *rdapHostLimiter) coolDown(host string, wait time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if next := time.Now().Add(wait); next.After(l.until[rdapServiceOf(host)]) {
+		l.until[rdapServiceOf(host)] = next
+	}
+}
+
+func (l *rdapHostLimiter) waitFor(host string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return time.Until(l.until[rdapServiceOf(host)])
 }
 
 func newRDAPHostLimiter() *rdapHostLimiter {
-	return &rdapHostLimiter{hosts: make(map[string]chan struct{})}
+	return &rdapHostLimiter{hosts: make(map[string]chan struct{}), until: make(map[string]time.Time)}
 }
 
 func (l *rdapHostLimiter) acquire(ctx context.Context, host string) (func(), error) {
@@ -297,8 +334,9 @@ type rdapRemark struct {
 	Description []string `json:"description"`
 }
 
-// fetchRDAPDocument retrieves and decodes one RDAP JSON document with retries, 429/5xx backoff,
-// per-host concurrency limiting, 1 MB cap, and strict HTTPS/egress checks.
+// fetchRDAPDocument retrieves and decodes one RDAP JSON document with retries, 5xx backoff,
+// per-host concurrency limiting, 1 MB cap, and strict HTTPS/egress checks. A service that limits us
+// is not asked again before its time: the caller gets errRDAPRateLimited and comes back later.
 func fetchRDAPDocument(ctx context.Context, client *http.Client, limiter *rdapHostLimiter, rawURL string) (*rdapDocument, bool, error) {
 	if err := validateRDAPURL(ctx, rawURL); err != nil {
 		return nil, false, err
@@ -317,10 +355,18 @@ func fetchRDAPDocument(ctx context.Context, client *http.Client, limiter *rdapHo
 		if acqErr != nil {
 			return nil, false, acqErr
 		}
+		if limiter.waitFor(parsed.Host) > 0 {
+			release()
+			return nil, false, errRDAPRateLimited
+		}
 		doc, notFound, retryable, waitHint, reqErr := fetchRDAPOnce(ctx, client, rawURL)
 		release()
 		if reqErr == nil {
 			return doc, notFound, nil
+		}
+		if errors.Is(reqErr, errRDAPRateLimited) {
+			limiter.coolDown(parsed.Host, waitHint)
+			return nil, false, reqErr
 		}
 		lastErr = reqErr
 		if !retryable || attempt == rdapAttempts-1 || ctx.Err() != nil {
@@ -358,20 +404,14 @@ func fetchRDAPOnce(ctx context.Context, client *http.Client, rawURL string) (doc
 		return nil, true, false, 0, nil
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		wait := 2 * rdapRetryWait
-		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
-			if secs, convErr := strconv.Atoi(ra); convErr == nil && secs > 0 {
-				d := time.Duration(secs) * time.Second
-				if d > 10*time.Second {
-					d = 10 * time.Second
-				}
-				if rdapRetryWait < time.Second && d > 5*rdapRetryWait {
-					d = 2 * rdapRetryWait
-				}
-				wait = d
-			}
+		wait := rdapCooldownDefault
+		if secs, convErr := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); convErr == nil && secs > 0 {
+			wait = time.Duration(secs)*time.Second + rdapRetryWait/2
 		}
-		return nil, false, true, wait, fmt.Errorf("RDAP rate limited (429)")
+		if wait > rdapCooldownMax {
+			wait = rdapCooldownMax
+		}
+		return nil, false, true, wait, errRDAPRateLimited
 	}
 	if resp.StatusCode >= 500 {
 		return nil, false, true, 2 * rdapRetryWait, fmt.Errorf("RDAP server error (%d)", resp.StatusCode)
@@ -609,9 +649,17 @@ func parseRDAPDocument(doc *rdapDocument, queriedURL string) (owner string, owne
 	return
 }
 
+// rdapPending is a lookup that a service refused for now because we asked too often.
+type rdapPending struct {
+	domain    string
+	url       string
+	registrar bool // only the owner at the registrar is missing
+}
+
 // lookupDomainRecord fetches RDAP registration details (following at most one registrar related
-// link when the registry names no owner) and DNS name servers for a single root domain.
-func lookupDomainRecord(ctx context.Context, client *http.Client, limiter *rdapHostLimiter, services map[string]string, domain string) InvestigateRecords {
+// link when the registry names no owner) and DNS name servers for a single root domain. The second
+// answer is what still has to be asked, or nil.
+func lookupDomainRecord(ctx context.Context, client *http.Client, limiter *rdapHostLimiter, services map[string]string, domain string) (InvestigateRecords, *rdapPending) {
 	rec := InvestigateRecords{
 		State:       "unknown",
 		NameServers: []string{},
@@ -635,17 +683,20 @@ func lookupDomainRecord(ctx context.Context, client *http.Client, limiter *rdapH
 
 	baseURL := rdapServiceURLForDomain(services, domain)
 	if baseURL == "" {
-		return rec
+		return rec, nil
 	}
 	queryURL := baseURL + "/domain/" + url.PathEscape(strings.ToLower(strings.TrimSpace(domain)))
 	doc, notFound, err := fetchRDAPDocument(ctx, client, limiter, queryURL)
+	if errors.Is(err, errRDAPRateLimited) {
+		return rec, &rdapPending{domain: domain, url: queryURL}
+	}
 	if err != nil {
 		log.Printf("[INVESTIGATE-RECORDS] [WARN] RDAP lookup failed for %s: %v", domain, err)
-		return rec
+		return rec, nil
 	}
 	if notFound {
 		rec.State = "not_registered"
-		return rec
+		return rec, nil
 	}
 
 	rec.State = "registered"
@@ -660,30 +711,126 @@ func lookupDomainRecord(ctx context.Context, client *http.Client, limiter *rdapH
 
 	// Follow the one related link to the registrar when the registry names no owner.
 	if rec.Owner == "" && relatedURL != "" {
-		regDoc, regNotFound, regErr := fetchRDAPDocument(ctx, client, limiter, relatedURL)
-		if regErr != nil {
-			log.Printf("[INVESTIGATE-RECORDS] [WARN] Registrar RDAP lookup failed for %s (%s): %v", domain, relatedURL, regErr)
-		} else if !regNotFound && regDoc != nil {
-			rOwner, rHidden, rRegistrar, rSince, _, rNS := parseRDAPDocument(regDoc, relatedURL)
-			if rOwner != "" {
-				rec.Owner = rOwner
-				rec.OwnerHidden = false
-			} else if rHidden {
-				rec.OwnerHidden = true
-			}
-			if rec.Registrar == "" && rRegistrar != "" {
-				rec.Registrar = rRegistrar
-			}
-			if rec.Since == "" && rSince != "" {
-				rec.Since = rSince
-			}
-			if len(rec.NameServers) == 0 && len(rNS) > 0 {
-				rec.NameServers = rNS
-			}
+		if readRegistrarRecord(ctx, client, limiter, relatedURL, domain, &rec) {
+			return rec, &rdapPending{domain: domain, url: relatedURL, registrar: true}
 		}
 	}
 
-	return rec
+	return rec, nil
+}
+
+// readRegistrarRecord adds what the registrar knows to rec. It reports whether the registrar wants to
+// be asked again later.
+func readRegistrarRecord(ctx context.Context, client *http.Client, limiter *rdapHostLimiter, rawURL, domain string, rec *InvestigateRecords) bool {
+	doc, notFound, err := fetchRDAPDocument(ctx, client, limiter, rawURL)
+	rec.OwnerUnread = err != nil && !rec.OwnerHidden
+	if errors.Is(err, errRDAPRateLimited) {
+		return true
+	}
+	if err != nil {
+		log.Printf("[INVESTIGATE-RECORDS] [WARN] Registrar RDAP lookup failed for %s (%s): %v", domain, rawURL, err)
+		return false
+	}
+	if notFound || doc == nil {
+		return false
+	}
+	owner, hidden, registrar, since, _, nameServers := parseRDAPDocument(doc, rawURL)
+	if owner != "" {
+		rec.Owner = owner
+		rec.OwnerHidden = false
+	} else if hidden {
+		rec.OwnerHidden = true
+	}
+	if rec.Registrar == "" && registrar != "" {
+		rec.Registrar = registrar
+	}
+	if rec.Since == "" && since != "" {
+		rec.Since = since
+	}
+	if len(rec.NameServers) == 0 && len(nameServers) > 0 {
+		rec.NameServers = nameServers
+	}
+	return false
+}
+
+// rdapLateReader asks the services that limited us again, each at the pace it allows.
+type rdapLateReader struct {
+	client   *http.Client
+	limiter  *rdapHostLimiter
+	services map[string]string
+	pending  []rdapPending
+}
+
+// read returns the records it could complete, keyed by domain. It ends when all are read, when ctx ends
+// or after rdapWaitAtMost. records holds what is known so far about each pending domain.
+func (l *rdapLateReader) read(ctx context.Context, records map[string]InvestigateRecords, onRead func(done, total int)) map[string]InvestigateRecords {
+	ctx, cancel := context.WithTimeout(ctx, rdapWaitAtMost)
+	defer cancel()
+
+	var mu sync.Mutex
+	done, total := 0, len(l.pending)
+	out := make(map[string]InvestigateRecords, total)
+	pending := l.pending
+	for len(pending) > 0 && ctx.Err() == nil {
+		queues := map[string][]rdapPending{}
+		for _, p := range pending {
+			host := ""
+			if u, err := url.Parse(p.url); err == nil {
+				host = u.Host
+			}
+			queues[rdapServiceOf(host)] = append(queues[rdapServiceOf(host)], p)
+		}
+		var next []rdapPending
+		var wg sync.WaitGroup
+		for service, queue := range queues {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for len(queue) > 0 {
+					if wait := l.limiter.waitFor(service); wait > 0 && sleepCtx(ctx, wait) != nil {
+						return
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					p := queue[0]
+					mu.Lock()
+					rec := records[p.domain]
+					mu.Unlock()
+					var again *rdapPending
+					if p.registrar {
+						if readRegistrarRecord(ctx, l.client, l.limiter, p.url, p.domain, &rec) {
+							again = &p
+						}
+					} else {
+						rec, again = lookupDomainRecord(ctx, l.client, l.limiter, l.services, p.domain)
+					}
+					if again != nil && again.url == p.url {
+						continue
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					queue = queue[1:]
+					mu.Lock()
+					out[p.domain] = rec
+					if again != nil {
+						records[p.domain] = rec
+						next = append(next, *again)
+					} else {
+						done++
+						if onRead != nil {
+							onRead(done, total)
+						}
+					}
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		pending = next
+	}
+	return out
 }
 
 // domainPhase1Result holds public-record, DNS IP, and ASN lookups for one domain.
@@ -695,29 +842,28 @@ type domainPhase1Result struct {
 }
 
 // fetchPublicRecordsForDomains runs Phase 1 across domains (at most 24 domains at once, at most 4
-// requests at once per RDAP registry, and ASN lookup once per unique IP at most 2 at once).
+// requests at once per RDAP registry, and ASN lookup once per unique IP at most 2 at once). The lookups
+// that a registry or registrar refused for now come back in the second answer. extraDomain goes first,
+// because everything else is compared with it.
 func fetchPublicRecordsForDomains(
 	ctx context.Context,
 	domains []string,
 	extraDomain string,
 	onProgress func(done int, domain string),
-) (map[string]domainPhase1Result, int) {
+) (map[string]domainPhase1Result, *rdapLateReader) {
 	all := make([]string, 0, len(domains)+1)
 	seen := make(map[string]bool, len(domains)+1)
-	for _, d := range domains {
+	for _, d := range append([]string{extraDomain}, domains...) {
 		if d != "" && !seen[d] {
 			seen[d] = true
 			all = append(all, d)
 		}
 	}
-	if extraDomain != "" && !seen[extraDomain] {
-		seen[extraDomain] = true
-		all = append(all, extraDomain)
-	}
 
 	out := make(map[string]domainPhase1Result, len(all))
+	late := &rdapLateReader{}
 	if len(all) == 0 {
-		return out, 0
+		return out, late
 	}
 
 	services, err := getRDAPBootstrap(ctx)
@@ -728,6 +874,7 @@ func fetchPublicRecordsForDomains(
 
 	client := rdapHTTPClient()
 	limiter := newRDAPHostLimiter()
+	late.client, late.limiter, late.services = client, limiter, services
 
 	var mu sync.Mutex
 	doneCount := 0
@@ -746,9 +893,12 @@ func fetchPublicRecordsForDomains(
 		if ipErr == nil && len(ips) > 0 {
 			ipStr = ips[0].IP.String()
 		}
-		rec := lookupDomainRecord(ctx, client, limiter, services, domain)
+		rec, pending := lookupDomainRecord(ctx, client, limiter, services, domain)
 
 		mu.Lock()
+		if pending != nil {
+			late.pending = append(late.pending, *pending)
+		}
 		out[domain] = domainPhase1Result{
 			IPAddress: ipStr,
 			IPErr:     ipErr,
@@ -800,11 +950,5 @@ func fetchPublicRecordsForDomains(
 		}
 	}
 
-	recordsMissing := 0
-	for _, d := range domains {
-		if entry, ok := out[d]; !ok || entry.Records.State == "unknown" {
-			recordsMissing++
-		}
-	}
-	return out, recordsMissing
+	return out, late
 }

@@ -15,12 +15,18 @@ Root domains collected in [Root domains (no API key)](./root-domains-no-key.md) 
 ## Do this
 
 1. Run **Consolidate** to build today's deduplicated root domain list from the newest finished run of each discovery tool.
-2. On the **Investigate** card, confirm one root domain that is surely the company's (or pick the top suggestion from the certificate search) and start the run. Phase 1 reads public registration records over RDAP, DNS name servers, and unique-IP providers without contacting the sites; Phase 2 visits each in-scope domain once (up to 10 at once) to read its page, certificate, redirect target, tracking IDs, and icon.
+2. On the **Investigate** card, confirm one root domain that is surely the company's (or pick the top suggestion from the certificate search) and start the run. Phase 1 reads public registration records over RDAP, DNS name servers, and unique-IP providers without contacting the sites; Phase 2 visits each in-scope domain once (up to 10 at once) to read its page, certificate, redirect target, tracking IDs, and icon. Some registrars answer only a few questions a minute. The run asks them again at their own pace during the visits and waits up to 6 minutes in total.
 3. Open **Choose wildcard targets** when the run finishes. Domains are grouped by ownership proof (company's, maybe, no link found, someone else's) and ordered by points (known names below it, test/admin names, forgotten signs like expired or self-signed certificates, easy-to-miss names, and sign-in pages). Expand any row to inspect the proof and add whichever domains you choose.
 
 ## What good looks like
 
 The step classifies your consolidated domains using registration records, own network ranges, certificates newer than the registration date, and non-shared infrastructure hints rather than plain words on a page. Every domain stays visible so you stay in control of what becomes a Wildcard target.
+
+- **Proof:** the registered owner, an address in the company's own network, the site's own certificate, or a certificate from the last three years that is newer than the registration date.
+- **Hints:** an older certificate, a redirect to a proven domain, the same set of name servers, the same tracking ID, or the same icon. Two hints make a domain likely, one makes it a maybe.
+- **Support:** the same IP address or the same corporate registrar. Strangers can share both, so they only count next to a hint.
+
+Run CTL before you decide. Its certificates show which other names the company uses, such as subsidiaries. Without them, an owner with a similar name stays a maybe.
 
 ## The tools
 

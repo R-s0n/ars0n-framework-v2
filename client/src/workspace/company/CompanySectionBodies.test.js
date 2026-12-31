@@ -124,6 +124,27 @@ describe('InvestigateCard states', () => {
     expect(screen.getByText(/and 7 more/)).toBeInTheDocument();
   });
 
+  test('The last step shows the owners still to read and keeps the first two bars full', () => {
+    render(
+      <InvestigateCard
+        companyName="Northwind"
+        domainCount={275}
+        rawScan={{
+          scan_id: 'inv-1',
+          status: 'running',
+          progress_done: 9,
+          progress_total: 42,
+          progress_label: 'Owners',
+          progress_item: '',
+        }}
+      />
+    );
+    expect(screen.getByText('Reading owners')).toBeInTheDocument();
+    expect(screen.getAllByText('275 of 275')).toHaveLength(2);
+    expect(screen.getByText('Registered owners')).toBeInTheDocument();
+    expect(screen.getByText('9 of 42')).toBeInTheDocument();
+  });
+
   test('Finished state renders four counts, Start here, What answered, and Choose wildcard targets', () => {
     const onOpenChooser = vi.fn();
     render(
@@ -158,7 +179,7 @@ describe('InvestigateCard states', () => {
     expect(screen.getByText('northwind.example')).toBeInTheDocument();
     expect(screen.getByText('What answered')).toBeInTheDocument();
     expect(screen.getByText('160')).toBeInTheDocument();
-    expect(screen.getByText(/Public registration records could not be read for 4 domains/)).toBeInTheDocument();
+    expect(screen.getByText(/The registered owner could not be read for 4 domains/)).toBeInTheDocument();
     expect(screen.getByText(/Run CTL again to include certificate history/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Choose wildcard targets' }));

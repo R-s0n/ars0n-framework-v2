@@ -2,6 +2,7 @@ package utils
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/netip"
 	"slices"
@@ -154,45 +155,43 @@ func significantOrgTokens(name string) []string {
 	return out
 }
 
-// isSimilarCompanyName reports whether certOrg looks like a subsidiary or regional variant of
-// companyName or one of the known organisation names (without being an exact match).
-func isSimilarCompanyName(certOrg, companyName string, knownOriginals []string) bool {
-	if certOrg == "" || isHiddenOwner(certOrg) {
+// commonNameWords start the names of thousands of unrelated companies, so one of them alone says nothing.
+var commonNameWords = map[string]bool{
+	"advanced": true, "american": true, "atlantic": true, "black": true, "canadian": true, "capital": true,
+	"central": true, "cloud": true, "creative": true, "digital": true, "direct": true, "eastern": true,
+	"energy": true, "european": true, "express": true, "first": true, "future": true, "general": true,
+	"golden": true, "great": true, "green": true, "health": true, "media": true, "medical": true,
+	"modern": true, "national": true, "northern": true, "online": true, "pacific": true, "power": true,
+	"premier": true, "prime": true, "professional": true, "quality": true, "royal": true, "silver": true,
+	"smart": true, "southern": true, "standard": true, "super": true, "total": true, "travel": true,
+	"trust": true, "united": true, "universal": true, "western": true, "white": true, "world": true,
+}
+
+// isSimilarCompanyName reports whether org looks like a subsidiary or regional variant of companyName
+// or of one of the known organisation names: it starts with that whole name, or with its first word
+// when that word is a rare one.
+func isSimilarCompanyName(org, companyName string, knownOriginals []string) bool {
+	if org == "" || isHiddenOwner(org) {
 		return false
 	}
-	certTokens := significantOrgTokens(certOrg)
-	if len(certTokens) == 0 {
+	tokens := significantOrgTokens(org)
+	if len(tokens) == 0 {
 		return false
 	}
-	certSet := make(map[string]bool, len(certTokens))
-	for _, t := range certTokens {
-		certSet[t] = true
-	}
-
-	compTokens := significantOrgTokens(companyName)
-	if len(compTokens) > 0 {
-		allMatch := true
-		for _, ct := range compTokens {
-			if !certSet[ct] {
-				allMatch = false
-				break
-			}
+	startsLike := func(name string, shortest int) bool {
+		want := significantOrgTokens(name)
+		if len(want) == 0 {
+			return false
 		}
-		if allMatch {
+		if len(tokens) >= len(want) && slices.Equal(tokens[:len(want)], want) && len(strings.Join(want, "")) >= shortest {
 			return true
 		}
-		if len(compTokens) >= 2 && len(compTokens[0]) >= 4 && certSet[compTokens[0]] {
-			return true
-		}
+		return tokens[0] == want[0] && len(want[0]) >= 5 && !commonNameWords[want[0]]
 	}
-
-	for _, kn := range knownOriginals {
-		kt := significantOrgTokens(kn)
-		if len(kt) > 0 && len(kt[0]) >= 4 && certTokens[0] == kt[0] {
-			return true
-		}
+	if startsLike(companyName, 1) {
+		return true
 	}
-	return false
+	return slices.ContainsFunc(knownOriginals, func(name string) bool { return startsLike(name, 4) })
 }
 
 // bigProviderNameServerSuffixes lists shared registrar/DNS/website-builder name servers that
@@ -238,6 +237,19 @@ var bigProviderNameServerSuffixes = []string{
 	"name-services.com",
 	"cscdns.net",
 	"cscdns.uk",
+	"azure-dns.com",
+	"azure-dns.net",
+	"azure-dns.org",
+	"azure-dns.info",
+	"nsone.net",
+	"dynect.net",
+	"dnsmadeeasy.com",
+	"ultradns.com",
+	"ultradns.net",
+	"ultradns.org",
+	"ultradns.biz",
+	"ultradns.info",
+	"ultradns.co.uk",
 }
 
 func isBigProviderNS(ns string) bool {
@@ -246,6 +258,70 @@ func isBigProviderNS(ns string) bool {
 		return true
 	}
 	return companyHasSuffix(host, bigProviderNameServerSuffixes)
+}
+
+// ownNameServers returns the name servers that can tell owners apart: not the ones of a big provider,
+// and not the ones that a domain of somebody else uses too.
+func ownNameServers(rec *InvestigateRecords, usedByOthers map[string]bool) []string {
+	if rec == nil {
+		return nil
+	}
+	var out []string
+	for _, ns := range rec.NameServers {
+		h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(ns), "."))
+		if h != "" && !isBigProviderNS(h) && !usedByOthers[h] && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// sameNameServerSet needs the whole smaller set to match. Amazon gives every domain four of about 2,000
+// name servers, so two strangers in one long list often have a single one in common.
+func sameNameServerSet(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	shared := 0
+	for _, h := range a {
+		if slices.Contains(b, h) {
+			shared++
+		}
+	}
+	return shared == min(len(a), len(b)) && (shared >= 2 || len(a) == len(b))
+}
+
+// corporateRegistrarBrands sell to companies only, so a domain there belongs to some company. The same
+// brand has another legal name per country.
+var corporateRegistrarBrands = []string{
+	"markmonitor", "csc corporate domains", "corporation service company", "com laude", "nom-iq",
+	"safenames", "safebrands", "brandsight", "brandshelter", "nameshield", "lexsynergy", "ipmirror",
+}
+
+func corporateRegistrar(name string) string {
+	norm := normalizeOwnerName(name)
+	for _, brand := range corporateRegistrarBrands {
+		if strings.Contains(norm, brand) {
+			return brand
+		}
+	}
+	return ""
+}
+
+func isSameRegistrar(a, b string) bool {
+	if na := normalizeOwnerName(a); na != "" && na == normalizeOwnerName(b) {
+		return true
+	}
+	brand := corporateRegistrar(a)
+	return brand != "" && brand == corporateRegistrar(b)
+}
+
+// certificateProofYears is how long a certificate proves who has a domain today. Certificates run out
+// after about a year, and a sold domain keeps its registration date.
+const certificateProofYears = 3
+
+func isRecentCertificate(last string, nowYear int) bool {
+	return nowYear <= 0 || last >= fmt.Sprintf("%04d", nowYear-certificateProofYears)
 }
 
 var interestingSubdomainWords = map[string]bool{
@@ -566,12 +642,15 @@ func newestKnownCTLCert(certs []CTLCertificateSummary, knownNames map[string]str
 	return best
 }
 
-// buildKnownCompanyNames executes the three-step known-names derivation from BUILD.md section 4.
-// It NEVER learns a company name from a site's live TLS certificate (visit.certificate).
+// buildKnownCompanyNames collects the names the company registers domains and certificates under. The live
+// certificate of a site can name its CDN, so it only teaches a name on the confirmed domain, and only
+// one that looks like the company's.
 func buildKnownCompanyNames(
+	companyName string,
 	confirmed *InvestigateConfirmed,
 	byDomain map[string]*InvestigateResult,
 	ctlCerts map[string][]CTLCertificateSummary,
+	nowYear int,
 ) (map[string]string, []string) {
 	known := map[string]string{}
 	add := func(raw string) {
@@ -609,7 +688,12 @@ func buildKnownCompanyNames(
 	if confRegistrar == "" && confRec != nil {
 		confRegistrar = strings.TrimSpace(confRec.Registrar)
 	}
-	normConfRegistrar := normalizeOwnerName(confRegistrar)
+
+	if res := byDomain[confDomain]; res != nil && res.Visit != nil && res.Visit.Certificate != nil {
+		if cert := res.Visit.Certificate; certificateCovers(cert.Names, confDomain) && isSimilarCompanyName(cert.Org, companyName, nil) {
+			add(cert.Org)
+		}
+	}
 
 	// Step 2: organisations on certificates for the confirmed domain, from the certificate search,
 	// if issued after its registration. Some endings have no public registry (.io, .de), so without a
@@ -633,8 +717,9 @@ func buildKnownCompanyNames(
 	}
 
 	// Step 3: one more round - the owner of another domain if that domain has a certificate of a
-	// known name newer than its registration AND the same registrar as the confirmed domain.
-	if normConfRegistrar != "" && len(known) > 0 {
+	// known name newer than its registration AND the same registrar as the confirmed domain. The
+	// certificate has to be recent, or a sold domain would teach the name of its buyer.
+	if confRegistrar != "" && len(known) > 0 {
 		var round2 []string
 		for domain, res := range byDomain {
 			if domain == confDomain || res == nil || res.Records == nil {
@@ -644,11 +729,11 @@ func buildKnownCompanyNames(
 			if rec.State != "registered" || rec.OwnerHidden || rec.Owner == "" || isHiddenOwner(rec.Owner) || rec.Since == "" {
 				continue
 			}
-			if normalizeOwnerName(rec.Registrar) != normConfRegistrar {
+			if !isSameRegistrar(rec.Registrar, confRegistrar) {
 				continue
 			}
 			bestCert := newestKnownCTLCert(ctlCerts[domain], known)
-			if bestCert != nil && bestCert.Last != "" && bestCert.Last >= rec.Since {
+			if bestCert != nil && bestCert.Last != "" && bestCert.Last >= rec.Since && isRecentCertificate(bestCert.Last, nowYear) {
 				round2 = append(round2, rec.Owner)
 			}
 		}
@@ -700,12 +785,17 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 		out.LegacyRun = true
 	}
 
-	knownNames, knownOriginals := buildKnownCompanyNames(in.Confirmed, byDomain, in.CTLCertificates)
+	knownNames, knownOriginals := buildKnownCompanyNames(in.CompanyName, in.Confirmed, byDomain, in.CTLCertificates, in.NowYear)
 	confirmedDomain := ""
+	confirmedRegistrar := ""
 	confirmedByUser := false
 	if in.Confirmed != nil {
 		confirmedDomain = strings.ToLower(strings.TrimSpace(in.Confirmed.Domain))
 		confirmedByUser = in.Confirmed.ByUser
+		confirmedRegistrar = in.Confirmed.Registrar
+		if res := byDomain[confirmedDomain]; confirmedRegistrar == "" && res != nil && res.Records != nil {
+			confirmedRegistrar = res.Records.Registrar
+		}
 	}
 
 	// Count shared page hashes across the consolidated list.
@@ -747,7 +837,7 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 
 		rec := st.res.Records
 		visit := st.res.Visit
-		if rec == nil || rec.State == "unknown" {
+		if rec == nil || rec.State == "unknown" || rec.OwnerUnread {
 			out.RecordsMissing++
 		}
 		if visit != nil && visit.Answer != "" {
@@ -785,26 +875,40 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 			continue
 		}
 
-		// Rule 3: Registered to a readable, different owner -> other.
-		if rec != nil && rec.Owner != "" && !rec.OwnerHidden && !isHiddenOwner(rec.Owner) {
-			st.whose = "other"
-			st.signs = append(st.signs, WildcardCandidateSign{Says: "no", Code: "registered_other", Value: rec.Owner})
-			continue
-		}
+		otherOwner := rec != nil && rec.Owner != "" && !rec.OwnerHidden && !isHiddenOwner(rec.Owner)
 
-		// Rule 4: Site's own certificate covers this domain and names a known org -> proven.
+		// Rule 3: Site's own certificate covers this domain and names a known org -> proven, or likely when
+		// the record names an owner that is not known.
 		if visit != nil && visit.Certificate != nil && visit.Certificate.Org != "" &&
 			knownNames[normalizeOwnerName(visit.Certificate.Org)] != "" &&
 			certificateCovers(visit.Certificate.Names, d) {
 			st.whose = "proven"
 			st.signs = append(st.signs, WildcardCandidateSign{Says: "yes", Code: "site_certificate", Value: visit.Certificate.Org})
+			if otherOwner {
+				st.whose = "likely"
+				st.signs = append(st.signs, WildcardCandidateSign{Says: "no", Code: "registered_other", Value: rec.Owner})
+			}
 			continue
 		}
 
-		// Rule 5: Newest CTL certificate of a known name is newer than registration -> proven.
+		// Rule 4: Registered to a readable, different owner -> other. Subsidiaries are learned from the
+		// certificate search, so without one an owner with a similar name stays open.
+		if otherOwner {
+			if in.CTLCertificates == nil && isSimilarCompanyName(rec.Owner, in.CompanyName, knownOriginals) {
+				st.whose = "maybe"
+				st.signs = append(st.signs, WildcardCandidateSign{Says: "yes", Code: "similar_owner", Value: rec.Owner})
+			} else {
+				st.whose = "other"
+				st.signs = append(st.signs, WildcardCandidateSign{Says: "no", Code: "registered_other", Value: rec.Owner})
+			}
+			continue
+		}
+
+		// Rule 5: Newest CTL certificate of a known name is newer than registration -> proven if it is recent.
+		// An old one is a hint in pass 2.
 		if st.bestKnownCert != nil && st.bestKnownCert.Last != "" &&
 			rec != nil && rec.State != "not_registered" && rec.Since != "" &&
-			st.bestKnownCert.Last >= rec.Since {
+			st.bestKnownCert.Last >= rec.Since && isRecentCertificate(st.bestKnownCert.Last, in.NowYear) {
 			st.whose = "proven"
 			st.signs = append(st.signs, WildcardCandidateSign{Says: "yes", Code: "certificate", Value: st.bestKnownCert.Org})
 			continue
@@ -875,7 +979,11 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 	if confirmedByUser {
 		provenDomains[confirmedDomain] = true
 	}
-	provenNS := map[string]string{}
+	type nameServerSet struct {
+		domain string
+		hosts  []string
+	}
+	var provenNS []nameServerSet
 	provenIPs := map[string]string{}
 	provenTracking := map[string]string{}
 	provenIcons := map[string]string{}
@@ -884,13 +992,8 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 			continue
 		}
 		provenDomains[st.domain] = true
-		if st.res.Records != nil {
-			for _, ns := range st.res.Records.NameServers {
-				h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(ns), "."))
-				if h != "" && !isBigProviderNS(h) && !otherNS[h] && provenNS[h] == "" {
-					provenNS[h] = st.domain
-				}
-			}
+		if hosts := ownNameServers(st.res.Records, otherNS); len(hosts) > 0 {
+			provenNS = append(provenNS, nameServerSet{st.domain, hosts})
 		}
 		if ip := strings.TrimSpace(st.res.IPAddress); ip != "" && ip != "N/A" && !otherIPs[ip] && provenIPs[ip] == "" {
 			provenIPs[ip] = st.domain
@@ -914,6 +1017,9 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 			visit := st.res.Visit
 			hints := 0
 			var hintSigns []WildcardCandidateSign
+			// Supporting signs count only next to a hint: strangers share a host's address and a registrar.
+			var supportSigns []WildcardCandidateSign
+			goesElsewhere := ""
 
 			// Hint 1: Certificate of a known name when the registration date is unknown.
 			if st.bestKnownCert != nil && (rec == nil || rec.Since == "") {
@@ -922,6 +1028,14 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 					Says:  "yes",
 					Code:  "certificate_no_date",
 					Value: st.bestKnownCert.Org,
+				})
+			}
+			if st.bestKnownCert != nil && rec != nil && rec.Since != "" && st.bestKnownCert.Last >= rec.Since {
+				hints++
+				hintSigns = append(hintSigns, WildcardCandidateSign{
+					Says:  "yes",
+					Code:  "old_certificate",
+					Value: st.bestKnownCert.Org + ", last in " + st.bestKnownCert.Last[:min(4, len(st.bestKnownCert.Last))],
 				})
 			}
 
@@ -938,18 +1052,18 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 						Code:  "redirects_to",
 						Value: visit.GoesTo,
 					})
+				} else if targetRoot != st.domain {
+					goesElsewhere = visit.GoesTo
 				}
 			}
 
-			// Hint 3: Name servers OR address of a proven domain (together one hint).
+			// Hint 3: Name servers of a proven domain. Its address only supports.
 			var matchedNSRef, matchedIPRef string
-			if rec != nil {
-				for _, ns := range rec.NameServers {
-					h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(ns), "."))
-					if ref := provenNS[h]; ref != "" && ref != st.domain {
-						matchedNSRef = ref
-						break
-					}
+			hosts := ownNameServers(rec, otherNS)
+			for _, set := range provenNS {
+				if sameNameServerSet(hosts, set.hosts) {
+					matchedNSRef = set.domain
+					break
 				}
 			}
 			if ip := strings.TrimSpace(st.res.IPAddress); ip != "" && ip != "N/A" {
@@ -957,21 +1071,14 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 					matchedIPRef = ref
 				}
 			}
-			if matchedNSRef != "" || matchedIPRef != "" {
+			if matchedNSRef != "" {
 				hints++
-				if matchedNSRef != "" {
-					hintSigns = append(hintSigns, WildcardCandidateSign{
-						Says:  "yes",
-						Code:  "same_ns",
-						Value: matchedNSRef,
-					})
-				} else {
-					hintSigns = append(hintSigns, WildcardCandidateSign{
-						Says:  "yes",
-						Code:  "same_ip",
-						Value: matchedIPRef,
-					})
-				}
+				hintSigns = append(hintSigns, WildcardCandidateSign{Says: "yes", Code: "same_ns", Value: matchedNSRef})
+			} else if matchedIPRef != "" {
+				supportSigns = append(supportSigns, WildcardCandidateSign{Says: "yes", Code: "same_ip", Value: matchedIPRef})
+			}
+			if rec != nil && corporateRegistrar(rec.Registrar) != "" && isSameRegistrar(rec.Registrar, confirmedRegistrar) {
+				supportSigns = append(supportSigns, WildcardCandidateSign{Says: "yes", Code: "same_registrar", Value: confirmedDomain})
 			}
 
 			// Hint 4: Tracking ID of a proven domain.
@@ -1001,17 +1108,24 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 				}
 			}
 
-			// Rule 8: Two hints -> likely, one hint -> maybe.
-			if hints >= 2 {
-				st.whose = "likely"
-				st.signs = append(st.signs, hintSigns...)
-			} else if hints == 1 {
+			// Rule 8: Two hints, or one with support -> likely. One hint, or a site that sends its visitors to
+			// a domain that is not theirs -> maybe.
+			if hints >= 1 {
 				st.whose = "maybe"
-				st.signs = append(st.signs, hintSigns...)
+				st.signs = append(append(st.signs, hintSigns...), supportSigns...)
+				if goesElsewhere != "" {
+					st.signs = append(st.signs, WildcardCandidateSign{Says: "no", Code: "goes_elsewhere", Value: goesElsewhere})
+				} else if hints >= 2 || len(supportSigns) > 0 {
+					st.whose = "likely"
+				}
 			} else {
-				// Rule 9: Certificate issued to a similar company name -> maybe.
+				// Rule 9: Certificate issued to a similar company name -> maybe, unless the domain was
+				// registered again after it.
 				var similarOrg string
 				for _, c := range in.CTLCertificates[st.domain] {
+					if rec != nil && rec.Since != "" && c.Last != "" && c.Last < rec.Since {
+						continue
+					}
 					if isSimilarCompanyName(c.Org, in.CompanyName, knownOriginals) {
 						similarOrg = c.Org
 						break
@@ -1091,6 +1205,8 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 			} else if st.whose == "none" && !hasCode("not_registered") && !hasCode("owner_hidden") {
 				if st.res.Records == nil || st.res.Records.State == "unknown" {
 					st.signs = append(st.signs, WildcardCandidateSign{Says: "neutral", Code: "no_record", Value: ""})
+				} else if st.res.Records.OwnerUnread {
+					st.signs = append(st.signs, WildcardCandidateSign{Says: "neutral", Code: "owner_unread", Value: ""})
 				} else if st.res.Records.Owner == "" {
 					st.signs = append(st.signs, WildcardCandidateSign{Says: "neutral", Code: "no_owner_in_record", Value: ""})
 				}
