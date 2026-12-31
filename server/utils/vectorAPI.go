@@ -179,8 +179,8 @@ func GetVectorScanRuns(category string) http.HandlerFunc {
 // Findings AND skipped vectors, in one response, because they answer the same question. A results
 // screen that lists only findings invites "nothing found" to be read as "nothing there", when for
 // domdig and xssFuzz most of the table was never sent at all.
-// GetVectorResults returns one tool's results, and REFUSES a tool that does not belong to the
-// category in the path.
+// GetVectorResults returns the results of one tool's newest run, or of the run in ?scan_id=, and
+// REFUSES a tool that does not belong to the category in the path.
 //
 // A closure over the category because the category is only in the route PREFIX and never reaches
 // mux.Vars, which is why the check was missing rather than wrong. Measured: /api/misc/{target}/mantra/
@@ -222,8 +222,8 @@ func GetVectorResults(category string) http.HandlerFunc {
 		if err := dbPool.QueryRow(ctx, `
 		SELECT id::text, status, COALESCE(error,''), total_vectors, eligible_vectors,
 		       completed_vectors, finding_count, created_at, completed_at, COALESCE(rate_advice,'')
-		FROM vector_scans WHERE scope_target_id = $1 AND tool = $2
-		ORDER BY created_at DESC LIMIT 1`, scopeTargetID, toolKey).Scan(
+		FROM vector_scans WHERE scope_target_id = $1 AND tool = $2 AND ($3 = '' OR id::text = $3)
+		ORDER BY created_at DESC LIMIT 1`, scopeTargetID, toolKey, r.URL.Query().Get("scan_id")).Scan(
 			&scan.ID, &scan.Status, &scan.ScanError, &scan.Total, &scan.Eligible,
 			&scan.Done, &scan.Findings, &scan.CreatedAt, &scan.CompletedAt, &scan.RateAdvice); err != nil {
 			json.NewEncoder(w).Encode(map[string]interface{}{

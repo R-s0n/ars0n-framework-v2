@@ -146,17 +146,36 @@ func TestTrimmingALiveServerDomainKeepsSimilarNames(t *testing.T) {
 	ctx := companyTestDB(t)
 	target := companyTestTarget(t, ctx)
 	scan := uuid.New()
-	companyMustExec(t, ctx, `INSERT INTO ip_port_scans (scan_id, scope_target_id, status) VALUES ($1, $2, 'success')`, scan, target)
+	companyMustExec(t, ctx, `INSERT INTO ip_port_scans (scan_id, scope_target_id, status, live_web_servers_found) VALUES ($1, $2, 'success', 4)`, scan, target)
+	untouched := uuid.New()
+	companyMustExec(t, ctx, `INSERT INTO ip_port_scans (scan_id, scope_target_id, status, live_web_servers_found) VALUES ($1, $2, 'success', 7)`, untouched, target)
+	found := func(scan uuid.UUID) (n int) {
+		t.Helper()
+		if err := dbPool.QueryRow(ctx, `SELECT live_web_servers_found FROM ip_port_scans WHERE scan_id = $1`, scan).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	for i, url := range []string{"https://example.test:8443", "http://example.test/a", "https://notexample.test", "https://shop.example.test"} {
 		companyMustExec(t, ctx, `INSERT INTO live_web_servers (scan_id, ip_address, port, protocol, url) VALUES ($1, '192.0.2.1', $2, 'https', $3)`,
 			scan, 8000+i, url)
 	}
-	found, err := DeleteLiveWebServerDomainFromTool(target, "example.test")
-	if err != nil || !found {
-		t.Fatalf("delete: %v, %v", found, err)
+	deleted, err := DeleteLiveWebServerDomainFromTool(target, "example.test")
+	if err != nil || !deleted {
+		t.Fatalf("delete: %v, %v", deleted, err)
 	}
 	assertStrings(t, companyColumn(t, ctx, `SELECT url FROM live_web_servers WHERE scan_id = $1 ORDER BY url`, scan),
 		[]string{"https://notexample.test", "https://shop.example.test"}, "servers left")
+	if found(scan) != 2 || found(untouched) != 7 {
+		t.Errorf("the scans say %d and %d servers, want 2 and 7", found(scan), found(untouched))
+	}
+
+	if n, err := DeleteAllLiveWebServerDomainsFromTool(target); err != nil || n != 2 {
+		t.Fatalf("delete all: %d, %v", n, err)
+	}
+	if found(scan) != 0 || found(untouched) != 7 {
+		t.Errorf("after trimming all, the scans say %d and %d servers, want 0 and 7", found(scan), found(untouched))
+	}
 }
 
 func TestTrimmedNetworkRangesLeaveThePortScan(t *testing.T) {

@@ -170,6 +170,32 @@ func TestEveryAttackScanEndpointGivesTheSameVerdict(t *testing.T) {
 	}
 }
 
+// While a tool runs again, its results window still opens the run that is counted.
+func TestResultsOfAChosenRun(t *testing.T) {
+	ctx := triageTestDB(t)
+	target, other := verdictTestTarget(t, ctx), verdictTestTarget(t, ctx)
+	older := storeVerdictScan(t, ctx, target, "sqlmap", "completed", "", 1, nil)
+	newer := storeVerdictScan(t, ctx, target, "sqlmap", "running", "", 0, nil)
+	foreign := storeVerdictScan(t, ctx, other, "sqlmap", "completed", "", 1, nil)
+	if _, err := dbPool.Exec(ctx, `UPDATE vector_scans SET created_at = created_at - interval '1 hour' WHERE id = $1`, older); err != nil {
+		t.Fatal(err)
+	}
+
+	for asked, want := range map[string]any{"": newer, older: older, newer: newer, foreign: nil, "no-id": nil} {
+		req := mux.SetURLVars(httptest.NewRequest(http.MethodGet, "/?scan_id="+asked, nil),
+			map[string]string{"scope_target_id": target, "tool": "sqlmap"})
+		rec := httptest.NewRecorder()
+		GetVectorResults("sqli")(rec, req)
+		out := map[string]any{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("scan_id=%q: status %d: %s", asked, rec.Code, rec.Body.String())
+		}
+		if out["scan_id"] != want {
+			t.Errorf("scan_id=%q: got the results of %v, want %v", asked, out["scan_id"], want)
+		}
+	}
+}
+
 func eligibleReport(tool VectorTool) VectorEligibilityReport {
 	return BuildVectorEligibility(tool, []vectorRow{{ID: "v1", InsertionPoint: "query", Method: "GET", Parameters: []string{"q"}}}, nil, nil, nil)
 }
