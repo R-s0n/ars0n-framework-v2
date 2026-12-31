@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef } from 'react';
 import { ToolCard } from '../../components/ui';
 import { TOOL_NAMES } from '../../data/toolNames';
 import { useWildcardCandidates } from '../../hooks/useWildcardCandidates';
@@ -272,7 +272,7 @@ export function CompanyRootDomainsApiKeyBody({ ws }) {
 export function CompanyConsolidateRootDomainsBody({ ws }) {
   const invScan = useScanState('investigate');
   const invActions = useScanActions('investigate');
-  const [reopenPicker, setReopenPicker] = useState(false);
+  const investigateCard = useRef(null);
 
   const count = ws.consolidatedCompanyDomainsCount || 0;
   const createdWildcards = (ws.scopeTargets || []).filter((target) => {
@@ -343,7 +343,7 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
       action: {
         label: 'Probe',
         disabled: count === 0,
-        onClick: () => setReopenPicker(true),
+        onClick: () => investigateCard.current?.runAgain(),
       },
       cancelActions: invActions,
       body:
@@ -355,8 +355,7 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
             liveScan={invScan}
             rawScan={invRow}
             startBusy={Boolean(invScan.isBusy && !invScan.isLive)}
-            reopenPicker={reopenPicker}
-            onDismissPicker={() => setReopenPicker(false)}
+            ref={investigateCard}
             onStart={handleStartInvestigate}
             onOpenChooser={ws.handleOpenAddWildcardTargetsModal}
           />
