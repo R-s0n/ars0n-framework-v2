@@ -349,6 +349,26 @@ func storableText(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 }
 
+// storableJSON is storableText for every text in decoded JSON. Taking the escape out of the encoded text
+// instead would also hit a page that spells it out, and leave broken JSON.
+func storableJSON(value any) any {
+	switch v := value.(type) {
+	case string:
+		return storableText(v)
+	case []any:
+		for i := range v {
+			v[i] = storableJSON(v[i])
+		}
+	case map[string]any:
+		clean := make(map[string]any, len(v))
+		for key, item := range v {
+			clean[storableText(key)] = storableJSON(item)
+		}
+		return clean
+	}
+	return value
+}
+
 func persistCustomToolRunRow(scanID, status, errMsg, stdoutStr, stderrStr, execTime string) {
 	errMsg, stdoutStr, stderrStr = storableText(errMsg), storableText(stdoutStr), storableText(stderrStr)
 	saveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
