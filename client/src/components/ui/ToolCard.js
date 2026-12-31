@@ -214,6 +214,8 @@ export function TurnOffConfirmDialog({
 export default function ToolCard({
   cardKey = null,
   toolKey = null,
+  // Shown in place of the tool's own name, for a card that is following another tool's run.
+  name = null,
   title = null,
   titleHref = undefined,
   description = null,
@@ -283,7 +285,7 @@ export default function ToolCard({
   const visibilityRef = useCardVisibility(effectiveToolKey || null);
   const elapsedMs = useElapsed(scan);
 
-  const displayTitle = toolRecord?.name || title || placement?.title || '';
+  const displayTitle = name || toolRecord?.name || title || placement?.title || '';
   const displayDesc = toolRecord?.oneLine || description || '';
   const upstreamUrl = titleHref !== undefined ? titleHref : (toolRecord?.upstream || null);
 

@@ -145,6 +145,18 @@ func TestInvestigateRunCancelOldRunAndAttackSurfaceParityDB(t *testing.T) {
 		t.Errorf("expected needs_certificate_search=false when certificates jsonb is stored")
 	}
 
+	// A certificate search that found nothing is done too: the page does not ask for it again.
+	companyMustExec(t, ctx, `UPDATE ctl_company_scans SET certificates = '{}'::jsonb WHERE scope_target_id = $1`, target)
+	if _, body := getCandidates(target); body["needs_certificate_search"] != false {
+		t.Errorf("needs_certificate_search after an empty search = %v, want false", body["needs_certificate_search"])
+	}
+	companyMustExec(t, ctx, `UPDATE ctl_company_scans SET certificates = NULL WHERE scope_target_id = $1`, target)
+	if _, body := getCandidates(target); body["needs_certificate_search"] != true {
+		t.Errorf("needs_certificate_search for a search from before this version = %v, want true", body["needs_certificate_search"])
+	}
+	companyMustExec(t, ctx, `UPDATE ctl_company_scans SET certificates = $2::jsonb WHERE scope_target_id = $1`, target,
+		`{"northwind.example":[{"org":"Northwind Traders Co., Inc.","first":"2015-01-01","last":"2026-08-01","count":3}]}`)
+
 	// 2. Non-Company target returns 400 on wildcard-candidates.
 	wcID := uuid.New().String()
 	companyMustExec(t, ctx, `INSERT INTO scope_targets (id, type, mode, scope_target, active) VALUES ($1, 'Wildcard', 'Passive', '*.northwind.example', false)`, wcID)
@@ -251,8 +263,13 @@ func TestInvestigateRunCancelOldRunAndAttackSurfaceParityDB(t *testing.T) {
 		t.Errorf("cancel status = %q, want cancelled", cancelStatus)
 	}
 	var partial []InvestigateResult
-	if err := json.Unmarshal([]byte(cancelResult), &partial); err != nil || len(partial) == 0 {
-		t.Errorf("expected partial results kept on cancel, got status=%s result=%s", cancelStatus, cancelResult)
+	if err := json.Unmarshal([]byte(cancelResult), &partial); err != nil || len(partial) != 6 {
+		t.Errorf("a cancelled run keeps the public records of all 6 domains, got status=%s result=%s", cancelStatus, cancelResult)
+	}
+	for _, res := range partial {
+		if res.Records == nil {
+			t.Errorf("%s lost its public records on cancel", res.Domain)
+		}
 	}
 
 	// 7. Old readers: consolidateAttackSurface gets identical rows from an old Investigate result

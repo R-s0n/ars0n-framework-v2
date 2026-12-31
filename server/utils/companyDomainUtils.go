@@ -272,6 +272,8 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 
 	var certsJSON string
 	if strings.EqualFold(plan.QueryField, "O") {
+		// An empty answer is stored too, so the page does not ask for this search again.
+		certsJSON = "{}"
 		if certs := ctlCompanyCertificates(results); len(certs) > 0 {
 			if raw, merr := json.Marshal(certs); merr == nil {
 				certsJSON = string(raw)

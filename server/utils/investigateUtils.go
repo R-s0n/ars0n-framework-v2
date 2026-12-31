@@ -238,6 +238,16 @@ func scopeAllowsDomain(scope *ScanScope, domain string) bool {
 	return scope.AllowsURL("https://"+domain) || scope.AllowsURL("http://"+domain)
 }
 
+// recordsOnlyResult is what is known about a domain before its site is visited.
+func recordsOnlyResult(domain string, found domainPhase1Result) InvestigateResult {
+	ip := found.IPAddress
+	if ip == "" {
+		ip = "N/A"
+	}
+	records := found.Records
+	return InvestigateResult{Domain: domain, IPAddress: ip, ASN: found.ASN, Records: &records}
+}
+
 func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 	log.Printf("[INFO] Starting investigate scan for scope target %s (scan ID: %s)", scopeTargetID, scanID)
 	startTime := time.Now()
@@ -340,17 +350,7 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		partial := make([]InvestigateResult, 0, len(phase1))
 		for _, domain := range domains {
 			if p1, ok := phase1[domain]; ok {
-				ip := p1.IPAddress
-				if ip == "" {
-					ip = "N/A"
-				}
-				rec := p1.Records
-				partial = append(partial, InvestigateResult{
-					Domain:    domain,
-					IPAddress: ip,
-					ASN:       p1.ASN,
-					Records:   &rec,
-				})
+				partial = append(partial, recordsOnlyResult(domain, p1))
 			}
 		}
 		raw, _ := json.Marshal(partial)
@@ -378,11 +378,6 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		}
 		domain := domains[i]
 		p1 := phase1[domain]
-		ip := p1.IPAddress
-		if ip == "" {
-			ip = "N/A"
-		}
-		rec := p1.Records
 
 		mu.Lock()
 		active[domain] = true
@@ -391,12 +386,7 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		mu.Unlock()
 		ReportScanProgress(ctx, "investigate", scanID, doneSoFar, len(domains), "Visits", activeLine)
 
-		res := InvestigateResult{
-			Domain:    domain,
-			IPAddress: ip,
-			ASN:       p1.ASN,
-			Records:   &rec,
-		}
+		res := recordsOnlyResult(domain, p1)
 
 		if !scopeAllowsDomain(scope, domain) {
 			res.Visit = &InvestigateVisit{Answer: "left_out", Tracking: []string{}}
@@ -424,13 +414,13 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 	})
 
 	results := make([]InvestigateResult, 0, len(domains))
-	cancelled := false
-	for _, r := range slotResults {
-		if ScanStopped(ctx, "investigate", scanID) {
-			cancelled = true
-		}
+	cancelled := ScanStopped(ctx, "investigate", scanID)
+	for i, r := range slotResults {
 		if r != nil {
 			results = append(results, *r)
+		} else if p1, ok := phase1[domains[i]]; ok {
+			// A cancelled run keeps the public records of the domains it did not visit.
+			results = append(results, recordsOnlyResult(domains[i], p1))
 		}
 	}
 

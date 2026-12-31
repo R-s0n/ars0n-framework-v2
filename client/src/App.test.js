@@ -388,6 +388,48 @@ describe('App', () => {
     await waitFor(() => expect(card).toHaveTextContent('Captured'));
   });
 
+  test('the CeWL card and the list on the left follow the run that tries the words, until it is over', async () => {
+    const at = '2026-12-26T10:00:00Z';
+    let words = 'running';
+    let ended = false;
+    let readsAfterTheEnd = 0;
+    let tries = 'pending';
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const pass = (seconds) => act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000); });
+    await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/brute-force', {
+      'GET /api/scopetarget/t-w/scans/cewl': () => {
+        ended = words === 'success';
+        return [{ scan_id: 'w-1', status: words, created_at: at }];
+      },
+      // The first answer after CeWL ended comes too early for the second run.
+      'GET /api/api/scope-targets/t-w/shufflednscustom-scans': () => {
+        if (ended) readsAfterTheEnd += 1;
+        return readsAfterTheEnd > 1
+          ? [{ scan_id: 'd-1', status: tries, created_at: at, result: tries === 'completed' ? 'a.x.example\nb.x.example' : null }]
+          : [];
+      },
+    });
+    const card = () => document.querySelector('[data-card="wildcard/brute-force/cewl"]');
+    const row = () => document.querySelector('.af-rail-item[aria-current="page"]');
+    await pass(1);
+    expect(card()).toHaveTextContent('CeWL');
+    expect(within(card()).getByRole('button', { name: /Cancel/ })).toBeInTheDocument();
+    expect(row()).toHaveTextContent(/running/i);
+
+    words = 'success';
+    await pass(12);
+    expect(card()).toHaveTextContent('CeWL');
+    expect(within(card()).getByRole('button', { name: /Cancel/ })).toBeInTheDocument();
+    expect(row()).toHaveTextContent(/running|queued/i);
+
+    tries = 'completed';
+    await pass(6);
+    expect(within(card()).queryByRole('button', { name: /Cancel/ })).toBeNull();
+    expect(card()).toHaveTextContent(/2 subdomains/i);
+    expect(row()).not.toHaveTextContent(/running|queued/i);
+  });
+
   test('the Amass card counts the cloud domains of the last scan', async () => {
     const scan = { scan_id: 'm-1', status: 'success', created_at: '2026-12-26T10:00:00Z' };
     await renderApp([wildcard('t-w', '*.x.example', true)], '#/wildcard/active-enumeration', {

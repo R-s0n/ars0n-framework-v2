@@ -483,3 +483,71 @@ func TestLegacyInvestigateRunMarksDomainsUnchecked(t *testing.T) {
 		t.Errorf("expected all domains unchecked on legacy run, got %+v", got.Counts)
 	}
 }
+
+func TestOwnershipOfAConfirmedDomainWithoutAReadableRecord(t *testing.T) {
+	evaluate := func(byUser bool, records *InvestigateRecords, certs map[string][]CTLCertificateSummary) map[string]WildcardCandidateDomain {
+		out := EvaluateWildcardCandidates(WildcardCandidatesInput{
+			CompanyName:     "Northwind",
+			Confirmed:       &InvestigateConfirmed{Domain: "northwind.example", ByUser: byUser},
+			Consolidated:    []string{"northwind.example", "partfinder.example", "nwt-login.example"},
+			CTLCertificates: certs,
+			InvestigateResults: []InvestigateResult{
+				{Domain: "northwind.example", IPAddress: "198.51.100.10", Records: records},
+				{Domain: "partfinder.example", IPAddress: "198.51.100.20", Records: &InvestigateRecords{State: "registered", OwnerHidden: true, Since: "2019-01-01"}},
+				{Domain: "nwt-login.example", IPAddress: "198.51.100.30", Records: &InvestigateRecords{State: "registered", OwnerHidden: true, Since: "2019-01-01"},
+					Visit: &InvestigateVisit{Answer: "ok", GoesTo: "northwind.example"}},
+			},
+			NowYear: 2026,
+		})
+		byDomain := map[string]WildcardCandidateDomain{}
+		for _, d := range out.Domains {
+			byDomain[d.Domain] = d
+		}
+		return byDomain
+	}
+
+	// The user confirmed it, so a hidden owner does not make the company's main domain "no link found",
+	// and a domain that redirects to it has a hint.
+	hidden := &InvestigateRecords{State: "registered", OwnerHidden: true, Since: "2004-05-01"}
+	got := evaluate(true, hidden, nil)
+	if d := got["northwind.example"]; d.Whose != "proven" || d.Signs[0].Code != "confirmed" {
+		t.Errorf("confirmed domain with a hidden owner = %s %+v, want proven, confirmed first", d.Whose, d.Signs)
+	}
+	if d := got["nwt-login.example"]; d.Whose != "maybe" || d.Signs[0].Code != "redirects_to" {
+		t.Errorf("domain that redirects to the confirmed one = %s %+v, want maybe", d.Whose, d.Signs)
+	}
+	// A suggestion that nobody confirmed proves nothing.
+	if d := evaluate(false, hidden, nil)["northwind.example"]; d.Whose != "none" {
+		t.Errorf("unconfirmed suggestion with a hidden owner = %s, want none", d.Whose)
+	}
+
+	// No public registry for its ending: only the newest certificate names the company.
+	unknown := &InvestigateRecords{State: "unknown"}
+	got = evaluate(true, unknown, map[string][]CTLCertificateSummary{
+		"northwind.example": {
+			{Org: "Northwind Traders Co., Inc.", First: "2018-01-01", Last: "2026-08-17", Count: 9},
+			{Org: "Previous Owner Ltd", First: "2003-01-01", Last: "2006-01-01", Count: 1},
+		},
+		"partfinder.example": {{Org: "Northwind Traders Co., Inc.", First: "2020-01-10", Last: "2025-06-01", Count: 12}},
+		"nwt-login.example":  {{Org: "Previous Owner Ltd", First: "2020-01-10", Last: "2025-06-01", Count: 12}},
+	})
+	if d := got["partfinder.example"]; d.Whose != "proven" || d.Signs[0].Code != "certificate" {
+		t.Errorf("certificate of the name on the confirmed domain = %s %+v, want proven", d.Whose, d.Signs)
+	}
+	if d := got["nwt-login.example"]; d.Whose == "proven" {
+		t.Errorf("an old certificate on the confirmed domain must not teach a name, got %+v", d.Signs)
+	}
+}
+
+func TestPrivacyServicesAreNotOwners(t *testing.T) {
+	for _, name := range []string{"Private by Design, LLC", "Захист персональних даних", "REDACTED FOR PRIVACY", "Domains By Proxy, LLC"} {
+		if !isHiddenOwner(name) {
+			t.Errorf("%q must count as a hidden owner", name)
+		}
+	}
+	for _, name := range []string{"Northwind Traders Co., Inc.", "Design by Northwind"} {
+		if isHiddenOwner(name) {
+			t.Errorf("%q is a real owner", name)
+		}
+	}
+}
