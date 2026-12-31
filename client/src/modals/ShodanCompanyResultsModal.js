@@ -9,7 +9,19 @@ import {
   StatusPill,
   standardRowActions,
 } from '../components/ui';
+import {
+  isStrongShodanReason,
+  shodanHowLabel,
+  shodanMatchedText,
+  shodanReasonRank,
+} from '../data/investigateWords';
 import { formatCount, formatDuration, formatTimestamp } from '../utils/formatters';
+
+function pickPrimaryReason(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  const sorted = [...entries].sort((a, b) => shodanReasonRank(a?.how) - shodanReasonRank(b?.how));
+  return sorted[0];
+}
 
 export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
   const [footerMeta, setFooterMeta] = useState('');
@@ -19,14 +31,68 @@ export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
     try {
       const parsed = JSON.parse(scan.result);
       const domains = Array.isArray(parsed?.domains) ? parsed.domains : [];
-      return domains.map((domain, idx) => ({ id: `${domain}-${idx}`, domain }));
+      const foundMap = {};
+      if (parsed?.found && typeof parsed.found === 'object') {
+        for (const [k, v] of Object.entries(parsed.found)) {
+          foundMap[String(k).toLowerCase()] = Array.isArray(v) ? v : [];
+        }
+      }
+      return domains.map((domain, idx) => {
+        const key = String(domain || '').toLowerCase();
+        const reasons = foundMap[key] || [];
+        const primary = pickPrimaryReason(reasons);
+        const how = primary?.how || '';
+        const howLabel = how ? shodanHowLabel(how) : '';
+        const matchedText = primary ? shodanMatchedText(how, primary.matched) : '';
+        return {
+          id: `${domain}-${idx}`,
+          domain,
+          how,
+          howLabel,
+          howRank: how ? shodanReasonRank(how) : 99,
+          strong: isStrongShodanReason(how),
+          matchedText,
+          extraReasons: reasons.length > 1 ? reasons.slice(1) : [],
+        };
+      });
     } catch {
       return [];
     }
   }, [scan]);
 
   const columns = useMemo(
-    () => [{ key: 'domain', label: 'Domain', type: 'host' }],
+    () => [
+      {
+        key: 'domain',
+        label: 'Domain',
+        type: 'host',
+        searchValue: (r) => `${r.domain} ${r.howLabel} ${r.matchedText}`,
+      },
+      {
+        key: 'how',
+        label: 'How Shodan found it',
+        accessor: (r) => r.howRank,
+        render: (r) => {
+          if (!r.howLabel) return <span className="af-cell-muted">-</span>;
+          return (
+            <span className={r.strong ? 'af-shodan-how-strong' : 'af-shodan-how-weak'}>
+              {r.howLabel}
+            </span>
+          );
+        },
+      },
+      {
+        key: 'matched',
+        label: 'What it matched',
+        accessor: (r) => r.matchedText,
+        render: (r) => {
+          if (!r.matchedText || r.matchedText === '-') {
+            return <span className="af-cell-muted">-</span>;
+          }
+          return <span className="af-shodan-matched">{r.matchedText}</span>;
+        },
+      },
+    ],
     []
   );
 
@@ -80,11 +146,11 @@ export const ShodanCompanyResultsModal = ({ show, handleClose, scan }) => {
             columns={columns}
             rows={rows}
             rowKey={(r) => r.id}
-            filter={{ preset: 'simple', placeholder: 'Filter domains... (-term to exclude)' }}
+            filter={{ preset: 'simple', placeholder: 'Filter domains or match reason... (-term to exclude)' }}
             rowActions={standardRowActions({ copy: (r) => r.domain })}
             copyAccessor={(r) => r.domain}
             exportFilename="shodan-company-domains"
-            initialSort={{ key: 'domain', dir: 'asc' }}
+            initialSort={{ key: 'how', dir: 'asc' }}
             onFooterMetaChange={setFooterMeta}
             empty={{
               title: 'No domains yet',
