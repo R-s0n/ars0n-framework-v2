@@ -75,6 +75,9 @@ describe('explainScanError', () => {
     const snap = (toolKey, status, error) => fromLegacyRow({ toolKey, row: { scan_id: '1', status, error }, rows: [] });
     expect(snap('censys-company', 'success', 'Read 500 of 1,240 certificates (5 of 13 pages). To see more, raise the number of pages in the settings of this tool.'))
       .toMatchObject({ status: 'partial', partialReason: 'read 500 of 1,240 certificates (5 of 13 pages)' });
+    expect(snap('shodan-company', 'success', 'Read 319 of 321 results (7 of 7 pages).').status).toBe('completed');
+    expect(snap('shodan-company', 'success', 'Read 100 of 1,700 results (1 of 17 pages).').status).toBe('partial');
+    expect(snap('shodan-company', 'success', 'Read 100 of 1,100 results (1 of 11 pages).').status).toBe('partial');
     expect(snap('shodan-company', 'success', '1 of 4 searches are missing. Shodan refused more requests (429). Try again later.'))
       .toMatchObject({ status: 'partial', partialReason: '1 of 4 searches are missing' });
     expect(snap('katana-company', 'success', 'Katana failed for 1 of 2 domains: a.test (no page could be loaded).'))
