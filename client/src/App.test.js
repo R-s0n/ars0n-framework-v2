@@ -724,6 +724,41 @@ describe('App', () => {
     await waitFor(() => expect([...read].sort()).toEqual([...slugs].sort()));
   });
 
+  test('Run again on Investigate starts it when its question is already on screen', async () => {
+    const finished = '2026-12-30T23:50:12Z';
+    await renderApp([company('t-co', 'Northwind', true)], '#/company/consolidate-root-domains', {
+      'GET /api/consolidated-company-domains/t-co': { domains: ['northwind.example', 'nw.example'], count: 2 },
+      'GET /api/scopetarget/t-co/scans/investigate': [
+        { scan_id: 'inv-old', status: 'success', result: '[]', created_at: finished },
+      ],
+      'GET /api/scopetarget/t-co/wildcard-candidates': {
+        confirmed: null,
+        suggestions: [{ domain: 'northwind.example', names: 880 }],
+        run: { scan_id: 'inv-old', status: 'success', finished_at: finished, legacy: true },
+        counts: { unchecked: 2, all: 2 },
+        domains: [],
+      },
+      'GET /api/scopetarget/t-co/progress': {
+        target_id: 't-co',
+        percent: 40,
+        lessons: [{
+          path: 'x',
+          state: 'open',
+          steps: [{ key: 'company/consolidate-root-domains/investigate', state: 'done' }],
+        }],
+      },
+      'POST /api/investigate/run': { scan_id: 'inv-new' },
+    });
+    await screen.findByRole('button', { name: 'Investigate 2 domains' });
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^northwind\.example/ })).toBeChecked());
+    await click(await screen.findByRole('button', { name: 'More actions for Investigate' }));
+    await click(await screen.findByRole('menuitem', { name: 'Run again' }));
+    await waitFor(() => expect(writes.find((w) => w.path === '/api/investigate/run')?.body).toEqual({
+      scope_target_id: 't-co',
+      confirmed_domain: 'northwind.example',
+    }));
+  });
+
   test('a refused Detect flows start says why and keeps the last run on the card', async () => {
     let start = { status: 200, body: { run_id: 'r-1', status: 'running' } };
     await renderApp([A], '#/url/request-flows', {

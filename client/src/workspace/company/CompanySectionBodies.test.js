@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CompanyLiveWebServersBody } from './CompanySectionBodies';
 import InvestigateCard from './InvestigateCard';
 
@@ -68,6 +68,36 @@ describe('InvestigateCard states', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Investigate 275 domains' }));
     expect(onStart).toHaveBeenLastCalledWith('shop.northwind.example');
+  });
+
+  test('Run again asks the question first, then starts with the chosen domain, and never during a run', () => {
+    const onStart = vi.fn();
+    const card = React.createRef();
+    const props = {
+      ref: card,
+      companyName: 'Northwind',
+      domainCount: 275,
+      candidates: {
+        confirmed: { domain: 'northwind.example', by_user: true },
+        run: { scan_id: 'inv-1', status: 'success', finished_at: new Date().toISOString() },
+        counts: { theirs: 94, all: 275 },
+      },
+      onStart,
+    };
+    const { rerender } = render(<InvestigateCard {...props} />);
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+
+    act(() => { card.current.runAgain(); });
+    expect(screen.getByRole('radiogroup')).toBeInTheDocument();
+    expect(onStart).not.toHaveBeenCalled();
+
+    act(() => { card.current.runAgain(); });
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(onStart).toHaveBeenCalledWith('northwind.example');
+
+    rerender(<InvestigateCard {...props} liveScan={{ isLive: true }} />);
+    act(() => { card.current.runAgain(); });
+    expect(onStart).toHaveBeenCalledTimes(1);
   });
 
   test('Running state fills Public records bar to 100% once label is Visits and shows Right now', () => {

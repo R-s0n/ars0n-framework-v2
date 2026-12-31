@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useImperativeHandle, useMemo, useState } from 'react';
 import { Button, Callout } from '../../components/ui';
 import {
   answerBuckets,
@@ -31,6 +31,9 @@ function clampPct(done, total) {
  * Investigate card inside the Consolidate root domains step (Board 3).
  * Renders three states: Before (confirm one domain), Running (two progress bars + Right now),
  * and Finished (four counts, Start here, What answered, and Choose wildcard targets).
+ *
+ * `ref.runAgain()` is the row menu's Run again. It asks the question first, and starts with the
+ * chosen domain when the question is on screen already.
  */
 export default function InvestigateCard({
   companyName = '',
@@ -41,8 +44,7 @@ export default function InvestigateCard({
   onStart,
   onOpenChooser,
   startBusy = false,
-  reopenPicker = false,
-  onDismissPicker = null,
+  ref = null,
 }) {
   const customInputId = useId();
   const radioName = useId();
@@ -94,12 +96,6 @@ export default function InvestigateCard({
   useEffect(() => {
     setSelectedChoice(defaultChoice);
   }, [defaultChoice]);
-
-  useEffect(() => {
-    if (reopenPicker) {
-      setLocalPickerOpen(true);
-    }
-  }, [reopenPicker]);
 
   const isLive = Boolean(
     liveScan?.isLive ||
@@ -169,7 +165,6 @@ export default function InvestigateCard({
   const handleClosePicker = () => {
     setLocalPickerOpen(false);
     setSubmitError('');
-    onDismissPicker?.();
   };
 
   const handleStartClick = async () => {
@@ -180,9 +175,17 @@ export default function InvestigateCard({
       return;
     }
     setLocalPickerOpen(false);
-    onDismissPicker?.();
     await onStart?.(chosen);
   };
+
+  useImperativeHandle(ref, () => ({
+    runAgain: () => {
+      if (isLive) return undefined;
+      if (showPicker) return handleStartClick();
+      setLocalPickerOpen(true);
+      return undefined;
+    },
+  }));
 
   const poss = possessiveCompany(companyName);
   const effectiveCount = Number(counts.all) || Number(domainCount) || 0;
