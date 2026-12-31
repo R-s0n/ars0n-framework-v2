@@ -442,6 +442,21 @@ func TestListsLeaveOutLargeColumnsUnlessAsked(t *testing.T) {
 	if run := runs.Scans[0]; run["result"] != output || run["stdout"] != output {
 		t.Error("asked for the output of httpx and did not get it")
 	}
+	crawlID := uuid.New().String()
+	companyMustExec(t, ctx, `INSERT INTO gospider_scans (scan_id, domain, status, result, stdout, scope_target_id)
+		VALUES ($2, 'lists.fwlab.test', 'success', 'a.lists.fwlab.test', $3, $1)`, target, crawlID, output)
+	for query, want := range map[string]string{"": "", "?output=true": output} {
+		var crawls []map[string]any
+		getJSON(t, GetGoSpiderScansForScopeTarget, byID, query, &crawls)
+		var crawl map[string]any
+		getJSON(t, GetGoSpiderScanStatus, map[string]string{"scan_id": crawlID}, query, &crawl)
+		for _, run := range append(crawls, crawl) {
+			if run["result"] != "a.lists.fwlab.test" || run["stdout"] != want {
+				t.Errorf("GoSpider run %q = %v", query, run)
+			}
+		}
+	}
+	companyMustExec(t, ctx, `DELETE FROM gospider_scans WHERE scan_id = $1`, crawlID)
 	var scans []ScanSummary
 	getJSON(t, GetAllScansForScopeTarget, byID, "", &scans)
 	if len(scans) != 1 || len(scans[0].Result) > 1100 || !strings.HasSuffix(scans[0].Result, "[truncated]") {

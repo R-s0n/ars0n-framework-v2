@@ -70,6 +70,8 @@ The first public beta of version 2. This is what the framework will look like wh
 - Auto scan says which steps failed, runs one session per target and shows a cancelled run as cancelled.
 - After a database outage nobody is signed out, finished scans still save their results and Auto scan goes on.
 - Starting a scan that is already running says so instead of running it twice.
+- A server is no longer marked "Mismatched certificate" when its name is one of many on the certificate. Before, only the first 20 names were read.
+- A Wildcard target opens quickly after a large GoSpider crawl. Its raw output can be hundreds of megabytes and now stays on the server.
 
 **Rules of engagement**
 - The header, User-Agent and rate limit you set for a target reach every tool that has an option for them. The [Custom HTTP page](../reference/custom-http.md) names the few tools that cannot send them.
