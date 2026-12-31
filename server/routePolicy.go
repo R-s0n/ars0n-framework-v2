@@ -188,6 +188,7 @@ var exactRoutePolicies = map[string]RoutePolicy{
 	"/scopetarget/{id}/assets":                                 {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/asset-scans":                            {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/asset-changes":                          {Kind: PolicyTargetParam, ParamName: "id"},
+	"/scopetarget/{id}/wildcard-candidates":                    {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/custom-tools/{tool_id}/run":             {Kind: PolicyTargetParam, ParamName: "id", Write: true},
 	"/scopetarget/{id}/custom-tools/runs":                      {Kind: PolicyTargetParam, ParamName: "id"},
 	"/scopetarget/{id}/custom-tools/runs/{scan_id}":            {Kind: PolicyTargetParam, ParamName: "id"},
