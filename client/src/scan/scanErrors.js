@@ -33,7 +33,19 @@ const keyedRules = (fix) => [
   },
 ];
 
+// server/utils/silentServers.go. The run went well, but these servers were not reached.
+const SILENT_SERVERS = [
+  {
+    match: /^(\d+ of \d+) web servers did not answer/,
+    say: ownWords,
+    fix: 'scan-generic-error',
+    partial: (part) => `${part}, so what you see for them is older`,
+  },
+];
+
 const TOOL_MATCHERS = {
+  metadata: SILENT_SERVERS,
+  'company-metadata': SILENT_SERVERS,
   'amass-enum-company': DOMAIN_RULES,
   'dnsx-company': DOMAIN_RULES,
   'katana-company': DOMAIN_RULES,

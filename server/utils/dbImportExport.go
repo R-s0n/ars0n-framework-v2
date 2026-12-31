@@ -159,7 +159,7 @@ var exportTableQueries = map[string]string{
 		       http_response, http_response_headers, dns_a_records, dns_aaaa_records,
 		       dns_cname_records, dns_mx_records, dns_txt_records, dns_ns_records,
 		       dns_ptr_records, dns_srv_records, katana_results, ffuf_results, roi_score, ip_address,
-		       identity, clues
+		       identity, clues, metadata_missed_at
 		FROM target_urls 
 		WHERE scope_target_id = ANY($1)`,
 

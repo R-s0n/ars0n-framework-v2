@@ -387,11 +387,16 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 
 	// Who the servers are comes first: the other steps ask some of them by name.
 	var known map[string]*serverIdentity
+	answered := map[string]bool{}
+	asked := runSSL
 	if runSSL {
 		updateScanProgress(scanID, "names", "", len(urls), 0)
 		known = identifyServers(runCtx, scopeTargetID, urls, scope, func(done int, address string) {
 			updateScanProgress(scanID, "names", address, len(urls), done)
 		})
+		for address := range known {
+			answered[address] = true
+		}
 		if checkIfCancelled(scanID) {
 			UpdateMetaDataScanStatus(scanID, "cancelled", "", "Scan cancelled by user", "", time.Since(startTime).String())
 			return
@@ -651,7 +656,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	if runTech {
 		log.Printf("[INFO] Starting technology detection scan")
 		updateScanProgress(scanID, "technology", "", len(urls), 0)
-		if err := executeAndParseNucleiTechScanWithContext(runCtx, scanID, urls, scopeTargetID); err != nil {
+		if err := executeAndParseNucleiTechScanWithContext(runCtx, scanID, urls, scopeTargetID, answered); err != nil {
 			if runCtx.Err() != nil || checkIfCancelled(scanID) {
 				UpdateMetaDataScanStatus(scanID, "cancelled", "", "Scan cancelled by user", "", time.Since(startTime).String())
 				return
@@ -659,6 +664,7 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 			log.Printf("[ERROR] Failed to run HTTP/technologies scan: %v", err)
 			stepFailed("technologies", err.Error())
 		} else {
+			asked = true
 			log.Printf("[INFO] Technology detection scan completed")
 		}
 	} else {
@@ -702,11 +708,20 @@ func ExecuteAndParseMetaDataScan(scanID, domain string) {
 	// Recompute and persist server-side ROI scores now that SSL, tech, Katana, and FFuf data are stored.
 	RecalculateROIScoresForScopeTarget(context.Background(), scopeTargetID)
 
+	var silentNote string
+	if asked {
+		silentNote = noteSilentServers(runCtx, scopeTargetID, urls, answered, startTime)
+	}
 	if len(failedSteps) > 0 {
+		if silentNote != "" {
+			failedSteps = append(failedSteps, silentNote)
+		}
 		UpdateMetaDataScanStatus(scanID, "error", "", "Some steps failed, the others were saved. "+strings.Join(failedSteps, ". "),
 			"", time.Since(startTime).String())
 		return
 	}
+
+	noteOnRun("metadata", scanID, silentNote)
 
 	// Update final scan status after all scans complete successfully
 	UpdateMetaDataScanStatus(
@@ -1004,7 +1019,7 @@ func runMetaDataSSLScan(ctx context.Context, scanID string, urls []string, scope
 }
 
 func ExecuteAndParseNucleiTechScan(urls []string, scopeTargetID string) error {
-	return executeAndParseNucleiTechScanWithContext(context.Background(), "", urls, scopeTargetID)
+	return executeAndParseNucleiTechScanWithContext(context.Background(), "", urls, scopeTargetID, map[string]bool{})
 }
 
 // scannedPageOf is the page of this scan that a finding belongs to, or "" when it belongs to none. Nuclei says
@@ -1027,7 +1042,8 @@ func scannedPageOf(finding map[string]interface{}, urls []string) string {
 	return sameServer
 }
 
-func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID string, urls []string, scopeTargetID string) error {
+// answered gets the address of every server that sent anything back.
+func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID string, urls []string, scopeTargetID string, answered map[string]bool) error {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -1084,6 +1100,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 			log.Printf("[STATUS_CODE] URL: %s | Failed to fetch: %v", urlStr, err)
 			continue
 		}
+		answered[urlStr] = true
 		// AND THE RECOVERY IS NOT A PAGE. redirectChainBreak is in
 		// endpointInvestigationUtils.go, where the same defect was measured; see its comment for
 		// the three shapes and why the Location never enters the note.
@@ -1532,9 +1549,10 @@ func extractDNSRecord(line string) string {
 
 func UpdateMetaDataScanStatus(scanID, status, result, stderr, command, execTime string) {
 	log.Printf("[INFO] Updating Nuclei SSL scan status for %s to %s", scanID, status)
-	// error is the reason the window shows; it used to stay empty on every failure.
+	// error is the reason the window shows; it used to stay empty on every failure. A run that went well
+	// keeps what was noted on it, such as the servers that did not answer.
 	query := `UPDATE metadata_scans SET status = $1::text, result = $2, stderr = $3, command = $4, execution_time = $5,
-		error = CASE WHEN $1::text = 'error' THEN $3 ELSE NULL END WHERE scan_id = $6`
+		error = CASE $1::text WHEN 'error' THEN $3 WHEN 'success' THEN error END WHERE scan_id = $6`
 	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
 	if err != nil {
 		log.Printf("[ERROR] Failed to update Nuclei SSL scan status for %s: %v", scanID, err)
@@ -1992,6 +2010,10 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 	known := identifyServers(ctx, scopeTargetID, liveWebServers, scope, func(done int, address string) {
 		ReportScanProgress(ctx, "company_metadata", scanID, done, len(liveWebServers), "Names and certificates", address)
 	})
+	answered := map[string]bool{}
+	for address := range known {
+		answered[address] = true
+	}
 	if ScanStopped(ctx, "company_metadata", scanID) {
 		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
 		return
@@ -2163,7 +2185,7 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 	}
 
 	startStep("Technologies")
-	err = executeAndParseNucleiTechScanWithContext(ctx, scanID, liveWebServers, scopeTargetID)
+	err = executeAndParseNucleiTechScanWithContext(ctx, scanID, liveWebServers, scopeTargetID, answered)
 	if ScanStopped(ctx, "company_metadata", scanID) {
 		UpdateCompanyMetaDataScanStatus(scanID, "cancelled", "", time.Since(startTime).String())
 		return
@@ -2199,13 +2221,17 @@ func ExecuteAndParseCompanyMetaDataScan(scanID, scopeTargetID, ipPortScanID stri
 	// Recompute and persist server-side ROI scores for all enriched Company target URLs.
 	RecalculateROIScoresForScopeTarget(context.Background(), scopeTargetID)
 
+	silentNote := noteSilentServers(ctx, scopeTargetID, liveWebServers, answered, startTime)
 	if len(failedSteps) > 0 {
+		if silentNote != "" {
+			failedSteps = append(failedSteps, silentNote)
+		}
 		UpdateCompanyMetaDataScanStatus(scanID, "error", "Some steps failed, the others were saved. "+strings.Join(failedSteps, ". "),
 			time.Since(startTime).String())
 		return
 	}
 
-	UpdateCompanyMetaDataScanStatus(scanID, "success", "", time.Since(startTime).String())
+	UpdateCompanyMetaDataScanStatus(scanID, "success", silentNote, time.Since(startTime).String())
 	log.Printf("[INFO] Company metadata scan completed successfully for scan ID: %s", scanID)
 }
 

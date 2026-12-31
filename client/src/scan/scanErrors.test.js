@@ -85,5 +85,12 @@ describe('explainScanError', () => {
     expect(snap('nuclei', 'success', '1 of 5 selected assets no longer exist and were not scanned.').status).toBe('partial');
     expect(snap('nuclei', 'failed', 'failed to convert targets: 5 of 5 selected assets no longer exist and were not scanned.').status).toBe('failed');
     expect(snap('nuclei', 'success', '').status).toBe('completed');
+    // server/utils/silentServers.go writes this sentence.
+    const silent = '21 of 23 web servers did not answer: https://a.example.test, https://b.example.test. What you see for them is from before.';
+    for (const tool of ['metadata', 'company-metadata']) {
+      expect(snap(tool, 'success', silent))
+        .toMatchObject({ status: 'partial', partialReason: '21 of 23 web servers did not answer, so what you see for them is older', error: { detail: silent } });
+      expect(snap(tool, 'success', '').status).toBe('completed');
+    }
   });
 });

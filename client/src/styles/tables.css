@@ -265,6 +265,19 @@
   overflow-wrap: anywhere;
 }
 
+/* An address with a mark behind it. The mark goes below when both do not fit. */
+.af-cell-marked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+}
+
+.af-cell-mark {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .af-cell-muted {
   color: var(--text-tertiary);
 }
