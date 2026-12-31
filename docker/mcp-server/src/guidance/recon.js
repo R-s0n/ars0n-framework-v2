@@ -394,11 +394,12 @@ module.exports = {
 
   query_company_enumeration: {
     step: S_PRE,
-    tool: 'Reads one of nine named Company result sets: cloud domains, DNS records, the raw per-domain '
+    tool: 'Reads one of ten named Company result sets: wildcard_candidates (ownership proof and priority '
+      + 'points for consolidated root domains), cloud domains, DNS records, the raw per-domain '
       + 'tool output behind them, katana cloud assets, and the on-prem live server datasets.',
-    lies: 'Every dataset except katana_cloud_assets is keyed by scan_id, so each call describes one '
-      + 'run. An empty parsed set beside a populated _raw set means the parser missed, not that the '
-      + 'tool found nothing.',
+    lies: 'Every dataset except katana_cloud_assets and wildcard_candidates is keyed by scan_id, so each '
+      + 'call describes one run. An empty parsed set beside a populated _raw set means the parser missed, '
+      + 'not that the tool found nothing.',
     next: 'query_cloud_assets, query_live_servers, query_network_ranges',
     derived: true,
   },

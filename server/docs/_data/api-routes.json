@@ -4040,6 +4040,12 @@
     },
     {
       "method": "GET",
+      "path": "/api/scopetarget/{id}/wildcard-candidates",
+      "policy": "target_param",
+      "access": "Target viewer, editor, owner, or admin (api:read)"
+    },
+    {
+      "method": "GET",
       "path": "/api/scopetarget/{id}/wildcard-nuclei-targets",
       "policy": "target_param",
       "access": "Target viewer, editor, owner, or admin (api:read)"
@@ -5011,5 +5017,5 @@
       "access": "Target viewer, editor, owner, or admin (api:read)"
     }
   ],
-  "total_routes": 835
+  "total_routes": 836
 }

@@ -162,7 +162,8 @@ async function latestScanWithLiveServers(targetId) {
 // === Run Scan ===
 const runScanSchema = z.object({
   target_id: z.string().uuid().describe('The scope target UUID to scan'),
-  tool: z.enum(TOOL_NAMES).describe('The scanning tool to run. Subdomain: amass, subfinder, sublist3r, assetfinder, gau, ctl, gospider, subdomainizer, shuffledns, cewl. HTTP: httpx. Company: amass_intel, metabigor_company, securitytrails_company, censys_company, shodan_company, github_recon, cloud_enum, amass_enum_company, dnsx_company, katana_company. Vuln: nuclei, nuclei_screenshot. URL: katana_url, linkfinder_url, waybackurls, gau_url, gospider_url, ffuf_url. Params: arjun, x8. Network: ip_port_scan. Meta: metadata, metadata_company (needs a finished ip_port_scan).'),
+  tool: z.enum(TOOL_NAMES).describe('The scanning tool to run. Subdomain: amass, subfinder, sublist3r, assetfinder, gau, ctl, gospider, subdomainizer, shuffledns, cewl. HTTP: httpx. Company: amass_intel, metabigor_company, securitytrails_company, censys_company, shodan_company, github_recon, cloud_enum, ctl_company, investigate, amass_enum_company, dnsx_company, katana_company. Vuln: nuclei, nuclei_screenshot. URL: katana_url, linkfinder_url, waybackurls, gau_url, gospider_url, ffuf_url. Params: arjun, x8. Network: ip_port_scan. Meta: metadata, metadata_company (needs a finished ip_port_scan).'),
+  confirmed_domain: z.string().optional().describe('For tool="investigate": optional root domain confirmed to belong to the company (for example "northwind.example"), used as the reference owner for ownership matching.'),
   extra_params: z.record(z.any()).optional().describe('Additional parameters to pass to the scan API (tool-specific options). ' +
     'httpx probes port 443 ONLY unless told otherwise: pass {"config":{"ports":[80,443],"rateLimit":25,"threads":10}} ' +
     '(config also takes timeout, retries, matchCodes and probes) to widen or throttle it. Without config, every run uses the ' +
@@ -182,6 +183,9 @@ async function runScan(params) {
 
   let runPath = tool.run.replace('{id}', params.target_id);
   let body = { ...(params.extra_params || {}) };
+  if (params.confirmed_domain !== undefined && params.confirmed_domain !== null && String(params.confirmed_domain).trim() !== '') {
+    body.confirmed_domain = String(params.confirmed_domain).trim();
+  }
 
   try {
     Object.assign(body, await resolveRunBody(tool, params.target_id, body));

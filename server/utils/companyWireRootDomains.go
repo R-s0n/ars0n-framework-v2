@@ -43,6 +43,7 @@ const ctlCompanyDefaultTLDMax = 24
 // ctlCompanyPlan is everything the crt.sh runner reads, resolved once.
 type ctlCompanyPlan struct {
 	RequestURL         string
+	QueryField         string
 	Timeout            time.Duration
 	Retries            int
 	RetryBackoff       time.Duration
@@ -79,6 +80,7 @@ func ctlCompanyPlanFor(companyName string, settings map[string]any) ctlCompanyPl
 	}
 
 	field := companyStringSetting(settings, "queryField", "O")
+	plan.QueryField = field
 	// url.QueryEscape on the company name is FRAMEWORK-OWNED and must never become optional: this is
 	// one of only two runners in the phase that encodes correctly, and both of the ones that do not
 	// were measured returning HTTP 400 for a two-word company.
@@ -115,13 +117,104 @@ func ctlCompanyPlanFor(companyName string, settings map[string]any) ctlCompanyPl
 
 // ctlCompanyNames is one crt.sh row reduced to the names the plan says to read.
 //
-// name_value is decoded unconditionally because decoding a field costs nothing; it is only USED when
-// includeSanNames is on, so the default result set is unchanged. That matters: crt.sh puts nearly
-// every hostname in the SAN list and common_name holds just one of them, so turning the option on
-// multiplies the result volume rather than nudging it.
+// name_value is decoded unconditionally because decoding a field costs nothing; it is only USED for
+// host names when includeSanNames is on, so the default result set is unchanged. In an organisation
+// search (?O=), crt.sh puts the matched subject organisation in name_value and not_before holds the
+// certificate issue date, which ctlCompanyCertificates groups by root domain.
 type ctlCompanyNames struct {
 	CommonName string `json:"common_name"`
 	NameValue  string `json:"name_value"`
+	NotBefore  string `json:"not_before"`
+}
+
+// CTLCertificateSummary summarises certificates from crt.sh for one root domain and one
+// organisation name.
+type CTLCertificateSummary struct {
+	Org   string `json:"org"`
+	First string `json:"first"`
+	Last  string `json:"last"`
+	Count int    `json:"count"`
+}
+
+func parseCTLCertDate(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) < 10 {
+		return ""
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC().Format("2006-01-02")
+		}
+	}
+	prefix := s[:10]
+	if t, err := time.Parse("2006-01-02", prefix); err == nil {
+		return t.UTC().Format("2006-01-02")
+	}
+	return ""
+}
+
+// ctlCompanyCertificates groups crt.sh ?O= rows by the registrable root domain of common_name,
+// keeping each organisation's earliest and latest issue dates and certificate count.
+func ctlCompanyCertificates(rows []ctlCompanyNames) map[string][]CTLCertificateSummary {
+	type aggKey struct {
+		root string
+		org  string
+	}
+	byKey := map[aggKey]*CTLCertificateSummary{}
+	for _, row := range rows {
+		cn := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(row.CommonName), "*."), "."))
+		if cn == "" || strings.ContainsAny(cn, " ,") || !IsValidHostname(cn) {
+			continue
+		}
+		root := companyRegistrableDomain(cn)
+		if root == "" {
+			continue
+		}
+		date := parseCTLCertDate(row.NotBefore)
+		seenOrg := map[string]bool{}
+		for _, line := range strings.Split(row.NameValue, "\n") {
+			org := strings.TrimSpace(line)
+			if org == "" || seenOrg[org] {
+				continue
+			}
+			seenOrg[org] = true
+			k := aggKey{root: root, org: org}
+			entry := byKey[k]
+			if entry == nil {
+				entry = &CTLCertificateSummary{Org: org}
+				byKey[k] = entry
+			}
+			entry.Count++
+			if date != "" {
+				if entry.First == "" || date < entry.First {
+					entry.First = date
+				}
+				if entry.Last == "" || date > entry.Last {
+					entry.Last = date
+				}
+			}
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	grouped := make(map[string][]CTLCertificateSummary)
+	for k, entry := range byKey {
+		grouped[k.root] = append(grouped[k.root], *entry)
+	}
+	for root, list := range grouped {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Last != list[j].Last {
+				return list[i].Last > list[j].Last
+			}
+			if list[i].Count != list[j].Count {
+				return list[i].Count > list[j].Count
+			}
+			return list[i].Org < list[j].Org
+		})
+		grouped[root] = list
+	}
+	return grouped
 }
 
 func (row ctlCompanyNames) names(includeSAN bool) []string {

@@ -630,6 +630,23 @@ func updateJSONScanResult(scopeTargetID, tableName, domainToDelete string, clear
 	}
 
 	resultData["domains"] = newDomains
+	if foundMap, ok := resultData["found"].(map[string]interface{}); ok {
+		if clear {
+			resultData["found"] = map[string]interface{}{}
+		} else {
+			delete(foundMap, domainToDelete)
+			trimmed := strings.TrimSpace(domainToDelete)
+			if trimmed != domainToDelete {
+				delete(foundMap, trimmed)
+			}
+			for key := range foundMap {
+				if strings.EqualFold(strings.TrimSpace(key), trimmed) {
+					delete(foundMap, key)
+				}
+			}
+			resultData["found"] = foundMap
+		}
+	}
 	if meta, ok := resultData["meta"].(map[string]interface{}); ok {
 		meta["total"] = len(newDomains)
 	}

@@ -7,7 +7,7 @@ summary: Add, list, activate, share and delete scope targets.
 ## Endpoints
 
 <!-- generated:endpoints -->
-Total endpoints in this group: **77** (from 835 registered API bindings).
+Total endpoints in this group: **78** (from 836 registered API bindings).
 
 | Method | Path | Who may call it |
 | --- | --- | --- |
@@ -81,6 +81,7 @@ Total endpoints in this group: **77** (from 835 registered API bindings).
 | `GET` | `/api/scopetarget/{id}/scans/waf-probe` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scopetarget/{id}/scans/waybackurls` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scopetarget/{id}/scans/x8` | Target viewer, editor, owner, or admin (api:read) |
+| `GET` | `/api/scopetarget/{id}/wildcard-candidates` | Target viewer, editor, owner, or admin (api:read) |
 | `GET` | `/api/scopetarget/{id}/wildcard-nuclei-targets` | Target viewer, editor, owner, or admin (api:read) |
 | `PUT` | `/api/scopetarget/{id}/workflow` | Target editor, owner, or admin (api:write) |
 | `GET` | `/api/workflows` | Signed-in user (api:read) |

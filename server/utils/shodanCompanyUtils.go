@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"html"
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,10 +42,12 @@ type ShodanSearchResponse struct {
 
 type ShodanMatch struct {
 	IP        interface{} `json:"ip"`
+	IPStr     string      `json:"ip_str,omitempty"`
 	Hostnames []string    `json:"hostnames"`
 	SSL       *ShodanSSL  `json:"ssl,omitempty"`
 	HTTP      *ShodanHTTP `json:"http,omitempty"`
 	Org       string      `json:"org,omitempty"`
+	Data      string      `json:"data,omitempty"`
 }
 
 type ShodanSSL struct {
@@ -61,7 +65,15 @@ type ShodanSubject struct {
 }
 
 type ShodanHTTP struct {
-	Host string `json:"host,omitempty"`
+	Host  string `json:"host,omitempty"`
+	Title string `json:"title,omitempty"`
+	HTML  string `json:"html,omitempty"`
+}
+
+// ShodanFoundReason records why Shodan returned a domain.
+type ShodanFoundReason struct {
+	How     string `json:"how"`
+	Matched string `json:"matched"`
 }
 
 func RunShodanCompanyScan(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +156,7 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 	}
 	companyLogNotes("SHODAN-COMPANY", notes)
 
-	domains, reading, err := searchShodanForCompany(ctx, companyName, apiKey, plan)
+	domains, foundReasons, reading, err := searchShodanForCompanyWithReasons(ctx, companyName, apiKey, plan)
 	if ScanStopped(ctx, "shodan_company", scanID) {
 		return
 	}
@@ -163,7 +175,11 @@ func ExecuteShodanCompanyScan(scanID, companyName string) {
 	if err != nil && refusal == refusedOther && !plan.FailWhenAllQueriesFail && len(domains) == 0 {
 		err, emptyIsError = nil, false
 	}
-	status, result, message := keyedScanOutcome(shodanService, companyName, domains, len(domains), reading, err, emptyIsError)
+	var extra map[string]any
+	if len(foundReasons) > 0 {
+		extra = map[string]any{"found": foundReasons}
+	}
+	status, result, message := keyedScanOutcomeWithExtra(shodanService, companyName, domains, len(domains), reading, err, emptyIsError, extra)
 	UpdateShodanCompanyScanStatus(scanID, status, result, message, command, time.Since(startTime).String())
 	log.Printf("[SHODAN-COMPANY] [INFO] Shodan Company scan for company %s ended as %s (scan ID: %s)", companyName, status, scanID)
 }
@@ -183,22 +199,166 @@ func shodanCompanyCommand(tool CompanyTool, plan shodanCompanyPlan, scopeTargetI
 		companySettingsPreamble(tool, scopeTargetID, settings, notes)
 }
 
-// searchShodanForCompany runs the configured searches and reads names from the configured fields. A search
-// that fails is counted and the others still run, but after a refusal of the key or the account the rest
-// would fail the same way, so they are skipped. The error is the first thing that went wrong. What was
-// found is returned with it.
+var (
+	shodanStripScriptStyleRe = regexp.MustCompile(`(?is)<(script|style|noscript)[^>]*>.*?</(script|style|noscript)>`)
+	shodanStripTagsRe        = regexp.MustCompile(`<[^>]+>`)
+)
+
+func shodanTruncate(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	if limit <= 3 {
+		return string(runes[:limit])
+	}
+	return strings.TrimSpace(string(runes[:limit-3])) + "..."
+}
+
+func shodanWordsExcerpt(rawHTML, rawData, title, companyName string) string {
+	src := rawHTML
+	if strings.TrimSpace(src) == "" {
+		src = rawData
+	}
+	if strings.TrimSpace(src) == "" {
+		src = title
+	}
+	cleaned := shodanStripScriptStyleRe.ReplaceAllString(src, " ")
+	cleaned = shodanStripTagsRe.ReplaceAllString(cleaned, " ")
+	cleaned = html.UnescapeString(cleaned)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if cleaned == "" {
+		return ""
+	}
+	needle := strings.ToLower(strings.TrimSpace(companyName))
+	if needle == "" {
+		return shodanTruncate(cleaned, 200)
+	}
+	runes := []rune(cleaned)
+	lowRunes := []rune(strings.ToLower(cleaned))
+	needleRunes := []rune(needle)
+	idx := -1
+	if len(needleRunes) <= len(lowRunes) {
+		for i := 0; i <= len(lowRunes)-len(needleRunes); i++ {
+			match := true
+			for j := range needleRunes {
+				if lowRunes[i+j] != needleRunes[j] {
+					match = false
+					break
+				}
+			}
+			if match {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		return shodanTruncate(cleaned, 200)
+	}
+	start := idx - 60
+	if start < 0 {
+		start = 0
+	} else {
+		for start > 0 && runes[start-1] != ' ' && idx-start < 80 {
+			start--
+		}
+	}
+	end := start + 190
+	if end > len(runes) {
+		end = len(runes)
+	}
+	snippet := strings.TrimSpace(string(runes[start:end]))
+	if start > 0 {
+		snippet = "..." + snippet
+	}
+	if end < len(runes) {
+		snippet = snippet + "..."
+	}
+	return shodanTruncate(snippet, 200)
+}
+
+func shodanMatchedText(how string, match ShodanMatch, companyName string) string {
+	switch how {
+	case "certificate":
+		if match.SSL != nil && match.SSL.Cert != nil && match.SSL.Cert.Subject != nil {
+			if o := strings.TrimSpace(match.SSL.Cert.Subject.O); o != "" {
+				return shodanTruncate(o, 200)
+			}
+			if cn := strings.TrimSpace(match.SSL.Cert.Subject.CN); cn != "" {
+				return shodanTruncate(cn, 200)
+			}
+		}
+		return ""
+	case "network":
+		org := strings.TrimSpace(match.Org)
+		ip := strings.TrimSpace(match.IPStr)
+		if ip != "" && org != "" {
+			return shodanTruncate(ip+", "+org, 200)
+		}
+		if org != "" {
+			return shodanTruncate(org, 200)
+		}
+		return shodanTruncate(ip, 200)
+	case "title":
+		if match.HTTP != nil {
+			return shodanTruncate(match.HTTP.Title, 200)
+		}
+		return ""
+	case "words":
+		var htmlBody, title string
+		if match.HTTP != nil {
+			htmlBody = match.HTTP.HTML
+			title = match.HTTP.Title
+		}
+		return shodanWordsExcerpt(htmlBody, match.Data, title, companyName)
+	default:
+		return ""
+	}
+}
+
+func shodanReasonPriority(how string) int {
+	switch how {
+	case "certificate":
+		return 0
+	case "network":
+		return 1
+	case "title":
+		return 2
+	case "words":
+		return 3
+	case "provider":
+		return 4
+	default:
+		return 5
+	}
+}
+
 func searchShodanForCompany(ctx context.Context, companyName, apiKey string, plan shodanCompanyPlan) ([]string, keyedReading, error) {
+	domains, _, reading, err := searchShodanForCompanyWithReasons(ctx, companyName, apiKey, plan)
+	return domains, reading, err
+}
+
+// searchShodanForCompanyWithReasons runs the configured searches, reads names from the configured
+// fields, and records how each domain was matched. A search that fails is counted and the others
+// still run, but after a refusal of the key or the account the rest would fail the same way, so
+// they are skipped. The error is the first thing that went wrong. What was found is returned with it.
+func searchShodanForCompanyWithReasons(ctx context.Context, companyName, apiKey string, plan shodanCompanyPlan) ([]string, map[string][]ShodanFoundReason, keyedReading, error) {
 	log.Printf("[SHODAN-COMPANY] [INFO] Searching Shodan for company: %s", companyName)
 	client := &http.Client{Timeout: plan.Timeout}
 	found := map[string]bool{}
-	keep := func(field string, names ...string) {
-		if !plan.harvests(field) {
+	reasonsByDomain := map[string]map[string]string{}
+	addReason := func(domain, how, matched string) {
+		if domain == "" || how == "" {
 			return
 		}
-		for _, raw := range names {
-			for _, name := range shodanCompanyNames(plan, raw) {
-				found[name] = true
-			}
+		if reasonsByDomain[domain] == nil {
+			reasonsByDomain[domain] = map[string]string{}
+		}
+		prev, exists := reasonsByDomain[domain][how]
+		if !exists || (prev == "" && matched != "") {
+			reasonsByDomain[domain][how] = matched
 		}
 	}
 	reading := keyedReading{Searches: len(plan.Queries)}
@@ -207,11 +367,15 @@ func searchShodanForCompany(ctx context.Context, companyName, apiKey string, pla
 	asked := false
 searches:
 	for i, query := range plan.Queries {
+		queryHow := shodanHowForQuery(query)
+		if i < len(plan.QueryKinds) && plan.QueryKinds[i] != "" {
+			queryHow = plan.QueryKinds[i]
+		}
 		read, total, pages := 0, 0, 0
 		for page := 1; page <= plan.MaxPages; page++ {
 			// Shodan allows one request per second.
 			if asked && sleepCtx(ctx, plan.Delay) != nil {
-				return nil, reading, ctx.Err()
+				return nil, nil, reading, ctx.Err()
 			}
 			asked = true
 
@@ -221,7 +385,7 @@ searches:
 				return http.NewRequest(http.MethodGet, shodanCompanyRequestURL(apiKey, query, page), nil)
 			}, &answer)
 			if ctx.Err() != nil {
-				return nil, reading, ctx.Err()
+				return nil, nil, reading, ctx.Err()
 			}
 			if err != nil {
 				log.Printf("[SHODAN-COMPANY] [WARN] Shodan query '%s' page %d failed: %v", query, page, err)
@@ -244,15 +408,41 @@ searches:
 			read += len(answer.Matches)
 			total = max(answer.Total, read)
 			for _, match := range answer.Matches {
+				direct := map[string]bool{}
+				recordDirect := func(field string, names ...string) {
+					if !plan.harvests(field) {
+						return
+					}
+					for _, raw := range names {
+						for _, name := range shodanCompanyNames(plan, raw) {
+							found[name] = true
+							direct[name] = true
+						}
+					}
+				}
 				if match.SSL != nil && match.SSL.Cert != nil {
 					if match.SSL.Cert.Subject != nil {
-						keep("ssl.cert.subject.CN", match.SSL.Cert.Subject.CN)
+						recordDirect("ssl.cert.subject.CN", match.SSL.Cert.Subject.CN)
 					}
-					keep("ssl.cert.names", match.SSL.Cert.SubjectAltName...)
+					recordDirect("ssl.cert.names", match.SSL.Cert.SubjectAltName...)
 				}
-				keep("hostnames", match.Hostnames...)
 				if match.HTTP != nil {
-					keep("http.host", match.HTTP.Host)
+					recordDirect("http.host", match.HTTP.Host)
+				}
+				matchedText := shodanMatchedText(queryHow, match, companyName)
+				for name := range direct {
+					addReason(name, queryHow, matchedText)
+				}
+				if plan.harvests("hostnames") {
+					for _, rawHost := range match.Hostnames {
+						cleanRaw := shodanTruncate(rawHost, 200)
+						for _, name := range shodanCompanyNames(plan, rawHost) {
+							found[name] = true
+							if !direct[name] {
+								addReason(name, "provider", cleanRaw)
+							}
+						}
+					}
 				}
 			}
 			if len(answer.Matches) == 0 || read >= total {
@@ -267,8 +457,41 @@ searches:
 		domains = append(domains, domain)
 	}
 	sort.Strings(domains)
+
+	outReasons := make(map[string][]ShodanFoundReason, len(domains))
+	for _, domain := range domains {
+		byHow := reasonsByDomain[domain]
+		if len(byHow) == 0 {
+			continue
+		}
+		hasDirect := false
+		for how := range byHow {
+			if how != "provider" {
+				hasDirect = true
+				break
+			}
+		}
+		var list []ShodanFoundReason
+		for how, matched := range byHow {
+			if how == "provider" && hasDirect {
+				continue
+			}
+			list = append(list, ShodanFoundReason{How: how, Matched: matched})
+		}
+		sort.Slice(list, func(i, j int) bool {
+			pi, pj := shodanReasonPriority(list[i].How), shodanReasonPriority(list[j].How)
+			if pi != pj {
+				return pi < pj
+			}
+			return list[i].Matched < list[j].Matched
+		})
+		if len(list) > 0 {
+			outReasons[domain] = list
+		}
+	}
+
 	log.Printf("[SHODAN-COMPANY] [INFO] Found %d unique domains for company: %s", len(domains), companyName)
-	return domains, reading, firstErr
+	return domains, outReasons, reading, firstErr
 }
 
 // shodanPageSize is how many results Shodan returns for each page. It cannot be changed.
