@@ -188,6 +188,17 @@ export function buildScanSources(app = {}) {
       rows: app.investigateScans,
       statusOverride: app.mostRecentInvestigateScanStatus,
       isScanning: Boolean(app.isInvestigateScanning),
+      progress:
+        app.mostRecentInvestigateScan?.progress_total > 0
+          ? {
+              done: app.mostRecentInvestigateScan.progress_done || 0,
+              total: app.mostRecentInvestigateScan.progress_total,
+              noun: 'Domain',
+              step: app.mostRecentInvestigateScan.progress_label || null,
+            }
+          : null,
+      phase: app.mostRecentInvestigateScan?.progress_label || null,
+      currentItem: app.mostRecentInvestigateScan?.progress_item || null,
       resultCount: typeof app.consolidatedCompanyDomainsCount === 'number'
         ? app.consolidatedCompanyDomainsCount
         : null,

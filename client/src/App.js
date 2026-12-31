@@ -1692,14 +1692,15 @@ function App() {
     setShowLiveWebServersResultsModal(true);
   };
 
-  const handleInvestigateRootDomains = () => {
+  const handleInvestigateRootDomains = (confirmedDomain = '') => {
     return initiateInvestigateScan(
       activeTarget,
       monitorInvestigateScanStatus,
       setIsInvestigateScanning,
       setInvestigateScans,
       setMostRecentInvestigateScanStatus,
-      setMostRecentInvestigateScan
+      setMostRecentInvestigateScan,
+      confirmedDomain
     );
   };
 
@@ -8118,6 +8119,7 @@ function App() {
     mostRecentHttpxScan,
     mostRecentHttpxScanStatus,
     mostRecentIPPortScan,
+    mostRecentInvestigateScan,
     mostRecentKatanaCompanyScan,
     mostRecentKatanaCompanyScanStatus,
     mostRecentKatanaURLScanStatus,
@@ -8775,6 +8777,7 @@ function App() {
       {showAddWildcardTargetsModal && (<Suspense fallback={null}><AddWildcardTargetsModal
         show={showAddWildcardTargetsModal}
         handleClose={handleCloseAddWildcardTargetsModal}
+        activeTarget={activeTarget}
         consolidatedCompanyDomains={consolidatedCompanyDomains}
         scopeTargets={scopeTargets}
         fetchScopeTargets={fetchScopeTargets}

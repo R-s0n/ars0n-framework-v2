@@ -1,11 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ToolCard } from '../../components/ui';
 import { TOOL_NAMES } from '../../data/toolNames';
+import { useWildcardCandidates } from '../../hooks/useWildcardCandidates';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { useToolPreferences } from '../../scan/useToolPreferences';
 import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
 import { calculateEstimatedScanSeconds } from '../../utils/scanMetrics';
 import { SectionRegistryCardGrid } from '../sections/cardRegistry';
+import InvestigateCard from './InvestigateCard';
 
 export function CompanyNetworkRangesBody({ ws }) {
   const amassCount = ws.mostRecentAmassIntelScan ? (ws.amassIntelNetworkRanges?.length ?? 0) : 0;
@@ -96,7 +98,7 @@ export function CompanyLiveWebServersBody({ ws }) {
       meta: ipPortScan.hasEverRun ? countOf(liveCount, 'live web servers') : 'Not run yet',
       disabledReason:
         rangesCount === 0
-          ? 'Consolidate network ranges in step 1 first: there are no ranges to scan yet.'
+          ? { text: 'Consolidate network ranges in step 1 first: there are no ranges to scan yet.' }
           : undefined,
       action: {
         label: 'Scan',
@@ -119,7 +121,7 @@ export function CompanyLiveWebServersBody({ ws }) {
       meta: metaScan.hasEverRun ? 'Captured' : 'Not run yet',
       disabledReason:
         liveCount === 0
-          ? 'Run IP/Port scan first: no live web servers yet.'
+          ? { text: 'Run IP/Port scan first: no live web servers yet.' }
           : undefined,
       action: {
         label: 'Capture',
@@ -263,6 +265,7 @@ export function CompanyRootDomainsApiKeyBody({ ws }) {
 export function CompanyConsolidateRootDomainsBody({ ws }) {
   const invScan = useScanState('investigate');
   const invActions = useScanActions('investigate');
+  const [reopenPicker, setReopenPicker] = useState(false);
 
   const count = ws.consolidatedCompanyDomainsCount || 0;
   const createdWildcards = (ws.scopeTargets || []).filter((target) => {
@@ -275,6 +278,27 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
       return domain && domain.toLowerCase() === baseDomain.toLowerCase();
     });
   }).length;
+
+  const targetId = ws.activeTarget?.type === 'Company' ? ws.activeTarget.id : null;
+  const companyName = ws.activeTarget?.scope_target || '';
+  const invRow = ws.mostRecentInvestigateScan || null;
+  const refreshKey = [
+    count,
+    invRow?.scan_id || '',
+    invRow?.status || '',
+    ws.mostRecentCTLCompanyScan?.scan_id || '',
+    ws.mostRecentCTLCompanyScan?.status || '',
+    createdWildcards,
+  ].join('|');
+
+  const { data: candidates } = useWildcardCandidates(targetId, {
+    enabled: Boolean(targetId && count > 0),
+    refreshKey,
+  });
+
+  const handleStartInvestigate = (confirmedDomain = '') => {
+    return invActions.start(() => ws.handleInvestigateRootDomains?.(confirmedDomain));
+  };
 
   const steps = [
     {
@@ -310,20 +334,43 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
       toolKey: 'investigate',
       scan: invScan,
       meta: invScan.hasEverRun ? 'Completed' : 'Not run yet',
-      disabledReason: count === 0 ? 'Run Consolidate first: there are no root domains yet.' : undefined,
+      disabledReason:
+        count === 0
+          ? { text: 'Run Consolidate first: there are no root domains yet.' }
+          : undefined,
+      hideAction: count > 0,
+      hideRunStripWhenLive: count > 0,
       action: {
         label: 'Probe',
         disabled: count === 0,
-        onClick: () => invActions.start(ws.handleInvestigateRootDomains),
+        onClick: () => setReopenPicker(true),
       },
       cancelActions: invActions,
+      body:
+        count > 0 ? (
+          <InvestigateCard
+            companyName={companyName}
+            domainCount={count}
+            candidates={candidates}
+            liveScan={invScan}
+            rawScan={invRow}
+            startBusy={Boolean(invScan.isBusy && !invScan.isLive)}
+            reopenPicker={reopenPicker}
+            onDismissPicker={() => setReopenPicker(false)}
+            onStart={handleStartInvestigate}
+            onOpenChooser={ws.handleOpenAddWildcardTargetsModal}
+          />
+        ) : null,
     },
     {
       key: 'add-wildcard-targets',
-      name: 'Add wildcard targets',
+      name: 'Choose wildcard targets',
       state: createdWildcards > 0 ? 'done' : 'idle',
       meta: `${formatCount(createdWildcards)} created`,
-      disabledReason: count === 0 ? 'Run Consolidate first: there are no root domains yet.' : undefined,
+      disabledReason:
+        count === 0
+          ? { text: 'Run Consolidate first: there are no root domains yet.' }
+          : undefined,
       action: {
         label: 'Open',
         disabled: count === 0,

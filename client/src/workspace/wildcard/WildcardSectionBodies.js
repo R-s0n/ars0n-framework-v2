@@ -70,7 +70,7 @@ function WildcardConsolidateRoundCard({ round, ws }) {
           : `${formatCount(liveCount)} live`,
       disabledReason:
         round !== 1 && !hasSubdomains
-          ? 'Run Consolidate first: there are no subdomains to probe yet.'
+          ? { text: 'Run Consolidate first: there are no subdomains to probe yet.' }
           : undefined,
       action: {
         label: 'Probe',
