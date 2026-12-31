@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -44,11 +45,21 @@ func TestInvestigateRunCancelOldRunAndAttackSurfaceParityDB(t *testing.T) {
 	rdapRetryWait = 5 * time.Millisecond
 	resetRDAPBootstrapCache()
 
-	// Mock RDAP registry & IANA bootstrap.
+	// Mock RDAP registry & IANA bootstrap. It limits us on the confirmed domain at first, and always on
+	// busy.example.
+	var northwindAsked atomic.Int32
 	regSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/rdap+json")
 		switch r.URL.Path {
+		case "/domain/busy.example":
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
 		case "/domain/northwind.example":
+			if northwindAsked.Add(1) == 1 {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
 			_, _ = io.WriteString(w, `{
 				"events":[{"eventAction":"registration","eventDate":"2004-05-01T00:00:00Z"}],
 				"entities":[
@@ -186,6 +197,18 @@ func TestInvestigateRunCancelOldRunAndAttackSurfaceParityDB(t *testing.T) {
 	if int(counts["theirs"].(float64)) != 1 || int(counts["other"].(float64)) != 1 || int(counts["all"].(float64)) != 2 {
 		t.Errorf("post-run counts = %+v, want theirs=1 other=1 all=2", counts)
 	}
+	// The refused lookup of the confirmed domain was read during the visits, and its owner is saved.
+	var savedConfirmed InvestigateConfirmed
+	var rawSaved []byte
+	if err := dbPool.QueryRow(ctx, `SELECT confirmed FROM investigate_scans WHERE scan_id = $1`, scanID).Scan(&rawSaved); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rawSaved, &savedConfirmed); err != nil || savedConfirmed.Owner != "NWT Holdings, Inc." || savedConfirmed.Since != "2004-05-01" || !savedConfirmed.ByUser {
+		t.Errorf("confirmed = %s (%v), want the owner that was read late", rawSaved, err)
+	}
+	if run := post["run"].(map[string]any); run["records_missing"] != 0.0 || northwindAsked.Load() != 2 {
+		t.Errorf("records_missing = %v after %d lookups, want 0 after 2", run["records_missing"], northwindAsked.Load())
+	}
 	// Verify existing Wildcard target ID is linked on northwind.example.
 	doms := post["domains"].([]any)
 	foundLinked := false
@@ -270,6 +293,36 @@ func TestInvestigateRunCancelOldRunAndAttackSurfaceParityDB(t *testing.T) {
 		if res.Records == nil {
 			t.Errorf("%s lost its public records on cancel", res.Domain)
 		}
+	}
+
+	// A run that only waits for a registrar can be stopped, and keeps what it has.
+	waitTarget, waitScanID := companyTestTarget(t, ctx), uuid.New().String()
+	companyMustExec(t, ctx, `INSERT INTO consolidated_company_domains (scope_target_id, domain, source) VALUES ($1, 'busy.example', 'ctl_company')`, waitTarget)
+	companyMustExec(t, ctx, `INSERT INTO investigate_scans (scan_id, scope_target_id, status) VALUES ($1, $2, 'pending')`, waitScanID, waitTarget)
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		ExecuteInvestigateScan(waitScanID, waitTarget)
+	}()
+	var label string
+	for end := time.Now().Add(10 * time.Second); label != "Owners" && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		_ = dbPool.QueryRow(ctx, `SELECT COALESCE(progress_label, '') FROM investigate_scans WHERE scan_id = $1`, waitScanID).Scan(&label)
+	}
+	if label != "Owners" {
+		t.Errorf("progress label = %q, want Owners while the run waits for a registrar", label)
+	}
+	_, _, _ = CancelScan(ctx, nil, "investigate", waitScanID, "127.0.0.1", CancelOptions{})
+	select {
+	case <-waitDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a run that waits for a registrar did not stop")
+	}
+	var waitStatus, waitResult string
+	if err := dbPool.QueryRow(ctx, `SELECT status, COALESCE(result, '') FROM investigate_scans WHERE scan_id = $1`, waitScanID).Scan(&waitStatus, &waitResult); err != nil {
+		t.Fatal(err)
+	}
+	if waitStatus != "cancelled" || !strings.Contains(waitResult, `"busy.example"`) || !strings.Contains(waitResult, `"answer":"ok"`) {
+		t.Errorf("stopped run = %s %s, want the visited domain", waitStatus, waitResult)
 	}
 
 	// 7. Old readers: consolidateAttackSurface gets identical rows from an old Investigate result

@@ -194,12 +194,28 @@ export function signSentence(sign, companyName) {
       return val
         ? `Certificates issued to ${val}, but the registration date is unknown.`
         : 'Certificates issued to a known name, but the registration date is unknown.';
+    case 'old_certificate':
+      return val
+        ? `Certificates issued to ${val}. That is too old to prove who has it today.`
+        : 'Certificates issued to a known name, but too old to prove who has it today.';
     case 'redirects_to':
       return val ? withPeriod(`Redirects to ${val}`) : 'Redirects to a proven domain.';
     case 'same_ns':
       return val ? withPeriod(`Uses the same name servers as ${val}`) : 'Uses the same name servers as a proven domain.';
     case 'same_ip':
       return val ? withPeriod(`Uses the same IP address as ${val}`) : 'Uses the same IP address as a proven domain.';
+    case 'same_registrar':
+      return val
+        ? withPeriod(`Registered through the same corporate registrar as ${val}`)
+        : 'Registered through the same corporate registrar as a proven domain.';
+    case 'goes_elsewhere':
+      return val
+        ? `Sends its visitors to ${val}, which is not proven to be ${poss}.`
+        : 'Sends its visitors to a domain that is not proven.';
+    case 'similar_owner':
+      return val
+        ? `Registered to ${val}, a similar name. Run CTL to find out if it belongs to ${comp}.`
+        : `Registered to a similar name. Run CTL to find out if it belongs to ${comp}.`;
     case 'same_tracking':
       return val ? withPeriod(`Shares a tracking ID with ${val}`) : 'Shares a tracking ID with a proven domain.';
     case 'same_icon':
@@ -214,6 +230,8 @@ export function signSentence(sign, companyName) {
       return 'No public registration record was available for this domain.';
     case 'no_owner_in_record':
       return 'The owner is not listed in the registration record.';
+    case 'owner_unread':
+      return 'The registrar did not answer, so the owner is not known yet.';
     default:
       return val ? `${sign.code}: ${val}` : sign.code;
   }
@@ -252,6 +270,10 @@ export function primaryProofLine(row, companyName) {
         return val ? `Registered again in ${val} by someone else` : 'Registered again by someone else';
       case 'certificate_no_date':
         return val ? `Certificates issued to ${val}` : 'Certificates issued to the company';
+      case 'old_certificate':
+        return val ? `Old certificates issued to ${val}` : 'Old certificates issued to the company';
+      case 'similar_owner':
+        return val ? `Registered to ${val}, a similar name` : 'Registered to a similar name';
       case 'redirects_to':
         return val ? `Redirects to ${val}` : 'Redirects to a proven domain';
       case 'same_ns':
@@ -272,6 +294,8 @@ export function primaryProofLine(row, companyName) {
         return 'No registration record available';
       case 'no_owner_in_record':
         return 'No owner in registration record';
+      case 'owner_unread':
+        return 'Registrar did not answer';
       default:
         return signSentence(first, companyName);
     }

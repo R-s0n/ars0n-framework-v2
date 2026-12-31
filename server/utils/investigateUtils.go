@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -327,17 +328,20 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 
 	// Phase 1: public records (RDAP, DNS NS, IP, and unique-IP ASN). Sends nothing to target sites.
 	ReportScanStep(ctx, "investigate", scanID, 0, len(domains), "Public records", "")
-	phase1, recordsMissing := fetchPublicRecordsForDomains(ctx, domains, confirmedDomain, func(done int, domain string) {
+	phase1, late := fetchPublicRecordsForDomains(ctx, domains, confirmedDomain, func(done int, domain string) {
 		ReportScanProgress(ctx, "investigate", scanID, done, len(domains), "Public records", domain)
 	})
 
-	if confirmed != nil && confirmed.Domain != "" {
-		if p1, ok := phase1[confirmed.Domain]; ok {
-			if !p1.Records.OwnerHidden {
-				confirmed.Owner = p1.Records.Owner
+	saveConfirmed := func(records InvestigateRecords, known bool) {
+		if confirmed == nil || confirmed.Domain == "" {
+			return
+		}
+		if known {
+			if !records.OwnerHidden {
+				confirmed.Owner = records.Owner
 			}
-			confirmed.Registrar = p1.Records.Registrar
-			confirmed.Since = p1.Records.Since
+			confirmed.Registrar = records.Registrar
+			confirmed.Since = records.Since
 		}
 		if raw, merr := json.Marshal(confirmed); merr == nil {
 			_, _ = dbPool.Exec(context.Background(),
@@ -345,6 +349,8 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 				string(raw), scanID)
 		}
 	}
+	confirmedFacts, confirmedKnown := phase1[confirmedDomain]
+	saveConfirmed(confirmedFacts.Records, confirmedKnown)
 
 	if ScanStopped(ctx, "investigate", scanID) {
 		partial := make([]InvestigateResult, 0, len(phase1))
@@ -359,6 +365,41 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 	}
 
 	ReportScanStep(ctx, "investigate", scanID, len(domains), len(domains), "Public records", "")
+
+	// Some registrars answer a few lookups a minute, so the owners still missing are read during the visits.
+	lateRecords := map[string]InvestigateRecords{}
+	lateFinished := make(chan struct{})
+	var visitsOver atomic.Bool
+	slices.SortStableFunc(late.pending, func(a, b rdapPending) int {
+		base := companyBaseToken(companyName)
+		first := func(p rdapPending) int {
+			if p.domain == confirmedDomain {
+				return 0
+			}
+			if base != "" && strings.Contains(p.domain, base) {
+				return 1
+			}
+			return 2
+		}
+		return first(a) - first(b)
+	})
+	if len(late.pending) > 0 {
+		log.Printf("[INVESTIGATE-RECORDS] [INFO] %d lookups were refused for now and are asked again during the visits", len(late.pending))
+	}
+	soFar := make(map[string]InvestigateRecords, len(late.pending))
+	for _, p := range late.pending {
+		soFar[p.domain] = phase1[p.domain].Records
+	}
+	var ownersRead atomic.Int32
+	go func() {
+		defer close(lateFinished)
+		lateRecords = late.read(ctx, soFar, func(done, total int) {
+			ownersRead.Store(int32(done))
+			if visitsOver.Load() {
+				ReportScanProgress(ctx, "investigate", scanID, done, total, "Owners", "")
+			}
+		})
+	}()
 
 	// Phase 2: one visit to each site, at most 10 at once.
 	ReportScanStep(ctx, "investigate", scanID, 0, len(domains), "Visits", "")
@@ -413,6 +454,17 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		ReportScanProgress(ctx, "investigate", scanID, nextDone, len(domains), "Visits", nextActive)
 	})
 
+	visitsOver.Store(true)
+	select {
+	case <-lateFinished:
+	default:
+		ReportScanStep(ctx, "investigate", scanID, int(ownersRead.Load()), len(late.pending), "Owners", "")
+		<-lateFinished
+	}
+	if records, ok := lateRecords[confirmedDomain]; ok {
+		saveConfirmed(records, true)
+	}
+
 	results := make([]InvestigateResult, 0, len(domains))
 	cancelled := ScanStopped(ctx, "investigate", scanID)
 	for i, r := range slotResults {
@@ -421,6 +473,15 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 		} else if p1, ok := phase1[domains[i]]; ok {
 			// A cancelled run keeps the public records of the domains it did not visit.
 			results = append(results, recordsOnlyResult(domains[i], p1))
+		}
+	}
+	recordsMissing := 0
+	for i := range results {
+		if records, ok := lateRecords[results[i].Domain]; ok {
+			results[i].Records = &records
+		}
+		if results[i].Records.State == "unknown" || results[i].Records.OwnerUnread {
+			recordsMissing++
 		}
 	}
 
@@ -433,7 +494,7 @@ func ExecuteInvestigateScan(scanID, scopeTargetID string) {
 
 	var note string
 	if recordsMissing > 0 {
-		note = fmt.Sprintf("Public registration records could not be read for %d of %d domains.", recordsMissing, len(domains))
+		note = fmt.Sprintf("The registered owner could not be read for %d of %d domains.", recordsMissing, len(domains))
 	}
 
 	if cancelled || ScanStopped(ctx, "investigate", scanID) {

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -160,7 +161,7 @@ func TestRDAPRecordsLookupScenarios(t *testing.T) {
 	limiter := newRDAPHostLimiter()
 
 	// 1. Registry without owner -> follows registrar link and gets owner.
-	rec := lookupDomainRecord(t.Context(), client, limiter, services, "from-registrar.example")
+	rec, _ := lookupDomainRecord(t.Context(), client, limiter, services, "from-registrar.example")
 	if rec.State != "registered" || rec.Owner != "NWT Holdings, Inc." || rec.OwnerHidden || rec.Registrar != "Example Registrar" || rec.Since != "2004-05-01" {
 		t.Errorf("from-registrar = %+v", rec)
 	}
@@ -169,38 +170,44 @@ func TestRDAPRecordsLookupScenarios(t *testing.T) {
 	}
 
 	// 2. Hidden owner words become owner_hidden=true, owner="".
-	rec = lookupDomainRecord(t.Context(), client, limiter, services, "privacy-registrar.example")
+	rec, _ = lookupDomainRecord(t.Context(), client, limiter, services, "privacy-registrar.example")
 	if rec.State != "registered" || rec.Owner != "" || !rec.OwnerHidden {
 		t.Errorf("privacy-registrar = %+v", rec)
 	}
 
 	// 3. 404 -> not_registered.
-	rec = lookupDomainRecord(t.Context(), client, limiter, services, "unregistered.example")
+	rec, _ = lookupDomainRecord(t.Context(), client, limiter, services, "unregistered.example")
 	if rec.State != "not_registered" {
 		t.Errorf("unregistered = %+v, want not_registered", rec)
 	}
 
-	// 4. 429 then success.
-	rec = lookupDomainRecord(t.Context(), client, limiter, services, "retry-429.example")
+	// 4. 429: not asked again at once, but later and with success.
+	busy := newRDAPHostLimiter()
+	rec, pending := lookupDomainRecord(t.Context(), client, busy, services, "retry-429.example")
+	if rec.State != "unknown" || pending == nil || attempts429.Load() != 1 {
+		t.Fatalf("retry-429 = %+v pending=%+v (attempts=%d), want one refused lookup", rec, pending, attempts429.Load())
+	}
+	late := rdapLateReader{client: client, limiter: busy, services: services, pending: []rdapPending{*pending}}
+	rec = late.read(t.Context(), map[string]InvestigateRecords{"retry-429.example": rec}, nil)["retry-429.example"]
 	if rec.State != "registered" || rec.Owner != "Northwind Traders Co., Inc." || attempts429.Load() != 2 {
 		t.Errorf("retry-429 = %+v (attempts=%d)", rec, attempts429.Load())
 	}
 
 	// 5. Huge answer (> 1 MB) -> unknown.
-	rec = lookupDomainRecord(t.Context(), client, limiter, services, "huge.example")
+	rec, _ = lookupDomainRecord(t.Context(), client, limiter, services, "huge.example")
 	if rec.State != "unknown" {
 		t.Errorf("huge = %+v, want unknown", rec)
 	}
 
 	// 6. Broken JSON -> unknown.
-	rec = lookupDomainRecord(t.Context(), client, limiter, services, "broken.example")
+	rec, _ = lookupDomainRecord(t.Context(), client, limiter, services, "broken.example")
 	if rec.State != "unknown" {
 		t.Errorf("broken = %+v, want unknown", rec)
 	}
 
 	// 7. Link to private address, redirect to private address, and plain HTTP link must NEVER hit privateSrv.
 	for _, dom := range []string{"private-link.example", "private-redirect.example", "http-link.example"} {
-		rec = lookupDomainRecord(t.Context(), client, limiter, services, dom)
+		rec, _ = lookupDomainRecord(t.Context(), client, limiter, services, dom)
 		if rec.State != "registered" || rec.Owner != "" {
 			t.Errorf("%s = %+v, want registered without owner", dom, rec)
 		}
@@ -443,4 +450,106 @@ func TestCTLCertificatesAndShodanFoundExtraction(t *testing.T) {
 	checkReason("supplierportal.example", "network", "198.51.100.5, Northwind Traders Co.")
 	checkReason("northwindcabinets.example", "title", "Northwind Cabinets")
 	checkReason("northwind-fair.example", "words", "Northwind baby fair")
+}
+
+// A registrar that answers two lookups per second-long window must get no request inside a pause, and
+// must not hold up another registrar.
+func TestARegistrarThatLimitsUsIsAskedAtItsOwnPace(t *testing.T) {
+	prevRetry, prevAllowed, prevTransport, prevNS, prevMost := rdapRetryWait, rdapTestAllowedHosts, rdapTestTransport, lookupDomainNS, rdapWaitAtMost
+	t.Cleanup(func() {
+		rdapRetryWait, rdapTestAllowedHosts, rdapTestTransport, lookupDomainNS, rdapWaitAtMost = prevRetry, prevAllowed, prevTransport, prevNS, prevMost
+	})
+	rdapRetryWait = 20 * time.Millisecond
+	lookupDomainNS = func(context.Context, string) ([]*net.NS, error) { return nil, errors.New("no name servers") }
+
+	var mu sync.Mutex
+	var windowStart time.Time
+	inWindow, refused, asked := 0, 0, 0
+	owner := `{"entities":[{"roles":["registrant"],"vcardArray":["vcard",[["org",{},"text","NWT Holdings, Inc."]]]}]}`
+	slow := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		if time.Since(windowStart) >= time.Second {
+			windowStart, inWindow = time.Now(), 0
+		}
+		if inWindow++; inWindow > 2 {
+			refused++
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = io.WriteString(w, owner)
+	}))
+	defer slow.Close()
+	quick := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, owner) }))
+	defer quick.Close()
+	hostOf := func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.Host
+	}
+	rdapTestAllowedHosts = map[string]bool{hostOf(slow.URL): true, hostOf(quick.URL): true}
+	rdapTestTransport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+
+	newReader := func() (*rdapLateReader, map[string]InvestigateRecords) {
+		late := &rdapLateReader{client: rdapHTTPClient(), limiter: newRDAPHostLimiter()}
+		known := map[string]InvestigateRecords{}
+		for i := range 5 {
+			d := fmt.Sprintf("slow-%d.example", i)
+			late.pending = append(late.pending, rdapPending{domain: d, url: slow.URL + "/domain/" + d, registrar: true})
+			known[d] = InvestigateRecords{State: "registered", Since: "2015-01-01", OwnerUnread: true}
+		}
+		late.pending = append(late.pending, rdapPending{domain: "quick.example", url: quick.URL + "/domain/quick.example", registrar: true})
+		known["quick.example"] = InvestigateRecords{State: "registered", Since: "2015-01-01", OwnerUnread: true}
+		return late, known
+	}
+
+	late, known := newReader()
+	var steps []int
+	got := late.read(t.Context(), known, func(done, total int) {
+		if total != 6 {
+			t.Errorf("total = %d, want 6", total)
+		}
+		steps = append(steps, done)
+	})
+	for d := range known {
+		if rec := got[d]; rec.Owner != "NWT Holdings, Inc." || rec.OwnerUnread || rec.Since != "2015-01-01" {
+			t.Errorf("%s = %+v, want the owner next to the date that was known", d, rec)
+		}
+	}
+	if fmt.Sprint(steps) != "[1 2 3 4 5 6]" {
+		t.Errorf("progress = %v", steps)
+	}
+	if refused > 2 || asked > 7 {
+		t.Errorf("%d of %d requests were refused, want at most one per pause", refused, asked)
+	}
+
+	// Out of time: what was read stays, the rest is still marked as not read.
+	rdapWaitAtMost = 300 * time.Millisecond
+	late, known = newReader()
+	mu.Lock()
+	windowStart, inWindow = time.Now(), 2
+	mu.Unlock()
+	start := time.Now()
+	got = late.read(t.Context(), known, nil)
+	if len(got) != 1 || got["quick.example"].Owner == "" {
+		t.Errorf("out of time = %+v, want only the quick registrar's domain", got)
+	}
+	if took := time.Since(start); took > 900*time.Millisecond {
+		t.Errorf("reading ended after %s, want the limit of 300ms", took)
+	}
+}
+
+func TestRDAPServiceOfCountsATucowsRegistrarWithTheOthers(t *testing.T) {
+	for host, want := range map[string]string{
+		"enom.rdap.tucows.com": "tucows.com", "opensrs.rdap.tucows.com:443": "tucows.com",
+		"rdap.godaddy.com": "godaddy.com", "127.0.0.1:8443": "127.0.0.1:8443", "tucows.com": "tucows.com",
+	} {
+		if got := rdapServiceOf(host); got != want {
+			t.Errorf("rdapServiceOf(%q) = %q, want %q", host, got, want)
+		}
+	}
 }

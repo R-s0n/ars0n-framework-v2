@@ -115,16 +115,18 @@ export default function InvestigateCard({
   const showPicker = !isLive && (!hasFinishedNewRun || localPickerOpen);
 
   // Live progress values (prefer live polled rawScan, fall back to candidates.run).
-  const totalDomains =
+  const rawLabel =
+    String(rawScan?.progress_label || liveScan?.phase || run?.progress_label || '').trim();
+  // The last step counts only the owners that a registrar held back, not all domains.
+  const inOwners = rawLabel.toLowerCase() === 'owners';
+  const progressTotal =
     Number(rawScan?.progress_total) ||
     Number(liveScan?.progress?.total) ||
     Number(run?.progress_total) ||
-    Number(candidates?.counts?.all) ||
-    Number(domainCount) ||
     0;
+  const allDomains = Number(candidates?.counts?.all) || Number(domainCount) || 0;
+  const totalDomains = inOwners ? allDomains : progressTotal || allDomains;
 
-  const rawLabel =
-    String(rawScan?.progress_label || liveScan?.phase || run?.progress_label || '').trim();
   const rawDone =
     Number(rawScan?.progress_done ?? liveScan?.progress?.done ?? run?.progress_done ?? 0) || 0;
   const rawItem = String(
@@ -132,10 +134,11 @@ export default function InvestigateCard({
   ).trim();
 
   const inVisits = rawLabel.toLowerCase() === 'visits';
-  const recordsDone = inVisits ? totalDomains : rawLabel.toLowerCase() === 'public records' ? rawDone : 0;
-  const recordsPct = inVisits ? 100 : clampPct(recordsDone, totalDomains);
-  const visitsDone = inVisits ? rawDone : 0;
-  const visitsPct = inVisits ? clampPct(visitsDone, totalDomains) : 0;
+  const recordsDone =
+    inVisits || inOwners ? totalDomains : rawLabel.toLowerCase() === 'public records' ? rawDone : 0;
+  const recordsPct = inVisits || inOwners ? 100 : clampPct(recordsDone, totalDomains);
+  const visitsDone = inOwners ? totalDomains : inVisits ? rawDone : 0;
+  const visitsPct = inOwners ? 100 : inVisits ? clampPct(visitsDone, totalDomains) : 0;
 
   const rightNow = splitProgressItem(rawItem);
 
@@ -153,7 +156,7 @@ export default function InvestigateCard({
 
   let statusText = 'Not run yet';
   if (isLive) {
-    statusText = inVisits ? 'Visiting sites' : 'Reading public records';
+    statusText = inOwners ? 'Reading owners' : inVisits ? 'Visiting sites' : 'Reading public records';
   } else if (hasFinishedNewRun) {
     const when = formatFinishedDate(run.finished_at);
     const prefix = run.status === 'cancelled' ? 'Stopped early' : when ? `Finished ${when}` : 'Finished';
@@ -228,6 +231,23 @@ export default function InvestigateCard({
               Ten sites at once, one visit each. Reads the page, the certificate and where it redirects.
             </span>
           </div>
+
+          {inOwners && (
+            <div className="af-inv-stage">
+              <div className="af-inv-stage-head">
+                <span className="af-inv-stage-name">Registered owners</span>
+                <span className="af-inv-stage-count">
+                  {formatCount(rawDone)} of {formatCount(progressTotal)}
+                </span>
+              </div>
+              <span className="af-inv-track" aria-hidden="true">
+                <span className="af-inv-fill" style={{ width: `${clampPct(rawDone, progressTotal)}%` }} />
+              </span>
+              <span className="af-inv-stage-note">
+                Some registrars answer only a few questions a minute. This waits for them, up to 6 minutes.
+              </span>
+            </div>
+          )}
 
           {rightNow.hosts && (
             <div className="af-inv-right-now">
@@ -410,7 +430,7 @@ export default function InvestigateCard({
             <div className="af-inv-stack">
               {Number(run?.records_missing) > 0 && (
                 <p className="af-inv-note">
-                  {`Public registration records could not be read for ${formatCount(run.records_missing)} ${run.records_missing === 1 ? 'domain' : 'domains'}. The rest of the checks still ran.`}
+                  {`The registered owner could not be read for ${formatCount(run.records_missing)} ${run.records_missing === 1 ? 'domain' : 'domains'}. The rest of the checks still ran.`}
                 </p>
               )}
               {candidates?.needs_certificate_search && (
