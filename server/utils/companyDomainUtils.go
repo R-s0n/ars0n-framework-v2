@@ -270,19 +270,36 @@ func ExecuteAndParseCTLCompanyScan(scanID, companyName string) {
 		return
 	}
 
+	var certsJSON string
+	if strings.EqualFold(plan.QueryField, "O") {
+		if certs := ctlCompanyCertificates(results); len(certs) > 0 {
+			if raw, merr := json.Marshal(certs); merr == nil {
+				certsJSON = string(raw)
+			}
+		}
+	}
+
 	if ScanStopped(ctx, "ctl_company", scanID) {
 		return
 	}
 
-	UpdateCTLCompanyScanStatus(scanID, "success", result, "", command(), time.Since(startTime).String())
+	updateCTLCompanyScanStatusWithCertificates(scanID, "success", result, "", command(), time.Since(startTime).String(), certsJSON)
 	log.Printf("[CTL-COMPANY] [INFO] CTL Company scan completed and results stored successfully for company %s", companyName)
 }
 
 func UpdateCTLCompanyScanStatus(scanID, status, result, stderr, command, execTime string) {
-	log.Printf("[CTL-COMPANY] [INFO] Updating CTL Company scan status for scan ID %s to %s", scanID, status)
-	query := `UPDATE ctl_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5 WHERE scan_id = $6` + scanStatusGuardParam
+	updateCTLCompanyScanStatusWithCertificates(scanID, status, result, stderr, command, execTime, "")
+}
 
-	_, err := SaveScanRow(query, status, result, stderr, command, execTime, scanID)
+func updateCTLCompanyScanStatusWithCertificates(scanID, status, result, stderr, command, execTime, certsJSON string) {
+	log.Printf("[CTL-COMPANY] [INFO] Updating CTL Company scan status for scan ID %s to %s", scanID, status)
+	var certsParam interface{}
+	if certsJSON != "" {
+		certsParam = certsJSON
+	}
+	query := `UPDATE ctl_company_scans SET status = $1, result = $2, error = $3, command = $4, execution_time = $5, certificates = COALESCE($6::jsonb, certificates) WHERE scan_id = $7` + scanStatusGuardParam
+
+	_, err := SaveScanRow(query, status, result, stderr, command, execTime, certsParam, scanID)
 	if err != nil {
 		log.Printf("[CTL-COMPANY] [ERROR] Failed to update CTL Company scan status for scan ID %s: %v", scanID, err)
 		log.Printf("[CTL-COMPANY] [ERROR] Update attempted with: status=%s, result_length=%d, error_length=%d, command_length=%d, execTime=%s",

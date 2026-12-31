@@ -345,12 +345,29 @@ func companyFirstConsolidatedRootDomain(ctx context.Context, scopeTargetID strin
 // request sequence.
 var shodanCompanyQueryTemplates = []struct {
 	Key      string
+	How      string
 	Template string
 }{
-	{"ssl.cert.subject.O", `ssl.cert.subject.O:"%s"`},
-	{"http.title", `http.title:"%s"`},
-	{"http.html", `http.html:"%s"`},
-	{"org", `org:"%s"`},
+	{"ssl.cert.subject.O", "certificate", `ssl.cert.subject.O:"%s"`},
+	{"http.title", "title", `http.title:"%s"`},
+	{"http.html", "words", `http.html:"%s"`},
+	{"org", "network", `org:"%s"`},
+}
+
+func shodanHowForQuery(query string) string {
+	low := strings.ToLower(strings.TrimSpace(query))
+	switch {
+	case strings.HasPrefix(low, "ssl.cert") || strings.Contains(low, "ssl.cert.subject"):
+		return "certificate"
+	case strings.HasPrefix(low, "org:") || strings.HasPrefix(low, "net:") || strings.HasPrefix(low, "asn:"):
+		return "network"
+	case strings.HasPrefix(low, "http.title:"):
+		return "title"
+	case strings.HasPrefix(low, "http.html:"):
+		return "words"
+	default:
+		return "words"
+	}
 }
 
 // shodanCompanySourceFields is the four places a match can yield a name, in the order the runner
@@ -359,8 +376,9 @@ var shodanCompanySourceFields = []string{"ssl.cert.subject.CN", "ssl.cert.names"
 
 // shodanCompanyPlan is everything the Shodan runner reads, resolved once.
 type shodanCompanyPlan struct {
-	Queries  []string
-	MaxPages int
+	Queries    []string
+	QueryKinds []string
+	MaxPages   int
 	Delay    time.Duration
 	Timeout  time.Duration
 	Retries  int
@@ -384,13 +402,18 @@ func shodanCompanyPlanFor(companyName string, settings map[string]any) shodanCom
 	}
 
 	var queries []string
+	var queryKinds []string
 	for _, template := range shodanCompanyQueryTemplates {
 		if len(enabled) > 0 && !enabledSet[template.Key] {
 			continue
 		}
 		queries = append(queries, fmt.Sprintf(template.Template, companyName))
+		queryKinds = append(queryKinds, template.How)
 	}
-	queries = append(queries, companyListSetting(settings, "customQueries", nil)...)
+	for _, custom := range companyListSetting(settings, "customQueries", nil) {
+		queries = append(queries, custom)
+		queryKinds = append(queryKinds, shodanHowForQuery(custom))
+	}
 
 	fields := companyListSetting(settings, "sourceFields", shodanCompanySourceFields)
 	fieldSet := map[string]bool{}
@@ -400,6 +423,7 @@ func shodanCompanyPlanFor(companyName string, settings map[string]any) shodanCom
 
 	return shodanCompanyPlan{
 		Queries:                queries,
+		QueryKinds:             queryKinds,
 		MaxPages:               companyIntSetting(settings, "maxPages", keyedDefaultPages),
 		Delay:                  companySecondsSetting(settings, "perQueryDelaySeconds", time.Second),
 		Timeout:                companySecondsSetting(settings, "requestTimeoutSeconds", 60*time.Second),

@@ -257,6 +257,10 @@ func (r keyedReading) partial(s keyedService, stopped error) string {
 // success: Consolidate reads the newest successful run, so an empty one would remove the domains of the run
 // before it.
 func keyedScanOutcome(s keyedService, company string, domains any, found int, reading keyedReading, stopped error, emptyIsError bool) (status, result, message string) {
+	return keyedScanOutcomeWithExtra(s, company, domains, found, reading, stopped, emptyIsError, nil)
+}
+
+func keyedScanOutcomeWithExtra(s keyedService, company string, domains any, found int, reading keyedReading, stopped error, emptyIsError bool, extra map[string]any) (status, result, message string) {
 	if found == 0 && stopped != nil {
 		return "error", "", stopped.Error()
 	}
@@ -266,7 +270,11 @@ func keyedScanOutcome(s keyedService, company string, domains any, found int, re
 		}
 		return "error", "", fmt.Sprintf("%s has %s %s for %q, but no domain in them was kept. Check the settings of this tool.", s.Name, groupDigits(reading.Total), s.Noun, company)
 	}
-	stored, err := json.Marshal(map[string]any{"domains": domains, "meta": reading.meta()})
+	payload := map[string]any{"domains": domains, "meta": reading.meta()}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	stored, err := json.Marshal(payload)
 	if err != nil {
 		return "error", "", fmt.Sprintf("The results could not be stored: %v", err)
 	}
