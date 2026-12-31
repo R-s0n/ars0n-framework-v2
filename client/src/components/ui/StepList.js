@@ -81,6 +81,7 @@ export default function StepList({
   if (!Array.isArray(steps) || steps.length === 0) return null;
 
   if (lessonCtx?.active) {
+    let lastNum = 0;
     return (
       <ol
         className={`af-steps af-steps--lesson ${className}`.trim()}
@@ -108,13 +109,22 @@ export default function StepList({
           const cancelActions = step.cancelActions || null;
           const canCancelStep = isLive && Boolean(step.scan?.canCancel) && Boolean(cancelActions);
           const showRunStrip =
-            isLive ||
+            (isLive && !step.hideRunStripWhenLive) ||
             step.scan?.status === 'failed' ||
             step.scan?.status === 'partial' ||
             Boolean(step.scan?.startError) ||
             (fallbackState === 'disabled' && Boolean(step.disabledReason));
 
-          const displayNum = stepProg?.displayNum || idx + 1;
+          let displayNum = null;
+          if (!step.optional) {
+            if (stepProg?.displayNum) {
+              displayNum = stepProg.displayNum;
+              lastNum = displayNum;
+            } else {
+              lastNum += 1;
+              displayNum = lastNum;
+            }
+          }
           const resultFound = hasPositiveCountInMeta(step.meta);
           const stepFresh = stepKey ? lessonCtx.assetChanges?.steps?.[stepKey] : null;
           const ranInFreshRound = Boolean(stepFresh) && !isLive;
@@ -131,6 +141,8 @@ export default function StepList({
             lineText = "Skipped. It doesn't count against you.";
           } else if (isNothing) {
             lineText = 'Nothing to test here.';
+          } else if (isLive && step.hideRunStripWhenLive) {
+            lineText = 'Running...';
           } else if (isDone && ranInFreshRound) {
             lineText = step.meta ? `Just now. ${step.meta}.` : 'Just now.';
           } else if (isStaleDone) {
@@ -228,7 +240,7 @@ export default function StepList({
                     </Button>
                   )}
 
-                  {!isSkipped && step.action && (!isDone || isHand || isStaleDone) && (
+                  {!isSkipped && !step.hideAction && step.action && (!isDone || isHand || isStaleDone) && (
                     <Button
                       tier={!isHand && isNext ? 'primary' : 'secondary'}
                       size="md"
@@ -285,6 +297,10 @@ export default function StepList({
                   )}
                 </div>
               </div>
+
+              {step.body && !isSkipped && (
+                <div className="af-lesson-step-extra">{step.body}</div>
+              )}
 
               {canCancelStep && cancelActions.confirmCancelOpen && cancelActions.confirmConfig && (
                 <InlineConfirm
@@ -359,7 +375,10 @@ export default function StepList({
 
         let idleMetaText = '';
         if (state === 'disabled' && step.disabledReason) {
-          idleMetaText = step.disabledReason;
+          idleMetaText =
+            typeof step.disabledReason === 'string'
+              ? step.disabledReason
+              : step.disabledReason.text || '';
         } else {
           const joined = [
             ...metaPrefixParts,
@@ -421,7 +440,7 @@ export default function StepList({
             </div>
 
             <div className="af-step-actions">
-              {step.action && (
+              {!step.hideAction && step.action && (
                 <Button
                   tier={step.action.tier === 'primary' ? 'primary' : 'secondary'}
                   size="sm"
@@ -458,6 +477,7 @@ export default function StepList({
                 </Button>
               )}
             </div>
+            {step.body && <div className="w-100">{step.body}</div>}
             {canCancelStep && cancelActions.confirmCancelOpen && cancelActions.confirmConfig && (
               <InlineConfirm
                 open

@@ -584,19 +584,22 @@ export default function RunStrip({
 
   // 14. Not run (with optional disabledReason + fix link)
   if (disabledReason) {
+    const reasonText = typeof disabledReason === 'string' ? disabledReason : disabledReason.text;
+    const reasonLink = typeof disabledReason === 'object' ? disabledReason.link : null;
+    const reasonSetup = typeof disabledReason === 'object' && Boolean(disabledReason.setup);
     return (
       <div className={`af-run af-run--${variant} ${className}`.trim()}>
         {deprecationRow}
         <div className="af-run-line">
-          <span>{disabledReason.text}</span>
-          {disabledReason.link && (
+          <span>{reasonText}</span>
+          {reasonLink && (
             <Button
               tier="link"
               size="sm"
-              className={disabledReason.setup ? 'af-setup-link' : ''}
-              onClick={disabledReason.link.onClick}
+              className={reasonSetup ? 'af-setup-link' : ''}
+              onClick={reasonLink.onClick}
             >
-              {disabledReason.link.label}
+              {reasonLink.label}
             </Button>
           )}
         </div>

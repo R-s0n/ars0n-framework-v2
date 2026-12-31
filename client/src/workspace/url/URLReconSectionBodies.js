@@ -440,7 +440,7 @@ export function URLEndpointsBody({ ws }) {
       meta: epScan.hasEverRun ? `${formatCount(validN)} valid` : 'Not run yet',
       disabledReason:
         totalEndpoints === 0
-          ? 'Run Consolidate first: there are no endpoints yet.'
+          ? { text: 'Run Consolidate first: there are no endpoints yet.' }
           : undefined,
       action: {
         label: 'Probe',

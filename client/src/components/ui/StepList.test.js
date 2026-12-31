@@ -129,3 +129,55 @@ test('a step that everything after it needs has no Skip, the others have one', (
   expect(within(first).queryByRole('button', { name: 'Skip' })).toBeNull();
   expect(within(second).getByRole('button', { name: 'Skip' })).toBeInTheDocument();
 });
+
+test('step numbering continues monotonically after optional steps and renders disabledReason text', () => {
+  const [merge, probe] = ['consolidate', 'investigate'].map(
+    (slug) => `company/consolidate-root-domains/${slug}`
+  );
+  render(
+    <LessonStepProvider
+      value={{
+        active: true,
+        workflowKey: 'company',
+        sectionId: 'consolidate-root-domains',
+        stepsByKey: new Map([
+          [merge, { key: merge, type: 'auto', state: 'todo', required: true, displayNum: 1 }],
+          [probe, { key: probe, type: 'scan', state: 'todo', displayNum: 2 }],
+        ]),
+        nextStepKey: merge,
+        setMark: () => {},
+      }}
+    >
+      <StepList
+        name="Consolidate root domains"
+        steps={[
+          { key: 'trim-root-domains', name: 'Trim root domains', optional: true, meta: 'Optional trim' },
+          { key: 'consolidate-company-domains', name: 'Consolidate', action: { label: 'Consolidate', onClick: () => {} } },
+          {
+            key: 'investigate',
+            name: 'Investigate',
+            disabledReason: { text: 'Run Consolidate first: there are no root domains yet.' },
+            action: { label: 'Probe', disabled: true, onClick: () => {} },
+          },
+          {
+            key: 'add-wildcard-targets',
+            name: 'Choose wildcard targets',
+            disabledReason: { text: 'Run Consolidate first: there are no root domains yet.' },
+            action: { label: 'Open', disabled: true, onClick: () => {} },
+          },
+        ]}
+      />
+    </LessonStepProvider>
+  );
+
+  const items = screen.getAllByRole('listitem');
+  expect(items).toHaveLength(4);
+  expect(within(items[0]).getByText('-')).toBeInTheDocument();
+  expect(within(items[1]).getByText('1')).toBeInTheDocument();
+  expect(within(items[2]).getByText('2')).toBeInTheDocument();
+  expect(within(items[3]).getByText('3')).toBeInTheDocument();
+  expect(within(items[3]).queryByText('4')).toBeNull();
+  expect(
+    within(items[2]).getByText('Run Consolidate first: there are no root domains yet.')
+  ).toBeInTheDocument();
+});

@@ -1,12 +1,14 @@
 import { targetFetch, throwIfRefused } from './scanPolling';
 import { notifyScanError } from './apiClient';
+
 const initiateInvestigateScan = async (
   activeTarget,
   monitorInvestigateScanStatus,
   setIsInvestigateScanning,
   setInvestigateScans,
   setMostRecentInvestigateScanStatus,
-  setMostRecentInvestigateScan
+  setMostRecentInvestigateScan,
+  confirmedDomain = ''
 ) => {
   if (!activeTarget || !activeTarget.id) {
     console.warn('No active target or target ID available for investigate scan');
@@ -17,16 +19,17 @@ const initiateInvestigateScan = async (
 
   try {
     const body = { scope_target_id: targetId };
-    const response = await targetFetch(
-      `/api/investigate/run`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      }
-    );
+    const trimmed = typeof confirmedDomain === 'string' ? confirmedDomain.trim() : '';
+    if (trimmed) {
+      body.confirmed_domain = trimmed;
+    }
+    const response = await targetFetch('/api/investigate/run', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
 
     await throwIfRefused(response);
 
@@ -39,7 +42,6 @@ const initiateInvestigateScan = async (
       setIsInvestigateScanning,
       setMostRecentInvestigateScanStatus
     );
-
   } catch (error) {
     notifyScanError('investigate', error, activeTarget?.id);
     console.error('Error initiating investigate scan:', error);
@@ -48,4 +50,4 @@ const initiateInvestigateScan = async (
   }
 };
 
-export default initiateInvestigateScan; 
+export default initiateInvestigateScan;

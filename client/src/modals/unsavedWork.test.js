@@ -140,6 +140,7 @@ test('Settings saves what was changed in every panel, and shows the panel that c
 // A window with a text field has to say when something was typed in it.
 test('every window with text fields passes dirty', () => {
   const NOTHING_TO_LOSE = {
+    'AddWildcardTargetsModal.js': 'only a search',
     'AssetListModal.js': 'only a search',
     'ConfigUploadModal.js': 'a file field',
     'ImportModal.js': 'a file field and one address',
