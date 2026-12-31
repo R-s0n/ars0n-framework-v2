@@ -98,6 +98,8 @@ function CompanyScanToolCard({
 function WildcardScanCard({
   cardKey,
   toolKey,
+  name = undefined,
+  titleHref = undefined,
   sectionKey = null,
   metrics,
   onStart,
@@ -130,12 +132,35 @@ function WildcardScanCard({
     <ToolCard
       cardKey={cardKey}
       toolKey={toolKey}
+      name={name}
+      titleHref={titleHref}
       scan={scan}
       span={span}
       metrics={metrics}
       severity={severity}
       disabledReason={disabledReason}
       actions={actions}
+    />
+  );
+}
+
+// CeWL has two runs: it collects the words, then the server tries them with ShuffleDNS. The card shows the one that
+// is working, so it runs as long as the list on the left says so, and Cancel stops the right run.
+function CeWLCard({ ws }) {
+  const words = useScanState('cewl');
+  const tries = useScanState('shufflednscustom');
+  return (
+    <WildcardScanCard
+      cardKey="wildcard/brute-force/cewl"
+      toolKey={tries.isLive && !words.isLive ? 'shufflednscustom' : 'cewl'}
+      name={TOOL_NAMES.cewl.name}
+      titleHref={TOOL_NAMES.cewl.upstream}
+      sectionKey="wildcard/brute-force"
+      metrics={[{ label: 'Subdomains', value: countLines(ws.mostRecentShuffleDNSCustomScan?.result) ?? 0 }]}
+      onStart={ws.startCeWLScan}
+      onResults={ws.handleOpenCeWLResultsModal}
+      onHistory={ws.openRunHistory ? () => ws.openRunHistory('cewl') : null}
+      onConfigure={() => ws.setWildcardConfigTool({ key: 'cewl', name: TOOL_NAMES.cewl.name })}
     />
   );
 }
@@ -894,18 +919,7 @@ export const SCAN_CARD_REGISTRY = {
       onConfigure={() => ws.setWildcardConfigTool({ key: 'shuffledns', name: TOOL_NAMES.shuffledns.name })}
     />
   ),
-  'wildcard/brute-force/cewl': ({ ws }) => (
-    <WildcardScanCard
-      cardKey="wildcard/brute-force/cewl"
-      toolKey="cewl"
-      sectionKey="wildcard/brute-force"
-      metrics={[{ label: 'Subdomains', value: countLines(ws.mostRecentShuffleDNSCustomScan?.result) ?? 0 }]}
-      onStart={ws.startCeWLScan}
-      onResults={ws.handleOpenCeWLResultsModal}
-      onHistory={ws.openRunHistory ? () => ws.openRunHistory('cewl') : null}
-      onConfigure={() => ws.setWildcardConfigTool({ key: 'cewl', name: TOOL_NAMES.cewl.name })}
-    />
-  ),
+  'wildcard/brute-force/cewl': ({ ws }) => <CeWLCard ws={ws} />,
   'wildcard/javascript-discovery/gospider': ({ ws }) => (
     <WildcardScanCard
       cardKey="wildcard/javascript-discovery/gospider"

@@ -1962,7 +1962,13 @@ function App() {
     }
   }, [activeTarget, wildcardReload]);
 
+  // CeWL collects words, then the server starts a second run that tries them. The page follows that run
+  // until it is over itself: it starts just after CeWL ends and can take much longer.
+  const customShuffleDNSRunIsLive = isLiveScan(mostRecentShuffleDNSCustomScan);
+  const cewlWasScanningRef = useRef(false);
   useEffect(() => {
+    const cewlJustEnded = cewlWasScanningRef.current && !isCeWLScanning;
+    cewlWasScanningRef.current = isCeWLScanning;
     if (activeTarget) {
       const fetchCustomShuffleDNSScans = async () => {
         try {
@@ -1978,11 +1984,6 @@ function App() {
             const mostRecentScan = scans[0]; // Scans are ordered by created_at DESC
             setMostRecentShuffleDNSCustomScan(mostRecentScan);
             setMostRecentShuffleDNSCustomScanStatus(mostRecentScan.status);
-            
-            // If scan is complete and we were previously scanning, stop scanning
-            if (isCeWLScanning && (mostRecentScan.status === 'success' || mostRecentScan.status === 'failed')) {
-              setIsCeWLScanning(false);
-            }
           }
         } catch (error) {
           console.error('Error fetching custom ShuffleDNS scans:', error);
@@ -1990,16 +1991,20 @@ function App() {
       };
 
       // Start polling if we're in the SHUFFLEDNS_CEWL step of auto scan OR if CeWL is scanning manually
-      if ((isAutoScanning && autoScanCurrentStep === AUTO_SCAN_STEPS.SHUFFLEDNS_CEWL) || isCeWLScanning) {
+      if ((isAutoScanning && autoScanCurrentStep === AUTO_SCAN_STEPS.SHUFFLEDNS_CEWL) || isCeWLScanning || customShuffleDNSRunIsLive) {
         fetchCustomShuffleDNSScans();
         const interval = setInterval(fetchCustomShuffleDNSScans, 5000);
         return () => clearInterval(interval);
-      } else {
-        // If not in auto scan and not scanning, just fetch once
-        fetchCustomShuffleDNSScans();
+      }
+      fetchCustomShuffleDNSScans();
+      if (cewlJustEnded) {
+        // The second run may not be in the list yet at the moment CeWL ends.
+        const again = setTimeout(fetchCustomShuffleDNSScans, 3000);
+        return () => clearTimeout(again);
       }
     }
-  }, [activeTarget, isAutoScanning, autoScanCurrentStep, isCeWLScanning]);
+    return undefined;
+  }, [activeTarget, isAutoScanning, autoScanCurrentStep, isCeWLScanning, customShuffleDNSRunIsLive]);
 
   // Add new useEffect for monitoring consolidated subdomains after scans complete
   useEffect(() => {
@@ -2011,7 +2016,7 @@ function App() {
       mostRecentCTLScanStatus === 'success' ||
       mostRecentSubfinderScanStatus === 'success' ||
       mostRecentShuffleDNSScanStatus === 'success' ||
-      mostRecentShuffleDNSCustomScanStatus === 'success'
+      ['success', 'completed'].includes(mostRecentShuffleDNSCustomScanStatus)
     )) {
       fetchConsolidatedSubdomains(activeTarget, setConsolidatedSubdomains, setConsolidatedCount);
       fetchConsolidatedCompanyDomains(activeTarget, setConsolidatedCompanyDomains, setConsolidatedCompanyDomainsCount);
