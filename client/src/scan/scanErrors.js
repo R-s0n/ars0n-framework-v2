@@ -17,7 +17,8 @@ const DOMAIN_RULES = [
 const ownWords = (text) => text.replace(/ \w+ says: ".*$/s, '');
 const keyedRules = (fix) => [
   {
-    match: /^(?:Read [\d,]+ of [\d,]+ \w+ \(\d+ of \d+ pages\)|\d+ of \d+ searches are missing|The scan reached its time limit, so the list is incomplete)/,
+    // Every page was read ("7 of 7 pages"): the service handed over fewer results than it announced, so nothing is missing.
+    match: /^(?:Read [\d,]+ of [\d,]+ \w+ \((\d+) of (?!\1 pages\))\d+ pages\)|\d+ of \d+ searches are missing|The scan reached its time limit, so the list is incomplete)/,
     say: ownWords,
     fix: 'scan-generic-error',
     partial: (part) => part.charAt(0).toLowerCase() + part.slice(1),
