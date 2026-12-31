@@ -1326,10 +1326,11 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 		}
 
 		// Add finding to the URL's findings array
-		urlFindings[matchedURL] = append(urlFindings[matchedURL], result)
+		urlFindings[matchedURL] = append(urlFindings[matchedURL], storableJSON(result))
 	}
 
 	// Update findings and DNS records for each URL
+	var notSaved []string
 	for urlStr, findings := range urlFindings {
 		// Parse URL to get hostname for DNS lookups
 		parsedURL, err := url.Parse(urlStr)
@@ -1345,6 +1346,7 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 		findingsJSON, err := json.Marshal(findings)
 		if err != nil {
 			log.Printf("[ERROR] Failed to marshal findings for URL %s: %v", urlStr, err)
+			notSaved = append(notSaved, urlStr)
 			continue
 		}
 
@@ -1377,9 +1379,14 @@ func executeAndParseNucleiTechScanWithContext(parentCtx context.Context, scanID 
 			dnsResults.SRVRecords)
 		if err != nil {
 			log.Printf("[ERROR] Failed to update findings and DNS records for URL %s: %v", urlStr, err)
+			notSaved = append(notSaved, urlStr)
 			continue
 		}
 		log.Printf("[INFO] Updated findings and DNS records for URL %s", urlStr)
+	}
+	if len(notSaved) > 0 {
+		slices.Sort(notSaved)
+		return fmt.Errorf("the findings of %s could not be saved: %s", plural(len(notSaved), "web server"), strings.Join(notSaved, ", "))
 	}
 
 	log.Printf("[INFO] HTTP/technologies scan completed in %s", time.Since(startTime))
