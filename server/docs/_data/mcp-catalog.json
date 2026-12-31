@@ -1670,7 +1670,7 @@
         "target_id",
         "max_results"
       ],
-      "summary": "Read the Company workflow result sets: Amass Enum cloud domains, DNSx records, Katana cloud assets, the on-prem live web servers and discovered IPs, and the Company metadata enrichment, plus the raw per-domain tool outpu"
+      "summary": "Read the Company workflow result sets: Wildcard candidates (ownership proof and priority points after Investigate), Amass Enum cloud domains, DNSx records, Katana cloud assets, the on-prem live web servers and discovered"
     },
     {
       "name": "query_consolidated_endpoints",
@@ -1871,6 +1871,7 @@
       "inputs": [
         "target_id",
         "tool",
+        "confirmed_domain",
         "extra_params"
       ],
       "summary": "Run any individual scanning tool against a target."

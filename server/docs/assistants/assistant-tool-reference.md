@@ -140,7 +140,7 @@ Total MCP tools registered by `createServer()`: **164**.
 | `query_by_tech_stack` | `target_id`, `technologies`, `match_all`, `max_results` | Find URLs running specific technology stacks (e.g. |
 | `query_cloud_assets` | `target_id`, `provider`, `max_results` | Query discovered cloud assets (AWS, Azure, GCP) for a target |
 | `query_company_domains` | `target_id`, `max_results` | List discovered company domains from Company workflow |
-| `query_company_enumeration` | `dataset`, `scan_id`, `target_id`, `max_results` | Read the Company workflow result sets: Amass Enum cloud domains, DNSx records, Katana cloud assets, the on-prem live web servers and discovered IPs, and the Company metadata enrichment, plus the raw per-domain tool outpu |
+| `query_company_enumeration` | `dataset`, `scan_id`, `target_id`, `max_results` | Read the Company workflow result sets: Wildcard candidates (ownership proof and priority points after Investigate), Amass Enum cloud domains, DNSx records, Katana cloud assets, the on-prem live web servers and discovered |
 | `query_consolidated_endpoints` | `target_id`, `verdict`, `testable`, `content_class`, `method`, `source`, `reach`, `pattern`, `include_deleted`, `include_parameters`, `detail`, `max_results` | The consolidated endpoint list with each row's validation verdict, filterable by verdict, testability, content class, discovery source, verb or URL pattern. |
 | `query_discovered_ips` | `scan_id`, `max_results` | List discovered live IPs from an IP/port scan |
 | `query_dns_records` | `scan_id`, `record_type`, `max_results` | Query DNS records from an Amass scan by record type |
@@ -159,7 +159,7 @@ Total MCP tools registered by `createServer()`: **164**.
 | `replay_request` | `action`, `target_id`, `capture_id`, `finding_id`, `category`, `tool`, `include_canary`, `include_response`, `query`, `max_results`, `offset`, `include_tree`, `max_tree_nodes`, `raw_request`, `base_url`, `raw_mode`, `send_out_of_scope`, `follow_redirects`, `max_redirects`, `max_request_chars`, `max_body_chars`, `body_match`, `body_match_window`, `include_raw_response` | The repeater. |
 | `run_company_workflow` | `target_id`, `phase` | Start one phase of the Company recon workflow (network discovery, IP port scan, domain discovery, consolidation, metadata, nuclei). |
 | `run_endpoint_scan` | `target_id`, `wait`, `timeout_seconds`, `acknowledge` | Run the combined endpoint scan: validate each consolidated endpoint against a control taken from its own directory to separate real pages from the target's catch-all, then investigate everything validation did not rule o |
-| `run_scan` | `target_id`, `tool`, `extra_params` | Run any individual scanning tool against a target. |
+| `run_scan` | `target_id`, `tool`, `confirmed_domain`, `extra_params` | Run any individual scanning tool against a target. |
 | `run_url_workflow` | `target_id`, `phase` | Start one phase of the URL recon workflow (URL discovery, endpoint consolidation, endpoint validation, ffuf, parameter discovery, nuclei). |
 | `run_waf_probe` | `target_id`, `url`, `preset`, `config`, `targets`, `wait`, `timeout_seconds` | Run the Routing & WAF Probe. |
 | `run_wildcard_workflow` | `target_id`, `phase` | Start one phase of the Wildcard recon workflow (subdomain discovery, consolidation, httpx probing, metadata, nuclei). |

@@ -171,14 +171,16 @@ async function manageNetworkRanges(params) {
 
 const queryCompanyEnumerationSchema = z.object({
   dataset: z.enum(['amass_enum_cloud', 'amass_enum_raw', 'dnsx_records', 'dnsx_raw',
-    'katana_cloud_assets', 'ip_port_live_servers', 'ip_port_discovered_ips',
+    'katana_cloud_assets', 'wildcard_candidates', 'ip_port_live_servers', 'ip_port_discovered_ips',
     'company_metadata_results', 'company_metadata_scans']).describe(
-    'Which result set to read. amass_enum_cloud / dnsx_records are the two that carry findings ' +
+    'Which result set to read. wildcard_candidates returns consolidated root domains classified by ' +
+    'ownership (proven, likely, maybe, was_theirs, none, other, unchecked) and scored by priority, ' +
+    'keyed by target_id. amass_enum_cloud / dnsx_records are the two that carry findings ' +
     'an operator acts on; the _raw variants are the unparsed per-domain tool output behind them. ' +
-    'katana_cloud_assets is keyed by target rather than by scan. ip_port_* and company_metadata_* ' +
-    'belong to the on-prem live web server stage.'),
-  scan_id: z.string().uuid().optional().describe('Required for every dataset except katana_cloud_assets.'),
-  target_id: z.string().uuid().optional().describe('Required for katana_cloud_assets.'),
+    'katana_cloud_assets and wildcard_candidates are keyed by target rather than by scan. ip_port_* ' +
+    'and company_metadata_* belong to the on-prem live web server stage.'),
+  scan_id: z.string().uuid().optional().describe('Required for every dataset except katana_cloud_assets and wildcard_candidates.'),
+  target_id: z.string().uuid().optional().describe('Required for katana_cloud_assets and wildcard_candidates.'),
   max_results: z.number().optional().describe('Maximum rows (default 50, max 1000)'),
 });
 
@@ -189,6 +191,7 @@ async function queryCompanyEnumeration(params) {
     dnsx_records: () => `/dnsx-company/${params.scan_id}/dns-records`,
     dnsx_raw: () => `/dnsx-company/${params.scan_id}/raw-results`,
     katana_cloud_assets: () => `/katana-company/target/${params.target_id}/cloud-assets`,
+    wildcard_candidates: () => `/scopetarget/${params.target_id}/wildcard-candidates`,
     ip_port_live_servers: () => `/ip-port-scan/${params.scan_id}/live-web-servers`,
     ip_port_discovered_ips: () => `/ip-port-scan/${params.scan_id}/discovered-ips`,
     company_metadata_results: () => `/ip-port-scan/${params.scan_id}/metadata-results`,
@@ -197,13 +200,25 @@ async function queryCompanyEnumeration(params) {
 
   const build = paths[params.dataset];
   if (!build) return { error: `unknown dataset: ${params.dataset}` };
-  if (params.dataset === 'katana_cloud_assets') {
-    if (!params.target_id) return { error: 'katana_cloud_assets needs target_id' };
+  if (params.dataset === 'katana_cloud_assets' || params.dataset === 'wildcard_candidates') {
+    if (!params.target_id) return { error: `${params.dataset} needs target_id` };
   } else if (!params.scan_id) {
     return { error: `${params.dataset} needs scan_id` };
   }
 
   const rows = await apiGet(build());
+  if (params.dataset === 'wildcard_candidates' && rows && typeof rows === 'object' && Array.isArray(rows.domains)) {
+    return {
+      dataset: params.dataset,
+      confirmed: rows.confirmed,
+      suggestions: rows.suggestions,
+      run: rows.run,
+      counts: rows.counts,
+      answers: rows.answers,
+      needs_certificate_search: rows.needs_certificate_search,
+      ...limitResults(rows.domains, clampLimit(params.max_results)),
+    };
+  }
   if (!Array.isArray(rows)) {
     // Several of these answer with a wrapper object rather than a bare array.
     for (const key of ['data', 'results', 'records', 'domains', 'assets', 'servers', 'ips', 'scans']) {

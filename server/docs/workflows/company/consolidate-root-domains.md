@@ -14,17 +14,17 @@ Root domains collected in [Root domains (no API key)](./root-domains-no-key.md) 
 
 ## Do this
 
-1. Review the requirements and configure any needed options on the cards in **Consolidate root domains**.
-2. Start the tools (**Investigate root domains**) and watch progress on the cards or in **Activity**.
-3. Open **Results** when runs finish to filter, verify, and keep what belongs in scope.
+1. Run **Consolidate** to build today's deduplicated root domain list from the newest finished run of each discovery tool.
+2. On the **Investigate** card, confirm one root domain that is surely the company's (or pick the top suggestion from the certificate search) and start the run. Phase 1 reads public registration records over RDAP, DNS name servers, and unique-IP providers without contacting the sites; Phase 2 visits each in-scope domain once (up to 10 at once) to read its page, certificate, redirect target, tracking IDs, and icon.
+3. Open **Choose wildcard targets** when the run finishes. Domains are grouped by ownership proof (company's, maybe, no link found, someone else's) and ordered by points (known names below it, test/admin names, forgotten signs like expired or self-signed certificates, easy-to-miss names, and sign-in pages). Expand any row to inspect the proof and add whichever domains you choose.
 
 ## What good looks like
 
-The step records non-empty results and unlocks downstream steps that depend on it. Empty results mean either nothing matched or a prerequisite or API key needs attention.
+The step classifies your consolidated domains using registration records, own network ranges, certificates newer than the registration date, and non-shared infrastructure hints rather than plain words on a page. Every domain stays visible so you stay in control of what becomes a Wildcard target.
 
 ## The tools
 
-- [Investigate root domains](../../workflows/company/consolidate-root-domains.md): Which root domains resolve and serve content.
+- [Investigate root domains](../../workflows/company/consolidate-root-domains.md): Confirms which root domains belong to the company with public-record and visit proof, then ranks which ones to start with.
 
 ## What comes next
 

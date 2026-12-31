@@ -45,7 +45,7 @@ This table is generated directly from the application registries so names, defau
 
 ## Read the results
 
-Press **Results** or the count on the **Shodan CLI / API** card when the run finishes. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
+Press **Results** or the count on the **Shodan CLI / API** card when the run finishes. Each row shows **How Shodan found it** (Certificate owner, Network owner, Page title, Words on the page, or Provider of the server) and **What it matched** (up to 200 characters from the certificate subject, network owner, page title, page excerpt, or reverse hostname). Runs from before this version show a dash in those columns until you run Shodan again. You can filter rows, copy selected items, export results, or move directly to the downstream consolidation step.
 
 ## Speed and safety
 

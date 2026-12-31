@@ -963,7 +963,7 @@ A flag that the framework sets itself is refused when you save it, and so are an
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });
 
-  server.tool('query_company_enumeration', 'Read the Company workflow result sets: Amass Enum cloud domains, DNSx records, Katana cloud assets, the on-prem live web servers and discovered IPs, and the Company metadata enrichment, plus the raw per-domain tool output behind them.', queryCompanyEnumerationSchema.shape, async (params) => {
+  server.tool('query_company_enumeration', 'Read the Company workflow result sets: Wildcard candidates (ownership proof and priority points after Investigate), Amass Enum cloud domains, DNSx records, Katana cloud assets, the on-prem live web servers and discovered IPs, and the Company metadata enrichment, plus the raw per-domain tool output behind them.', queryCompanyEnumerationSchema.shape, async (params) => {
     const result = await queryCompanyEnumeration(params);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   });

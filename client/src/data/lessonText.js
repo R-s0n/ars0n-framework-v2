@@ -123,8 +123,8 @@ export const LESSON_TEXT = {
         line: 'Merges every list and removes duplicates.',
       },
       'company/consolidate-root-domains/investigate': {
-        line: 'Checks which domains answer.',
-        look: 'the ones that answer with an error page.',
+        line: 'Finds out whose each domain is, with proof, and puts the best ones on top.',
+        look: 'proven domains with many names below them, forgotten certificates, or sign-in pages.',
       },
     },
   },
