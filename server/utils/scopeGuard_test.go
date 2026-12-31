@@ -96,8 +96,8 @@ var scopeSenders = map[string]string{
 	"urlCrawlerRun.go seedAnswer":                              "crawlStart",
 	"urlScanUtils.go fetchStatusCode":                          "processURLGroup",
 
-	"vectorScan.go makeContainerDir": "none: makes a folder in the container of a tool",
-	"vectorScan.go missingToolFiles": "none: looks for files in the container of a tool",
+	"vectorScan.go makeContainerDir":              "none: makes a folder in the container of a tool",
+	"vectorScan.go missingToolFiles":              "none: looks for files in the container of a tool",
 	"customToolBroker.go defaultBrokerCustomPull": "none: pulls an admin-requested image through the docker-broker",
 	"customToolBroker.go defaultBrokerCustomRun":  "loadCustomToolInputs",
 

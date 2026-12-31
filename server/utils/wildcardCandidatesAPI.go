@@ -136,7 +136,7 @@ func buildWildcardCandidatesResponse(ctx context.Context, scopeTargetID, company
 		ctlRawResult = ctlResultNull.String
 		if len(ctlCertsRaw) > 0 {
 			var parsed map[string][]CTLCertificateSummary
-			if json.Unmarshal(ctlCertsRaw, &parsed) == nil && len(parsed) > 0 {
+			if json.Unmarshal(ctlCertsRaw, &parsed) == nil {
 				ctlCerts = parsed
 				hasCTLCerts = true
 			}

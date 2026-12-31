@@ -379,9 +379,9 @@ type shodanCompanyPlan struct {
 	Queries    []string
 	QueryKinds []string
 	MaxPages   int
-	Delay    time.Duration
-	Timeout  time.Duration
-	Retries  int
+	Delay      time.Duration
+	Timeout    time.Duration
+	Retries    int
 
 	FailWhenAllQueriesFail bool
 	TreatRateLimitAsError  bool

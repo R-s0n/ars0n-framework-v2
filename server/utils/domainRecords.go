@@ -434,6 +434,8 @@ var hiddenOwnerPhrases = []string{
 	"dns admin",
 	"hostmaster",
 	"super privacy",
+	"private by design",
+	"персональн", // "protection of personal data" in Ukrainian and Russian records
 }
 
 func isHiddenOwner(raw string) bool {
@@ -765,6 +767,10 @@ func fetchPublicRecordsForDomains(
 	})
 
 	if ctx.Err() == nil && len(uniqueIPSet) > 0 {
+		// The domains are all counted by now, so the last lookups need a name of their own.
+		if onProgress != nil {
+			onProgress(doneCount, "network owners")
+		}
 		uniqueIPs := make([]string, 0, len(uniqueIPSet))
 		for ip := range uniqueIPSet {
 			uniqueIPs = append(uniqueIPs, ip)

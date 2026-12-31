@@ -612,10 +612,21 @@ func buildKnownCompanyNames(
 	normConfRegistrar := normalizeOwnerName(confRegistrar)
 
 	// Step 2: organisations on certificates for the confirmed domain, from the certificate search,
-	// if issued after its registration.
+	// if issued after its registration. Some endings have no public registry (.io, .de), so without a
+	// date only the newest certificate counts: the domain is the company's today.
 	if confSince != "" {
 		for _, c := range ctlCerts[confDomain] {
 			if c.Last != "" && c.Last >= confSince {
+				add(c.Org)
+			}
+		}
+	} else {
+		newest := ""
+		for _, c := range ctlCerts[confDomain] {
+			newest = max(newest, c.Last)
+		}
+		for _, c := range ctlCerts[confDomain] {
+			if c.Last != "" && c.Last == newest {
 				add(c.Org)
 			}
 		}
@@ -746,6 +757,16 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 		st.bestKnownCert = newestKnownCTLCert(in.CTLCertificates[d], knownNames)
 		st.matchedNet = matchKnownNetworkRange(st.res.IPAddress, netRanges, knownNames)
 
+		// The user said that this one is theirs, so a hidden owner does not take it out of the list.
+		if confirmedByUser && d == confirmedDomain {
+			st.whose = "proven"
+			if rec != nil && rec.Owner != "" && !rec.OwnerHidden {
+				st.signs = append(st.signs, WildcardCandidateSign{Says: "yes", Code: "registered", Value: rec.Owner})
+			}
+			st.signs = append(st.signs, WildcardCandidateSign{Says: "yes", Code: "confirmed", Value: d})
+			continue
+		}
+
 		// Rule 1: Registered to a known name -> proven.
 		if rec != nil && rec.Owner != "" && !rec.OwnerHidden && knownNames[normalizeOwnerName(rec.Owner)] != "" {
 			st.whose = "proven"
@@ -851,6 +872,9 @@ func EvaluateWildcardCandidates(in WildcardCandidatesInput) WildcardCandidatesCo
 
 	// Collect proven signs (deterministic domain order for stable example names).
 	provenDomains := map[string]bool{}
+	if confirmedByUser {
+		provenDomains[confirmedDomain] = true
+	}
 	provenNS := map[string]string{}
 	provenIPs := map[string]string{}
 	provenTracking := map[string]string{}

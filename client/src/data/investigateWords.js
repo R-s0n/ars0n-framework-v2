@@ -236,6 +236,8 @@ export function primaryProofLine(row, companyName) {
     switch (first.code) {
       case 'registered':
         return val ? `Registered to ${val}` : 'Registered to known owner';
+      case 'confirmed':
+        return 'The domain you confirmed';
       case 'own_network':
         return `On ${poss} own network`;
       case 'registered_other':

@@ -117,8 +117,8 @@ func SanitizeResponse(input []byte) string {
 }
 
 var (
-	htmlTitleTagRe   = regexp.MustCompile(`(?is)<title(?:\s[^>]*)?>(.*?)</title>`)
-	htmlInnerTagRe   = regexp.MustCompile(`<[^>]+>`)
+	htmlTitleTagRe = regexp.MustCompile(`(?is)<title(?:\s[^>]*)?>(.*?)</title>`)
+	htmlInnerTagRe = regexp.MustCompile(`<[^>]+>`)
 )
 
 func extractTitle(htmlContent string) string {
