@@ -11,11 +11,17 @@ import {
   CompanyNucleiBody,
 } from '../company/CompanySectionBodies';
 import NestedWorkflowStepBody from '../shared/NestedWorkflowStepBody';
+import { countOf, formatCount } from '../../utils/formatters';
 import {
   domainsFromScan,
+  cloudAssetTotal,
   cloudEnumAssetCount,
+  lastRunCount,
+  listCount,
+  rangeCount,
   sumOrNull,
   attackSurfaceTotal,
+  webServersFound,
 } from './metricHelpers';
 
 export const COMPANY_SECTIONS = [
@@ -43,8 +49,8 @@ export const COMPANY_SECTIONS = [
         return ws.consolidatedNetworkRangesCount;
       }
       return sumOrNull([
-        ws.mostRecentAmassIntelScan ? (ws.amassIntelNetworkRanges?.length ?? 0) : null,
-        ws.mostRecentMetabigorCompanyScan ? (ws.metabigorNetworkRanges?.length ?? 0) : null,
+        rangeCount(ws.mostRecentAmassIntelScan, ws.amassIntelScans, ws.amassIntelNetworkRanges),
+        rangeCount(ws.mostRecentMetabigorCompanyScan, ws.metabigorCompanyScans, ws.metabigorNetworkRanges),
       ]);
     },
     Body: CompanyNetworkRangesBody,
@@ -67,10 +73,7 @@ export const COMPANY_SECTIONS = [
       { key: 'ip-port' },
       { key: 'company-metadata' },
     ],
-    headlineValue: (ws) =>
-      ws.mostRecentIPPortScan && typeof ws.mostRecentIPPortScan.live_web_servers_found === 'number'
-        ? ws.mostRecentIPPortScan.live_web_servers_found
-        : null,
+    headlineValue: (ws) => lastRunCount(ws.mostRecentIPPortScan, ws.ipPortScans, webServersFound),
     Body: CompanyLiveWebServersBody,
   },
   {
@@ -260,7 +263,7 @@ export const COMPANY_SECTIONS = [
       { key: 'katana-company' },
     ],
     headlineValue: (ws) => sumOrNull([
-      cloudEnumAssetCount(ws.mostRecentCloudEnumScan),
+      lastRunCount(ws.mostRecentCloudEnumScan, ws.cloudEnumScans, cloudEnumAssetCount),
       ws.mostRecentKatanaCompanyScanStatus || (ws.katanaCompanyCloudAssets?.length > 0)
         ? (ws.katanaCompanyCloudAssets?.length ?? 0)
         : null,
@@ -331,42 +334,101 @@ export const COMPANY_WORKFLOW = {
     {
       kind: 'network-ranges',
       label: 'Network ranges',
-      value: (ws) => companyHeadline('network-ranges', ws),
+      noun: 'network ranges',
+      value: (ws) =>
+        ws.consolidatedNetworkRangesCount === null
+          ? null
+          : companyHeadline('network-ranges', ws)
+            ?? listCount(ws.consolidatedNetworkRangesCount, ws, 'company/network-ranges/consolidate'),
+      loaded: (ws) => ws.consolidatedNetworkRangesCount !== null,
       from: ['network-ranges'],
+      opens: 'network-ranges',
+      marks: ['network-ranges'],
+      feeds: ['amass-intel', 'metabigor-company', 'consolidate-network-ranges'],
+      changes: { section: 'network-ranges' },
     },
+    {
+      kind: 'live-web-servers',
+      label: 'Live web servers',
+      noun: 'live web servers',
+      value: (ws) => companyHeadline('live-web-servers', ws),
+      from: ['live-web-servers'],
+      opens: 'live-web-servers',
+      marks: ['live-web-servers'],
+      feeds: ['ip-port'],
+      changes: { section: 'live-web-servers' },
+    },
+    {
+      kind: 'root-domains',
+      label: 'Root domains',
+      noun: 'root domains',
+      value: (ws) =>
+        listCount(ws.consolidatedCompanyDomainsCount, ws, 'company/consolidate-root-domains/consolidate'),
+      loaded: (ws) => ws.consolidatedCompanyDomainsCount !== null,
+      from: ['root-domains-no-key', 'root-domains-api-key', 'consolidate-root-domains'],
+      opens: 'consolidate-root-domains',
+      marks: ['root-domains-no-key', 'root-domains-api-key', 'consolidate-root-domains'],
+      feeds: [
+        'ctl-company',
+        'google-dorking',
+        'securitytrails-company',
+        'github-recon',
+        'shodan-company',
+        'censys-company',
+        'consolidate-company-domains',
+      ],
+      changes: { section: 'consolidate-root-domains' },
+      detail: (ws, { candidates } = {}) => {
+        // While the first Investigate is on, when it failed, and for a run from before it looked at owners,
+        // there is a run but nobody's domains are known.
+        const { run, counts: { theirs } = {} } = candidates || {};
+        if (!['success', 'cancelled'].includes(run?.status) || run.legacy || typeof theirs !== 'number') return '';
+        return theirs === 1 ? '1 is theirs' : `${formatCount(theirs)} are theirs`;
+      },
+    },
+    {
+      kind: 'cloud-assets',
+      label: 'Cloud assets',
+      noun: 'cloud assets',
+      value: cloudAssetTotal,
+      from: ['cloud-assets-dns', 'cloud-assets-brute-force'],
+      opens: 'cloud-assets-dns',
+      marks: ['cloud-assets-dns', 'cloud-assets-brute-force'],
+      feeds: ['amass-enum-company', 'cloud-enum', 'katana-company'],
+    },
+    {
+      kind: 'targets-picked',
+      label: 'Targets picked',
+      noun: 'targets picked',
+      value: (ws) => sumOrNull([companyHeadline('wildcard-workflow', ws), companyHeadline('url-workflow', ws)]),
+      from: ['wildcard-workflow', 'url-workflow'],
+      opens: 'wildcard-workflow',
+      marks: ['wildcard-workflow', 'url-workflow'],
+      feeds: [],
+      detail: (ws) => {
+        const wildcards = companyHeadline('wildcard-workflow', ws);
+        const urls = companyHeadline('url-workflow', ws);
+        return [wildcards && countOf(wildcards, 'wildcards'), urls && countOf(urls, 'URLs')].filter(Boolean).join(', ');
+      },
+    },
+    {
+      kind: 'findings',
+      label: 'Findings',
+      noun: 'findings',
+      value: (ws) => companyHeadline('nuclei', ws),
+      from: ['nuclei'],
+      opens: 'nuclei',
+      marks: ['nuclei'],
+      feeds: ['nuclei'],
+    },
+  ],
+  moreResults: [
     {
       kind: 'ip-addresses',
       label: 'IP addresses',
       value: (ws) => (attackSurfaceTotal(ws) === null ? null : Number(ws.attackSurfaceIPAddressesCount || 0)),
       from: ['attack-surface'],
-      footer: (ws) => (attackSurfaceTotal(ws) === null ? 'After Consolidate in {{section:attack-surface}}' : null),
     },
-    {
-      kind: 'root-domains',
-      label: 'Root domains',
-      value: (ws) => companyHeadline('consolidate-root-domains', ws),
-      from: ['consolidate-root-domains'],
-    },
-    {
-      kind: 'cloud-assets',
-      label: 'Cloud assets',
-      value: (ws) => companyHeadline('cloud-assets-dns', ws),
-      from: ['cloud-assets-dns'],
-    },
-    {
-      kind: 'live-web-servers',
-      label: 'Live web servers',
-      value: (ws) => companyHeadline('live-web-servers', ws),
-      from: ['live-web-servers'],
-    },
-    {
-      kind: 'findings',
-      label: 'Findings',
-      value: (ws) => companyHeadline('nuclei', ws),
-      from: ['nuclei'],
-    },
-  ],
-  moreResults: [
     {
       kind: 'asns',
       label: 'ASNs',

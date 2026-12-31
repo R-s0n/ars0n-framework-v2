@@ -150,11 +150,45 @@ export function validateSections(workflowDef, { attackTitles = null, attackLeads
     errors.push(`${workflow}: kpis has ${kpis.length} pinned tiles, max is 6`);
   }
   for (const tile of [...kpis, ...moreResults]) {
-    if (Array.isArray(tile.from)) {
-      for (const secId of tile.from) {
-        if (!sectionIds.has(secId)) {
-          errors.push(`${workflow}: KPI "${tile.kind}" references unknown section "${secId}"`);
-        }
+    if (typeof tile.value !== 'function') {
+      errors.push(`${workflow}: KPI "${tile.kind}" has no value`);
+    }
+    if (!Array.isArray(tile.from) || tile.from.length === 0) {
+      errors.push(`${workflow}: KPI "${tile.kind}" names no lesson it comes from`);
+    }
+    for (const secId of [...(tile.from || []), tile.changes?.section].filter(Boolean)) {
+      if (!sectionIds.has(secId)) {
+        errors.push(`${workflow}: KPI "${tile.kind}" references unknown section "${secId}"`);
+      }
+    }
+  }
+
+  // The key metrics row: where a number opens, which lessons put the line under it, which tools fill it.
+  const kpiKinds = new Set();
+  const markedBy = new Map();
+  for (const tile of kpis) {
+    if (kpiKinds.has(tile.kind)) {
+      errors.push(`${workflow}: duplicate KPI "${tile.kind}"`);
+    }
+    kpiKinds.add(tile.kind);
+    if (!tile.label || !tile.noun) {
+      errors.push(`${workflow}: KPI "${tile.kind}" needs a label and a noun`);
+    }
+    if (!(tile.from || []).includes(tile.opens)) {
+      errors.push(`${workflow}: KPI "${tile.kind}" opens "${tile.opens}", which is not a lesson it comes from`);
+    }
+    for (const secId of tile.marks || []) {
+      if (!(tile.from || []).includes(secId)) {
+        errors.push(`${workflow}: KPI "${tile.kind}" is marked by "${secId}", which is not a lesson it comes from`);
+      }
+      if (markedBy.has(secId)) {
+        errors.push(`${workflow}/${secId}: marks both "${markedBy.get(secId)}" and "${tile.kind}"`);
+      }
+      markedBy.set(secId, tile.kind);
+    }
+    for (const key of tile.feeds || []) {
+      if (!jobKeys.has(key)) {
+        errors.push(`${workflow}: KPI "${tile.kind}" is fed by unknown job "${key}"`);
       }
     }
   }

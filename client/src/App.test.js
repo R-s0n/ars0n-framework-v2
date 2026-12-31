@@ -745,6 +745,161 @@ describe('App', () => {
   });
 });
 
+describe('The key metrics row', () => {
+  const at = (hour) => `2026-12-30T${hour}:00:00Z`;
+  const requests = () => fetch.mock.calls.map(([input]) => String(input));
+  const go = (hash) => act(async () => {
+    window.location.hash = hash;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  });
+  const metric = (label) => within(screen.getByRole('group', { name: 'Key metrics' }))
+    .getByText(label).closest('a');
+  const valueOf = (label) => metric(label).querySelector('.af-metric-value').textContent;
+  const progress = (id, done = [], percent = 0) => ({
+    [`GET /api/scopetarget/${id}/progress`]: {
+      target_id: id,
+      percent,
+      lessons: [{ path: 'x', state: 'open', steps: done.map((key) => ({ key, state: 'done' })) }],
+    },
+  });
+
+  test('targets picked counts the targets that exist, not the domains that could be picked', async () => {
+    const child = (id, type, parent) => ({ id, type, scope_target: `${id}.northwind.example`, parent_id: parent, active: false });
+    const answers = {
+      'GET /api/scopetarget/c-1/child-targets': { items: [{ id: null, label: 'a.example' }, { id: null, label: 'b.example' }] },
+      'GET /api/scopetarget/c-1/wildcard-candidates': { run: null, counts: { theirs: 0 }, items: [{ domain: 'a.example' }] },
+      ...progress('c-1'),
+    };
+    await renderApp([company('c-1', 'Northwind', true)], '#/company/wildcard-workflow', answers);
+    await waitFor(() => expect(metric('Targets picked')).toHaveTextContent(/from lesson/));
+    expect(valueOf('Targets picked')).toBe('-');
+    cleanup();
+
+    await renderApp([
+      company('c-1', 'Northwind', true),
+      child('w-1', 'Wildcard', 'c-1'),
+      child('u-1', 'URL', 'c-1'),
+      child('u-2', 'URL', 'c-1'),
+      child('u-3', 'URL', 'other'),
+    ], '#/company/wildcard-workflow', answers);
+    await waitFor(() => expect(valueOf('Targets picked')).toBe('3'));
+    expect(metric('Targets picked')).toHaveTextContent('1 wildcard, 2 URLs');
+    expect(metric('Targets picked')).toHaveAttribute('aria-current', 'true');
+  });
+
+  test.each(['running', 'cancelled'])('a second port scan that is %s keeps the number of the last one', async (status) => {
+    const older = { scan_id: 'ip-1', status: 'success', live_web_servers_found: 186, created_at: at('10') };
+    const newer = { scan_id: 'ip-2', status, live_web_servers_found: 0, created_at: at('12') };
+    await renderApp([company('c-1', 'Northwind', true)], '#/company/live-web-servers', {
+      'GET /api/scopetarget/c-1/scans/ip-port': { scans: [newer, older] },
+      'GET /api/ip-port-scan/status/ip-2': { status: 200, body: newer },
+      'GET /api/consolidated-network-ranges/c-1': { network_ranges: [{ cidr_block: '192.0.2.0/24' }], count: 1 },
+      ...progress('c-1'),
+    });
+    await waitFor(() => expect(valueOf('Live web servers')).toBe('186'));
+    const card = document.querySelector('[data-card="company/live-web-servers/pipeline"]');
+    if (status === 'running') {
+      expect(metric('Live web servers')).toHaveTextContent('IP/Port scan is running');
+      expect(card).toHaveTextContent('Results appear when it finishes');
+    } else {
+      expect(metric('Live web servers')).not.toHaveTextContent(/running/);
+      expect(card).toHaveTextContent('186 live web servers');
+      expect(card).toHaveTextContent('Run IP/Port scan again first: the newest scan has no live web servers.');
+    }
+    await click(within(card).getAllByRole('button', { name: 'Results' })[0]);
+    expect(await screen.findByText(/^The newest run (is running|was cancelled)\. These are the results/)).toBeInTheDocument();
+    expect(requests().some((path) => path.includes('/ip-1'))).toBe(true);
+  });
+
+  test('a second Amass Intel run keeps the ranges of the last one', async () => {
+    const older = { scan_id: 'a-1', status: 'success', created_at: at('10') };
+    const newer = { scan_id: 'a-2', status: 'running', created_at: at('12') };
+    await renderApp([company('c-1', 'Northwind', true)], '#/company/network-ranges', {
+      'GET /api/scopetarget/c-1/scans/amass-intel': [newer, older],
+      'GET /api/amass-intel/status/a-2': { status: 200, body: newer },
+      'GET /api/amass-intel/a-1/networks': [{ cidr_block: '192.0.2.0/24' }, { cidr_block: '198.51.100.0/24' }],
+      'GET /api/amass-intel/a-2/networks': [],
+      'GET /api/consolidated-network-ranges/c-1': { network_ranges: [], count: 0 },
+      ...progress('c-1'),
+    });
+    await waitFor(() => expect(valueOf('Network ranges')).toBe('2'));
+    expect(metric('Network ranges')).toHaveTextContent('Amass Intel is running');
+    expect(requests().filter((path) => path === '/api/amass-intel/a-1/networks')).toHaveLength(1);
+  });
+
+  test('a consolidated list is 0 only after Consolidate, and "-" before it', async () => {
+    const answers = {
+      'GET /api/consolidated-subdomains/w-1': { subdomains: [], count: 0 },
+      ...progress('w-1'),
+    };
+    await renderApp([wildcard('w-1', '*.northwind.example', true)], '#/wildcard/overview', answers);
+    await waitFor(() => expect(metric('Subdomains')).toHaveTextContent('from lesson 1'));
+    expect(valueOf('Subdomains')).toBe('-');
+    cleanup();
+
+    await renderApp([wildcard('w-1', '*.northwind.example', true)], '#/wildcard/overview', {
+      ...answers,
+      ...progress('w-1', ['wildcard/consolidate-round-1/consolidate'], 10),
+    });
+    await waitFor(() => expect(valueOf('Subdomains')).toBe('0'));
+  });
+
+  test('an attack tool that runs again keeps its findings, also after a reload', async () => {
+    const status = (scan) => ({ eligible: 1, total: 1, scan });
+    await renderApp([url('u-1', 'https://shop.northwind.example', true)], '#/url/xss', {
+      'GET /api/xss/u-1/dalfox/status': status({ id: 'r-2', status: 'running', finding_count: 0, created_at: at('12') }),
+      'GET /api/xss/u-1/dalfox/runs': {
+        tool: 'dalfox',
+        runs: [
+          { id: 'r-2', status: 'running', finding_count: 0, created_at: at('12') },
+          { id: 'r-1', status: 'success', finding_count: 4, created_at: at('10') },
+        ],
+      },
+      ...progress('u-1'),
+    });
+    await waitFor(() => expect(valueOf('Findings')).toBe('4'));
+    expect(metric('Findings')).toHaveAttribute('aria-current', 'true');
+    expect(metric('Findings')).toHaveTextContent('Dalfox is running');
+    expect(requests().filter((path) => path === '/api/xss/u-1/dalfox/runs')).toHaveLength(1);
+  });
+
+  test('an attack tool that ends while its older runs are asked for shows the new findings', async () => {
+    const runs = deferred();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const pass = (seconds) => act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000); });
+    const status = (scanStatus, findings) => ({
+      eligible: 1,
+      total: 1,
+      scan: { id: 'r-2', status: scanStatus, finding_count: findings, created_at: at('12') },
+    });
+    let answer = status('running', 0);
+    await renderApp([url('u-1', 'https://shop.northwind.example', true)], '#/url/xss', {
+      'GET /api/xss/u-1/dalfox/status': () => answer,
+      'GET /api/xss/u-1/dalfox/runs': () => runs.promise,
+      ...progress('u-1'),
+    });
+    await pass(1);
+    expect(valueOf('Findings')).toBe('-');
+    expect(metric('Findings')).toHaveTextContent('Dalfox is running');
+    answer = status('success', 7);
+    await pass(4);
+    runs.resolve({ runs: [{ id: 'r-1', status: 'success', finding_count: 4, created_at: at('10') }] });
+    await pass(1);
+    expect(valueOf('Findings')).toBe('7');
+    expect(metric('Findings')).not.toHaveTextContent('running');
+  });
+
+  test('is on every lesson and the Overview, but not outside the workspace', async () => {
+    await renderApp([url('u-1', 'https://shop.northwind.example', true)], '#/url/overview', progress('u-1'));
+    expect(await screen.findByRole('group', { name: 'Key metrics' })).toBeInTheDocument();
+    await go('#/url/authentication');
+    expect(screen.getByRole('group', { name: 'Key metrics' })).toBeInTheDocument();
+    await go('#/targets');
+    expect(screen.queryByRole('group', { name: 'Key metrics' })).toBeNull();
+  });
+});
+
 describe('Testing by hand has its own cards', () => {
   const metric = (value, parts) => ({ value, available: true, parts });
   const step = (key) => ({ key, type: 'hand', state: 'done', at: '2026-01-05T10:00:00Z' });

@@ -370,7 +370,8 @@
   position: sticky;
   top: var(--toolbar-h);
   z-index: var(--z-targetbar);
-  min-height: var(--target-bar-h);
+  /* Not --target-bar-h: that is the measured height, and the bar could never shrink again. */
+  min-height: 56px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -535,6 +536,139 @@
   height: 24px;
   background: var(--border-hairline);
   margin: 0 var(--space-1);
+}
+
+/* Tabbing back up stops below what sticks to the top, not behind it. */
+html:has(.af-shell) {
+  scroll-padding-top: calc(var(--toolbar-h) + var(--target-bar-h) + var(--metrics-h) + var(--space-2));
+}
+
+/* --- Key metrics row under the TargetBar --- */
+.af-metrics {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  height: 4.25rem;
+  background: var(--surface-canvas);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.af-metric {
+  position: relative;
+  min-width: 0;
+  padding: 10px var(--space-4) 11px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.af-metric:hover {
+  background: var(--surface-panel);
+  color: var(--text);
+}
+
+.af-metric:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.af-metric.is-active::after {
+  content: '';
+  position: absolute;
+  left: var(--space-4);
+  right: var(--space-4);
+  bottom: 0;
+  border-bottom: 2px solid var(--red-tint);
+}
+
+.af-metric-line {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  white-space: nowrap;
+}
+
+.af-metric-value {
+  flex: none;
+  font-size: 1.375rem;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.2;
+  letter-spacing: var(--tracking-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.af-metric-side,
+.af-metric-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-13);
+}
+
+.af-metric-label {
+  display: block;
+}
+
+/* Lower than the number's line, so the label below stays put when this text comes and goes. */
+.af-metric-side {
+  line-height: 1.3;
+}
+
+.af-metric-value.is-empty,
+.af-metric-side,
+.af-metric-label {
+  color: var(--text-secondary);
+}
+
+.af-metric-side.is-running,
+.af-metric.is-active .af-metric-label {
+  color: var(--text);
+}
+
+.af-metric-side.is-new {
+  color: var(--red-tint);
+}
+
+@media (min-width: 960px) {
+  :root:has(.af-shell > .af-metrics),
+  .af-shell:has(> .af-metrics) {
+    --metrics-h: 4.25rem;
+  }
+
+  .af-metrics {
+    position: sticky;
+    top: calc(var(--toolbar-h) + var(--target-bar-h));
+    /* Under the target bar, so the target menu opens over it. */
+    z-index: calc(var(--z-targetbar) - 1);
+  }
+}
+
+@media (max-width: 959px) {
+  .af-metrics {
+    height: auto;
+    grid-auto-flow: row;
+    grid-auto-rows: 4.25rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .af-metric {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .af-metric.is-active::after {
+    left: var(--space-3);
+    right: var(--space-3);
+  }
+
+  .af-metric-side {
+    display: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .af-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .af-autoscan-strip {
@@ -1048,8 +1182,8 @@
 /* --- WorkflowRail (BUILD-SPEC 1.8) --- */
 .af-rail {
   position: sticky;
-  top: calc(var(--toolbar-h) + var(--target-bar-h));
-  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h));
+  top: calc(var(--toolbar-h) + var(--target-bar-h) + var(--metrics-h));
+  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--metrics-h));
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border-hairline);
@@ -2430,9 +2564,9 @@
 /* Strip rail mode (<960px) */
 .af-rail--strip {
   position: sticky;
-  top: calc(var(--toolbar-h) + var(--target-bar-h));
+  top: calc(var(--toolbar-h) + var(--target-bar-h) + var(--metrics-h));
   height: 48px;
-  z-index: var(--z-targetbar);
+  z-index: calc(var(--z-targetbar) - 1);
   border-right: 0;
   border-bottom: 1px solid var(--border-hairline);
   flex-direction: row;
@@ -3444,7 +3578,7 @@ button.af-kpi:focus-visible {
 .af-docs {
   display: flex;
   flex-direction: column;
-  min-height: calc(var(--view-h) - var(--toolbar-h));
+  min-height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--metrics-h));
   position: relative;
 }
 
@@ -3796,7 +3930,7 @@ button.af-kpi:focus-visible {
   flex: none;
   width: 236px;
   position: sticky;
-  top: calc(var(--toolbar-h) + var(--space-4));
+  top: calc(var(--toolbar-h) + var(--target-bar-h) + var(--metrics-h) + var(--space-4));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3869,13 +4003,13 @@ button.af-kpi:focus-visible {
 .af-docs-md h2 {
   font-size: var(--font-size-20);
   margin: var(--space-5) 0 var(--space-2);
-  scroll-margin-top: calc(var(--toolbar-h) + var(--space-4));
+  scroll-margin-top: var(--space-2);
 }
 
 .af-docs-md h3 {
   font-size: var(--font-size-16);
   margin: var(--space-4) 0 var(--space-2);
-  scroll-margin-top: calc(var(--toolbar-h) + var(--space-4));
+  scroll-margin-top: var(--space-2);
 }
 
 .af-docs-md p {
@@ -4570,8 +4704,8 @@ button.af-kpi:focus-visible {
   display: flex;
   flex-direction: column;
   position: sticky;
-  top: calc(var(--toolbar-h) + var(--target-bar-h));
-  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h));
+  top: calc(var(--toolbar-h) + var(--target-bar-h) + var(--metrics-h));
+  height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--metrics-h));
   overflow: hidden;
   z-index: 40;
 }

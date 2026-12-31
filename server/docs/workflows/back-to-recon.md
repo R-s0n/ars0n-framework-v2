@@ -24,7 +24,7 @@ Nested workflows contribute to every category that sits inside them using the me
 
 - **On the last lesson:** When the final counted lesson brings the target to `100%`, the completion banner says the target is at `100%` and offers a **Back to recon** button that takes you to the Overview.
 - **In the sidebar:** The top card shows a **Back to recon** button below the category bars so you can return to the Overview from any lesson.
-- **On the Overview:** A single completion card replaces the progress and Up next cards. It shows `100%`, the Recon -> Enumeration -> Testing loop, a primary **Back to recon** button that opens the top suggestion, **Where to look again** (or **Where to go next** on URL targets), and **What you found here**.
+- **On the Overview:** A single completion card replaces the progress and Up next cards. It shows `100%`, the Recon -> Enumeration -> Testing loop, a primary **Back to recon** button that opens the top suggestion, and **Where to look again** (or **Where to go next** on URL targets). What you found stays above it in the [key metrics](./how-workflows-work.md#key-metrics) row.
 
 ## How the next-round suggestions are picked
 

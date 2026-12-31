@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from './WorkspaceContext';
-import { useOptionalTargetProgress } from './useTargetProgress';
+import { findLessonProgressAlongTrail, useOptionalTargetProgress } from './useTargetProgress';
 import OverviewPane from './overview/OverviewPane';
 import SectionHeader from '../shell/SectionHeader';
 import useSectionSummary from '../shell/useSectionSummary';
@@ -33,21 +33,6 @@ import {
   isAtLeast24HoursAgo,
   nextLessonForFreshRound,
 } from '../utils/freshDates';
-
-function findLessonProgressAlongTrail(progress, trail) {
-  if (!progress || !Array.isArray(trail) || trail.length === 0) return null;
-  let lessonsList = Array.isArray(progress.lessons) ? progress.lessons : [];
-  let found = null;
-  for (let i = 0; i < trail.length; i += 1) {
-    const seg = trail[i].segment;
-    found = lessonsList.find((l) => l.path === seg) || null;
-    if (!found) return null;
-    if (i < trail.length - 1) {
-      lessonsList = Array.isArray(found.nested?.lessons) ? found.nested.lessons : [];
-    }
-  }
-  return found;
-}
 
 function LessonEnd({ section, workflowKey, ws, ...banner }) {
   const { running, queued } = useSectionSummary(section, workflowKey, ws);

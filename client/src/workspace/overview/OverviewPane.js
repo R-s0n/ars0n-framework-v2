@@ -29,10 +29,10 @@ import { getLessonText } from '../../data/lessonText';
 import { countOf, formatCount, formatElapsedClock } from '../../utils/formatters';
 import { useWorkspace } from '../WorkspaceContext';
 import { useOptionalTargetProgress } from '../useTargetProgress';
+import { builtInLessons } from '../sections/customWorkflow';
 import { dataKeyMeta } from '../sections/dataKeys';
 import {
   displayIndex,
-  getWorkflow,
   headlineOf,
   isChosen,
   orderSections,
@@ -411,12 +411,8 @@ export default function OverviewPane({
   if (!workflow) return null;
 
   const sectionById = new Map(orderedSections.map((s) => [s.id, s]));
-  const builtinWorkflow = getWorkflow(wfKey);
-  const builtinSectionById = new Map((builtinWorkflow?.sections || []).map((s) => [s.id, s]));
   const hrefFor = (secId) =>
     typeof ws.hrefForSection === 'function' ? ws.hrefForSection(secId) : `#/${wfKey}/${secId}`;
-  const titleForFromId = (secId) =>
-    sectionById.get(secId)?.title || builtinSectionById.get(secId)?.title || secId;
 
   const totalPct = progress ? progress.percent : 0;
   const lessonsDone = progress ? progress.lessons_done : 0;
@@ -482,26 +478,9 @@ export default function OverviewPane({
     return lt?.why || nextSection.summary || '';
   })();
 
-  const resolveFromIds = (tile) => {
-    const raw = typeof tile.from === 'function' ? tile.from(ws) : tile.from;
-    return Array.isArray(raw) ? raw : [];
-  };
-
-  const kpiItems = (workflow.kpis || []).map((tile) => {
-    const val = typeof tile.value === 'function' ? tile.value(ws) : null;
-    const fromIds = resolveFromIds(tile);
-    const linkSecId = fromIds.find((id) => sectionById.has(id)) || 'overview';
-    const fromNames = fromIds.map(titleForFromId).filter(Boolean);
-    return {
-      key: tile.kind,
-      label: tile.label,
-      value: val,
-      href: hrefFor(linkSecId),
-      fromLabel: fromNames.length > 0 ? `from ${fromNames.join(', ')}` : '',
-    };
-  });
-
+  // The pinned numbers of the workflow are in the key metrics row above the page.
   const moreResults = Array.isArray(workflow.moreResults) ? workflow.moreResults : [];
+  const resultLessons = builtInLessons(orderedSections);
   const moreResultsKindList = moreResults.map((m) => m.label).join(', ');
 
   const runningBySection = new Map();
@@ -671,6 +650,25 @@ export default function OverviewPane({
       </a>
     );
   };
+
+  const moreResultsButton = (
+    <button
+      type="button"
+      className="af-overview-found-chip"
+      aria-expanded={moreOpen}
+      aria-controls="af-more-results"
+      onClick={() => setMoreOpen((v) => !v)}
+    >
+      <span>
+        {moreOpen
+          ? 'Hide more results'
+          : `More results (${moreResults.length} ${moreResults.length === 1 ? 'kind' : 'kinds'})`}
+      </span>
+      {!moreOpen && moreResultsKindList && (
+        <span className="visually-hidden">{`: ${moreResultsKindList}`}</span>
+      )}
+    </button>
+  );
 
   return (
     <div className="af-section-pane af-overview-pane" data-section="overview">
@@ -903,41 +901,12 @@ export default function OverviewPane({
             </section>
           )}
 
-          {(kpiItems.length > 0 || moreResults.length > 0) && (
+          {moreResults.length > 0 && (
             <section className="af-btr-section" aria-label="What you found here">
               <div className="af-btr-section-head">
                 <h2>What you found here</h2>
               </div>
-              <div className="af-overview-found-row" role="region" aria-label="Key metrics">
-                {kpiItems.map((item) => {
-                  const hasVal = item.value !== null && item.value !== undefined;
-                  return (
-                    <a key={item.key} href={item.href} className="af-overview-found-chip" title={item.fromLabel || item.label}>
-                      <b>{hasVal ? formatCount(item.value) : '-'}</b>
-                      <span>{item.label}</span>
-                      {item.fromLabel && <span className="visually-hidden">{item.fromLabel}</span>}
-                    </a>
-                  );
-                })}
-                {moreResults.length > 0 && (
-                  <button
-                    type="button"
-                    className="af-overview-found-chip"
-                    aria-expanded={moreOpen}
-                    aria-controls="af-more-results"
-                    onClick={() => setMoreOpen((v) => !v)}
-                  >
-                    <span>
-                      {moreOpen
-                        ? 'Hide more results'
-                        : `More results (${moreResults.length} ${moreResults.length === 1 ? 'kind' : 'kinds'})`}
-                    </span>
-                    {!moreOpen && moreResultsKindList && (
-                      <span className="visually-hidden">{`: ${moreResultsKindList}`}</span>
-                    )}
-                  </button>
-                )}
-              </div>
+              <div className="af-overview-found-row">{moreResultsButton}</div>
             </section>
           )}
         </>
@@ -964,36 +933,7 @@ export default function OverviewPane({
             ) : (
               <SegmentedBar segments={overviewSegments} percent={totalPct} label={progressLine} />
             )}
-            <div className="af-overview-found-row" role="region" aria-label="Key metrics">
-              {kpiItems.map((item) => {
-                const hasVal = item.value !== null && item.value !== undefined;
-                return (
-                  <a key={item.key} href={item.href} className="af-overview-found-chip" title={item.fromLabel || item.label}>
-                    <b>{hasVal ? formatCount(item.value) : '-'}</b>
-                    <span>{item.label}</span>
-                    {item.fromLabel && <span className="visually-hidden">{item.fromLabel}</span>}
-                  </a>
-                );
-              })}
-              {moreResults.length > 0 && (
-                <button
-                  type="button"
-                  className="af-overview-found-chip"
-                  aria-expanded={moreOpen}
-                  aria-controls="af-more-results"
-                  onClick={() => setMoreOpen((v) => !v)}
-                >
-                  <span>
-                    {moreOpen
-                      ? 'Hide more results'
-                      : `More results (${moreResults.length} ${moreResults.length === 1 ? 'kind' : 'kinds'})`}
-                  </span>
-                  {!moreOpen && moreResultsKindList && (
-                    <span className="visually-hidden">{`: ${moreResultsKindList}`}</span>
-                  )}
-                </button>
-              )}
-            </div>
+            {moreResults.length > 0 && <div className="af-overview-found-row">{moreResultsButton}</div>}
           </section>
 
           {nextSection && (
@@ -1037,20 +977,18 @@ export default function OverviewPane({
           {moreResults.map((item) => {
             const val = typeof item.value === 'function' ? item.value(ws) : null;
             const missing = val === null || val === undefined;
-            const fromIds = resolveFromIds(item);
-            const firstId = fromIds[0];
-            const firstSec = firstId ? sectionById.get(firstId) : null;
+            const lesson = item.from.map((id) => resultLessons.find((l) => l.id === id)).find(Boolean);
             return (
               <div key={item.kind} className="af-more-results-row">
                 <span className="af-more-results-label">{item.label}</span>
                 <span className={`af-more-results-val${missing ? ' is-empty' : ''}`}>
                   {missing ? '-' : formatCount(val)}
                 </span>
-                {firstSec && (
+                {lesson && (
                   <span className="af-more-results-from">
                     from{' '}
-                    <a className="af-inline-link" href={hrefFor(firstSec.id)}>
-                      {firstSec.title}
+                    <a className="af-inline-link" href={hrefFor(lesson.path)}>
+                      {lesson.section.title}
                     </a>
                   </span>
                 )}

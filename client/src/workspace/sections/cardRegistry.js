@@ -11,7 +11,16 @@ import { useToolPreferences } from '../../scan/useToolPreferences';
 import { useSectionMovedTools } from '../../contexts/SectionOffToolsContext';
 import { formatCount, formatEstimate, normalizeScanStatus, parseServerTime } from '../../utils/formatters';
 import { countNucleiSeverities } from '../../utils/scanMetrics';
-import { cloudEnumAssetCount, countLines, domainsFromScan, gauSubdomainCount } from './metricHelpers';
+import {
+  cloudEnumAssetCount,
+  countLines,
+  countedRun,
+  countedVectorScan,
+  domainsFromScan,
+  gauSubdomainCount,
+  lastRunCount,
+  nucleiFindingCount,
+} from './metricHelpers';
 
 /**
  * Pipeline inner scan keys and workspace cards that stay inside their owning step
@@ -330,8 +339,9 @@ export function VectorScanCard({
     };
   }
 
-  const findingsCount = status?.scan?.finding_count ?? effectiveScan.resultCount ?? 0;
-  const severityCounts = status?.scan?.severity_counts || null;
+  const countedScan = countedVectorScan(status) || status?.scan;
+  const findingsCount = countedScan?.finding_count ?? effectiveScan.resultCount ?? 0;
+  const severityCounts = countedScan?.severity_counts || null;
   const cardKey = sectionKey ? `${sectionKey}/${tool.key}` : `url/attack-tools/${tool.key}`;
 
   const handlePrimaryClick = () => {
@@ -412,7 +422,9 @@ function CompanyNucleiCard({ ws }) {
   const plan = useNucleiPlan(ws.nucleiConfig);
   const estSeconds = nucleiEstimateSeconds(selTargets, plan.total, ws.nucleiConfig?.advanced_config?.rate_limit);
   const totalFindings = ws.getNucleiTotalFindings?.() ?? 0;
-  const severities = countNucleiSeverities(ws.mostRecentNucleiScan?.result);
+  const severities = countNucleiSeverities(
+    (countedRun(ws.mostRecentNucleiScan, ws.nucleiScans, nucleiFindingCount) || ws.mostRecentNucleiScan)?.result
+  );
   const disabled = Boolean(ws.isNucleiScanDisabled?.());
   return (
     <CompanyScanToolCard
@@ -515,7 +527,10 @@ function WildcardNucleiCard({ ws }) {
   const plan = useNucleiPlan(ws.wildcardNucleiConfig);
   const estSeconds = nucleiEstimateSeconds(selTargets, plan.total, ws.wildcardNucleiConfig?.advanced_config?.rate_limit);
   const totalFindings = ws.getWildcardNucleiTotalFindings?.() ?? 0;
-  const severities = countNucleiSeverities(ws.mostRecentWildcardNucleiScan?.result);
+  const severities = countNucleiSeverities(
+    (countedRun(ws.mostRecentWildcardNucleiScan, ws.wildcardNucleiScans, nucleiFindingCount)
+      || ws.mostRecentWildcardNucleiScan)?.result
+  );
   const disabled = Boolean(ws.isWildcardNucleiScanDisabled?.());
 
   return (
@@ -805,7 +820,7 @@ export const SCAN_CARD_REGISTRY = {
     <CompanyScanToolCard
       cardKey="company/cloud-assets-brute-force/cloud-enum"
       toolKey="cloud-enum"
-      metrics={[{ label: 'Cloud assets', value: cloudEnumAssetCount(ws.mostRecentCloudEnumScan) ?? 0 }]}
+      metrics={[{ label: 'Cloud assets', value: lastRunCount(ws.mostRecentCloudEnumScan, ws.cloudEnumScans, cloudEnumAssetCount) ?? 0 }]}
       onStart={ws.startCloudEnumScan}
       onResults={ws.handleOpenCloudEnumResultsModal}
       onHistory={ws.handleOpenCloudEnumHistoryModal}

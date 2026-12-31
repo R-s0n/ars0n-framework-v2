@@ -1,4 +1,4 @@
-import { watchScans } from './scanMonitors';
+import { rowsOfRun, watchScans } from './scanMonitors';
 
 const monitorMetabigorCompanyScanStatus = async (
   activeTarget,
@@ -16,7 +16,7 @@ const monitorMetabigorCompanyScanStatus = async (
       slug: 'metabigor-company',
       onNewest: async (get, scan) => {
         const ranges = scan ? await get(`/api/metabigor-company/${scan.scan_id}/networks`) : [];
-        setNetworkRanges(Array.isArray(ranges) ? ranges : []);
+        setNetworkRanges(rowsOfRun(scan, ranges));
       },
     },
     {

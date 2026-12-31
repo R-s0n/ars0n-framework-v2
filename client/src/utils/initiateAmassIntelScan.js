@@ -17,7 +17,6 @@ export const initiateAmassIntelScan = async (activeTarget, monitorScanStatus, se
 
         await throwIfRefused(response);
 
-        setAmassIntelNetworkRanges([]);
         setIsScanning(true);
         monitorScanStatus && monitorScanStatus(activeTarget, setAmassIntelScans, setMostRecentAmassIntelScan, setIsScanning, setMostRecentAmassIntelScanStatus, setAmassIntelNetworkRanges);
     } catch (error) {

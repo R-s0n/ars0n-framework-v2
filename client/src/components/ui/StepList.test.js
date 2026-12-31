@@ -99,6 +99,31 @@ describe('a finished lesson step that runs again', () => {
   });
 });
 
+test('a step whose window is opened again and again keeps a button when it is done', () => {
+  const key = 'company/consolidate-root-domains/add-wildcard-targets';
+  const open = vi.fn();
+  render(
+    <LessonStepProvider
+      value={{
+        active: true,
+        workflowKey: 'company',
+        sectionId: 'consolidate-root-domains',
+        stepsByKey: new Map([[key, { key, type: 'auto', state: 'done', displayNum: 3 }]]),
+        nextStepKey: null,
+        setMark: () => {},
+      }}
+    >
+      <StepList
+        name="Root domains"
+        steps={[{ key, name: 'Choose wildcard targets', action: { label: 'Choose targets', againLabel: 'Choose more', onClick: open } }]}
+      />
+    </LessonStepProvider>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Choose more' }));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: /More actions/ })).toBeNull();
+});
+
 test('a step that everything after it needs has no Skip, the others have one', () => {
   const [merge, probe] = ['consolidate', 'investigate'].map((slug) => `company/consolidate-root-domains/${slug}`);
   render(

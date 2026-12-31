@@ -45,6 +45,29 @@ export function generateUniqueStepId(usedIds, prefix = 'step') {
 }
 
 /**
+ * The built-in lessons of a workflow as { id, section, path, top }, those of the workflows inside it too.
+ * `path` is the route to the lesson and `top` the lesson of the outer workflow it is in. A lesson the user made
+ * counts as the built-in lessons whose tools were moved into it.
+ */
+export function builtInLessons(sections = [], base = '', top = null) {
+  return sections.flatMap((section) => {
+    const path = base ? `${base}/${section.id}` : section.id;
+    const outer = top || section;
+    if (section.kind === 'custom-workflow') {
+      return builtInLessons(section.nestedWorkflow?.sections, path, outer);
+    }
+    return builtInIdsOf(section).map((id) => ({ id, section, path, top: outer }));
+  });
+}
+
+export function builtInIdsOf(section) {
+  if (!section || section.kind === 'manual' || section.kind === 'custom-workflow') return [];
+  if (section.kind !== 'custom') return [section.id];
+  // A moved tool is named by its card: "wildcard/brute-force/shuffledns".
+  return [...new Set((section.movedTools || []).map((key) => key.split('/')[1]).filter(Boolean))];
+}
+
+/**
  * Resolves a target's effective workflow definition by applying a saved custom workflow
  * onto its base workflow, including kind:"manual" steps and nested kind:"workflow" steps
  * up to 5 workflow levels deep (stopping safely on repeats).
@@ -226,28 +249,9 @@ export function resolveEffectiveWorkflow(
     });
   }
 
-  // Collect all included built-in section IDs (including nested same-base workflows) for KPI visibility.
-  const collectIncludedBuiltIn = (secs, out) => {
-    for (const s of secs) {
-      if (s.kind === 'custom-workflow' && s.nestedWorkflow) {
-        collectIncludedBuiltIn(s.nestedWorkflow.sections || [], out);
-      } else if (s.kind !== 'manual' && s.kind !== 'custom') {
-        out.add(s.id);
-      }
-    }
-  };
-  const allBuiltInIncluded = new Set();
-  collectIncludedBuiltIn(resolvedSections, allBuiltInIncluded);
-
-  const filteredKpis = (baseWf.kpis || []).filter((tile) => {
-    if (!Array.isArray(tile.from) || tile.from.length === 0) return true;
-    return tile.from.some((secId) => allBuiltInIncluded.has(secId));
-  });
-
-  const filteredMoreResults = (baseWf.moreResults || []).filter((item) => {
-    if (!Array.isArray(item.from) || item.from.length === 0) return true;
-    return item.from.some((secId) => allBuiltInIncluded.has(secId));
-  });
+  // Results are shown for the lessons the workflow has, including those of the workflows inside it.
+  const included = new Set(builtInLessons(resolvedSections).map((lesson) => lesson.id));
+  const isIncluded = (tile) => tile.from.some((secId) => included.has(secId));
 
   return {
     ...baseWf,
@@ -256,8 +260,8 @@ export function resolveEffectiveWorkflow(
     customWorkflowName: customWorkflow.name,
     customName: customWorkflow.name,
     sections: resolvedSections,
-    kpis: filteredKpis,
-    moreResults: filteredMoreResults,
+    kpis: baseWf.kpis.filter(isIncluded),
+    moreResults: baseWf.moreResults.filter(isIncluded),
   };
 }
 

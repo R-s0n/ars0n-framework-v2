@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useRef } from 'react';
+import React, { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import { ErrorBanner, LoadingState } from '../components/ui';
 import { workflowForTargetType } from '../data/targetTypes';
 import { useWorkspace } from '../workspace/WorkspaceContext';
@@ -7,8 +7,10 @@ import EmptyWorkspace from '../workspace/EmptyWorkspace';
 import TargetsPage from '../workspace/TargetsPage';
 import GlobalScansPage from '../workspace/GlobalScansPage';
 import AddTargetMethodChooser from '../workspace/AddTargetMethodChooser';
+import useKeyMetrics from '../workspace/keyMetrics/useKeyMetrics';
 import Toolbar from './Toolbar';
 import TargetBar from './TargetBar';
+import KeyMetricsBar from './KeyMetricsBar';
 import WorkflowRail from './WorkflowRail';
 import ActivityDrawer from './ActivityDrawer';
 import HelpPanel from './HelpPanel';
@@ -28,9 +30,26 @@ const LibraryPage = lazy(() => import('../workspace/LibraryPage'));
 const AddCustomToolPage = lazy(() => import('../workspace/AddCustomToolPage'));
 const AutoScanConfigModal = lazy(() => import('../modals/autoScanConfigModal'));
 
+// The target bar grows when its buttons wrap, and everything that sticks below it needs its real height.
+function useTargetBarHeight(shellRef, hasTargetBar) {
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const bar = hasTargetBar ? shell?.querySelector(':scope > .af-targetbar') : null;
+    if (!bar) return undefined;
+    const measure = () => shell.style.setProperty('--target-bar-h', `${bar.getBoundingClientRect().height}px`);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      shell.style.removeProperty('--target-bar-h');
+    };
+  }, [shellRef, hasTargetBar]);
+}
+
 /**
  * Top-level workspace frame (BUILD-SPEC 1.4).
- * Renders skip link, 60px Toolbar, 56px TargetBar, sticky WorkflowRail, and single-section pane.
+ * Renders skip link, 60px Toolbar, TargetBar, key metrics row, sticky WorkflowRail, and single-section pane.
  */
 export default function AppShell(props) {
   return (
@@ -89,8 +108,13 @@ function AppShellInner({
   const isWorkflows = route?.view === 'workflows';
   const isLibrary = route?.view === 'library';
   const isActivity = route?.view === 'activity';
-  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && !isLibrary && !isActivity && route?.view !== 'targets' && Boolean(activeWorkflowDef);
+  const isAi = route?.view === 'ai';
+  const showRail = !isLoading && !isError && !isEmpty && !isGlobalScans && !isKnowledgeBase && !isDocs && !isTools && !isWorkflows && !isLibrary && !isActivity && !isAi && route?.view !== 'targets' && Boolean(activeWorkflowDef);
   const helpOpen = Boolean(helpPanel?.open) && !isDocs;
+  const sectionId = route?.sectionId || 'overview';
+  const keyMetrics = useKeyMetrics(ws, activeWorkflowDef, sectionId, { enabled: showRail });
+  const shellRef = useRef(null);
+  useTargetBarHeight(shellRef, !isAi);
 
   const helpWidthRef = useRef(432);
   const railPane = useResizablePane({
@@ -237,7 +261,7 @@ function AppShellInner({
   }
 
   // AI mode takes the whole window: no toolbar, no target bar, no rail.
-  if (route?.view === 'ai') {
+  if (isAi) {
     return (
       <div className="af-shell" data-bs-theme="dark">
         <SystemNotices settingsOpen={settingsOpen} />
@@ -249,7 +273,7 @@ function AppShellInner({
   }
 
   return (
-    <div className="af-shell" data-bs-theme="dark">
+    <div className="af-shell" data-bs-theme="dark" ref={shellRef}>
       <a className="af-skip-link" href="#af-main">
         Skip to content
       </a>
@@ -281,6 +305,8 @@ function AppShellInner({
         showAutoScanHistoryAndConfigure={false}
       />
 
+      <KeyMetricsBar items={keyMetrics} />
+
       <SystemNotices settingsOpen={settingsOpen} />
 
       <div
@@ -291,7 +317,7 @@ function AppShellInner({
         {showRail && (
           <WorkflowRail
             workflow={activeWorkflowDef}
-            sectionId={route?.sectionId || 'overview'}
+            sectionId={sectionId}
             ws={ws}
             onNavigate={navigate}
             lockedSections={ws.sectionLocks}

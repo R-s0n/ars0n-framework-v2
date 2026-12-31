@@ -1,4 +1,4 @@
-import { isLiveScan, watchScans } from './scanMonitors';
+import { isLiveScan, rowsOfRun, watchScans } from './scanMonitors';
 
 const watch = (activeTarget, scanId, setCloudDomains, setters) => watchScans(
   {
@@ -9,7 +9,7 @@ const watch = (activeTarget, scanId, setCloudDomains, setters) => watchScans(
     delay: 1000,
     onNewest: async (get, scan) => {
       if (!setCloudDomains || isLiveScan(scan)) return;
-      setCloudDomains(scan ? (await get(`/api/amass-enum-company/${scan.scan_id}/cloud-domains`)) || [] : []);
+      setCloudDomains(rowsOfRun(scan, scan && (await get(`/api/amass-enum-company/${scan.scan_id}/cloud-domains`))));
     },
   },
   setters

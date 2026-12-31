@@ -102,6 +102,7 @@ export default function StepList({
             stepKey && lessonCtx.nextStepKey === stepKey && !isDone && !isSkipped && !isNothing && !isLive
           );
           const isMuted = isSkipped || isNothing;
+          const againLabel = isDone && !isLive ? step.action?.againLabel : null;
           const isRunning = isLive && step.scan?.status !== 'paused';
 
           const actionLabel = step.action?.label || '';
@@ -157,7 +158,7 @@ export default function StepList({
           }
 
           const menuItems = [];
-          if (isDone && !isLive && !isHand && !isStaleDone && step.action && !step.action.disabled) {
+          if (isDone && !isLive && !isHand && !isStaleDone && !againLabel && step.action && !step.action.disabled) {
             menuItems.push({
               id: 'run-again',
               label: 'Run again',
@@ -240,7 +241,7 @@ export default function StepList({
                     </Button>
                   )}
 
-                  {!isSkipped && !step.hideAction && step.action && (!isDone || isHand || isStaleDone) && (
+                  {!isSkipped && !step.hideAction && step.action && (!isDone || isHand || isStaleDone || againLabel) && (
                     <Button
                       tier={!isHand && isNext ? 'primary' : 'secondary'}
                       size="md"
@@ -250,7 +251,7 @@ export default function StepList({
                       title={step.action.title}
                       onClick={step.action.onClick}
                     >
-                      {isStaleDone ? (isHand ? 'Do it again' : 'Run again') : actionLabel}
+                      {againLabel || (isStaleDone ? (isHand ? 'Do it again' : 'Run again') : actionLabel)}
                     </Button>
                   )}
 

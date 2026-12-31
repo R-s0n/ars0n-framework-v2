@@ -7,6 +7,7 @@ import { useToolPreferences } from '../../scan/useToolPreferences';
 import { countOf, formatCount, formatEstimate } from '../../utils/formatters';
 import { calculateEstimatedScanSeconds } from '../../utils/scanMetrics';
 import { SectionRegistryCardGrid } from '../sections/cardRegistry';
+import { lastRunCount, webServersFound, wildcardCandidatesKey } from '../sections/metricHelpers';
 import InvestigateCard from './InvestigateCard';
 
 export function CompanyNetworkRangesBody({ ws }) {
@@ -87,7 +88,9 @@ export function CompanyLiveWebServersBody({ ws }) {
 
   const rangesCount = ws.consolidatedNetworkRangesCount || 0;
   const estSeconds = calculateEstimatedScanSeconds(ws.consolidatedNetworkRanges);
+  // Metadata is captured for the newest scan, even when the number is still that of the last finished one.
   const liveCount = ws.mostRecentIPPortScan?.live_web_servers_found ?? 0;
+  const liveTotal = lastRunCount(ws.mostRecentIPPortScan, ws.ipPortScans, webServersFound) ?? 0;
 
   const steps = [
     {
@@ -95,7 +98,7 @@ export function CompanyLiveWebServersBody({ ws }) {
       name: TOOL_NAMES['ip-port'].name,
       toolKey: 'ip-port',
       scan: ipPortScan,
-      meta: ipPortScan.hasEverRun ? countOf(liveCount, 'live web servers') : 'Not run yet',
+      meta: ipPortScan.hasEverRun ? countOf(liveTotal, 'live web servers') : 'Not run yet',
       disabledReason:
         rangesCount === 0
           ? { text: 'Consolidate network ranges in step 1 first: there are no ranges to scan yet.' }
@@ -121,7 +124,11 @@ export function CompanyLiveWebServersBody({ ws }) {
       meta: metaScan.hasEverRun ? 'Captured' : 'Not run yet',
       disabledReason:
         liveCount === 0
-          ? { text: 'Run IP/Port scan first: no live web servers yet.' }
+          ? {
+              text: liveTotal > 0
+                ? 'Run IP/Port scan again first: the newest scan has no live web servers.'
+                : 'Run IP/Port scan first: no live web servers yet.',
+            }
           : undefined,
       action: {
         label: 'Capture',
@@ -148,7 +155,7 @@ export function CompanyLiveWebServersBody({ ws }) {
               metrics={[
                 { label: 'Network ranges', value: rangesCount },
                 { label: 'Est. scan time', value: formatEstimate(estSeconds) },
-                { label: 'Live web servers', value: liveCount },
+                { label: 'Live web servers', value: liveTotal },
               ]}
               steps={steps}
               actions={{
@@ -282,14 +289,7 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
   const targetId = ws.activeTarget?.type === 'Company' ? ws.activeTarget.id : null;
   const companyName = ws.activeTarget?.scope_target || '';
   const invRow = ws.mostRecentInvestigateScan || null;
-  const refreshKey = [
-    count,
-    invRow?.scan_id || '',
-    invRow?.status || '',
-    ws.mostRecentCTLCompanyScan?.scan_id || '',
-    ws.mostRecentCTLCompanyScan?.status || '',
-    createdWildcards,
-  ].join('|');
+  const refreshKey = `${wildcardCandidatesKey(ws)}|${createdWildcards}`;
 
   const { data: candidates } = useWildcardCandidates(targetId, {
     enabled: Boolean(targetId && count > 0),
@@ -372,7 +372,8 @@ export function CompanyConsolidateRootDomainsBody({ ws }) {
           ? { text: 'Run Consolidate first: there are no root domains yet.' }
           : undefined,
       action: {
-        label: 'Open',
+        label: 'Choose targets',
+        againLabel: 'Choose more',
         disabled: count === 0,
         onClick: ws.handleOpenAddWildcardTargetsModal,
       },

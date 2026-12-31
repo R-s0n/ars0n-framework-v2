@@ -334,8 +334,8 @@
 
 .af-pick:not(.is-narrow) > .af-pick-panel {
   position: sticky;
-  top: calc(var(--toolbar-h) + var(--target-bar-h) + var(--space-4));
-  max-height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--space-6));
+  top: calc(var(--toolbar-h) + var(--target-bar-h) + var(--metrics-h) + var(--space-4));
+  max-height: calc(var(--view-h) - var(--toolbar-h) - var(--target-bar-h) - var(--metrics-h) - var(--space-6));
   overflow-y: auto;
 }
 

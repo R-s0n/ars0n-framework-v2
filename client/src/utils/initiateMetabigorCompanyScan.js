@@ -31,7 +31,6 @@ export const initiateMetabigorCompanyScan = async (
 
     await throwIfRefused(response);
 
-    setMetabigorNetworkRanges([]);
     setIsScanning(true);
     monitorScanStatus &&
       monitorScanStatus(
