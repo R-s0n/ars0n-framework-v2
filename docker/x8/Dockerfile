@@ -89,7 +89,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && strip target/release/x8 \
     && install -m 0755 target/release/x8 /out-x8
 
-FROM debian:bookworm-20261005-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 # libssl3 is listed explicitly because the binary genuinely needs it: `ldd /usr/local/bin/x8` in this
 # image reports libssl.so.3 and libcrypto.so.3. Nothing here asked for OpenSSL - x8 enables reqwest's
