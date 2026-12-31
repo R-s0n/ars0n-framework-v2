@@ -207,7 +207,10 @@
   /* Framework layout, elevation, and progress tokens */
   --surface-sunken: #181818;
   --border-overlay-control: #a6a6a6;
+  /* AppShell writes the real height of the target bar, which grows when its buttons wrap. */
   --target-bar-h: 56px;
+  /* The key metrics row, while it sticks under the target bar. shell.css sets it. */
+  --metrics-h: 0px;
   --rail-w: 15rem;
   --rail-w-collapsed: 64px;
   --workspace-rail-w: 20rem;

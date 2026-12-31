@@ -17,9 +17,12 @@ import {
   URLThreatModelingBody,
   URLThreatModelResultsBody,
 } from '../url/URLAttackSectionBodies';
+import { countOf, formatCount } from '../../utils/formatters';
 import {
   sumOrNull,
   attackSectionFindings,
+  attackToolsCounted,
+  listCount,
   threatFlowMappedSummary,
 } from './metricHelpers';
 
@@ -405,6 +408,16 @@ export const URL_SECTIONS = [
 const URL_BY_ID = new Map(URL_SECTIONS.map((s) => [s.id, s]));
 const urlHeadline = (id, ws) => URL_BY_ID.get(id)?.headlineValue?.(ws) ?? null;
 
+const ATTACK_IDS = ALL_ATTACK_SECTIONS.map((s) => s.id);
+
+function requestFlowTotals(ws) {
+  const { flows, built_flows: built } = ws.flowCardMetrics || {};
+  if (!flows?.available) return null;
+  const totals = { detected: Number(flows.value) || 0, built: built?.available ? Number(built.value) || 0 : 0 };
+  // Without a recorded request nothing has looked for flows yet.
+  return totals.detected + totals.built > 0 || flows.parts?.captures > 0 ? totals : null;
+}
+
 export const URL_WORKFLOW = {
   workflow: 'url',
   type: 'URL',
@@ -414,9 +427,73 @@ export const URL_WORKFLOW = {
     {
       kind: 'endpoints',
       label: 'Endpoints',
-      value: (ws) => urlHeadline('endpoints', ws),
-      from: ['endpoints'],
+      noun: 'endpoints',
+      value: (ws) => listCount(ws.consolidatedEndpointCount, ws, 'url/endpoints/consolidate'),
+      loaded: (ws) => ws.consolidatedEndpointCount !== null,
+      from: ['starting-point', 'archive-js-mining', 'live-crawling', 'endpoints'],
+      opens: 'endpoints',
+      marks: ['starting-point', 'archive-js-mining', 'live-crawling', 'endpoints'],
+      feeds: ['waybackurls', 'linkfinder-url', 'gau-url', 'katana-url', 'gospider-url', 'consolidate-endpoints'],
     },
+    {
+      kind: 'request-flows',
+      label: 'Request flows',
+      noun: 'request flows',
+      value: (ws) => {
+        const totals = requestFlowTotals(ws);
+        return totals && totals.detected + totals.built;
+      },
+      loaded: (ws) => ws.flowCardMetrics !== null,
+      from: ['request-flows'],
+      opens: 'request-flows',
+      marks: ['request-flows'],
+      feeds: ['flow-detection'],
+      note: (ws) => {
+        const totals = requestFlowTotals(ws);
+        return totals?.built ? `${formatCount(totals.detected)} detected, ${formatCount(totals.built)} built by you` : '';
+      },
+    },
+    {
+      kind: 'attack-vectors',
+      label: 'Attack vectors',
+      noun: 'attack vectors',
+      value: (ws) => listCount(ws.attackVectorCounts?.total, ws, 'url/attack-vectors/consolidate'),
+      loaded: (ws) => typeof ws.attackVectorCounts?.total === 'number',
+      from: ['hidden-vectors-chunking', 'hidden-vectors-brute-force', 'attack-vectors'],
+      opens: 'attack-vectors',
+      marks: ['hidden-vectors-chunking', 'hidden-vectors-brute-force', 'attack-vectors'],
+      feeds: ['arjun', 'x8', 'ffuf', 'consolidate-attack-vectors'],
+    },
+    {
+      kind: 'threats',
+      label: 'Threats',
+      noun: 'threats',
+      value: (ws) =>
+        listCount(ws.threatModelResultCount, ws, 'url/threat-modeling/stride', 'url/threat-model-results/review'),
+      loaded: (ws) => ws.threatModelResultCount !== null,
+      from: ['threat-modeling', 'threat-model-results'],
+      opens: 'threat-model-results',
+      marks: ['threat-modeling', 'threat-model-results'],
+      feeds: [],
+    },
+    {
+      kind: 'findings',
+      label: 'Findings',
+      noun: 'findings',
+      value: (ws) =>
+        ws.vectorToolsLoaded === false ? null : sumOrNull(ALL_ATTACK_SECTIONS.map((s) => s.headlineValue(ws))),
+      loaded: (ws) => ws.vectorToolsLoaded !== false,
+      from: ['xss', ...ATTACK_IDS.filter((id) => id !== 'xss')],
+      opens: 'xss',
+      marks: ATTACK_IDS,
+      feeds: ALL_ATTACK_SECTIONS.flatMap((s) => s.jobs.map((job) => job.key)),
+      detail: (ws) => {
+        const tools = attackToolsCounted(ws);
+        return tools > 0 ? `from ${countOf(tools, 'tools')}` : '';
+      },
+    },
+  ],
+  moreResults: [
     {
       kind: 'parameters',
       label: 'Parameters found',
@@ -429,32 +506,7 @@ export const URL_WORKFLOW = {
       value: (ws) => urlHeadline('hidden-vectors-brute-force', ws),
       from: ['hidden-vectors-brute-force'],
     },
-    {
-      kind: 'attack-vectors',
-      label: 'Attack vectors',
-      value: (ws) => urlHeadline('attack-vectors', ws),
-      from: ['attack-vectors'],
-    },
-    {
-      kind: 'tool-findings',
-      label: 'Tool findings',
-      value: (ws) => sumOrNull(ALL_ATTACK_SECTIONS.map((s) => s.headlineValue(ws))),
-      from: ['xss'],
-      footer: (ws) => {
-        const scannedTools = Object.values(ws.vectorToolStatus || {}).filter((st) => Boolean(st?.scan)).length;
-        return scannedTools > 0
-          ? `from ${scannedTools} ${scannedTools === 1 ? 'tool' : 'tools'}`
-          : 'from Attack steps';
-      },
-    },
-    {
-      kind: 'threats',
-      label: 'Threats',
-      value: (ws) => urlHeadline('threat-model-results', ws),
-      from: ['threat-model-results'],
-    },
   ],
-  moreResults: [],
   overviewJobs: [],
 };
 

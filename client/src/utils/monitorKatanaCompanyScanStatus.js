@@ -1,4 +1,4 @@
-import { isLiveScan, watchScans } from './scanMonitors';
+import { isLiveScan, rowsOfRun, watchScans } from './scanMonitors';
 
 const watch = (activeTarget, scanId, setCloudAssets, setters) => watchScans(
   {
@@ -13,7 +13,7 @@ const watch = (activeTarget, scanId, setCloudAssets, setters) => watchScans(
         setCloudAssets([]);
       } else if (!isLiveScan(scan)) {
         // Collected over all runs of the target, not only the newest one.
-        setCloudAssets((await get(`/api/katana-company/target/${activeTarget.id}/cloud-assets`)) || []);
+        setCloudAssets(rowsOfRun(scan, await get(`/api/katana-company/target/${activeTarget.id}/cloud-assets`)));
       }
     },
   },

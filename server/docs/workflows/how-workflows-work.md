@@ -57,9 +57,38 @@ When a target reaches `100%`, the Overview switches to **Back to recon** and lis
 - Locks are **fail-open** by design: if you want to inspect settings early, click **Show the tools anyway** to open the lesson for the current visit.
 - When a running scan supplies missing prerequisite data, newly ready lessons unlock automatically and a banner notifies you that they are ready.
 
+### Key metrics
+
+The row of numbers under the target switcher shows what you have so far, on the Overview and on every lesson. On a wide screen it stays in view while you scroll.
+
+| Workflow | Number | What it counts |
+|---|---|---|
+| Company | Network ranges | Address ranges the company owns |
+| Company | Live web servers | Servers in those ranges that serve a web page, from the newest port scan |
+| Company | Root domains | The consolidated list. After **Investigate**, the text next to it says how many are theirs |
+| Company | Cloud assets | Cloud names from both cloud lessons, each counted once |
+| Company | Targets picked | Wildcard and URL targets you added from this company |
+| Company | Findings | What Nuclei reported |
+| Wildcard | Subdomains | The consolidated list, without doubles |
+| Wildcard | Live web servers | Subdomains that serve a web page, from the newest httpx run |
+| Wildcard | URL targets picked | Web servers you added as URL targets, and how many of them are finished |
+| Wildcard | Findings | What Nuclei reported |
+| URL | Endpoints | The consolidated list from all crawlers and archives |
+| URL | Request flows | The detected flows and the ones you built |
+| URL | Attack vectors | Inputs that a test can use |
+| URL | Threats | Threats in your threat model |
+| URL | Findings | What all attack tools reported together |
+
+- **`-` or `0`:** `-` means that nothing has run yet, or that you haven't picked a target yet. The text next to it names the lesson that fills it, such as `from lesson 4.1`. `0` means that the tool ran and found nothing.
+- **Running:** While a tool works on a number, the text says so, such as `ShuffleDNS is running` or `3 tools are running`. The number of the last finished run stays until the new run is done.
+- **New:** After you scan again, red text says what changed since your last scan, such as `14 new` or `2 back`. Network ranges, root domains, subdomains and live web servers have it. See [New and gone](./new-and-gone.md).
+- **Red line:** The line marks the number that the open lesson adds to, and every number with a tool running. Some lessons, such as **Authentication**, add to none.
+- **Click a number** to open the lesson it comes from. There's room for one text next to a number, so hover over it to read everything about it.
+- **Your own workflows** show the numbers of the lessons they contain, also of lessons in a workflow inside them. If none of the numbers fit, there's no row.
+
 ### Overview, Lesson complete, and Understand it
 
-- Every target starts on its **Overview** showing overall progress, a segmented bar, what was found so far, an **Up next** card, and the full list of lessons.
+- Every target starts on its **Overview** showing overall progress, a segmented bar, an **Up next** card, and the full list of lessons. **More results** opens the counts that are not in the key metrics row, such as IP addresses or screenshots.
 - Inside any lesson, steps appear in one unified list. When the last counted step finishes, a **Lesson complete** banner summarizes what you found and points to the next open lesson.
 - On the right side of a lesson, **Understand it** shows collapsible questions pulled directly from the lesson's documentation page. Reading them is optional and never changes your percentage.
 - Clicking **Help** in any lesson header (or `?` in the top bar) opens the full Help panel with tool details, known problems, and methodology guides.

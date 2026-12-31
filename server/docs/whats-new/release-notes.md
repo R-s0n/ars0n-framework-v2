@@ -14,6 +14,7 @@ The first public beta of version 2. This is what the framework will look like wh
 
 #### Highlights
 - **A new workspace.** The Company, Wildcard and URL workflows are trees of steps with one clear next step. A Company hands its root domains to Wildcard targets, and a Wildcard hands its live servers to URL targets. You can build your own workflows and share them as a file.
+- **Key metrics on every lesson.** A row of numbers under the target switcher shows what you have so far, what is new since your last scan and which tools are running. Click a number to open the lesson it comes from. See [Key metrics](../workflows/how-workflows-work.md#key-metrics).
 - **Pick a server to test.** The port scan's servers come with a name, a picture, their points and the clues behind them, as a list or as pictures. A server that only shows its page when asked for the name in its certificate is found and marked. The name and the IP address belong to the same target, also in the browser extension. See [URL workflow](../workflows/company/url-workflow.md).
 - **Test by hand.** Every recorded request is in **Replay requests**, right after the crawl: change it, send it and compare the answers. The **Flow builder** sends requests in your own order, so you can test the logic of an app.
 - **Activity and AI mode.** The Activity panel shows what is running and everything that ran before. AI mode is a full page view of an assistant at work: every step it takes, the scans it starts and the results coming in.

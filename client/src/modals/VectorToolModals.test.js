@@ -89,6 +89,20 @@ test('the results modal mounts and shows the findings', async () => {
   await waitFor(() => expect(screen.getByText(/Executed in a browser/)).toBeInTheDocument());
 });
 
+test('the results modal opens the run that is counted while the tool runs again', async () => {
+  const served = global.fetch;
+  const older = { id: 's0', status: 'completed', verdict: 'clean', created_at: '2026-12-30T10:00:00Z' };
+  global.fetch = vi.fn((asked) => {
+    if (String(asked).endsWith('/results?scan_id=s0')) return jsonResponse({ ...RESULTS, scan_id: 's0', scan: older });
+    if (String(asked).endsWith('/status')) return jsonResponse({ ...STATUS, scan: { ...STATUS.scan, status: 'running' } });
+    return served(asked);
+  });
+  render(<VectorToolResultsModal show handleClose={() => {}} activeTarget={TARGET} tool={TOOL} category="xss" run={{ id: 's0', finding_count: 1 }} />);
+  expect(await screen.findByText('The newest run is running. These are the results of the last finished run.')).toBeInTheDocument();
+  expect(screen.getByText(/Executed in a browser/)).toBeInTheDocument();
+  expect(screen.queryByText('Running')).toBeNull();
+});
+
 // The whole reason this screen exists. Two of the three tools cover a minority of the vector table,
 // so a findings list on its own would let "0 findings" be read as "nothing there".
 test('the results modal reports how many vectors were never tested', async () => {

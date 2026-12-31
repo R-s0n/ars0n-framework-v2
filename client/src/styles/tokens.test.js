@@ -98,6 +98,7 @@ const FRAMEWORK_AND_DV_TOKENS = {
   '--surface-sunken': '#181818',
   '--border-overlay-control': '#a6a6a6',
   '--target-bar-h': '56px',
+  '--metrics-h': '0px',
   '--rail-w': '15rem',
   '--rail-w-collapsed': '64px',
   '--workspace-rail-w': '20rem',

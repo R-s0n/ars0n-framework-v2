@@ -9,6 +9,10 @@ export const newestScan = (scans) =>
     null
   );
 
+/** The rows of a run in a list that says which run it is. While the run is on, they aren't all there: no run id. */
+export const rowsOfRun = (scan, rows) =>
+  Object.assign(Array.isArray(rows) ? rows : [], { runId: scan && !isLiveScan(scan) ? scan.scan_id : null });
+
 /**
  * Follows the newest scan of one tool on one target until it is over.
  *

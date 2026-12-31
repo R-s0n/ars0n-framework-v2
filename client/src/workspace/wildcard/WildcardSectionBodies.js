@@ -2,9 +2,8 @@ import React from 'react';
 import { ToolCard } from '../../components/ui';
 import { useScanActions, useScanState } from '../../scan/useScanState';
 import { countOf, formatCount } from '../../utils/formatters';
-import { getHttpxResultsCount } from '../../utils/scanMetrics';
-import { resultRun } from '../../scan/resultRun';
 import { SectionRegistryCardGrid } from '../sections/cardRegistry';
+import { httpxServerCount, lastRunCount } from '../sections/metricHelpers';
 
 export function WildcardActiveEnumerationBody({ ws }) {
   return (
@@ -40,7 +39,7 @@ function WildcardConsolidateRoundCard({ round, ws }) {
 
   const consolidatedCount = ws.consolidatedCount || 0;
   const hasSubdomains = (ws.consolidatedSubdomains?.length || 0) > 0;
-  const liveCount = getHttpxResultsCount(resultRun(ws.mostRecentHttpxScan, ws.httpxScans));
+  const liveCount = lastRunCount(ws.mostRecentHttpxScan, ws.httpxScans, httpxServerCount) ?? 0;
 
   const steps = [
     {

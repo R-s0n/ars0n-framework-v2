@@ -7,7 +7,19 @@ import { countURLToolEndpoints, getHttpxResultsCount, calculateEstimatedScanTime
 import { confirmDialog, RunHistorySheet, StatusPill, showToast as pushGlobalToast } from './components/ui';
 import { useAuth } from './contexts/AuthContext';
 import { TOOL_NAMES } from './data/toolNames.js';
-import { countLines, gauSubdomainCount } from './workspace/sections/metricHelpers.js';
+import {
+  countLines,
+  countedRun,
+  countedRunToOpen,
+  countedVectorScan,
+  gauSubdomainCount,
+  isCountedVectorRun,
+  lastRunCount,
+  nucleiFindingCount,
+  nucleiImpactfulCount,
+  webServersFound,
+} from './workspace/sections/metricHelpers.js';
+import useLastRunRows from './workspace/keyMetrics/useLastRunRows.js';
 import AppShell from './shell/AppShell.js';
 import ActivityProvider from './shell/ActivityProvider.js';
 import {
@@ -486,6 +498,8 @@ const THREAT_SEVERITY = {
 };
 const threatSeverity = (v) => THREAT_SEVERITY[String(v || '').toLowerCase()] || null;
 
+const NO_THREATS = {};
+
 const VECTOR_TOOL_CATEGORY = new Map(
   ATTACK_TOOL_SECTIONS
     .filter((section) => WIRED_CATEGORIES.includes(section.key))
@@ -683,8 +697,9 @@ function App() {
   const [isAmassIntelScanning, setIsAmassIntelScanning] = useState(false);
   const [showAmassIntelResultsModal, setShowAmassIntelResultsModal] = useState(false);
   const [showAmassIntelHistoryModal, setShowAmassIntelHistoryModal] = useState(false);
-  const [amassIntelNetworkRanges, setAmassIntelNetworkRanges] = useState([]);
-  const [metabigorNetworkRanges, setMetabigorNetworkRanges] = useState([]);
+  // Null in this and the other lists and counts below means not loaded yet, which is not the same as nothing found.
+  const [amassIntelNetworkRanges, setAmassIntelNetworkRanges] = useState(null);
+  const [metabigorNetworkRanges, setMetabigorNetworkRanges] = useState(null);
   const [subdomains, setSubdomains] = useState([]);
   const [cloudDomains, setCloudDomains] = useState([]);
   const pendingToastRef = useRef({ title: 'Success', message: '', variant: 'success' });
@@ -754,12 +769,12 @@ function App() {
   const [showReconResultsModal, setShowReconResultsModal] = useState(false);
   const [consolidatedSubdomains, setConsolidatedSubdomains] = useState([]);
   const [isConsolidating, setIsConsolidating] = useState(false);
-  const [consolidatedCount, setConsolidatedCount] = useState(0);
+  const [consolidatedCount, setConsolidatedCount] = useState(null);
   const [consolidatedCompanyDomains, setConsolidatedCompanyDomains] = useState([]);
-  const [consolidatedCompanyDomainsCount, setConsolidatedCompanyDomainsCount] = useState(0);
+  const [consolidatedCompanyDomainsCount, setConsolidatedCompanyDomainsCount] = useState(null);
   const [isConsolidatingCompanyDomains, setIsConsolidatingCompanyDomains] = useState(false);
   const [consolidatedNetworkRanges, setConsolidatedNetworkRanges] = useState([]);
-  const [consolidatedNetworkRangesCount, setConsolidatedNetworkRangesCount] = useState(0);
+  const [consolidatedNetworkRangesCount, setConsolidatedNetworkRangesCount] = useState(null);
   const [isConsolidatingNetworkRanges, setIsConsolidatingNetworkRanges] = useState(false);
   const [isConsolidatingAttackSurface, setIsConsolidatingAttackSurface] = useState(false);
   const [isInvestigatingFQDNs, setIsInvestigatingFQDNs] = useState(false);
@@ -943,7 +958,7 @@ function App() {
   const [mostRecentAmassEnumCompanyScan, setMostRecentAmassEnumCompanyScan] = useState(null);
   const [mostRecentAmassEnumCompanyScanStatus, setMostRecentAmassEnumCompanyScanStatus] = useState(null);
   const [isAmassEnumCompanyScanning, setIsAmassEnumCompanyScanning] = useState(false);
-  const [amassEnumCompanyCloudDomains, setAmassEnumCompanyCloudDomains] = useState([]);
+  const [amassEnumCompanyCloudDomains, setAmassEnumCompanyCloudDomains] = useState(null);
   const [amassIntelSelectedNetworkRangesCount, setAmassIntelSelectedNetworkRangesCount] = useState(0);
   const [showDNSxConfigModal, setShowDNSxConfigModal] = useState(false);
   // Removed unused DNSx wildcard targets variable - replaced with domains count below
@@ -1098,7 +1113,7 @@ function App() {
   const [showExploreAttackSurfaceModal, setShowExploreAttackSurfaceModal] = useState(false);
   const [showAttackSurfaceVisualizationModal, setShowAttackSurfaceVisualizationModal] = useState(false);
   const [showManageAttackSurfaceModal, setShowManageAttackSurfaceModal] = useState(false);
-  const [katanaCompanyCloudAssets, setKatanaCompanyCloudAssets] = useState([]);
+  const [katanaCompanyCloudAssets, setKatanaCompanyCloudAssets] = useState(null);
   
   const [katanaURLScans, setKatanaURLScans] = useState([]);
   const [mostRecentKatanaURLScanStatus, setMostRecentKatanaURLScanStatus] = useState(null);
@@ -1216,7 +1231,7 @@ function App() {
   // Hosts of the target's own domain that were found and that nobody decided about yet.
   const [waitingHostCount, setWaitingHostCount] = useState(0);
   const [showManageEndpointsModal, setShowManageEndpointsModal] = useState(false);
-  const [consolidatedEndpointCount, setConsolidatedEndpointCount] = useState(0);
+  const [consolidatedEndpointCount, setConsolidatedEndpointCount] = useState(null);
   const [isConsolidatingEndpoints, setIsConsolidatingEndpoints] = useState(false);
   // The latest validation scan, which drives the card's counts and the Investigate gate.
   const [endpointValidation, setEndpointValidation] = useState(null);
@@ -1235,7 +1250,7 @@ function App() {
   // The documented threats themselves, grouped by STRIDE category. Separate from the counts above,
   // which only measure the four supporting collections and say nothing about whether any threat has
   // actually been written.
-  const [threatModelResults, setThreatModelResults] = useState({});
+  const [threatModelResults, setThreatModelResults] = useState(null);
   // All four statuses on by default, so a fresh page applies no filtering at all. Each of the three
   // filters seeds from the stored copy and falls back to the unfiltered default when nothing is
   // stored, so a corrupt or partial stored object cannot start the operator on a view that hides rows.
@@ -1740,7 +1755,7 @@ function App() {
     if (activeTarget) {
       loadConsolidatedEndpointCount();
     } else {
-      setConsolidatedEndpointCount(0);
+      setConsolidatedEndpointCount(null);
     }
   }, [activeTarget?.id]);
 
@@ -2268,8 +2283,8 @@ function App() {
     setMostRecentAmassIntelScanStatus(null);
     setMostRecentMetabigorCompanyScan(null);
     setMostRecentMetabigorCompanyScanStatus(null);
-    setAmassIntelNetworkRanges([]);
-    setMetabigorNetworkRanges([]);
+    setAmassIntelNetworkRanges(null);
+    setMetabigorNetworkRanges(null);
     setAmassEnumSelectedDomainsCount(0);
     setHttpxScans([]);
     setMostRecentHttpxScan(null);
@@ -2278,7 +2293,7 @@ function App() {
     setMostRecentGauScan(null);
     setMostRecentGauScanStatus(null);
     setScanHistory([]);
-    setConsolidatedCount(0);
+    setConsolidatedCount(null);
     setNucleiScreenshotScans([]);
     setMostRecentNucleiScreenshotScan(null);
     setMostRecentNucleiScreenshotScanStatus(null);
@@ -2439,10 +2454,10 @@ function App() {
     setConsolidatedSubdomains([]);
     setIsConsolidating(false);
     setConsolidatedCompanyDomains([]);
-    setConsolidatedCompanyDomainsCount(0);
+    setConsolidatedCompanyDomainsCount(null);
     setIsConsolidatingCompanyDomains(false);
     setConsolidatedNetworkRanges([]);
-    setConsolidatedNetworkRangesCount(0);
+    setConsolidatedNetworkRangesCount(null);
     setIsConsolidatingNetworkRanges(false);
     setIsConsolidatingAttackSurface(false);
     setIsInvestigatingFQDNs(false);
@@ -2460,14 +2475,14 @@ function App() {
     setSelectedTargetURL(null);
     setAmassEnumScannedDomainsCount(0);
     setAmassEnumWildcardDomainsCount(0);
-    setAmassEnumCompanyCloudDomains([]);
+    setAmassEnumCompanyCloudDomains(null);
     setAmassIntelSelectedNetworkRangesCount(0);
     setCompanyMetaDataResults([]);
     setDnsxSelectedDomainsCount(0);
     setDnsxScannedDomainsCount(0);
     setDnsxWildcardDomainsCount(0);
     setDnsxCompanyDnsRecords([]);
-    setKatanaCompanyCloudAssets([]);
+    setKatanaCompanyCloudAssets(null);
     setWafProbeRunError('');
     setWafProbeRunNote('');
     setWafProbeTargetCount(null);
@@ -2481,7 +2496,7 @@ function App() {
     setManualCrawlAdjacentHostCount(0);
     setManualCrawlAuthHostCount(0);
     setWaitingHostCount(0);
-    setConsolidatedEndpointCount(0);
+    setConsolidatedEndpointCount(null);
     setIsConsolidatingEndpoints(false);
     setEndpointValidation(null);
     setEndpointScanRun(null);
@@ -2491,7 +2506,7 @@ function App() {
     setNotableObjectsForThreatModel([]);
     setSecurityControlsForThreatModel([]);
     setThreatModelCounts({ questions: 0, mechanisms: 0, notableObjects: 0, securityControls: 0 });
-    setThreatModelResults({});
+    setThreatModelResults(null);
     setThreatFlowLinks([]);
     setThreatFlowLinksError('');
     setThreatFlowChoices([]);
@@ -2526,6 +2541,8 @@ function App() {
     setDetectRun(null);
     setDetectStarting(false);
     setVectorToolStatus({});
+    setVectorToolsLoaded(false);
+    countedVectorRuns.current = {};
     probeWasRunning.current = false;
     triageWasRunning.current = false;
     triageExpectedUntil.current = 0;
@@ -3486,46 +3503,15 @@ function App() {
     }
   };
 
-  const getNucleiTotalFindings = () => {
-    if (!mostRecentNucleiScan?.result) return 0;
-    
-    try {
-      let findings = [];
-      if (typeof mostRecentNucleiScan.result === 'string') {
-        findings = JSON.parse(mostRecentNucleiScan.result);
-      } else if (Array.isArray(mostRecentNucleiScan.result)) {
-        findings = mostRecentNucleiScan.result;
-      }
-      return Array.isArray(findings) ? findings.length : 0;
-    } catch (error) {
-      return 0;
-    }
-  };
+  // Findings of the last run that is over. Null before the first one.
+  const getNucleiTotalFindings = () => lastRunCount(mostRecentNucleiScan, nucleiScans, nucleiFindingCount);
+  const getNucleiImpactfulFindings = () =>
+    nucleiImpactfulCount(countedRun(mostRecentNucleiScan, nucleiScans, nucleiFindingCount)) ?? 0;
 
-  const getNucleiImpactfulFindings = () => {
-    if (!mostRecentNucleiScan?.result) return 0;
-    
-    try {
-      let findings = [];
-      if (typeof mostRecentNucleiScan.result === 'string') {
-        findings = JSON.parse(mostRecentNucleiScan.result);
-      } else if (Array.isArray(mostRecentNucleiScan.result)) {
-        findings = mostRecentNucleiScan.result;
-      }
-      
-      if (!Array.isArray(findings)) return 0;
-      
-      return findings.filter((finding) => {
-        const severity = finding.info?.severity?.toLowerCase();
-        return severity && severity !== 'info' && severity !== 'informational';
-      }).length;
-    } catch (error) {
-      console.error('[getNucleiImpactfulFindings] Error:', error);
-      return 0;
-    }
+  const handleOpenNucleiResultsModal = () => {
+    setActiveNucleiScan(countedRun(mostRecentNucleiScan, nucleiScans, nucleiFindingCount) || mostRecentNucleiScan);
+    setShowNucleiResultsModal(true);
   };
-
-  const handleOpenNucleiResultsModal = () => setShowNucleiResultsModal(true);
   const handleCloseNucleiResultsModal = () => setShowNucleiResultsModal(false);
 
   const handleOpenNucleiHistoryModal = () => setShowNucleiHistoryModal(true);
@@ -3599,37 +3585,17 @@ function App() {
     return count;
   };
 
-  const getWildcardNucleiTotalFindings = () => {
-    if (!mostRecentWildcardNucleiScan?.result) return 0;
-    try {
-      let findings = [];
-      if (typeof mostRecentWildcardNucleiScan.result === 'string') {
-        findings = JSON.parse(mostRecentWildcardNucleiScan.result);
-      } else if (Array.isArray(mostRecentWildcardNucleiScan.result)) {
-        findings = mostRecentWildcardNucleiScan.result;
-      }
-      return Array.isArray(findings) ? findings.length : 0;
-    } catch (error) { return 0; }
-  };
+  const getWildcardNucleiTotalFindings = () =>
+    lastRunCount(mostRecentWildcardNucleiScan, wildcardNucleiScans, nucleiFindingCount);
+  const getWildcardNucleiImpactfulFindings = () =>
+    nucleiImpactfulCount(countedRun(mostRecentWildcardNucleiScan, wildcardNucleiScans, nucleiFindingCount)) ?? 0;
 
-  const getWildcardNucleiImpactfulFindings = () => {
-    if (!mostRecentWildcardNucleiScan?.result) return 0;
-    try {
-      let findings = [];
-      if (typeof mostRecentWildcardNucleiScan.result === 'string') {
-        findings = JSON.parse(mostRecentWildcardNucleiScan.result);
-      } else if (Array.isArray(mostRecentWildcardNucleiScan.result)) {
-        findings = mostRecentWildcardNucleiScan.result;
-      }
-      if (!Array.isArray(findings)) return 0;
-      return findings.filter(f => {
-        const sev = f.info?.severity?.toLowerCase();
-        return sev && sev !== 'info' && sev !== 'informational';
-      }).length;
-    } catch (error) { return 0; }
+  const handleOpenWildcardNucleiResultsModal = () => {
+    setActiveWildcardNucleiScan(
+      countedRun(mostRecentWildcardNucleiScan, wildcardNucleiScans, nucleiFindingCount) || mostRecentWildcardNucleiScan
+    );
+    setShowWildcardNucleiResultsModal(true);
   };
-
-  const handleOpenWildcardNucleiResultsModal = () => setShowWildcardNucleiResultsModal(true);
   const handleCloseWildcardNucleiResultsModal = () => setShowWildcardNucleiResultsModal(false);
 
   const handleOpenWildcardNucleiHistoryModal = () => setShowWildcardNucleiHistoryModal(true);
@@ -5199,7 +5165,7 @@ function App() {
       pollScan('consolidate-endpoints', activeTarget.id, async (get) => {
         const status = await get(`/api/consolidated-endpoints/${activeTarget.id}/status/${scanId}`);
         if (status.status === 'success') {
-          setConsolidatedEndpointCount(status.endpoint_count || 0);
+          setConsolidatedEndpointCount(status.corpus_total ?? status.endpoint_count ?? 0);
           if (status.warning) setEndpointWorkflowError(status.warning);
           setIsConsolidatingEndpoints(false);
           loadEndpointValidationSummary();
@@ -5417,7 +5383,11 @@ function App() {
     }
   };
 
-  const handleCloseManageEndpointsModal = () => setShowManageEndpointsModal(false);
+  const handleCloseManageEndpointsModal = () => {
+    setShowManageEndpointsModal(false);
+    // Endpoints can be deleted in this window.
+    loadConsolidatedEndpointCount();
+  };
 
   const handleOpenEndpointScanResultsModal = () => setShowEndpointScanResultsModal(true);
   const handleCloseEndpointScanResultsModal = () => {
@@ -5824,6 +5794,9 @@ function App() {
   // XSS. One status object per tool, keyed by tool key, holding both the eligibility figures (which
   // exist before any scan has run, so the card can say 27/71 up front) and the latest run.
   const [vectorToolStatus, setVectorToolStatus] = useState({});
+  const [vectorToolsLoaded, setVectorToolsLoaded] = useState(false);
+  // The last run of each tool that is over, by tool key. Null when there is none.
+  const countedVectorRuns = useRef({});
   const [vectorTool, setVectorTool] = useState(null);
   const [showVectorConfigModal, setShowVectorConfigModal] = useState(false);
   const [showVectorResultsModal, setShowVectorResultsModal] = useState(false);
@@ -6096,7 +6069,21 @@ function App() {
       const res = await targetFetch(`/api/${category}/${activeTarget.id}/${toolKey}/status`);
       if (!res.ok) return;
       const data = await res.json();
-      setVectorToolStatus((prev) => ({ ...prev, [toolKey]: data }));
+      const counted = countedVectorRuns.current;
+      const isKnown = !data?.scan || isCountedVectorRun(data.scan);
+      const askForOlder = !isKnown && counted[toolKey] === undefined;
+      if (isKnown) counted[toolKey] = data?.scan || null;
+      else if (askForOlder) counted[toolKey] = null;
+      setVectorToolStatus((prev) => ({ ...prev, [toolKey]: { ...data, counted_scan: counted[toolKey] } }));
+      if (!askForOlder) return;
+
+      // The page was opened while the tool ran again, and the status only knows the newest run.
+      const history = await targetFetch(`/api/${category}/${activeTarget.id}/${toolKey}/runs`);
+      const older = history.ok ? (await history.json()).runs?.find(isCountedVectorRun) : null;
+      // The newest run can have ended in the meantime.
+      if (!older || counted[toolKey]) return;
+      counted[toolKey] = older;
+      setVectorToolStatus((prev) => ({ ...prev, [toolKey]: { ...prev[toolKey], counted_scan: older } }));
     } catch {
       // A status poll that fails leaves the last known numbers on the card, which is better than
       // blanking them: the scan is still running, we just did not hear back this time.
@@ -6115,7 +6102,8 @@ function App() {
   // anything: 27 of 71 is the fact that makes the Scan button honest.
   useEffect(() => {
     if (!activeTarget) return;
-    VECTOR_TOOL_CATEGORY.forEach((_category, key) => loadVectorToolStatus(key));
+    Promise.all([...VECTOR_TOOL_CATEGORY.keys()].map((key) => loadVectorToolStatus(key)))
+      .then(() => setVectorToolsLoaded(true));
   }, [activeTarget, loadVectorToolStatus]);
 
   useEffect(() => {
@@ -6415,7 +6403,7 @@ function App() {
     setThreatModelCounts(counts);
   };
   // threatModelResults is keyed by STRIDE category, so the total is the sum of the six buckets.
-  const threatModelResultCount = Object.values(threatModelResults || {})
+  const threatModelResultCount = threatModelResults && Object.values(threatModelResults)
     .reduce((total, list) => total + (Array.isArray(list) ? list.length : 0), 0);
   // Refreshed on target change and after a Configure save, because changing the selection is the
   // one action that moves this number.
@@ -6457,7 +6445,7 @@ function App() {
   const fetchThreatModelResults = async (targetId) => {
     const id = targetId || (activeTarget && activeTarget.id);
     if (!id) {
-      setThreatModelResults({});
+      setThreatModelResults(null);
       return;
     }
     try {
@@ -6480,7 +6468,7 @@ function App() {
       setThreatModelResults(grouped);
     } catch (error) {
       console.error('Error fetching threat model results:', error);
-      setThreatModelResults({});
+      setThreatModelResults(null);
     }
   };
   // Flips one threat between untested, validated, rejected and not_enough_info. This goes to its own
@@ -6500,6 +6488,7 @@ function App() {
       // Patch the one row in place instead of refetching the whole model. The accordion is
       // uncontrolled, so a refetch here would collapse every open item the operator was reading.
       setThreatModelResults((prev) => {
+        if (!prev) return prev;
         const next = {};
         Object.keys(prev).forEach((key) => {
           next[key] = prev[key].map((t) => (
@@ -6880,8 +6869,16 @@ function App() {
 
   const handleDomainsDeleted = async () => {
     if (activeTarget) {
+      setAssetRefreshKey((key) => key + 1);
       try {
         // Refresh individual tool scan data to update domain counts on cards
+        monitorIPPortScanStatus(
+          activeTarget,
+          setIPPortScans,
+          setMostRecentIPPortScan,
+          setIsIPPortScanning,
+          setMostRecentIPPortScanStatus
+        );
 
         // The Trim window also deletes network ranges, and the server takes what was trimmed
         // out of both consolidated lists.
@@ -7313,7 +7310,7 @@ function App() {
     mostRecentNucleiScan,
     mostRecentNucleiScanStatus,
     isNucleiScanning,
-    nucleiTotalFindings: getNucleiTotalFindings(),
+    nucleiTotalFindings: nucleiFindingCount(mostRecentNucleiScan) ?? 0,
     handleOpenNucleiResultsModal,
     // Wildcard
     amassScans,
@@ -7387,7 +7384,7 @@ function App() {
     mostRecentWildcardNucleiScan,
     mostRecentWildcardNucleiScanStatus,
     isWildcardNucleiScanning,
-    wildcardNucleiTotalFindings: getWildcardNucleiTotalFindings(),
+    wildcardNucleiTotalFindings: nucleiFindingCount(mostRecentWildcardNucleiScan) ?? 0,
     handleOpenWildcardNucleiResultsModal,
     // URL
     wafProbeScans,
@@ -7694,16 +7691,16 @@ function App() {
   );
 
   const targetDataRefreshSignal = [
-    consolidatedNetworkRangesCount,
+    consolidatedNetworkRangesCount || 0,
     amassIntelNetworkRanges?.length || 0,
-    consolidatedCompanyDomainsCount,
+    consolidatedCompanyDomainsCount || 0,
     attackSurfaceASNsCount,
     attackSurfaceCloudAssetsCount,
     attackSurfaceFQDNsCount,
     attackSurfaceIPAddressesCount,
     attackSurfaceLiveWebServersCount,
     attackSurfaceNetworkRangesCount,
-    consolidatedEndpointCount,
+    consolidatedEndpointCount || 0,
     attackVectorCounts?.total || 0,
     reverseWhoisDomains?.length || 0,
     mostRecentIPPortScan?.scan_id || '',
@@ -7778,18 +7775,14 @@ function App() {
     }));
   }, []);
 
+  // Targets that exist, by the lesson that lists them. A domain or server nobody has added yet doesn't count.
   const childTargetCounts = useMemo(() => {
-    if (!activeTarget) return null;
+    if (!activeTarget) return {};
     const wf = workflowForTargetType(activeTarget.type);
-    const linked = (scopeTargets || []).filter((t) => t.parent_id === activeTarget.id);
-    const wildcardLinked = linked.filter((t) => t.type === 'Wildcard').length;
-    const urlLinked = linked.filter((t) => t.type === 'URL').length;
-    const wfItems = childTargetsBySection[`${wf}/wildcard-workflow`];
-    const urlItems = childTargetsBySection[`${wf}/url-workflow`];
-    const wfCount = Array.isArray(wfItems) ? wfItems.length : (wildcardLinked > 0 ? wildcardLinked : null);
-    const urlCount = Array.isArray(urlItems) ? urlItems.length : (urlLinked > 0 ? urlLinked : null);
-    return { wildcard: wfCount, url: urlCount };
-  }, [activeTarget, scopeTargets, childTargetsBySection]);
+    const picked = (type) =>
+      (scopeTargets || []).filter((t) => t.parent_id === activeTarget.id && t.type === type).length;
+    return { [`${wf}/wildcard-workflow`]: picked('Wildcard'), [`${wf}/url-workflow`]: picked('URL') };
+  }, [activeTarget, scopeTargets]);
 
   const openGlobalScansWithTargets = useCallback((ids) => {
     setGlobalScansInitialTargetIds(Array.isArray(ids) ? ids : []);
@@ -7814,13 +7807,25 @@ function App() {
     [activeTarget]
   );
 
+  // While one of these tools runs again, its cards and the key metrics keep the list of the last finished run.
+  const lastAmassIntelRanges = useLastRunRows(mostRecentAmassIntelScan, amassIntelScans, amassIntelNetworkRanges,
+    (scanId) => `/api/amass-intel/${scanId}/networks`);
+  const lastMetabigorRanges = useLastRunRows(mostRecentMetabigorCompanyScan, metabigorCompanyScans, metabigorNetworkRanges,
+    (scanId) => `/api/metabigor-company/${scanId}/networks`);
+  const lastAmassEnumDomains = useLastRunRows(mostRecentAmassEnumCompanyScan, amassEnumCompanyScans, amassEnumCompanyCloudDomains,
+    (scanId) => `/api/amass-enum-company/${scanId}/cloud-domains`);
+  const lastKatanaAssets = useLastRunRows(mostRecentKatanaCompanyScan, katanaCompanyScans, katanaCompanyCloudAssets,
+    () => `/api/katana-company/target/${activeTarget?.id}/cloud-assets`);
+
   const ws = {
     WAF_POSTURE,
     activeTarget,
     activeWorkflowDef,
-    amassEnumCompanyCloudDomains,
+    amassEnumCompanyCloudDomains: lastAmassEnumDomains,
+    amassEnumCompanyScans,
     amassEnumScannedDomainsCount,
-    amassIntelNetworkRanges,
+    amassIntelNetworkRanges: lastAmassIntelRanges,
+    amassIntelScans,
     archiveHostCounts,
     assignTargetWorkflow,
     attackSurfaceASNsCount,
@@ -7841,6 +7846,7 @@ function App() {
     childTargetsBySection,
     clearGlobalScansInitialTargetIds,
     cloudDomains,
+    cloudEnumScans,
     consolidatedCompanyDomains,
     consolidatedCompanyDomainsCount,
     consolidatedCount,
@@ -7876,12 +7882,16 @@ function App() {
     getNucleiImpactfulFindings,
     getNucleiSelectedTargetsCount,
     getNucleiSelectedTemplatesCount,
+    ipPortScans,
+    katanaCompanyScans,
+    metabigorCompanyScans,
     nucleiConfig,
     getNucleiTotalFindings,
     getResultLength,
     getWildcardNucleiImpactfulFindings,
     getWildcardNucleiSelectedTargetsCount,
     getWildcardNucleiSelectedTemplatesCount,
+    nucleiScans,
     wildcardNucleiConfig,
     getWildcardNucleiTotalFindings,
     googleDorkingDomains,
@@ -8077,7 +8087,7 @@ function App() {
     isWildcardNucleiScanning,
     isWildfireRunning,
     isX8Scanning,
-    katanaCompanyCloudAssets,
+    katanaCompanyCloudAssets: lastKatanaAssets,
     lastWorkspaceHash,
     linkFinderJS,
     manualCrawlAdjacentCount,
@@ -8087,7 +8097,7 @@ function App() {
     manualCrawlLiveSession,
     manualCrawlDirectCount,
     waitingHostCount,
-    metabigorNetworkRanges,
+    metabigorNetworkRanges: lastMetabigorRanges,
     methodChooserIntent,
     mostRecentAmassEnumCompanyScan,
     mostRecentAmassEnumCompanyScanStatus,
@@ -8251,7 +8261,7 @@ function App() {
     threatFlowLinksError,
     threatModelCounts,
     threatModelResultCount,
-    threatModelResults,
+    threatModelResults: threatModelResults || NO_THREATS,
     threatNotesActionError,
     threatNotesBusyId,
     threatNotesByThreat,
@@ -8275,12 +8285,14 @@ function App() {
     triageRunning,
     updateThreatNote,
     vectorToolStatus,
+    vectorToolsLoaded,
     verdictCount,
     wafProbeCard,
     wafProbeRunError,
     wafProbeRunNote,
     wafProbeScans,
     wafProbeTargetCount,
+    wildcardNucleiScans,
     wildfireProgress,
   };
   ws.sectionLocks = computeSectionLocks(activeWorkflowDef, targetData, ws, scanStore);
@@ -8800,7 +8812,7 @@ function App() {
         onHide={handleCloseLiveWebServersResultsModal}
         activeTarget={activeTarget}
         consolidatedNetworkRanges={consolidatedNetworkRanges}
-        mostRecentIPPortScan={mostRecentIPPortScan}
+        mostRecentIPPortScan={countedRunToOpen(mostRecentIPPortScan, ipPortScans, webServersFound)}
         onPopulateBurp={handleOpenToolsWithUrls}
       /></Suspense>)}
       {showAmassEnumConfigModal && (<Suspense fallback={null}><AmassEnumConfigModal
@@ -9231,6 +9243,7 @@ function App() {
         activeTarget={activeTarget}
         tool={vectorTool}
         category={vectorTool ? VECTOR_TOOL_CATEGORY.get(vectorTool.key) : undefined}
+        run={countedVectorScan(vectorToolStatus[vectorTool?.key])}
         // Findings carry the request the scanner sent. This is the way from one to the repeater
         // with those bytes in the editor, and nothing sent until the operator presses Replay.
         onSendToRepeater={handleOpenRawRequestInRepeater}

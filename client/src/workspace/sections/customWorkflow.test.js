@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import {
+  builtInIdsOf,
+  builtInLessons,
   resolveEffectiveWorkflow,
   validateCustomWorkflowDraft,
   buildWorkflowExportPayload,
@@ -38,10 +40,32 @@ describe('Custom workflows engine and UI (Nested Workflows Section 5)', () => {
     ]);
     expect(eff.sections[2].title).toBe('Quick Nuclei pass');
     expect(eff.sections[0].offTools.has('gau')).toBe(true);
-    // Screenshots KPI comes only from decision-point, which is off -> must be hidden
-    expect(eff.kpis.some((k) => k.label === 'Screenshots')).toBe(false);
+    // Screenshots come only from decision-point, which is off -> must be hidden
+    expect(eff.moreResults.map((k) => k.label)).toEqual(['Subdomains found']);
     // Live web servers KPI comes from consolidate-round-1 -> stays visible
-    expect(eff.kpis.some((k) => k.label === 'Live web servers')).toBe(true);
+    expect(eff.kpis.map((k) => k.label)).toEqual(['Subdomains', 'Live web servers', 'Findings']);
+  });
+
+  it('builtInLessons names every built-in lesson with its route, also in nested workflows and own lessons', () => {
+    const inner = { id: 'cw-in', name: 'Inner', base: 'wildcard', steps: [{ id: 'nuclei', parent: null }] };
+    const outer = {
+      id: 'cw-out',
+      name: 'Outer',
+      base: 'wildcard',
+      steps: [
+        { id: 'notes', kind: 'manual', parent: null, title: 'Take notes' },
+        { id: 'guess', kind: 'custom', parent: null, title: 'Guess names', moved_tools: ['wildcard/brute-force/shuffledns', 'wildcard/brute-force/cewl'] },
+        { id: 'check', kind: 'workflow', workflow_id: 'cw-in', parent: null },
+      ],
+    };
+    const eff = resolveEffectiveWorkflow('wildcard', outer, [inner, outer]);
+    expect(builtInLessons(eff.sections).map(({ id, path, top }) => [id, path, top.id])).toEqual([
+      ['brute-force', 'guess', 'guess'],
+      ['nuclei', 'check/nuclei', 'check'],
+    ]);
+    expect(eff.sections.map(builtInIdsOf)).toEqual([[], ['brute-force'], []]);
+    expect(builtInIdsOf(null)).toEqual([]);
+    expect(eff.kpis.map((k) => k.label)).toEqual(['Subdomains', 'Findings']);
   });
 
   it('validateCustomWorkflowDraft detects missing prerequisites and names the missing provider step', () => {

@@ -5,6 +5,7 @@ import {
   Callout,
   DataTable,
   MetricGrid,
+  OlderRunNote,
   SegmentedControl,
   StatusPill,
   Tabs,
@@ -136,6 +137,7 @@ function VectorToolResultsModal({
   activeTarget,
   tool,
   category,
+  run = null,
   onSendToRepeater,
 }) {
   const [loading, setLoading] = useState(false);
@@ -155,6 +157,8 @@ function VectorToolResultsModal({
   const [footerMeta, setFooterMeta] = useState('');
 
   const toolKey = tool?.key;
+  // The run whose findings are counted. Without one, the server takes the newest.
+  const runId = run?.scan_id || run?.id || '';
 
   const load = useCallback(async () => {
     if (!activeTarget || !toolKey) return;
@@ -162,7 +166,7 @@ function VectorToolResultsModal({
     setError('');
     try {
       const [resultsRes, statusRes] = await Promise.all([
-        fetch(`/api/${category}/${activeTarget.id}/${toolKey}/results`),
+        fetch(`/api/${category}/${activeTarget.id}/${toolKey}/results${runId ? `?scan_id=${runId}` : ''}`),
         fetch(`/api/${category}/${activeTarget.id}/${toolKey}/status`),
       ]);
       if (!resultsRes.ok) {
@@ -182,7 +186,7 @@ function VectorToolResultsModal({
     } finally {
       setLoading(false);
     }
-  }, [activeTarget, toolKey, category]);
+  }, [activeTarget, toolKey, category, runId]);
 
   useEffect(() => {
     if (show) load();
@@ -539,7 +543,9 @@ function VectorToolResultsModal({
   );
 
   const eligibility = status?.eligibility;
-  const unproven = unprovenRun(status?.scan);
+  const newest = status?.scan;
+  const shownRun = scan && newest && scan.id !== newest.scan_id ? { ...scan, newerRun: newest } : newest;
+  const unproven = unprovenRun(shownRun);
 
   const tabs = [
     { key: 'findings', label: 'Findings', count: findings.length },
@@ -555,8 +561,8 @@ function VectorToolResultsModal({
       size="xl"
       title={`${tool?.name || 'Tool'} results`}
       lead="Findings, skipped vectors, and command traces for this attack tool"
-      status={status?.scan?.status
-        ? <StatusPill status={unproven?.status || status.scan.status} label={unproven?.label} />
+      status={shownRun?.status
+        ? <StatusPill status={unproven?.status || shownRun.status} label={unproven?.label} />
         : null}
       headerActions={
         <Button
@@ -589,6 +595,7 @@ function VectorToolResultsModal({
       footerMeta={footerMeta || countOf(findings.length, 'findings')}
     >
       <div className="d-flex flex-column gap-3">
+        <OlderRunNote run={shownRun} />
         {canary && (
           <Callout tone={canary.fired ? 'success' : 'warning'} compact>
             <strong>{canary.fired ? 'Self test passed' : 'No self test result'}:</strong> {canary.meaning}

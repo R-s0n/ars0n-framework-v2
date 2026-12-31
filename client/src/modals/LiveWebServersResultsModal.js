@@ -5,6 +5,7 @@ import {
   DataTable,
   HttpStatusCode,
   MetricGrid,
+  OlderRunNote,
   StatusPill,
   Tabs,
   showToast,
@@ -442,6 +443,7 @@ const LiveWebServersResultsModal = ({
       closeInFooter
       footerMeta={footerMeta}
     >
+      <OlderRunNote run={mostRecentIPPortScan} />
       {activeTab === 'network-ranges' && (
         <DataTable
           tableId="ip-port-network-ranges"

@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
-  it('Company shows 6 pinned tiles with generated "from" footers and expandable "More results (2 kinds)"', () => {
+  it('Company leaves the pinned numbers to the row above and expands "More results (3 kinds)"', () => {
     const store = createScanStore({ persist: false });
     const ws = {
       activeTarget: { id: 'c1', type: 'Company', scope_target: 'Northwind Group' },
@@ -46,24 +46,29 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
 
     expect(screen.getByRole('heading', { name: 'Northwind Group' })).toBeInTheDocument();
     expect(screen.getByText(/Company workflow\. 11 lessons/i)).toBeInTheDocument();
-    const kpiRegion = screen.getByRole('region', { name: 'Key metrics' });
-    expect(within(kpiRegion).getByText('Network ranges')).toBeInTheDocument();
-    expect(within(kpiRegion).getByText('from ASN and network ranges')).toBeInTheDocument();
-    expect(within(kpiRegion).getByText('12,288')).toBeInTheDocument();
+    // Root domains, Live web servers and Findings are in the key metrics row, so not a second time here.
+    expect(screen.queryByRole('region', { name: 'Key metrics' })).toBeNull();
+    const progressCard = screen.getByRole('region', { name: 'Workflow progress' });
+    expect(within(progressCard).queryAllByRole('link')).toHaveLength(0);
+    for (const pinned of ['214', '412', '23']) {
+      expect(within(progressCard).queryByText(pinned)).toBeNull();
+    }
 
     const moreBtn = screen.getByRole('button', { name: /More results/i });
-    expect(moreBtn.textContent).toContain('2 kinds');
-    expect(moreBtn.textContent).toContain('ASNs, DNS records');
+    expect(moreBtn.textContent).toContain('3 kinds');
+    expect(moreBtn.textContent).toContain('IP addresses, ASNs, DNS records');
     expect(moreBtn).toHaveAttribute('aria-expanded', 'false');
 
     fireEvent.click(moreBtn);
     expect(moreBtn).toHaveAttribute('aria-expanded', 'true');
     const moreList = document.getElementById('af-more-results');
     expect(moreList).toBeTruthy();
-    expect(within(moreList).getByText('ASNs')).toBeInTheDocument();
-    expect(within(moreList).getByText('DNS records')).toBeInTheDocument();
-    expect(within(moreList).getByRole('link', { name: 'Full attack surface' })).toBeInTheDocument();
-    expect(within(moreList).getByRole('link', { name: 'Cloud assets (DNS)' })).toBeInTheDocument();
+    const rowOf = (label) => within(moreList).getByText(label).closest('.af-more-results-row');
+    expect(rowOf('IP addresses')).toHaveTextContent('12,288');
+    expect(rowOf('ASNs')).toHaveTextContent('8');
+    expect(rowOf('DNS records')).toHaveTextContent('19');
+    expect(within(rowOf('IP addresses')).getByRole('link', { name: 'Full attack surface' })).toBeInTheDocument();
+    expect(within(rowOf('DNS records')).getByRole('link', { name: 'Cloud assets (DNS)' })).toBeInTheDocument();
   });
 
   it('AutoScanPanel names a failed step, its reason and the tools that are switched off', () => {
@@ -96,7 +101,7 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     expect(screen.getByText(endMessage).closest(`[role="${role}"]`)).toBeInTheDocument();
   });
 
-  it('names a step the custom workflow leaves out by its title, and says "1 lesson"', () => {
+  it('shows an own workflow only the results of its lessons, and says "1 lesson"', () => {
     const workflow = resolveEffectiveWorkflow('wildcard', {
       id: 'cw-1', name: 'Nuclei only', base: 'wildcard', steps: [{ id: 'nuclei', parent: null }],
     });
@@ -108,8 +113,22 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
       </ScanStateProvider>
     );
     expect(document.body.textContent).toMatch(/Wildcard workflow\. 1 lesson(?!s)/);
-    expect(document.body.textContent).toContain('from Consolidate and probe, round 1');
     expect(document.body.textContent).not.toContain('consolidate-round-1');
+    expect(screen.queryByRole('button', { name: /More results/i })).toBeNull();
+  });
+
+  it('links a result to its lesson inside a nested workflow, by its title there', () => {
+    const inner = { id: 'cw-in', name: 'Look', base: 'wildcard', steps: [{ id: 'decision-point', parent: null, title: 'Look at them' }] };
+    const outer = { id: 'cw-out', name: 'Outer', base: 'wildcard', steps: [{ id: 'look', kind: 'workflow', workflow_id: 'cw-in', parent: null }] };
+    render(
+      <ScanStateProvider store={createScanStore({ persist: false })}>
+        <WorkspaceContext.Provider value={{ activeTarget: { id: 'w1', type: 'Wildcard', scope_target: '*.northwind.example' } }}>
+          <OverviewPane workflow={resolveEffectiveWorkflow('wildcard', outer, [inner, outer])} />
+        </WorkspaceContext.Provider>
+      </ScanStateProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /More results \(1 kind\)/i }));
+    expect(screen.getByRole('link', { name: 'Look at them' })).toHaveAttribute('href', '#/wildcard/look/decision-point');
   });
 
   it('rejects a 7th pinned KPI tile in validateSections', () => {
@@ -120,7 +139,7 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
     expect(() => validateSections({ ...WORKFLOWS.company, kpis: sevenKpis })).toThrow(/max is 6/i);
   });
 
-  it('Wildcard shows no More results tile, displays Screenshots count only after a Metadata or Screenshots run ended, and renders AutoScanPanel', () => {
+  it('Wildcard displays Screenshots count only after a Metadata or Screenshots run ended, and renders AutoScanPanel', () => {
     const store = createScanStore({ persist: false });
     const baseWs = {
       activeTarget: { id: 'w1', type: 'Wildcard', scope_target: '*.northwind.example' },
@@ -177,10 +196,9 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
       </ScanStateProvider>
     );
 
-    expect(screen.queryByRole('button', { name: /More results/i })).toBeNull();
-    const kpiRegion = screen.getByRole('region', { name: 'Key metrics' });
-    const shotTile = within(kpiRegion).getByRole('link', { name: /Screenshots/i });
-    expect(shotTile.textContent).toContain('-');
+    fireEvent.click(screen.getByRole('button', { name: /More results \(2 kinds\)/i }));
+    const screenshots = () => screen.getByText('Screenshots').closest('.af-more-results-row');
+    expect(screenshots().querySelector('.af-more-results-val').textContent).toBe('-');
 
     // Only running section expanded by default in AutoScanPanel
     expect(screen.getByRole('button', { name: 'Show the steps of Consolidate and probe, round 2' }))
@@ -204,7 +222,7 @@ describe('OverviewPane and AutoScanPanel (BUILD-SPEC 1.17 A15)', () => {
         </WorkspaceContext.Provider>
       </ScanStateProvider>
     );
-    expect(within(kpiRegion).getByRole('link', { name: /Screenshots/i }).textContent).toContain('241');
+    expect(screenshots().querySelector('.af-more-results-val').textContent).toBe('241');
   });
 
   it('Tools cell truncates past 3 tools, switches to count on failure/chosen needs-setup, and Needs attention shows chosen only and caps at 3 with "+N more"', () => {
