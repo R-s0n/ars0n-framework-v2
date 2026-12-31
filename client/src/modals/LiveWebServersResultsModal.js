@@ -11,6 +11,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
+import { renderServerUrl } from '../components/NoLongerLive';
 import { buildMetadataSections } from './MetaDataModal';
 import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
@@ -368,7 +369,7 @@ const LiveWebServersResultsModal = ({
   const scored = metadataResults.some((r) => scoreOf(r) !== null);
   const metadataColumns = useMemo(
     () => [
-      { key: 'url', label: 'URL', type: 'url', accessor: (r) => r.url || '' },
+      { key: 'url', label: 'URL', type: 'url', accessor: (r) => r.url || '', render: renderServerUrl },
       ...(scored ? [{ key: 'score', label: 'Score', type: 'score', accessor: (r) => scoreOf(r) }] : []),
       { key: 'status', label: 'Status', type: 'status-code', accessor: (r) => (r.status_code ? Number(r.status_code) : null) },
       { key: 'title', label: 'Title', type: 'text', accessor: (r) => getSafeString(r.title) },

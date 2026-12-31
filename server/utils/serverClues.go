@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // A clue is a reason to test a server, in words a person can check and with the points it adds to the score.
@@ -220,7 +221,8 @@ func loadFoundServers(ctx context.Context, parentID string) (map[string]*foundSe
 }
 
 // addClues puts the clues on rows of target_urls that go to a screen, with the page a hidden server shows
-// when it is asked for its name. The ROI report scores the rows again and needs both.
+// when it is asked for its name, and the Metadata run it did not answer. The ROI report scores the rows again
+// and needs the first two.
 func addClues(ctx context.Context, rows []map[string]interface{}) {
 	byID := make(map[string]map[string]interface{}, len(rows))
 	ids := make([]string, 0, len(rows))
@@ -234,8 +236,8 @@ func addClues(ctx context.Context, rows []map[string]interface{}) {
 		return
 	}
 	found, err := dbPool.Query(ctx, `
-		SELECT id::text, clues, identity->'by_name' FROM target_urls
-		 WHERE id = ANY($1::uuid[]) AND (clues IS NOT NULL OR identity IS NOT NULL)`, ids)
+		SELECT id::text, clues, identity->'by_name', metadata_missed_at FROM target_urls
+		 WHERE id = ANY($1::uuid[]) AND (clues IS NOT NULL OR identity IS NOT NULL OR metadata_missed_at IS NOT NULL)`, ids)
 	if err != nil {
 		log.Printf("[ERROR] Failed to read the clues: %v", err)
 		return
@@ -244,13 +246,17 @@ func addClues(ctx context.Context, rows []map[string]interface{}) {
 	for found.Next() {
 		var id string
 		var clues, byName []byte
-		if err := found.Scan(&id, &clues, &byName); err != nil {
+		var missedAt *time.Time
+		if err := found.Scan(&id, &clues, &byName, &missedAt); err != nil {
 			log.Printf("[ERROR] Failed to read the clues: %v", err)
 			return
 		}
 		row := byID[id]
 		if len(clues) > 0 {
 			row["clues"] = json.RawMessage(clues)
+		}
+		if missedAt != nil {
+			row["metadata_missed_at"] = missedAt.UTC().Format(time.RFC3339)
 		}
 		var page *namedPage
 		if json.Unmarshal(byName, &page) == nil && page != nil {

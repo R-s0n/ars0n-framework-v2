@@ -71,6 +71,17 @@ const FINDERS = {
   query_target_urls: servers.queryTargetUrls,
 };
 
+test('a server that did not answer the newest Metadata run reads as older data', async () => {
+  let missed = null;
+  rowsFor = (sql) => {
+    if (/SELECT id, url, status_code, title/.test(sql)) return [{ url: 'https://a.example.test', metadata_missed_at: missed }];
+    return /FROM scope_targets/.test(sql) ? [{ type: 'Wildcard' }] : [];
+  };
+  assert.equal((await servers.queryTargetUrls(target)).note, undefined);
+  missed = '2026-01-02T10:00:00Z';
+  assert.match((await servers.queryTargetUrls(target)).note, /Their data is older/);
+});
+
 test('a finder searches the endpoints of a URL target, and says so when there are none', async () => {
   rowsFor = (sql) => (/FROM scope_targets/.test(sql) ? [{ type: 'URL' }] : []);
   for (const [name, find] of Object.entries(FINDERS)) {

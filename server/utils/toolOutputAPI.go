@@ -227,9 +227,9 @@ func looksLikeJSONDocument(text string) bool {
 // usage_error would send an operator to fix flags that were already right.
 var toolOutputUsagePrefixes = []string{"usage:", "usage :"}
 
-// leftOutNote is what a run that went well says about addresses that are not in scope (LeftOutOfScope).
-// Several tools have no other column to say it in.
-var leftOutNote = regexp.MustCompile(`^\d+ \w+ (was|were) left out because`)
+// leftOutNote is what a run that went well says about addresses that are not in scope (LeftOutOfScope) or did
+// not answer (silentServersNote). Several tools have no other column to say it in.
+var leftOutNote = regexp.MustCompile(`^(\d+ \w+ (was|were) left out because|\d+ of \d+ web servers did not answer)`)
 
 // discoveryDiagnosisFrom is the shared rule, taking whatever text the caller could afford to look at.
 //

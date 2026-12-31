@@ -10,7 +10,7 @@ import {
   showToast,
   standardRowActions,
 } from '../components/ui';
-import { ALL_SERVERS_GONE, NoLongerLiveSwitch, isNoLongerLive, renderServerUrl } from '../components/NoLongerLive';
+import { ALL_SERVERS_GONE, NoLongerLiveSwitch, hasOlderData, isNoLongerLive, olderDataSection, renderServerUrl } from '../components/NoLongerLive';
 import { calculateROIScore } from '../components/ROIReport';
 import { urlTargetKey } from '../data/targetTypes';
 import { addChildScopeTarget } from '../utils/addChildTarget';
@@ -131,7 +131,7 @@ export function buildMetadataSections(item) {
   const katanaUrls = extractKatanaUrls(item);
   const ffufEndpoints = extractFfufEndpoints(item);
 
-  const sections = [];
+  const sections = olderDataSection(item);
   if (screenshotSrc) {
     sections.push({
       key: 'screenshot',
@@ -563,6 +563,8 @@ const MetaDataModal = memo(({
   const leadParts = [];
   if (metaDataResults?.created_at) leadParts.push(`ran ${formatRelativeTime(metaDataResults.created_at)}`);
   if (!loading && !error) leadParts.push(`${formatCount(normalizedRows.length)} URLs captured`);
+  const olderCount = normalizedRows.filter(hasOlderData).length;
+  if (olderCount > 0) leadParts.push(`${formatCount(olderCount)} with older data`);
 
   return (
     <AppModal
