@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -203,6 +204,41 @@ func TestOnlyRealNamesAreTakenFromACertificate(t *testing.T) {
 	state.PeerCertificates = []*x509.Certificate{&bad}
 	if got := certificateNames(&state); len(got) != 0 {
 		t.Errorf("kept %q", got)
+	}
+}
+
+// A large company puts a hundred names on one certificate, and the site can be the last of them.
+func TestACertificateWithManyNamesCoversItsLastOne(t *testing.T) {
+	names := []string{"san2.northwind.example"}
+	for i := range 93 {
+		names = append(names, fmt.Sprintf("a%02d.northwind.example", i))
+	}
+	names = append(names, "www.northwind.example")
+	srv := certifiedServer(t, http.NotFound, names...)
+	conn, err := tls.Dial("tcp", strings.TrimPrefix(srv.URL, "https://"), &tls.Config{InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	state := conn.ConnectionState()
+	got := certificateNames(&state)
+	if !slices.Equal(got, names) {
+		t.Errorf("%d names, want all %d", len(got), len(names))
+	}
+	for host, mismatched := range map[string]bool{"www.northwind.example": false, "ugc.northwind.example": true} {
+		if info, _ := sslAndVisitCertFromLeaf(host, state.PeerCertificates[0], got); info.IsMismatched != mismatched {
+			t.Errorf("%s mismatched = %v, want %v", host, info.IsMismatched, mismatched)
+		}
+	}
+
+	// A server found by its address still looks up only a few of them.
+	useNames(t, nil, nil)
+	id, err := identifyServer(context.Background(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(id.CertNames) != len(names) || len(id.Names) != identityNamesKept {
+		t.Errorf("kept %d certificate names and looked up %d, want %d and %d", len(id.CertNames), len(id.Names), len(names), identityNamesKept)
 	}
 }
 

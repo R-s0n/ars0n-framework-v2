@@ -188,16 +188,16 @@ func certificateNames(state *tls.ConnectionState) []string {
 		return nil
 	}
 	cert := state.PeerCertificates[0]
+	seen := map[string]bool{}
 	var names []string
 	for _, name := range append([]string{cert.Subject.CommonName}, cert.DNSNames...) {
 		name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
 		// Whoever runs the server chose these, and some end up in the arguments of a tool.
-		if !isServerName(strings.TrimPrefix(name, "*.")) || slices.Contains(names, name) {
+		if seen[name] || !isServerName(strings.TrimPrefix(name, "*.")) {
 			continue
 		}
-		if names = append(names, name); len(names) == identityNamesKept {
-			break
-		}
+		seen[name] = true
+		names = append(names, name)
 	}
 	return names
 }

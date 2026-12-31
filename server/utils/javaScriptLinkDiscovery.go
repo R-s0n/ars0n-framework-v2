@@ -22,6 +22,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// goSpiderColumns leaves the raw output empty unless $2 asks for it: one crawl can print hundreds of
+// megabytes, and the subdomains in it are already in result.
+const goSpiderColumns = `id, scan_id, domain, status, result, error, CASE WHEN $2 THEN stdout ELSE '' END, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id`
+
 type GoSpiderScanStatus struct {
 	ID                string         `json:"id"`
 	ScanID            string         `json:"scan_id"`
@@ -588,8 +592,8 @@ func GetGoSpiderScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := vars["scan_id"]
 
 	var scan GoSpiderScanStatus
-	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM gospider_scans WHERE scan_id = $1`
-	err := dbPool.QueryRow(context.Background(), query, scanID).Scan(
+	query := `SELECT ` + goSpiderColumns + ` FROM gospider_scans WHERE scan_id = $1`
+	err := dbPool.QueryRow(context.Background(), query, scanID, r.URL.Query().Get("output") == "true").Scan(
 		&scan.ID,
 		&scan.ScanID,
 		&scan.Domain,
@@ -645,8 +649,8 @@ func GetGoSpiderScansForScopeTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := `SELECT id, scan_id, domain, status, result, error, stdout, stderr, command, execution_time, created_at, scope_target_id, auto_scan_session_id FROM gospider_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
-	rows, err := dbPool.Query(context.Background(), query, scopeTargetID)
+	query := `SELECT ` + goSpiderColumns + ` FROM gospider_scans WHERE scope_target_id = $1 ORDER BY created_at DESC`
+	rows, err := dbPool.Query(context.Background(), query, scopeTargetID, r.URL.Query().Get("output") == "true")
 	if err != nil {
 		log.Printf("[ERROR] Failed to get scans: %v", err)
 		http.Error(w, "Failed to get scans", http.StatusInternalServerError)
